@@ -43,7 +43,7 @@
 
 ## Current pointer
 
-- **Repo:** https://github.com/justinfinney74/Florida-Flood-Brief (`main` + `cursor/florida-flood-phase1-232d` pushed).  
-- **Next:** durable production host (Vercel import or Cursor publish-app from a run on this repo); confirm Actions CI; optional secrets.  
-- **Goal:** active until #14 done.  
-- **Last updated:** 2026-12-06 ~14:20 America/Toronto
+- **Repo:** https://github.com/justinfinney74/Florida-Flood-Brief (`main` + feature branch pushed; CI green on `main`).  
+- **Step 14 blocker:** this agent cannot log into Vercel or `publish-app` (run not started on the GitHub repo). **Justin must** import the repo in Vercel (or start a Cursor agent on the repo and Publish) and paste the live URL.  
+- **Goal:** active until a durable production URL is verified. Auto-advance timer re-armed.  
+- **Last updated:** 2026-12-06 ~14:21 America/Toronto
