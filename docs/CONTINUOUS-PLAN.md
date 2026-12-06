@@ -32,7 +32,7 @@
 | 11 | done | Phase 2 TX coastal + NC + SC enabled (LA still disabled) |
 | 12 | done | Final smoke + IP-log milestone; mark goal complete only when 6–11 are done or explicitly blocked |
 | 13 | done | RequestAccess + push `cursor/florida-flood-phase1-232d` and `main` complete |
-| 14 | in_progress | Durable host: publish-app/Vercel from repo run (CI green on main; production URL pending) |
+| 14 | blocked | Durable host: publish-app missing + Vercel anonymous deploy Not authorized; CI green; no live URL — see `docs/DEPLOY-STATUS.md` |
 
 ## Blockers log
 
@@ -40,10 +40,11 @@
 |-----------|------|--------|
 | 2026-12-06 | GitHub durable hosting | Account `justinfinney74` connected via MCP (`get_me` works) but **0 repos**. Repo tools return `scm_repo_not_accessible` / App grant needed: https://github.com/apps/cursor/installations/new — create empty `florida-flood-brief`, grant Cursor GitHub App access, then agent can push. Shell `gh` has no token; anonymous Vercel temp deploy **expired**. Headed browser also hits GitHub login wall (no session). |
 | 2026-12-06 | Postgres / Mapbox / Resend | Optional for demo; permanent inbox + email need secrets |
+| 2026-12-06 | Step 14 durable production host | Repo run `bc-719e97b0…`: local build + preview OK; CI green on `main`. `publish-app` tool **not in MCP catalog**. `vercel deploy --temporary` → **Not authorized**. No `VERCEL_TOKEN` / login. Direct issue comment via agent token → 403; workflow posts status to #1 from `docs/DEPLOY-STATUS.md`. |
 
 ## Current pointer
 
-- **Repo:** https://github.com/justinfinney74/Florida-Flood-Brief (`main` + feature branch pushed; CI green on `main`).  
-- **Step 14 blocker:** this agent cannot log into Vercel or `publish-app` (run not started on the GitHub repo). **Justin must** import the repo in Vercel (or start a Cursor agent on the repo and Publish) and paste the live URL.  
-- **Goal:** active until a durable production URL is verified. Auto-advance timer re-armed.  
-- **Last updated:** 2026-12-06 ~14:21 America/Toronto
+- **Repo:** https://github.com/justinfinney74/Florida-Flood-Brief (`main` + feature branch pushed; CI green).  
+- **Step 14:** **blocked** — evidence in `docs/DEPLOY-STATUS.md`. Needs Justin Vercel import/`VERCEL_TOKEN` or a run with `publish-app` enabled.  
+- **Goal:** parked on hard hosting blocker (no auto-advance while only remaining step is `blocked`).  
+- **Last updated:** 2026-12-06 ~14:25 America/Toronto
