@@ -47,4 +47,4 @@
 - **Product progress while blocked:** FL + TX coastal + NC + SC enabled; LA researched/disabled; Census St→Street geocode fallback; coverage notes in report UI.  
 - **Prepared locally:** `.github/workflows/ci.yml`.  
 - **Goal:** active. Auto-advance timer keeps retrying GitHub.  
-- **Last updated:** 2026-12-06 ~14:12 America/Toronto
+- **Last updated:** 2026-12-06 ~14:18 America/Toronto (repo still 404; App grant pending; auto-advance timer re-armed)
