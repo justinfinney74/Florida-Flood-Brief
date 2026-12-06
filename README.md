@@ -1,6 +1,9 @@
 # Florida Flood Brief (Justin)
 
-Phase 1 lead-magnet: Florida address → soft flood preview → name/email gate → full brief (FEMA zone, USGS elevation, evacuation, surge planning context, educational premium band, NFIP claims sample) + Calendly CTA + admin inbox.
+Lead-magnet flood brief: address → soft preview → name/email gate → full brief (FEMA zone, USGS elevation, evacuation, surge planning context, educational premium band, NFIP claims sample) + Calendly CTA + admin inbox.
+
+**Markets:** Florida statewide, North Carolina, South Carolina, Houston/Galveston coastal Texas (Louisiana pending).  
+**Repo:** https://github.com/justinfinney74/Florida-Flood-Brief
 
 ## Run locally
 
@@ -31,5 +34,10 @@ Continuous build plan (auto-advance): `docs/CONTINUOUS-PLAN.md`.
 
 ## Architecture
 
-Region registry in `src/lib/regions/` — Florida enabled; TX/LA/NC/SC stubs registered disabled.
-IP log: `docs/IP-LOG.md`.
+Region registry in `src/lib/regions/` — FL/NC/SC enabled; TX coastal pilot enabled; LA disabled pending zone polygons.
+IP log: `docs/IP-LOG.md`. Continuous plan: `docs/CONTINUOUS-PLAN.md`.
+
+```bash
+npm run smoke:markets   # local funnel smoke FL/TX/NC/SC
+npm run push:github     # push to GitHub remote
+```

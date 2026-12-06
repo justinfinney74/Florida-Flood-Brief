@@ -170,3 +170,4 @@ Accompanying copy strings are original product voice for Justin’s brand.
 | 2026-12-06 | Phase 2: enabled South Carolina via Horry OpenData EvacuationZones_SC FeatureServer |
 | 2026-12-06 | Census street-suffix expansion fallback; report UI shows region coverageNotes; LA remains disabled after R6/LADOTD research |
 | 2026-12-06 | Durable hosting: pushed to github.com/justinfinney74/Florida-Flood-Brief (main + feature branch) |
+| 2026-12-06 | CI success on main for Florida-Flood-Brief; production publish delegated to repo-scoped agent |
