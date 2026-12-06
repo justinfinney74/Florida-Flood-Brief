@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+/**
+ * Multi-market funnel smoke against a running server (default http://127.0.0.1:3001).
+ * Usage: node scripts/smoke-markets.mjs [baseUrl]
+ */
+const base = (process.argv[2] || "http://127.0.0.1:3001").replace(/\/$/, "");
+
+const cases = [
+  { label: "FL Sarasota", address: "1600 Ringling Blvd, Sarasota, FL 34236", expectRegion: "FL" },
+  { label: "TX Galveston", address: "2100 Strand St, Galveston, TX 77550", expectRegion: "TX" },
+  { label: "NC Kill Devil Hills", address: "101 S Virginia Dare Trl, Kill Devil Hills, NC 27948", expectRegion: "NC" },
+  { label: "SC Charleston", address: "200 Meeting St, Charleston, SC 29401", expectRegion: "SC" },
+];
+
+async function post(path, body) {
+  const res = await fetch(`${base}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, json };
+}
+
+let failed = 0;
+for (const c of cases) {
+  const report = await post("/api/report", { address: c.address });
+  if (!report.ok) {
+    console.error(`FAIL ${c.label}: report ${report.status}`, report.json.error || report.json);
+    failed++;
+    continue;
+  }
+  const region = report.json.preview?.regionCode;
+  const zone = report.json.preview?.floodZoneLabel;
+  const token = Boolean(report.json.reportToken);
+  if (region !== c.expectRegion || !token) {
+    console.error(`FAIL ${c.label}: region=${region} zone=${zone} token=${token}`);
+    failed++;
+    continue;
+  }
+  const unlock = await post("/api/unlock", {
+    searchId: report.json.searchId,
+    reportToken: report.json.reportToken,
+    name: "Smoke Lead",
+    email: "smoke@example.com",
+  });
+  if (!unlock.ok || !unlock.json.unlocked) {
+    console.error(`FAIL ${c.label}: unlock`, unlock.json.error || unlock.json);
+    failed++;
+    continue;
+  }
+  console.log(`OK   ${c.label}: ${region} zone=${zone} unlocked`);
+}
+
+if (failed) {
+  console.error(`\n${failed} case(s) failed against ${base}`);
+  process.exit(1);
+}
+console.log(`\nAll ${cases.length} markets OK against ${base}`);

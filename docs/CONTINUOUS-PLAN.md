@@ -44,7 +44,7 @@
 ## Current pointer
 
 - **Hard-blocked on #10/#13/#14** until empty repo exists **and** Cursor GitHub App can access it (browser login wall; MCP 0 repos; Vercel temp expired).  
-- **Product progress while blocked:** FL + TX coastal + NC + SC enabled; LA researched/disabled; Census St→Street geocode fallback; coverage notes in report UI.  
-- **Prepared locally:** `.github/workflows/ci.yml`.  
-- **Goal:** active. Auto-advance timer keeps retrying GitHub.  
-- **Last updated:** 2026-12-06 ~14:18 America/Toronto (repo still 404; App grant pending; auto-advance timer re-armed)
+- **Product progress while blocked:** FL + TX coastal + NC + SC enabled; LA researched/disabled (EPA facility layer ≠ evac zones); Census suffix geocode; coverage notes UI; `npm run smoke:markets` + `npm run push:github`.  
+- **Prepared locally:** `.github/workflows/ci.yml`, push helper.  
+- **Goal:** active. Auto-advance timer retries GitHub every ~180s.  
+- **Last updated:** 2026-12-06 ~14:19 America/Toronto (repo still 404; App grant pending)
