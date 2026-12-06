@@ -18,7 +18,7 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
   }
   if (!inEnabledMarket(geocode.lat, geocode.lng)) {
     throw new Error(
-      `Phase 1 covers ${marketLabel()} only. Other states can be added via region config later.`,
+      `This brief covers ${marketLabel()}. Other areas can be added via region config.`,
     );
   }
 

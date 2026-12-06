@@ -3,7 +3,7 @@ import type { JustinProfile } from "./types";
 export const justin: JustinProfile = {
   name: "Justin",
   title: "Florida Real Estate Advisor",
-  market: "Florida (statewide Phase 1)",
+  market: "Florida statewide + Houston/Galveston coastal pilot",
   phone: "(941) 555-0142",
   email: "justin@example.com",
   calendlyUrl:

@@ -28,23 +28,23 @@
 | 7 | done | Funnel polish: clearer sample-mode / no-key banners; admin empty-state for memory mode |
 | 8 | done | Premium heuristic docs + IP-log check; disclose educational estimate consistently in UI |
 | 9 | done | Hardening: report API timeouts, suggest Census-only path docs in README |
-| 10 | in_progress | Durable GitHub hosting: create repo → push → CI → durable deploy / publish-app |
-| 11 | done | Phase 2 enablement research: Harris County TX coastal ArcGIS prepared in `texas.ts` (still `enabled: false` — not statewide) |
+| 10 | in_progress | Durable GitHub hosting: create repo → grant Cursor GitHub App → push → CI → durable deploy |
+| 11 | done | Phase 2 TX coastal pilot enabled (Houston/Galveston bbox + Harris County ArcGIS) |
 | 12 | done | Final smoke + IP-log milestone; mark goal complete only when 6–11 are done or explicitly blocked |
-| 13 | pending | After repo exists: RequestAccess, push `cursor/florida-flood-phase1-232d` (+ `main`), open tracking issue, verify CI |
+| 13 | pending | After repo + App grant: RequestAccess, push `cursor/florida-flood-phase1-232d` (+ `main`), open tracking issue, verify CI |
 | 14 | pending | Durable host: Vercel-from-GitHub or Cursor publish-app from a run on that repo |
 
 ## Blockers log
 
 | Date (ET) | Item | Detail |
 |-----------|------|--------|
-| 2026-12-06 | GitHub / publish-app | Previously: no connection. **Update:** Cursor GitHub MCP connected as `justinfinney74` (0 repos). Shell `gh` still has no token; MCP has no create-repo tool — empty repo must be created on GitHub once. |
+| 2026-12-06 | GitHub durable hosting | Account `justinfinney74` connected via MCP (`get_me` works) but **0 repos**. Repo tools return `scm_repo_not_accessible` / App grant needed: https://github.com/apps/cursor/installations/new — create empty `florida-flood-brief`, grant Cursor GitHub App access, then agent can push. Shell `gh` has no token; anonymous Vercel temp deploy **expired**. |
 | 2026-12-06 | Postgres / Mapbox / Resend | Optional for demo; permanent inbox + email need secrets |
-| 2026-12-06 | TX statewide | Harris County Hurricane Evac Zones work for Galveston-area points but are not statewide — keep TX disabled |
 
 ## Current pointer
 
-- **Next step / decision:** Create empty GitHub repo **`justinfinney74/florida-flood-brief`** (no README/license so history pushes cleanly). Then say “repo ready” (or paste the URL) and this agent will RequestAccess, push, enable CI, and continue durable deploy.  
-- **Prepared locally:** `.github/workflows/ci.yml` (npm ci + build).  
-- **Goal:** re-activated for durable hosting.  
-- **Last updated:** 2026-12-06 ~14:02 America/Toronto
+- **Hard-blocked on #10/#13/#14** until empty repo exists **and** Cursor GitHub App can access it.  
+- **Product progress while blocked:** TX coastal pilot `enabled: true` (narrow bbox).  
+- **Prepared locally:** `.github/workflows/ci.yml`.  
+- **Goal:** active. Auto-advance timer re-armed to retry GitHub access.  
+- **Last updated:** 2026-12-06 ~14:05 America/Toronto

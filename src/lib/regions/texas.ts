@@ -1,27 +1,27 @@
 import type { StateConfig } from "./types";
 
 /**
- * Texas Phase 2 — coastal pilot adapter prepared (Harris County / Galveston Bay
- * Hurricane Evac Zones). Kept disabled until we either narrow the market bbox
- * to that coastal corridor or find a statewide evacuation layer.
+ * Texas Phase 2 coastal pilot — Houston / Galveston Bay corridor only.
+ * Evac layer: Harris County Hurricane Evac Zones (Matagorda → Galveston).
  */
 export const texas: StateConfig = {
   code: "TX",
-  name: "Texas",
-  enabled: false,
+  name: "Texas (coastal pilot)",
+  enabled: true,
   bbox: {
-    minLng: -106.65,
-    minLat: 25.84,
-    maxLng: -93.51,
-    maxLat: 36.5,
+    // Coastal corridor covering Harris / Galveston / Brazoria bay side
+    minLng: -96.05,
+    minLat: 28.85,
+    maxLng: -94.35,
+    maxLat: 30.15,
   },
   geocodeBias: {
     defaultStateHint: "TX",
-    mapboxBbox: "-106.65,25.84,-93.51,36.5",
+    mapboxBbox: "-96.05,28.85,-94.35,30.15",
   },
   evacuation: {
     kind: "arcgis-point",
-    label: "Harris County Hurricane Evac Zones (coastal pilot — Matagorda to Galveston)",
+    label: "Harris County Hurricane Evac Zones (coastal pilot)",
     url: "https://www.gis.hctx.net/arcgis/rest/services/Emer_Response/HurricaneEvacZones/MapServer/0/query",
     fields: {
       level: "Zone",
@@ -31,15 +31,15 @@ export const texas: StateConfig = {
   surge: {
     kind: "from-evacuation",
     label: "Texas surge via evacuation zone proxy",
-    note: "No separate TX surge FeatureServer wired yet; derive narrative from coastal evac zone when enabled.",
+    note: "Coastal pilot uses evacuation zone as surge planning context until a dedicated TX surge layer is wired.",
   },
   claims: {
     kind: "openfema-nfip",
     stateFips: "48",
   },
   coverageNotes: [
-    "Disabled: statewide TX enablement needs a full-state or multi-county evac stack (pilot layer covers Houston/Galveston coastal corridor only).",
-    "Verified 2026-12-06: point query at Galveston returns Zone e.g. Zip-Zone Coastal.",
-    "OpenFEMA claims FIPS 48 and national FEMA/USGS paths are ready when enabled.",
+    "Phase 2 coastal pilot: Houston/Galveston Bay corridor only — not statewide Texas.",
+    "Evacuation from Harris County Hurricane Evac Zones (verified for Galveston-area points).",
+    "OpenFEMA claims FIPS 48 + national FEMA/USGS apply inside the pilot bbox.",
   ],
 };
