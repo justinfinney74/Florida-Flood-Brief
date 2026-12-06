@@ -100,8 +100,37 @@ Accompanying copy strings are original product voice for Justin’s brand.
 
 ---
 
+## 2026-12-06 — Florida Phase 1 complete (working funnel)
+
+### Original code added this milestone
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/florida.ts`, `index.ts`, `types.ts` | Florida-wide + multi-state registry |
+| `src/lib/data/arcgis.ts`, `surge.ts` | Shared ArcGIS helper + FL surge planning layer |
+| `src/app/api/suggest|report|unlock|admin/leads` | Funnel + admin APIs |
+| `src/components/FloodFunnel.tsx`, `MapPreview.tsx` | Soft preview, lead gate, report UI, map |
+| `src/app/page.tsx`, `admin/page.tsx`, `layout.tsx`, `globals.css` | Brand surface + inbox |
+| `src/lib/email.ts` | Resend notify (optional) |
+| `src/lib/db.ts` | File-backed PGlite + Postgres |
+
+### Design decisions
+
+- Soft preview shows zone + elevation before gate; full brief after name/email.
+- Florida statewide Know Your Zone for evacuation; Sarasota County override for richer fields.
+- Premium remains educational heuristic v0.1.0 (unchanged).
+- Mapbox/Resend optional — Census + graceful email skip keep funnel runnable.
+
+### Deploy notes (not IP)
+
+- Local funnel verified on `127.0.0.1:3000` (PGlite `.data/`).
+- Production needs Postgres `DATABASE_URL`; Mapbox/Resend keys optional but recommended.
+
+---
+
 ## Changelog of this log
 
 | Date (ET) | Change |
 |-----------|--------|
 | 2026-12-06 | Created IP log; recorded Phase 1 scaffold, premium v0.1.0, severity v0.1.0, multi-state architecture intent |
+| 2026-12-06 | Phase 1 funnel complete entry (UI, APIs, Florida registry, persistence fix) |
