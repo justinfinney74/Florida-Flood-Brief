@@ -1,0 +1,80 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #0b1c24;
+  --bg-elevated: #122a34;
+  --sand: #e8dcc8;
+  --foam: #f4f7f5;
+  --teal: #1f6f78;
+  --teal-bright: #2a9d8f;
+  --ink: #0a151a;
+  --muted: #9bb0b8;
+  --warn: #c47a2c;
+  --danger: #b23a3a;
+  --ok: #2f7d4a;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  color: var(--foam);
+  background:
+    radial-gradient(1200px 600px at 10% -10%, rgba(42, 157, 143, 0.22), transparent 55%),
+    radial-gradient(900px 500px at 90% 0%, rgba(196, 122, 44, 0.12), transparent 50%),
+    linear-gradient(180deg, #07141a 0%, #0b1c24 45%, #102833 100%);
+  font-family: "Source Sans 3", "Segoe UI", sans-serif;
+}
+
+.font-display {
+  font-family: Fraunces, Georgia, serif;
+}
+
+.glass {
+  background: rgba(18, 42, 52, 0.72);
+  border: 1px solid rgba(232, 220, 200, 0.12);
+  backdrop-filter: blur(10px);
+}
+
+.locked-blur {
+  filter: blur(5px);
+  user-select: none;
+  pointer-events: none;
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.anim-rise {
+  animation: rise-in 0.55s ease-out both;
+}
+
+.anim-rise-delay {
+  animation: rise-in 0.65s ease-out 0.12s both;
+}
+
+.anim-pulse {
+  animation: pulse-soft 2.2s ease-in-out infinite;
+}

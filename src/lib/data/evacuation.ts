@@ -1,0 +1,116 @@
+import { resolveStateForPoint } from "../regions";
+import type { EvacuationAdapterConfig } from "../regions/types";
+import type { EvacuationData, SourceResult } from "../types";
+import { queryArcGisPoint, readAttr } from "./arcgis";
+
+function pickAdapter(
+  lat: number,
+  lng: number,
+  countyHint: string | null,
+): { adapter: EvacuationAdapterConfig; stateCode: string } | null {
+  const state = resolveStateForPoint(lat, lng);
+  if (!state) return null;
+
+  if (state.countyEvacuationOverrides && countyHint) {
+    const tip = countyHint.toUpperCase();
+    for (const override of Object.values(state.countyEvacuationOverrides)) {
+      if (override.matchCountyNames.some((n) => tip.includes(n.toUpperCase()))) {
+        return { adapter: override, stateCode: state.code };
+      }
+    }
+  }
+
+  return { adapter: state.evacuation, stateCode: state.code };
+}
+
+export async function lookupEvacuationZone(
+  lat: number,
+  lng: number,
+  opts?: { countyHint?: string | null },
+): Promise<SourceResult<EvacuationData>> {
+  const picked = pickAdapter(lat, lng, opts?.countyHint ?? null);
+  if (!picked) {
+    return {
+      status: "skipped",
+      source: "Evacuation zones",
+      note: "Point is outside enabled state markets.",
+    };
+  }
+
+  const { adapter } = picked;
+  if (adapter.kind === "none") {
+    return { status: "skipped", source: adapter.label, note: adapter.note };
+  }
+
+  try {
+    let attrs = await queryArcGisPoint<Record<string, unknown>>(adapter.url, lat, lng);
+
+    // If statewide layer returned a county name, optionally upgrade to county override
+    if (attrs && !opts?.countyHint) {
+      const countyFromLayer = readAttr(attrs, adapter.fields.countyName);
+      if (typeof countyFromLayer === "string") {
+        const upgraded = pickAdapter(lat, lng, countyFromLayer);
+        if (
+          upgraded &&
+          upgraded.adapter.kind === "arcgis-point" &&
+          upgraded.adapter.url !== adapter.url
+        ) {
+          const countyAttrs = await queryArcGisPoint<Record<string, unknown>>(
+            upgraded.adapter.url,
+            lat,
+            lng,
+          );
+          if (countyAttrs) {
+            attrs = countyAttrs;
+            const level = readAttr(countyAttrs, upgraded.adapter.fields.level);
+            if (level != null) {
+              return mapEvac(upgraded.adapter, countyAttrs);
+            }
+          }
+        }
+      }
+    }
+
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source: adapter.label,
+        note: "No evacuation polygon at this point (common for inland Florida).",
+      };
+    }
+    return mapEvac(adapter, attrs);
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source: adapter.label,
+      note: e instanceof Error ? e.message : "Request failed",
+    };
+  }
+}
+
+function mapEvac(
+  adapter: Extract<EvacuationAdapterConfig, { kind: "arcgis-point" }>,
+  attrs: Record<string, unknown>,
+): SourceResult<EvacuationData> {
+  const level = readAttr(attrs, adapter.fields.level);
+  if (level == null) {
+    return {
+      status: "unavailable",
+      source: adapter.label,
+      note: "Evacuation attributes missing on feature.",
+    };
+  }
+  const storm = readAttr(attrs, adapter.fields.stormCategory);
+  const wind = readAttr(attrs, adapter.fields.windVelocityMph);
+  const surge = readAttr(attrs, adapter.fields.surgeHeightFt);
+  return {
+    status: "ok",
+    source: adapter.label,
+    data: {
+      level: String(level),
+      stormCategory: storm != null ? String(storm) : null,
+      windVelocityMph: typeof wind === "number" ? wind : wind != null ? Number(wind) : null,
+      surgeHeightFt: typeof surge === "number" ? surge : surge != null ? Number(surge) : null,
+    },
+  };
+}

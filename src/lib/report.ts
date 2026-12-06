@@ -1,0 +1,58 @@
+import { lookupNfipClaims } from "./data/claims";
+import { lookupEvacuationZone } from "./data/evacuation";
+import { lookupFloodZone } from "./data/fema";
+import { geocodeAddress, inEnabledMarket, marketLabel } from "./data/geocode";
+import { buildResaleInsight } from "./data/insights";
+import { estimatePremium } from "./data/premium";
+import { lookupStormSurge } from "./data/surge";
+import { lookupElevation } from "./data/usgs";
+import { resolveStateForPoint } from "./regions";
+import type { RiskReport } from "./types";
+
+export async function buildRiskReport(address: string): Promise<RiskReport> {
+  const geocode = await geocodeAddress(address);
+  if (!geocode) {
+    throw new Error(
+      `Could not geocode that address. Try a fuller street address in ${marketLabel()}.`,
+    );
+  }
+  if (!inEnabledMarket(geocode.lat, geocode.lng)) {
+    throw new Error(
+      `Phase 1 covers ${marketLabel()} only. Other states can be added via region config later.`,
+    );
+  }
+
+  const state = resolveStateForPoint(geocode.lat, geocode.lng);
+
+  const [floodZone, elevation, evacuation, claims] = await Promise.all([
+    lookupFloodZone(geocode.lat, geocode.lng),
+    lookupElevation(geocode.lat, geocode.lng),
+    lookupEvacuationZone(geocode.lat, geocode.lng, {
+      countyHint: geocode.city,
+    }),
+    lookupNfipClaims(geocode.zip, geocode.lat, geocode.lng),
+  ]);
+
+  const surge = await lookupStormSurge(geocode.lat, geocode.lng, evacuation);
+  const premium = estimatePremium(floodZone.data, elevation.data);
+  const resale = buildResaleInsight(floodZone, evacuation);
+
+  return {
+    geocode,
+    floodZone,
+    elevation,
+    evacuation,
+    premium,
+    claims,
+    surge,
+    resale,
+    generatedAt: new Date().toISOString(),
+    preview: {
+      floodZoneLabel: floodZone.data?.fldZone ?? "—",
+      elevationFt: elevation.data?.elevationFt ?? null,
+      sfha: floodZone.data?.sfha ?? null,
+    },
+    regionCode: state?.code ?? "FL",
+    coverageNotes: state?.coverageNotes ?? [],
+  };
+}

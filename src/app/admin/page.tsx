@@ -1,0 +1,117 @@
+"use client";
+
+import Link from "next/link";
+import { type FormEvent, useState } from "react";
+
+type LeadRow = {
+  searchId: string;
+  address: string;
+  unlocked: boolean;
+  createdAt: string;
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  floodZone: string | null;
+};
+
+export default function AdminPage() {
+  const [password, setPassword] = useState("");
+  const [leads, setLeads] = useState<LeadRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  async function load(e?: FormEvent) {
+    e?.preventDefault();
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/leads", {
+        headers: { "x-admin-password": password },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Unauthorized");
+      setLeads(data.leads);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed");
+      setLeads(null);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <main className="mx-auto max-w-5xl px-4 py-10">
+      <h1 className="font-display text-3xl text-[#f4f7f5]">Justin · Lead inbox</h1>
+      <p className="mt-2 text-sm text-[#9bb0b8]">
+        Password defaults to <code>justin-flood-admin</code> unless ADMIN_PASSWORD is set.
+      </p>
+
+      <form onSubmit={load} className="glass mt-6 flex flex-wrap gap-3 rounded-xl p-4">
+        <input
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="Admin password"
+          className="min-w-[220px] flex-1 rounded-lg border border-[#e8dcc8]/20 bg-[#0b1c24] px-3 py-2"
+        />
+        <button
+          type="submit"
+          disabled={loading}
+          className="rounded-lg bg-[#2a9d8f] px-4 py-2 font-medium text-[#0a151a]"
+        >
+          {loading ? "Loading…" : "Load leads"}
+        </button>
+      </form>
+
+      {error && <p className="mt-4 text-sm text-[#b23a3a]">{error}</p>}
+
+      {leads && (
+        <div className="glass mt-6 overflow-x-auto rounded-xl">
+          <table className="min-w-full text-left text-sm">
+            <thead className="border-b border-[#e8dcc8]/15 text-[#9bb0b8]">
+              <tr>
+                <th className="px-3 py-3">When</th>
+                <th className="px-3 py-3">Lead</th>
+                <th className="px-3 py-3">Address</th>
+                <th className="px-3 py-3">Zone</th>
+                <th className="px-3 py-3">Unlocked</th>
+              </tr>
+            </thead>
+            <tbody>
+              {leads.length === 0 && (
+                <tr>
+                  <td className="px-3 py-4 text-[#9bb0b8]" colSpan={5}>
+                    No searches yet.
+                  </td>
+                </tr>
+              )}
+              {leads.map((l) => (
+                <tr key={l.searchId} className="border-b border-[#e8dcc8]/08">
+                  <td className="px-3 py-3 whitespace-nowrap text-[#9bb0b8]">
+                    {new Date(l.createdAt).toLocaleString("en-US", {
+                      timeZone: "America/Toronto",
+                    })}
+                  </td>
+                  <td className="px-3 py-3">
+                    <div>{l.name ?? "—"}</div>
+                    <div className="text-[#9bb0b8]">{l.email ?? ""}</div>
+                    <div className="text-[#9bb0b8]">{l.phone ?? ""}</div>
+                  </td>
+                  <td className="px-3 py-3">{l.address}</td>
+                  <td className="px-3 py-3">{l.floodZone ?? "—"}</td>
+                  <td className="px-3 py-3">{l.unlocked ? "Yes" : "No"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <p className="mt-8">
+        <Link href="/" className="text-[#2a9d8f] underline">
+          ← Back to funnel
+        </Link>
+      </p>
+    </main>
+  );
+}
