@@ -156,6 +156,17 @@ Accompanying copy strings are original product voice for Justin’s brand.
 
 ---
 
+---
+
+## 2026-12-06 — Durable production host live (Vercel)
+
+### Deploy notes (not IP)
+
+- Production URL: `https://florida-flood-brief.vercel.app` (Justin Vercel import of `justinfinney74/Florida-Flood-Brief`).
+- Smoke (America/Toronto ~14:36): homepage + `/admin` HTTP 200; `POST /api/report` Sarasota → zone X, `memory-token`; unlock OK with educational premium band.
+- Continues no-key path: no `DATABASE_URL` / Mapbox required.
+
+
 ## Changelog of this log
 
 | Date (ET) | Change |
@@ -171,3 +182,4 @@ Accompanying copy strings are original product voice for Justin’s brand.
 | 2026-12-06 | Census street-suffix expansion fallback; report UI shows region coverageNotes; LA remains disabled after R6/LADOTD research |
 | 2026-12-06 | Durable hosting: pushed to github.com/justinfinney74/Florida-Flood-Brief (main + feature branch) |
 | 2026-12-06 | CI success on main for Florida-Flood-Brief; production publish delegated to repo-scoped agent |
+| 2026-12-06 | Production Vercel URL live + report/unlock smoke; continuous plan step 14 done |
