@@ -77,7 +77,33 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult | n
     address.toUpperCase().endsWith(` ${state.code}`)
       ? address
       : `${address}, ${state.name}`;
-  return geocodeCensus(withState);
+
+  for (const candidate of censusAddressCandidates(withState)) {
+    const hit = await geocodeCensus(candidate);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** Census often wants "Street"/"Avenue" instead of St/Ave abbreviations. */
+function censusAddressCandidates(address: string): string[] {
+  const expansions: Array<[RegExp, string]> = [
+    [/\bSt\b\.?/gi, "Street"],
+    [/\bAve\b\.?/gi, "Avenue"],
+    [/\bBlvd\b\.?/gi, "Boulevard"],
+    [/\bRd\b\.?/gi, "Road"],
+    [/\bDr\b\.?/gi, "Drive"],
+    [/\bLn\b\.?/gi, "Lane"],
+    [/\bCt\b\.?/gi, "Court"],
+    [/\bSq\b\.?/gi, "Square"],
+  ];
+  const out = [address];
+  let expanded = address;
+  for (const [re, full] of expansions) {
+    expanded = expanded.replace(re, full);
+  }
+  if (expanded !== address) out.push(expanded);
+  return out;
 }
 
 async function geocodeCensus(address: string): Promise<GeocodeResult | null> {

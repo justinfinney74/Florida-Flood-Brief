@@ -33,7 +33,8 @@ export const louisiana: StateConfig = {
     stateFips: "22",
   },
   coverageNotes: [
-    "Disabled stub for multi-state registry — do not enable until evac + surge adapters exist.",
-    "OpenFEMA claims FIPS 22 and national FEMA/USGS paths are ready when enabled.",
+    "Disabled: no public lettered hurricane-evac zone FeatureServer found for LA (parish orders).",
+    "Researched 2026-12-06: FEMA R6_HES_Boundaries (study areas), LADOTD Coastal Zone (binary), LADOTD Evacuation_Routes (lines only).",
+    "OpenFEMA claims FIPS 22 and national FEMA/USGS paths are ready when a zone polygon layer is wired.",
   ],
 };

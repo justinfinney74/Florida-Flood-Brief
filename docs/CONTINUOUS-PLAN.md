@@ -43,8 +43,8 @@
 
 ## Current pointer
 
-- **Hard-blocked on #10/#13/#14** until empty repo exists **and** Cursor GitHub App can access it (browser login wall; MCP 0 repos).  
-- **Product progress while blocked:** FL + TX coastal + NC + SC enabled (Charleston SC smoke). LA still disabled.  
-- **Prepared locally:** `.github/workflows/ci.yml`. Temp Vercel expired.  
-- **Goal:** active. Auto-advance timer re-armed to retry GitHub.  
-- **Last updated:** 2026-12-06 ~14:10 America/Toronto
+- **Hard-blocked on #10/#13/#14** until empty repo exists **and** Cursor GitHub App can access it (browser login wall; MCP 0 repos; Vercel temp expired).  
+- **Product progress while blocked:** FL + TX coastal + NC + SC enabled; LA researched/disabled; Census St→Street geocode fallback; coverage notes in report UI.  
+- **Prepared locally:** `.github/workflows/ci.yml`.  
+- **Goal:** active. Auto-advance timer keeps retrying GitHub.  
+- **Last updated:** 2026-12-06 ~14:12 America/Toronto

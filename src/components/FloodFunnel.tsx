@@ -381,6 +381,15 @@ function ReportPanel({ report }: { report: RiskReport }) {
           Severity: <strong>{report.resale.data?.severity}</strong>. {report.resale.data?.impactSummary}
         </p>
       </Section>
+      {report.coverageNotes?.length > 0 && (
+        <Section title={`${report.regionCode} coverage notes`} status="ok">
+          <ul className="list-disc space-y-1 pl-4 text-[#9bb0b8]">
+            {report.coverageNotes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        </Section>
+      )}
       <a
         href={justin.calendlyUrl}
         target="_blank"
