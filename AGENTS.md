@@ -2,7 +2,7 @@
 
 ## Product name
 
-Official app name is **PFC** (Parcel Flood Check). Prefer that over older working titles (Florida Flood Brief, Home Flood Zone USA).
+Official app name is **PFC** (Parcel Flood Check). Use that name in UI, docs, and package metadata.
 
 ## IP log
 
