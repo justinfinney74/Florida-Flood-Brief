@@ -43,8 +43,8 @@
 
 ## Current pointer
 
-- **Hard-blocked on #10/#13/#14** until empty repo exists **and** Cursor GitHub App can access it.  
-- **Product progress while blocked:** TX coastal pilot `enabled: true` (narrow bbox).  
-- **Prepared locally:** `.github/workflows/ci.yml`.  
-- **Goal:** active. Auto-advance timer re-armed to retry GitHub access.  
-- **Last updated:** 2026-12-06 ~14:05 America/Toronto
+- **Hard-blocked on #10/#13/#14** until empty repo exists **and** Cursor GitHub App can access it (browser login wall; MCP 0 repos).  
+- **Product progress while blocked:** FL + TX coastal pilot + NC enabled (Kill Devil Hills NC smoke OK). LA/SC still disabled.  
+- **Prepared locally:** `.github/workflows/ci.yml`. Temp Vercel expired.  
+- **Goal:** active. Auto-advance timer armed to retry GitHub.  
+- **Last updated:** 2026-12-06 ~14:08 America/Toronto
