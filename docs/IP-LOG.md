@@ -20,3 +20,20 @@
 ### Notes
 
 Scaffold only — report pipeline, lead gate, and region adapters not yet ported into this repo.
+
+---
+
+## 2026-12-06 — Product landing page (PFC)
+
+### Original UI
+
+| Path | Role |
+|------|------|
+| `src/app/page.tsx` | Sticky nav tabs + hero + About / How it works / Contact sections |
+| `src/app/globals.css` | Coastal product visual system (Fraunces + Source Sans 3) |
+
+### Design decisions
+
+- Brand-first hero: **PFC** as primary signal, Parcel Flood Check as headline.
+- Single-page section nav (Home, About the flood check, How it works, Contact).
+- Full-bleed coastal hero plane; no card stack in the first viewport.
