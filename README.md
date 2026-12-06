@@ -1,9 +1,10 @@
-# Florida Flood Brief (Justin)
+# Home Flood Zone USA (Justin)
 
 Lead-magnet flood brief: address → soft preview → name/email gate → full brief (FEMA zone, USGS elevation, evacuation, surge planning context, educational premium band, NFIP claims sample) + Calendly CTA + admin inbox.
 
 **Markets:** Florida statewide, North Carolina, South Carolina, Houston/Galveston coastal Texas (Louisiana pending).  
-**Repo:** https://github.com/justinfinney74/Florida-Flood-Brief
+**Repo:** https://github.com/justinfinney74/home-flood-zone-usa
+**Production:** https://florida-flood-brief.vercel.app
 
 ## Run locally
 

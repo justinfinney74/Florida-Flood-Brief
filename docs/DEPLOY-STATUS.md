@@ -26,3 +26,10 @@
 ## Optional later secrets
 
 `REPORT_TOKEN_SECRET`, `DATABASE_URL`, `RESEND_*`, `NEXT_PUBLIC_MAPBOX_TOKEN` — app runs without them in memory-token + Census/OSM mode.
+
+
+## Rename (2026-12-06 ~14:38 ET)
+
+- Target GitHub repo: `justinfinney74/home-flood-zone-usa` (agent cannot rename — GitHub App lacks admin rename; Justin must rename in Settings).
+- Target Vercel project name/slug: `home-flood-zone-usa` (display intent: Home Flood Zone USA). Agents blocked by Vercel login.
+- Live URL before rename: `https://florida-flood-brief.vercel.app` (still HTTP 200).

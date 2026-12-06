@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Florida Flood Brief | Justin",
+  title: "Home Flood Zone USA | Justin",
   description:
     "Address-level Florida flood zone, elevation, evacuation context, and educational insurance bands — with Justin’s concierge briefing.",
 };
