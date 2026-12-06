@@ -31,3 +31,8 @@ Next.js (App Router) + TypeScript. Runs without Postgres (memory + HMAC report t
 ## Related
 
 Prior prototype lived under `Florida-Flood-Brief` / temporary Vercel slug `florida-flood-brief`. Product name going forward is **PFC**.
+
+## Deploy notes
+
+- Vercel project currently linked as `florida-flood-brief` (slug/URL: https://florida-flood-brief.vercel.app).
+- The empty `hello` commit (README-only) failed Vercel Next.js build — fixed by the PFC scaffold on `main`.
