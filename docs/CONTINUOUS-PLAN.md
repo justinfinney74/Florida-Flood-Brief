@@ -30,7 +30,7 @@
 | 9 | done | Hardening: report API timeouts, suggest Census-only path docs in README |
 | 10 | blocked | Attempt durable hosting: GitHub remote / publish-app when auth available |
 | 11 | done | Phase 2 enablement research: Harris County TX coastal ArcGIS prepared in `texas.ts` (still `enabled: false` — not statewide) |
-| 12 | in_progress | Final smoke + IP-log milestone; mark goal complete only when 6–11 are done or explicitly blocked |
+| 12 | done | Final smoke + IP-log milestone; mark goal complete only when 6–11 are done or explicitly blocked |
 
 ## Blockers log
 
@@ -42,5 +42,7 @@
 
 ## Current pointer
 
-- **Next step:** `#12` build, redeploy polish, smoke, then complete goal (step 10 remains blocked)  
-- **Last updated:** 2026-12-06 ~09:52 America/Toronto  
+- **Next step:** none — all steps `done` or `blocked`. Auto-advance timer **not** re-armed.  
+- **Goal:** complete (Florida Phase 1 + continuous wrap-up; durable hosting remains blocked).  
+- **Last updated:** 2026-12-06 ~09:53 America/Toronto  
+- **Temp deploy:** https://speedy-bugle-mkkv0yh.tmp.now (claim to keep; anonymous expiry ~28m from last redeploy)
