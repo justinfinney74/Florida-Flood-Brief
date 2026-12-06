@@ -29,7 +29,7 @@
 | 8 | done | Premium heuristic docs + IP-log check; disclose educational estimate consistently in UI |
 | 9 | done | Hardening: report API timeouts, suggest Census-only path docs in README |
 | 10 | in_progress | Durable GitHub hosting: create repo → grant Cursor GitHub App → push → CI → durable deploy |
-| 11 | done | Phase 2 TX coastal pilot + NC statewide NCEM evac zones enabled |
+| 11 | done | Phase 2 TX coastal + NC + SC enabled (LA still disabled) |
 | 12 | done | Final smoke + IP-log milestone; mark goal complete only when 6–11 are done or explicitly blocked |
 | 13 | pending | After repo + App grant: RequestAccess, push `cursor/florida-flood-phase1-232d` (+ `main`), open tracking issue, verify CI |
 | 14 | pending | Durable host: Vercel-from-GitHub or Cursor publish-app from a run on that repo |
@@ -44,7 +44,7 @@
 ## Current pointer
 
 - **Hard-blocked on #10/#13/#14** until empty repo exists **and** Cursor GitHub App can access it (browser login wall; MCP 0 repos).  
-- **Product progress while blocked:** FL + TX coastal pilot + NC enabled (Kill Devil Hills NC smoke OK). LA/SC still disabled.  
+- **Product progress while blocked:** FL + TX coastal + NC + SC enabled (Charleston SC smoke). LA still disabled.  
 - **Prepared locally:** `.github/workflows/ci.yml`. Temp Vercel expired.  
-- **Goal:** active. Auto-advance timer armed to retry GitHub.  
-- **Last updated:** 2026-12-06 ~14:08 America/Toronto
+- **Goal:** active. Auto-advance timer re-armed to retry GitHub.  
+- **Last updated:** 2026-12-06 ~14:10 America/Toronto

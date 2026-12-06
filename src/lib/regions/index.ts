@@ -9,8 +9,8 @@ export type { BBox, StateConfig } from "./types";
 
 /**
  * Registry of markets. Only `enabled: true` states enter geocode/report routing.
- * TX/LA/NC/SC are registered disabled until evacuation/surge adapters are wired —
- * do not fork the report pipeline when enabling them.
+ * LA remains disabled until a parish/coastal evacuation polygon layer is wired.
+ * TX/NC/SC are enabled with public ArcGIS adapters — do not fork the report pipeline.
  */
 export const nationalConfig: NationalConfig = {
   defaultStateCode: "FL",

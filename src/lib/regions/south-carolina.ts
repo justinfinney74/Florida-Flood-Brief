@@ -1,10 +1,13 @@
 import type { StateConfig } from "./types";
 
-/** South Carolina Phase 2 stub — disabled until coastal evacuation/surge layers exist. */
+/**
+ * South Carolina Phase 2 — statewide hurricane evacuation zones
+ * (Horry County OpenData EvacuationZones_SC FeatureServer).
+ */
 export const southCarolina: StateConfig = {
   code: "SC",
   name: "South Carolina",
-  enabled: false,
+  enabled: true,
   bbox: {
     minLng: -83.35,
     minLat: 32.03,
@@ -16,21 +19,26 @@ export const southCarolina: StateConfig = {
     mapboxBbox: "-83.35,32.03,-78.54,35.22",
   },
   evacuation: {
-    kind: "none",
-    label: "South Carolina evacuation (pending)",
-    note: "Wire coastal evacuation layers before enabling SC.",
+    kind: "arcgis-point",
+    label: "South Carolina Hurricane Evacuation Zones (SCEMD / Horry OpenData)",
+    url: "https://gisportal.horrycounty.org/server/rest/services/OpenData/EvacuationZones_SC/FeatureServer/0/query",
+    fields: {
+      level: "Zone",
+      countyName: "CountyName",
+    },
   },
   surge: {
-    kind: "none",
-    label: "South Carolina surge (pending)",
-    note: "Coastal surge planning layers TBD — enable with evacuation.",
+    kind: "from-evacuation",
+    label: "South Carolina surge via evacuation zone proxy",
+    note: "Uses Know-Your-Zone style evacuation polygons as planning context.",
   },
   claims: {
     kind: "openfema-nfip",
     stateFips: "45",
   },
   coverageNotes: [
-    "Disabled stub — enable only after evacuation + surge adapters are configured.",
-    "OpenFEMA claims FIPS 45 ready when enabled.",
+    "Phase 2: SC statewide bbox with EvacuationZones_SC FeatureServer (Zone A–…).",
+    "Inland points may return no zone (expected).",
+    "OpenFEMA claims FIPS 45 + national FEMA/USGS apply.",
   ],
 };

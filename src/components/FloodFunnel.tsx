@@ -115,7 +115,7 @@ export function FloodFunnel() {
           Florida Flood Brief
         </h1>
         <p className="max-w-2xl text-lg text-[#9bb0b8]">
-          Type an address in Florida, North Carolina, or Houston/Galveston coastal Texas. I&apos;ll
+          Type an address in Florida, the Carolinas, or Houston/Galveston coastal Texas. I&apos;ll
           pull FEMA flood zone, elevation, evacuation context, and an educational insurance band —
           then we can talk through what it means for your deal.
         </p>

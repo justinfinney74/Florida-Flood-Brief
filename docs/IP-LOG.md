@@ -167,3 +167,4 @@ Accompanying copy strings are original product voice for Justin’s brand.
 | 2026-12-06 | Continuous plan step 12 complete: polish redeployed; Ringling X + Miami AE unlock smoke on temp URL; goal closed with hosting still blocked |
 | 2026-12-06 | Phase 2: enabled Texas coastal pilot (Houston/Galveston bbox) with Harris County Hurricane Evac Zones; GitHub App grant still required for durable host |
 | 2026-12-06 | Phase 2: enabled North Carolina via NCEM Hurricane Evac Study Zones; ArcGIS point query gains 250m buffer fallback for state-plane layers |
+| 2026-12-06 | Phase 2: enabled South Carolina via Horry OpenData EvacuationZones_SC FeatureServer |
