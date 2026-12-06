@@ -32,7 +32,7 @@
 | 11 | done | Phase 2 TX coastal + NC + SC enabled (LA still disabled) |
 | 12 | done | Final smoke + IP-log milestone; mark goal complete only when 6–11 are done or explicitly blocked |
 | 13 | done | RequestAccess + push `cursor/florida-flood-phase1-232d` and `main` complete |
-| 14 | in_progress | Durable host: publish-app/Vercel from repo run (CI green on main; production URL pending) |
+| 14 | blocked | Durable host: needs Justin Vercel login → Import `Florida-Flood-Brief` → Deploy `main` → paste live URL (or Cursor Publish from a run on that repo) |
 
 ## Blockers log
 
