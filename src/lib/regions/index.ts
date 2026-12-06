@@ -1,17 +1,19 @@
 import { florida } from "./florida";
+import { texas } from "./texas";
 import type { NationalConfig, StateConfig } from "./types";
 
 export type { BBox, StateConfig } from "./types";
 
 /**
- * Registry of enabled markets. Add TX/LA/NC/SC later as new StateConfig modules
+ * Registry of enabled markets. Add LA/NC/SC later as new StateConfig modules
  * and register them here — do not fork the report pipeline.
+ * TX is registered disabled until evacuation/surge adapters are wired.
  */
 export const nationalConfig: NationalConfig = {
   defaultStateCode: "FL",
   states: {
     FL: florida,
-    // TX: disabled until evacuation/surge adapters are configured
+    TX: texas,
   },
 };
 

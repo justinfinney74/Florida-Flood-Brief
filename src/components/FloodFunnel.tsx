@@ -25,6 +25,7 @@ export function FloodFunnel() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchId, setSearchId] = useState<string | null>(null);
+  const [reportToken, setReportToken] = useState<string | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [report, setReport] = useState<RiskReport | null>(null);
   const [name, setName] = useState("");
@@ -60,6 +61,7 @@ export function FloodFunnel() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not build preview");
       setSearchId(data.searchId);
+      setReportToken(data.reportToken ?? null);
       setPreview(data.preview);
       setStep("preview");
       setSuggestions([]);
@@ -79,7 +81,13 @@ export function FloodFunnel() {
       const res = await fetch("/api/unlock", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ searchId, name, email, phone: phone || null }),
+        body: JSON.stringify({
+          searchId,
+          reportToken,
+          name,
+          email,
+          phone: phone || null,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not unlock report");

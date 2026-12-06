@@ -128,9 +128,37 @@ Accompanying copy strings are original product voice for Justin’s brand.
 
 ---
 
+## 2026-12-06 — Serverless memory + HMAC report tokens (no-key deploy path)
+
+### Original code added this milestone
+
+| Path | Role |
+|------|------|
+| `src/lib/store.ts` | Postgres-or-memory store; **HMAC reportToken** so unlock works across serverless cold starts without `DATABASE_URL` |
+| `src/app/api/report|unlock|admin/leads` | Rewired through store; client holds `reportToken` |
+| `src/components/FloodFunnel.tsx` | Passes `reportToken` through soft preview → unlock |
+| `src/components/MapPreview.tsx` | OSM iframe fallback when Mapbox token missing |
+| `src/lib/db.ts` | Refuse PGlite on `VERCEL` (serverless FS / process isolation) |
+| `src/lib/regions/texas.ts` | Phase 2 multi-state stub (disabled); claims FIPS 48 ready |
+| `src/lib/data/claims.ts` | OpenFEMA timeouts + ZIP→state-FIPS filter fallback |
+
+### Design decisions
+
+- **Client-held signed report blob** is the durability strategy when Postgres is absent: memory Map is best-effort within a warm instance; HMAC (`REPORT_TOKEN_SECRET` or demo default) proves integrity for unlock.
+- Mapbox remains optional; OSM embed preserves map presence on temporary deploys.
+- TX registered `enabled: false` so Phase 2 state expansion does not fork the report pipeline.
+
+### Deploy notes (not IP)
+
+- Temporary Vercel deploy can run without `DATABASE_URL` / Mapbox using memory + reportToken + OSM.
+- Permanent production still prefers Postgres for admin lead inbox durability across instances.
+
+---
+
 ## Changelog of this log
 
 | Date (ET) | Change |
 |-----------|--------|
 | 2026-12-06 | Created IP log; recorded Phase 1 scaffold, premium v0.1.0, severity v0.1.0, multi-state architecture intent |
 | 2026-12-06 | Phase 1 funnel complete entry (UI, APIs, Florida registry, persistence fix) |
+| 2026-12-06 | Memory + HMAC reportToken no-key path; TX stub; claims timeouts |

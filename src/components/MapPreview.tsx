@@ -8,6 +8,7 @@ type Props = {
   className?: string;
 };
 
+/** Mapbox when token present; otherwise OSM embed placeholder (no key). */
 export function MapPreview({ lat, lng, className }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const token = process.env.NEXT_PUBLIC_MAPBOX_TOKEN?.trim();
@@ -46,11 +47,23 @@ export function MapPreview({ lat, lng, className }: Props) {
   }, [lat, lng, token]);
 
   if (!token) {
+    const delta = 0.02;
+    const bbox = `${lng - delta},${lat - delta},${lng + delta},${lat + delta}`;
+    const src = `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(
+      bbox,
+    )}&layer=mapnik&marker=${lat}%2C${lng}`;
     return (
-      <div
-        className={`flex items-center justify-center bg-[#122a34] text-sm text-[#9bb0b8] ${className ?? ""}`}
-      >
-        Map preview needs NEXT_PUBLIC_MAPBOX_TOKEN — pin at {lat.toFixed(4)}, {lng.toFixed(4)}
+      <div className={`relative overflow-hidden bg-[#122a34] ${className ?? ""}`}>
+        <iframe
+          title="Property map"
+          src={src}
+          className="h-full w-full border-0"
+          loading="lazy"
+          referrerPolicy="no-referrer-when-downgrade"
+        />
+        <p className="absolute bottom-2 left-2 rounded bg-[#0b1c24]/85 px-2 py-1 text-[11px] text-[#9bb0b8]">
+          OSM placeholder · add NEXT_PUBLIC_MAPBOX_TOKEN for Mapbox
+        </p>
       </div>
     );
   }

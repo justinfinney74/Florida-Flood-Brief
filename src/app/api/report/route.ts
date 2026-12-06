@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { sql } from "@/lib/db";
-import { newId } from "@/lib/id";
 import { buildRiskReport } from "@/lib/report";
+import { saveSearch } from "@/lib/store";
 
 export const runtime = "nodejs";
 
@@ -12,25 +11,13 @@ const bodySchema = z.object({
 
 export async function POST(req: Request) {
   try {
-    const json = await req.json();
-    const { address } = bodySchema.parse(json);
+    const { address } = bodySchema.parse(await req.json());
     const report = await buildRiskReport(address);
-    const id = newId();
-    await sql(
-      `INSERT INTO searches (id, address, lat, lng, zip, report_json, unlocked)
-       VALUES ($1, $2, $3, $4, $5, $6, FALSE)`,
-      [
-        id,
-        report.geocode.address,
-        report.geocode.lat,
-        report.geocode.lng,
-        report.geocode.zip,
-        JSON.stringify(report),
-      ],
-    );
+    const { searchId, reportToken } = await saveSearch(report);
 
     return NextResponse.json({
-      searchId: id,
+      searchId,
+      reportToken,
       preview: {
         address: report.geocode.address,
         lat: report.geocode.lat,
@@ -40,6 +27,7 @@ export async function POST(req: Request) {
         sfha: report.preview.sfha,
         regionCode: report.regionCode,
       },
+      storage: process.env.DATABASE_URL?.trim() ? "postgres" : "memory-token",
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Report failed";

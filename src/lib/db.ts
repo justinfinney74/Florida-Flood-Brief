@@ -7,6 +7,11 @@ const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
 let pool: pg.Pool | undefined;
 let local: Promise<PGlite> | undefined;
 
+/**
+ * Postgres when DATABASE_URL is set.
+ * Otherwise optional local PGlite under .data/ or /tmp — callers should prefer
+ * `src/lib/store.ts`, which falls back to memory + report tokens on serverless.
+ */
 export async function sql<T = Record<string, unknown>>(
   text: string,
   params: unknown[] = [],
@@ -15,6 +20,12 @@ export async function sql<T = Record<string, unknown>>(
     pool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
     return (await pool.query(text, params)).rows as T[];
   }
+
+  // On Vercel without Postgres, skip PGlite (WASM/fs often fails) — store.ts handles it.
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    throw new Error("PGlite disabled on serverless without DATABASE_URL");
+  }
+
   local ??= startLocal().catch((error: unknown) => {
     local = undefined;
     throw error;
