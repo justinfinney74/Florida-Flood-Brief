@@ -1,0 +1,27 @@
+name: Post deploy status
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/DEPLOY-STATUS.md"
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Comment deploy status on issue #1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "## Deploy status update"
+            echo
+            cat docs/DEPLOY-STATUS.md
+          } > /tmp/issue-comment.md
+          gh issue comment 1 --repo "$GITHUB_REPOSITORY" --body-file /tmp/issue-comment.md
