@@ -46,5 +46,6 @@
 
 - **Repo:** https://github.com/justinfinney74/Florida-Flood-Brief (`main` + feature branch pushed; CI green).  
 - **Step 14:** **blocked** — evidence in `docs/DEPLOY-STATUS.md`. Needs Justin Vercel import/`VERCEL_TOKEN` or a run with `publish-app` enabled.  
-- **Goal:** parked on hard hosting blocker (no auto-advance while only remaining step is `blocked`).  
-- **Last updated:** 2026-12-06 ~14:25 America/Toronto
+- **Goal:** parked on hard hosting blocker; Justin is connecting GitHub on Vercel Deploy screen (Authentication → GitHub + Vercel GitHub App repo access).
+- **Auto-advance:** timer re-armed every 180s to detect live URL.  
+- **Last updated:** 2026-12-06 ~14:24 America/Toronto
