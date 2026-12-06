@@ -3,24 +3,38 @@ export async function queryArcGisPoint<T extends Record<string, unknown>>(
   lat: number,
   lng: number,
 ): Promise<T | null> {
-  const endpoint = new URL(url);
-  endpoint.searchParams.set("geometry", `${lng},${lat}`);
-  endpoint.searchParams.set("geometryType", "esriGeometryPoint");
-  endpoint.searchParams.set("inSR", "4326");
-  endpoint.searchParams.set("spatialRel", "esriSpatialRelIntersects");
-  endpoint.searchParams.set("outFields", "*");
-  endpoint.searchParams.set("returnGeometry", "false");
-  endpoint.searchParams.set("resultRecordCount", "1");
-  endpoint.searchParams.set("f", "json");
+  // Some state-plane layers miss exact 4326 point intersects; retry with a small buffer.
+  const attempts: Array<Record<string, string>> = [
+    {},
+    { distance: "250", units: "esriSRUnit_Meter" },
+  ];
 
-  const res = await fetch(endpoint.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const json = (await res.json()) as {
-    error?: { message?: string };
-    features?: Array<{ attributes: T }>;
-  };
-  if (json.error?.message) throw new Error(json.error.message);
-  return json.features?.[0]?.attributes ?? null;
+  for (const extra of attempts) {
+    const endpoint = new URL(url);
+    endpoint.searchParams.set("geometry", `${lng},${lat}`);
+    endpoint.searchParams.set("geometryType", "esriGeometryPoint");
+    endpoint.searchParams.set("inSR", "4326");
+    endpoint.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+    endpoint.searchParams.set("outFields", "*");
+    endpoint.searchParams.set("returnGeometry", "false");
+    endpoint.searchParams.set("resultRecordCount", "1");
+    endpoint.searchParams.set("f", "json");
+    for (const [k, v] of Object.entries(extra)) {
+      endpoint.searchParams.set(k, v);
+    }
+
+    const res = await fetch(endpoint.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = (await res.json()) as {
+      error?: { message?: string };
+      features?: Array<{ attributes: T }>;
+    };
+    if (json.error?.message) throw new Error(json.error.message);
+    const attrs = json.features?.[0]?.attributes;
+    if (attrs) return attrs;
+  }
+
+  return null;
 }
 
 export function readAttr(

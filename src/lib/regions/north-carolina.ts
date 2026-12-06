@@ -1,10 +1,13 @@
 import type { StateConfig } from "./types";
 
-/** North Carolina Phase 2 stub — disabled until coastal evacuation/surge layers exist. */
+/**
+ * North Carolina Phase 2 — statewide Hurricane Evacuation Study Zones (NCEM).
+ * FEMA/USGS/claims already national; surge uses evacuation proxy.
+ */
 export const northCarolina: StateConfig = {
   code: "NC",
   name: "North Carolina",
-  enabled: false,
+  enabled: true,
   bbox: {
     minLng: -84.32,
     minLat: 33.84,
@@ -16,21 +19,26 @@ export const northCarolina: StateConfig = {
     mapboxBbox: "-84.32,33.84,-75.46,36.59",
   },
   evacuation: {
-    kind: "none",
-    label: "North Carolina evacuation (pending)",
-    note: "Wire coastal evacuation layers before enabling NC.",
+    kind: "arcgis-point",
+    label: "NCEM Hurricane Evacuation Study Zones",
+    url: "https://spartagis.ncem.org/arcgis/rest/services/Public/HurricaneEvacStudyZones/MapServer/0/query",
+    fields: {
+      level: "Zone",
+      countyName: "NAME",
+    },
   },
   surge: {
-    kind: "none",
-    label: "North Carolina surge (pending)",
-    note: "Coastal surge planning layers TBD — enable with evacuation.",
+    kind: "from-evacuation",
+    label: "North Carolina surge via evacuation zone proxy",
+    note: "Uses NCEM study zones as planning context until a dedicated surge layer is wired.",
   },
   claims: {
     kind: "openfema-nfip",
     stateFips: "37",
   },
   coverageNotes: [
-    "Disabled stub — enable only after evacuation + surge adapters are configured.",
-    "OpenFEMA claims FIPS 37 ready when enabled.",
+    "Phase 2: statewide NC bbox with NCEM Hurricane Evacuation Study Zones (A–E).",
+    "Inland points may return no zone (expected).",
+    "OpenFEMA claims FIPS 37 + national FEMA/USGS apply.",
   ],
 };

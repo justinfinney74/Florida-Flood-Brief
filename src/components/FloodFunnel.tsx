@@ -115,9 +115,9 @@ export function FloodFunnel() {
           Florida Flood Brief
         </h1>
         <p className="max-w-2xl text-lg text-[#9bb0b8]">
-          Type a Florida address (or Houston/Galveston coastal TX). I&apos;ll pull FEMA flood zone,
-          elevation, evacuation context, and an educational insurance band — then we can talk through
-          what it means for your deal.
+          Type an address in Florida, North Carolina, or Houston/Galveston coastal Texas. I&apos;ll
+          pull FEMA flood zone, elevation, evacuation context, and an educational insurance band —
+          then we can talk through what it means for your deal.
         </p>
         {storageMode === "memory-token" && (
           <p className="max-w-2xl text-xs leading-relaxed text-[#9bb0b8]/90">
