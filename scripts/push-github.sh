@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-REMOTE_URL="${REMOTE_URL:-https://github.com/justinfinney74/florida-flood-brief.git}"
+REMOTE_URL="${REMOTE_URL:-https://github.com/justinfinney74/Florida-Flood-Brief.git}"
 BRANCH="${BRANCH:-cursor/florida-flood-phase1-232d}"
 
 if ! git remote get-url origin >/dev/null 2>&1; then

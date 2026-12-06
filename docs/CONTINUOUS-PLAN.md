@@ -28,11 +28,11 @@
 | 7 | done | Funnel polish: clearer sample-mode / no-key banners; admin empty-state for memory mode |
 | 8 | done | Premium heuristic docs + IP-log check; disclose educational estimate consistently in UI |
 | 9 | done | Hardening: report API timeouts, suggest Census-only path docs in README |
-| 10 | in_progress | Durable GitHub hosting: create repo → grant Cursor GitHub App → push → CI → durable deploy |
+| 10 | done | Durable GitHub hosting: repo `justinfinney74/Florida-Flood-Brief` created; code pushed to `main` + feature branch |
 | 11 | done | Phase 2 TX coastal + NC + SC enabled (LA still disabled) |
 | 12 | done | Final smoke + IP-log milestone; mark goal complete only when 6–11 are done or explicitly blocked |
-| 13 | pending | After repo + App grant: RequestAccess, push `cursor/florida-flood-phase1-232d` (+ `main`), open tracking issue, verify CI |
-| 14 | pending | Durable host: Vercel-from-GitHub or Cursor publish-app from a run on that repo |
+| 13 | done | RequestAccess + push `cursor/florida-flood-phase1-232d` and `main` complete |
+| 14 | in_progress | Durable host: Vercel-from-GitHub or Cursor publish-app from a run on that repo |
 
 ## Blockers log
 
@@ -43,8 +43,7 @@
 
 ## Current pointer
 
-- **Hard-blocked on #10/#13/#14** until empty repo exists **and** Cursor GitHub App can access it (browser login wall; MCP 0 repos; Vercel temp expired).  
-- **Product progress while blocked:** FL + TX coastal + NC + SC enabled; LA researched/disabled (EPA facility layer ≠ evac zones); Census suffix geocode; coverage notes UI; `npm run smoke:markets` + `npm run push:github`.  
-- **Prepared locally:** `.github/workflows/ci.yml`, push helper.  
-- **Goal:** active. Auto-advance timer retries GitHub every ~180s.  
-- **Last updated:** 2026-12-06 ~14:19 America/Toronto (repo still 404; App grant pending)
+- **Repo:** https://github.com/justinfinney74/Florida-Flood-Brief (`main` + `cursor/florida-flood-phase1-232d` pushed).  
+- **Next:** durable production host (Vercel import or Cursor publish-app from a run on this repo); confirm Actions CI; optional secrets.  
+- **Goal:** active until #14 done.  
+- **Last updated:** 2026-12-06 ~14:20 America/Toronto
