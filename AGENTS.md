@@ -20,7 +20,14 @@ Do **not** skip the IP log update when shipping code for this project.
 - Phase 1 market: **entire state of Florida** (not Sarasota-only).  
 - National sources (FEMA NFHL, USGS EPQS, OpenFEMA) stay shared.  
 - State/county-specific layers (evacuation, local surge planning) live in `src/lib/regions/` configs.  
-- Adding another US state later must be **config + optional adapters**, not a rewrite of the report pipeline.
+- Adding another US state later must be **config + optional adapters**, not a rewrite of the report pipeline.  
+- Phase 2 stubs (`TX`, `LA`, `NC`, `SC`) may be registered with `enabled: false` until adapters exist.
+
+## Deploy without keys
+
+- Without `DATABASE_URL`, use `src/lib/store.ts` memory + HMAC `reportToken` (client-held) so unlock survives serverless cold starts.  
+- Without Mapbox, use Census geocode + OSM map embed.  
+- Do not enable PGlite on Vercel.
 
 ## Product rules
 

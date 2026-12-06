@@ -1,14 +1,16 @@
 import { florida } from "./florida";
 import { louisiana } from "./louisiana";
+import { northCarolina } from "./north-carolina";
+import { southCarolina } from "./south-carolina";
 import { texas } from "./texas";
 import type { NationalConfig, StateConfig } from "./types";
 
 export type { BBox, StateConfig } from "./types";
 
 /**
- * Registry of enabled markets. Add NC/SC later as new StateConfig modules
- * and register them here — do not fork the report pipeline.
- * TX/LA are registered disabled until evacuation/surge adapters are wired.
+ * Registry of markets. Only `enabled: true` states enter geocode/report routing.
+ * TX/LA/NC/SC are registered disabled until evacuation/surge adapters are wired —
+ * do not fork the report pipeline when enabling them.
  */
 export const nationalConfig: NationalConfig = {
   defaultStateCode: "FL",
@@ -16,6 +18,8 @@ export const nationalConfig: NationalConfig = {
     FL: florida,
     TX: texas,
     LA: louisiana,
+    NC: northCarolina,
+    SC: southCarolina,
   },
 };
 

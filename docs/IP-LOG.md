@@ -139,7 +139,7 @@ Accompanying copy strings are original product voice for Justin’s brand.
 | `src/components/FloodFunnel.tsx` | Passes `reportToken` through soft preview → unlock |
 | `src/components/MapPreview.tsx` | OSM iframe fallback when Mapbox token missing |
 | `src/lib/db.ts` | Refuse PGlite on `VERCEL` (serverless FS / process isolation) |
-| `src/lib/regions/texas.ts` | Phase 2 multi-state stub (disabled); claims FIPS 48 ready |
+| `src/lib/regions/texas.ts`, `louisiana.ts`, `north-carolina.ts`, `south-carolina.ts` | Phase 2 multi-state stubs (disabled); claims FIPS ready |
 | `src/lib/data/claims.ts` | OpenFEMA timeouts + ZIP→state-FIPS filter fallback |
 
 ### Design decisions
