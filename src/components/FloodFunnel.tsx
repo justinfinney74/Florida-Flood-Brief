@@ -26,6 +26,7 @@ export function FloodFunnel() {
   const [error, setError] = useState<string | null>(null);
   const [searchId, setSearchId] = useState<string | null>(null);
   const [reportToken, setReportToken] = useState<string | null>(null);
+  const [storageMode, setStorageMode] = useState<string | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [report, setReport] = useState<RiskReport | null>(null);
   const [name, setName] = useState("");
@@ -62,6 +63,7 @@ export function FloodFunnel() {
       if (!res.ok) throw new Error(data.error || "Could not build preview");
       setSearchId(data.searchId);
       setReportToken(data.reportToken ?? null);
+      setStorageMode(typeof data.storage === "string" ? data.storage : null);
       setPreview(data.preview);
       setStep("preview");
       setSuggestions([]);
@@ -116,6 +118,12 @@ export function FloodFunnel() {
           Type any Florida address. I&apos;ll pull FEMA flood zone, elevation, evacuation context,
           and an educational insurance band — then we can talk through what it means for your deal.
         </p>
+        {storageMode === "memory-token" && (
+          <p className="max-w-2xl text-xs leading-relaxed text-[#9bb0b8]/90">
+            Demo storage: signed report tokens (no Postgres). Unlock still works across serverless
+            restarts; the admin inbox may look empty after cold starts until a database is connected.
+          </p>
+        )}
       </header>
 
       {step === "search" && (
@@ -338,12 +346,15 @@ function ReportPanel({ report }: { report: RiskReport }) {
         <p>{report.surge.data?.summary ?? report.surge.note}</p>
         <SourceLine source={report.surge.source} />
       </Section>
-      <Section title="Insurance premium band" status={report.premium.status}>
+      <Section title="Educational insurance band (not a quote)" status={report.premium.status}>
         {report.premium.data ? (
           <>
             <p className="text-lg text-[#e8dcc8]">
               ${report.premium.data.annualLowUsd.toLocaleString()} – $
               {report.premium.data.annualHighUsd.toLocaleString()} / year
+            </p>
+            <p className="mt-1 text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+              Educational estimate · not Risk Rating 2.0 · not a binder
             </p>
             <p className="text-sm text-[#9bb0b8]">{report.premium.data.disclaimer}</p>
           </>

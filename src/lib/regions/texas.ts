@@ -1,8 +1,9 @@
 import type { StateConfig } from "./types";
 
 /**
- * Texas Phase 2 stub — registered but disabled until evacuation/surge layers
- * are wired. FEMA/USGS/premium already work nationwide once enabled.
+ * Texas Phase 2 — coastal pilot adapter prepared (Harris County / Galveston Bay
+ * Hurricane Evac Zones). Kept disabled until we either narrow the market bbox
+ * to that coastal corridor or find a statewide evacuation layer.
  */
 export const texas: StateConfig = {
   code: "TX",
@@ -19,21 +20,26 @@ export const texas: StateConfig = {
     mapboxBbox: "-106.65,25.84,-93.51,36.5",
   },
   evacuation: {
-    kind: "none",
-    label: "Texas evacuation (pending)",
-    note: "Wire county/coastal evacuation layers before enabling TX.",
+    kind: "arcgis-point",
+    label: "Harris County Hurricane Evac Zones (coastal pilot — Matagorda to Galveston)",
+    url: "https://www.gis.hctx.net/arcgis/rest/services/Emer_Response/HurricaneEvacZones/MapServer/0/query",
+    fields: {
+      level: "Zone",
+      countyName: "County",
+    },
   },
   surge: {
-    kind: "none",
-    label: "Texas surge (pending)",
-    note: "Coastal surge planning layers TBD — enable with evacuation.",
+    kind: "from-evacuation",
+    label: "Texas surge via evacuation zone proxy",
+    note: "No separate TX surge FeatureServer wired yet; derive narrative from coastal evac zone when enabled.",
   },
   claims: {
     kind: "openfema-nfip",
     stateFips: "48",
   },
   coverageNotes: [
-    "Disabled stub for multi-state registry — do not enable until evac + surge adapters exist.",
+    "Disabled: statewide TX enablement needs a full-state or multi-county evac stack (pilot layer covers Houston/Galveston coastal corridor only).",
+    "Verified 2026-12-06: point query at Galveston returns Zone e.g. Zip-Zone Coastal.",
     "OpenFEMA claims FIPS 48 and national FEMA/USGS paths are ready when enabled.",
   ],
 };

@@ -163,3 +163,4 @@ Accompanying copy strings are original product voice for Justin’s brand.
 | 2026-12-06 | Created IP log; recorded Phase 1 scaffold, premium v0.1.0, severity v0.1.0, multi-state architecture intent |
 | 2026-12-06 | Phase 1 funnel complete entry (UI, APIs, Florida registry, persistence fix) |
 | 2026-12-06 | Memory + HMAC reportToken no-key path; TX stub; claims timeouts |
+| 2026-12-06 | Continuous plan + auto-advance timer; funnel demo banners; TX Harris coastal ArcGIS prepared (still disabled) |

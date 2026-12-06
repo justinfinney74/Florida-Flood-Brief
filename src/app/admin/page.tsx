@@ -17,6 +17,7 @@ type LeadRow = {
 export default function AdminPage() {
   const [password, setPassword] = useState("");
   const [leads, setLeads] = useState<LeadRow[] | null>(null);
+  const [storage, setStorage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -31,9 +32,11 @@ export default function AdminPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Unauthorized");
       setLeads(data.leads);
+      setStorage(typeof data.storage === "string" ? data.storage : null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed");
       setLeads(null);
+      setStorage(null);
     } finally {
       setLoading(false);
     }
@@ -45,6 +48,12 @@ export default function AdminPage() {
       <p className="mt-2 text-sm text-[#9bb0b8]">
         Password defaults to <code>justin-flood-admin</code> unless ADMIN_PASSWORD is set.
       </p>
+      {storage === "memory-token" && (
+        <p className="mt-3 text-sm text-[#9bb0b8]">
+          Storage mode <code>memory-token</code>: leads only persist on a warm instance. Connect
+          Postgres (<code>DATABASE_URL</code>) for a durable inbox across deploys.
+        </p>
+      )}
 
       <form onSubmit={load} className="glass mt-6 flex flex-wrap gap-3 rounded-xl p-4">
         <input
@@ -81,7 +90,9 @@ export default function AdminPage() {
               {leads.length === 0 && (
                 <tr>
                   <td className="px-3 py-4 text-[#9bb0b8]" colSpan={5}>
-                    No searches yet.
+                    {storage === "memory-token"
+                      ? "No leads in this instance’s memory. Unlock a report on this same deployment, or attach Postgres for a durable inbox."
+                      : "No searches yet."}
                   </td>
                 </tr>
               )}

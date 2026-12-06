@@ -12,7 +12,9 @@ npm run dev
 
 Open http://127.0.0.1:3000 — admin at `/admin` (default password `justin-flood-admin`).
 
-Uses in-memory **PGlite** when `DATABASE_URL` is unset. On Vercel/Cursor publish with Postgres, set `DATABASE_URL` and migrations apply on build.
+Without `DATABASE_URL`, serverless uses **memory + HMAC `reportToken`** (see `src/lib/store.ts`) so unlock works across cold starts. Locally, PGlite may still apply when not on Vercel. On Cursor publish / Vercel Postgres, set `DATABASE_URL` and migrations apply on build. Without Mapbox, Census geocode + OSM map embed are used.
+
+Continuous build plan (auto-advance): `docs/CONTINUOUS-PLAN.md`.
 
 ## Env
 
@@ -24,9 +26,10 @@ Uses in-memory **PGlite** when `DATABASE_URL` is unset. On Vercel/Cursor publish
 | `JUSTIN_NOTIFY_EMAIL` | No | Lead notify destination |
 | `NEXT_PUBLIC_CALENDLY_URL` | No | Booking CTA |
 | `ADMIN_PASSWORD` | No | Admin inbox |
+| `REPORT_TOKEN_SECRET` | No | HMAC secret for client-held report tokens (demo default exists) |
 | `DATABASE_URL` | Prod | Postgres |
 
 ## Architecture
 
-Region registry in `src/lib/regions/` — Florida enabled; add other states as config modules.
+Region registry in `src/lib/regions/` — Florida enabled; TX/LA/NC/SC stubs registered disabled.
 IP log: `docs/IP-LOG.md`.

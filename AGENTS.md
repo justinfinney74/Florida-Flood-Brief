@@ -29,6 +29,13 @@ Do **not** skip the IP log update when shipping code for this project.
 - Without Mapbox, use Census geocode + OSM map embed.  
 - Do not enable PGlite on Vercel.
 
+## Continuous plan (auto-advance)
+
+- Source of truth: `docs/CONTINUOUS-PLAN.md` — execute steps in order; update statuses in that file.  
+- Do **not** wait for user follow-ups between steps. Chain as many steps as possible in one turn.  
+- When a turn must end and work remains, re-arm `cursor-subscriptions` timer `real-estate-plan-auto-advance` (`once: true`, `delaySeconds: 60`) with the continue prompt from that plan file.  
+- Mark hard blockers in the plan’s blockers log; skip to the next unblocked step.
+
 ## Product rules
 
 - Soft-preview → name/email lead gate → full report.  
