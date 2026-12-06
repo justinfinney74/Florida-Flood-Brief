@@ -151,7 +151,8 @@ Accompanying copy strings are original product voice for Justin’s brand.
 ### Deploy notes (not IP)
 
 - Temporary Vercel deploy can run without `DATABASE_URL` / Mapbox using memory + reportToken + OSM.
-- Permanent production still prefers Postgres for admin lead inbox durability across instances.
+- Verified live (2026-12-06 ET): `https://speedy-bugle-mkkv0yh.tmp.now` — report storage=`memory-token`, unlock with `reportToken` OK (Ringling X; Miami AE/SFHA). Anonymous temp URL expires ~35m unless claimed.
+- Permanent Cursor/GitHub publish blocked until a remote repo + auth exist; Postgres still preferred for durable admin inbox.
 
 ---
 
