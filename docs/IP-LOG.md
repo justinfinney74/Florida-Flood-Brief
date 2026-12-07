@@ -7,6 +7,18 @@
 
 ---
 
+## 2026-12-07 — CT DEMHS/DEEP hurricane evacuation (full parity)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/connecticut.ts` | `Hurricane_Evacuation_Zones_2014` FeatureServer; `Zone` A/B (+ `COUNTY` / `Category`); blank Zone filtered |
+| `src/lib/regions/index.ts` / `federal-only.ts` | CT promoted from federal-only to coastal adapter |
+
+Smoke: Bridgeport → Zone **A**; Stamford → Zone **B**; Hartford inland → no polygon (expected).  
+**Parity:** CT assessor ✓ (statewide CAMA 2025) + local evac ✓ → **full parity**.
+
 ## 2026-12-07 — NJ HES 2020 hurricane evacuation (full parity)
 
 ### Original code / data-sourcing

@@ -1,5 +1,6 @@
 import { alabama } from "./alabama";
 import { california } from "./california";
+import { connecticut } from "./connecticut";
 import { federalOnlyStates } from "./federal-only";
 import { florida } from "./florida";
 import { georgia } from "./georgia";
@@ -43,6 +44,7 @@ export const nationalConfig: NationalConfig = {
     WA: washington,
     MA: massachusetts,
     NJ: newJersey,
+    CT: connecticut,
   },
 };
 

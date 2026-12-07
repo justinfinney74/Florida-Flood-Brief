@@ -56,7 +56,7 @@ const SPECS: FederalSpec[] = [
   { code: "AR", name: "Arkansas", stateFips: "05", bbox: { minLng: -94.62, minLat: 33.0, maxLng: -89.64, maxLat: 36.5 }, note: "Phase 24 Wave B: severe wx + riverine; HOI/closing/utilities profiles; no local evac polygons." },
   // CA moved to california.ts (Tsunami Hazard Area adapter) — keep out of federal-only spread
   { code: "CO", name: "Colorado", stateFips: "08", bbox: { minLng: -109.06, minLat: 36.99, maxLng: -102.04, maxLat: 41.0 }, note: "Phase 24 Wave C: hail/wildfire WUI; HOI/closing/utilities profiles; Denver ODC parcels live." },
-  { code: "CT", name: "Connecticut", stateFips: "09", bbox: { minLng: -73.73, minLat: 40.99, maxLng: -71.79, maxLat: 42.05 } },
+  // CT moved to connecticut.ts (DEMHS/DEEP hurricane evacuation 2014) — keep out of federal-only spread
   { code: "DE", name: "Delaware", stateFips: "10", bbox: { minLng: -75.79, minLat: 38.45, maxLng: -74.98, maxLat: 39.84 } },
   { code: "DC", name: "District of Columbia", stateFips: "11", bbox: { minLng: -77.12, minLat: 38.79, maxLng: -76.91, maxLat: 38.99 } },
   { code: "HI", name: "Hawaii", stateFips: "15", bbox: { minLng: -178.33, minLat: 18.91, maxLng: -154.81, maxLat: 28.4 }, note: "Tsunami/coastal adapters queued; federal flood layers apply where mapped." },
