@@ -86,24 +86,29 @@ export function resolveStateForPoint(
   return [...hits].sort((a, b) => bboxArea(a) - bboxArea(b))[0] ?? null;
 }
 
+/** Match USPS state codes as whole tokens — never ", GA" inside ", GALVESTON". */
+function addressMentionsStateCode(upper: string, code: string): boolean {
+  const re = new RegExp(`(?:^|[,\\s])${code}(?=,|\\s|$)`);
+  return re.test(upper);
+}
+
+function addressMentionsState(addressUpper: string, state: StateConfig): boolean {
+  return (
+    addressMentionsStateCode(addressUpper, state.code) ||
+    addressUpper.includes(state.name.toUpperCase())
+  );
+}
+
 export function resolveStateForHint(address: string): StateConfig {
   const upper = address.toUpperCase();
   for (const state of getEnabledStates()) {
-    if (
-      upper.includes(`, ${state.code}`) ||
-      upper.endsWith(` ${state.code}`) ||
-      upper.includes(state.name.toUpperCase())
-    ) {
+    if (addressMentionsState(upper, state)) {
       return state;
     }
   }
   // Also match disabled-but-registered names so users get a clear market error later
   for (const state of Object.values(nationalConfig.states)) {
-    if (
-      upper.includes(`, ${state.code}`) ||
-      upper.endsWith(` ${state.code}`) ||
-      upper.includes(state.name.toUpperCase())
-    ) {
+    if (addressMentionsState(upper, state)) {
       return state.enabled ? state : nationalConfig.states[nationalConfig.defaultStateCode];
     }
   }

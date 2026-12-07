@@ -185,15 +185,17 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     relinquishedAddress: geocode.address,
     regionCode,
   });
+  // Prefer the caller's street line for assessor address queries — Nominatim
+  // display_name can rename the city (e.g. Galveston → League City) and break situs LIKE.
   const parcelTax = await lookupParcelTax({
     lat: geocode.lat,
     lng: geocode.lng,
-    address: geocode.address,
+    address,
     regionCode,
     countyHint: geocode.city,
   });
   let listing = await lookupListingDetails({
-    address: geocode.address,
+    address,
     regionCode,
   });
   // Nationwide rule: county assessed just / market value is the headline home

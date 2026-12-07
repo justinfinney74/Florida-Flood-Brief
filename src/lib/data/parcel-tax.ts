@@ -694,17 +694,111 @@ async function lookupDetroit(
   }
 }
 
+const MD_IMAP_PROPERTY_URL =
+  "https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_PropertyData/MapServer/0/query";
+const MD_IMAP_OUT_FIELDS =
+  "ACCTID,ADDRESS,CITY,ZIPCODE,NFMTTLVL,NFMLNDVL,NFMIMPVL,JURSCODE,SDATWEBADR,YEARBLT,SQFTSTRC,DESCLU,LASTASSD,DR1LIBER,DR1FOLIO";
+
+/**
+ * MD iMAP MapServer returns empty features for outFields=* on buffered point
+ * queries — always request an explicit field list + meter buffers.
+ */
+async function queryMarylandImapPoint(
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  for (const distance of ["50", "250", "1000", "2000"]) {
+    const url = new URL(MD_IMAP_PROPERTY_URL);
+    url.searchParams.set("geometry", `${lng},${lat}`);
+    url.searchParams.set("geometryType", "esriGeometryPoint");
+    url.searchParams.set("inSR", "4326");
+    url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+    url.searchParams.set("distance", distance);
+    url.searchParams.set("units", "esriSRUnit_Meter");
+    url.searchParams.set("outFields", MD_IMAP_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "5");
+    url.searchParams.set("orderByFields", "NFMTTLVL DESC");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "NFMTTLVL"));
+      return v != null && v > 0;
+    });
+    if (feats[0]) return feats[0].attributes;
+    if (json.features?.[0]) return json.features[0].attributes;
+  }
+  return null;
+}
+
+async function queryMarylandImapByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  // Use full street name tokens — stem "STATE" alone matches "ESTATES" statewide.
+  const streetName = parts.name
+    .replace(/\bCIRCLE\b/g, "CIR")
+    .replace(/\bSQUARE\b/g, "SQ")
+    .replace(/\bPLAZA\b/g, "PL")
+    .trim();
+  const safeName = streetName.replace(/'/g, "''");
+  const cityHint = address
+    .split(",")[1]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\s+[A-Z]{2}\b/, "")
+    .replace(/'/g, "''")
+    .trim();
+  const whereParts = [
+    `UPPER(ADDRESS) LIKE '${parts.num} ${safeName}%'`,
+    `UPPER(ADDRESS) LIKE '${parts.num} %${safeName.split(" ")[0]} %'`,
+  ];
+  // Prefer city when present (Annapolis vs statewide false positives)
+  const where =
+    cityHint && cityHint.length >= 3
+      ? `(${whereParts.join(" OR ")}) AND UPPER(CITY) LIKE '${cityHint}%'`
+      : whereParts.join(" OR ");
+  const url = new URL(MD_IMAP_PROPERTY_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MD_IMAP_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "NFMTTLVL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (feats.length === 0) return null;
+  const want = `${parts.num} ${safeName}`.toUpperCase();
+  const ranked = [...feats].sort((a, b) => {
+    const sa = String(a.attributes.ADDRESS ?? "").toUpperCase();
+    const sb = String(b.attributes.ADDRESS ?? "").toUpperCase();
+    const saHit = sa.startsWith(want) || sa.startsWith(`${parts.num} ${safeName.split(" ")[0]}`) ? 0 : 1;
+    const sbHit = sb.startsWith(want) || sb.startsWith(`${parts.num} ${safeName.split(" ")[0]}`) ? 0 : 1;
+    if (saHit !== sbHit) return saHit - sbHit;
+    return (num(b.attributes.NFMTTLVL) ?? 0) - (num(a.attributes.NFMTTLVL) ?? 0);
+  });
+  return ranked[0]?.attributes ?? null;
+}
+
 async function lookupMarylandImap(
   lat: number,
   lng: number,
+  address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source = "MD iMAP Property Data (SDAT-linked parcel points)";
   try {
-    const attrs = await queryArcGisPoint<Record<string, unknown>>(
-      "https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_PropertyData/MapServer/0/query",
-      lat,
-      lng,
-    );
+    const attrs =
+      (await queryMarylandImapByAddress(address)) ||
+      (await queryMarylandImapPoint(lat, lng));
     if (!attrs) {
       return {
         status: "unavailable",
@@ -769,7 +863,7 @@ async function lookupMarylandImap(
         imapUrl: sdat != null ? String(sdat) : null,
         imapLabel: "Maryland SDAT real property view",
         method:
-          "Point query against MD iMAP MD_PropertyData parcel points (SDAT valuation fields NFMTTLVL / NFMLNDVL / NFMIMPVL).",
+          "Address then buffered point query on MD iMAP MD_PropertyData (explicit outFields — MapServer rejects outFields=* on distance queries; NFMTTLVL / NFMLNDVL / NFMIMPVL).",
         disclaimer:
           "Public SDAT-linked assessment sketch — not a tax bill. Maryland transfer/recordation taxes are separate. Confirm on SDAT for billing.",
       },
@@ -1288,17 +1382,89 @@ async function lookupMaricopa(
   }
 }
 
+const NASHVILLE_PARCELS_URL =
+  "https://maps.nashville.gov/arcgis/rest/services/Cadastral/Parcels/MapServer/0/query";
+const NASHVILLE_OUT_FIELDS =
+  "APN,STANPAR,PropAddr,PropCity,PropZip,TotlAssd,TotlAppr,LandAppr,ImprAppr,SalePrice,Acres,AssessDate,LUDesc";
+
+async function queryNashvilleByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 4) return null;
+  // Metro PropAddr uses SQ/PL not Square/Plaza (e.g. "1 PUBLIC SQ")
+  const abbrevStreet = street
+    .replace(/\bSQUARE\b/g, "SQ")
+    .replace(/\bPLAZA\b/g, "PL")
+    .replace(/\bCIRCLE\b/g, "CIR")
+    .replace(/\bAVENUE\b/g, "AVE")
+    .replace(/\bSTREET\b/g, "ST")
+    .replace(/\bBOULEVARD\b/g, "BLVD")
+    .replace(/\bDRIVE\b/g, "DR")
+    .replace(/\bROAD\b/g, "RD");
+  const candidates: string[] = [];
+  for (const form of Array.from(new Set([street, abbrevStreet]))) {
+    const safe = form.replace(/'/g, "''");
+    candidates.push(`UPPER(PropAddr) = '${safe}'`);
+    candidates.push(`UPPER(PropAddr) LIKE '${safe}%'`);
+  }
+  if (parts) {
+    const stem = parts.name
+      .split(" ")[0]
+      .replace(/\bSQUARE\b/g, "SQ")
+      .replace(/\bPLAZA\b/g, "PL")
+      .replace(/'/g, "''");
+    candidates.push(`UPPER(PropAddr) LIKE '${parts.num} %${stem}%'`);
+  }
+  // Civic "1 Public Square" — match square/plaza place names without relying on house#
+  if (/\b(SQUARE|SQ|PLAZA|PL|CIRCLE|CIR|PARK)\b/.test(abbrevStreet)) {
+    const place = abbrevStreet.replace(/^\d+\s+/, "").replace(/'/g, "''");
+    candidates.push(`UPPER(PropAddr) LIKE '%${place}%'`);
+    const stemPlace = place.split(" ")[0];
+    if (stemPlace.length >= 4) {
+      candidates.push(`UPPER(PropAddr) LIKE '%${stemPlace}%'`);
+    }
+  }
+  for (const where of candidates) {
+    const url = new URL(NASHVILLE_PARCELS_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", NASHVILLE_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "5");
+    url.searchParams.set("orderByFields", "TotlAppr DESC");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const feats = (json.features ?? []).filter((f) => {
+      const v =
+        num(readAttr(f.attributes, "TotlAppr")) ??
+        num(readAttr(f.attributes, "TotlAssd"));
+      return v != null && v > 0;
+    });
+    if (feats[0]) return feats[0].attributes;
+  }
+  return null;
+}
+
 async function lookupNashvilleDavidson(
   lat: number,
   lng: number,
+  address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source = "Metro Nashville / Davidson County Cadastral Parcels";
   try {
-    const attrs = await queryArcGisPoint<Record<string, unknown>>(
-      "https://maps.nashville.gov/arcgis/rest/services/Cadastral/Parcels/MapServer/0/query",
-      lat,
-      lng,
-    );
+    const attrs =
+      (await queryNashvilleByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(NASHVILLE_PARCELS_URL, lat, lng));
     if (!attrs) {
       return {
         status: "unavailable",
@@ -1365,7 +1531,7 @@ async function lookupNashvilleDavidson(
         imapUrl: "https://www.nashville.gov/departments/assessor",
         imapLabel: "Metro Nashville Assessor",
         method:
-          "Point query on public Metro Nashville Cadastral/Parcels MapServer (maps.nashville.gov).",
+          "Address then point query on public Metro Nashville Cadastral/Parcels MapServer (PropAddr / TotlAppr); civic Square/Plaza names supported.",
         disclaimer:
           "Davidson County appraisal sketch — not a tax bill. Confirm with Metro Nashville Assessor for billing.",
       },
@@ -3390,6 +3556,41 @@ const CUYAHOGA_PARCELS_FS =
 const CUYAHOGA_PARCELS_TABLE =
   "https://gis.cuyahogacounty.gov/server/rest/services/CCFO/Parcel_Fabric_Taxparcels/FeatureServer/1/query";
 
+const CUYAHOGA_OUT_FIELDS =
+  "parcel_id,par_addr_all,tax_market_total,tax_assessed_total,homestead_assessed_value,homestead_market_value,parcel_year,last_transfer_date,last_sales_amount,parcel_acreage,parcel_owner,certified_tax_total";
+
+function cuyahogaHasValues(attrs: Record<string, unknown> | null | undefined): boolean {
+  if (!attrs) return false;
+  const market = num(readAttr(attrs, "tax_market_total"));
+  const assessed = num(readAttr(attrs, "tax_assessed_total"));
+  const certified = num(readAttr(attrs, "certified_tax_total"));
+  const homestead = num(readAttr(attrs, "homestead_market_value"));
+  return (
+    (market != null && market > 0) ||
+    (assessed != null && assessed > 0) ||
+    (certified != null && certified > 0) ||
+    (homestead != null && homestead > 0)
+  );
+}
+
+function pickCuyahogaAttrs(
+  feats: Array<{ attributes: Record<string, unknown> }>,
+): Record<string, unknown> | null {
+  const withId = feats.filter((f) => {
+    const id = readAttr(f.attributes, "parcel_id");
+    return id != null && String(id).trim() !== "";
+  });
+  const valued = withId.filter((f) => cuyahogaHasValues(f.attributes));
+  const pool = valued.length > 0 ? valued : withId;
+  if (pool.length === 0) return null;
+  pool.sort(
+    (a, b) =>
+      (num(b.attributes.tax_market_total) ?? 0) -
+      (num(a.attributes.tax_market_total) ?? 0),
+  );
+  return pool[0]?.attributes ?? null;
+}
+
 async function queryCuyahogaByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -3400,24 +3601,104 @@ async function queryCuyahogaByAddress(
     .replace(/\./g, "")
     .replace(/\s+/g, " ");
   if (!street || street.length < 5) return null;
-  const safe = street.replace(/'/g, "''");
-  // Match street line against par_addr_all (e.g. "10304 IGNATIUS AVE, CLEVELAND…")
-  const where = `UPPER(par_addr_all) LIKE '${safe}%' OR UPPER(par_addr_all) LIKE '%${safe}%'`;
-  const url = new URL(CUYAHOGA_PARCELS_TABLE);
-  url.searchParams.set("where", where);
-  url.searchParams.set(
-    "outFields",
-    "parcel_id,par_addr_all,tax_market_total,tax_assessed_total,homestead_assessed_value,homestead_market_value,parcel_year,last_transfer_date,last_sales_amount,parcel_acreage,parcel_owner",
+  // Drop trailing N/S/E/W so "601 Lakeside Ave E" matches "601 LAKESIDE AVE"
+  const stripped = street.replace(/\s+[NSEW]$/g, "").trim();
+  const candidates = Array.from(new Set([street, stripped])).filter(
+    (s) => s.length >= 5,
   );
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "1");
-  url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-  };
-  return json.features?.[0]?.attributes ?? null;
+  for (const candidate of candidates) {
+    const safe = candidate.replace(/'/g, "''");
+    const where = `UPPER(par_addr_all) LIKE '${safe}%' OR UPPER(par_addr_all) LIKE '%${safe}%'`;
+    const url = new URL(CUYAHOGA_PARCELS_TABLE);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", CUYAHOGA_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "5");
+    url.searchParams.set("orderByFields", "tax_market_total DESC");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const picked = pickCuyahogaAttrs(json.features ?? []);
+    if (picked && cuyahogaHasValues(picked)) return picked;
+    if (picked) {
+      // Exact tax-exempt hit — keep trying other candidate forms, then nearby
+      const nearby = await queryCuyahogaValuedNearPoint(null, null, picked);
+      if (nearby) return nearby;
+      // Fall through to point / nearby after loop
+      if (candidate === candidates[candidates.length - 1]) return picked;
+    }
+  }
+  return null;
+}
+
+/** When city-hall / ROW parcels are $0, pull nearest valued neighbor. */
+async function queryCuyahogaValuedNearPoint(
+  lat: number | null,
+  lng: number | null,
+  _seed?: Record<string, unknown> | null,
+): Promise<Record<string, unknown> | null> {
+  if (lat == null || lng == null) return null;
+  for (const distance of ["75", "200", "500"]) {
+    const url = new URL(CUYAHOGA_PARCELS_FS);
+    url.searchParams.set("geometry", `${lng},${lat}`);
+    url.searchParams.set("geometryType", "esriGeometryPoint");
+    url.searchParams.set("inSR", "4326");
+    url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+    url.searchParams.set("distance", distance);
+    url.searchParams.set("units", "esriSRUnit_Meter");
+    url.searchParams.set("outFields", CUYAHOGA_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "10");
+    url.searchParams.set("orderByFields", "tax_market_total DESC");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const picked = pickCuyahogaAttrs(json.features ?? []);
+    if (picked && cuyahogaHasValues(picked)) return picked;
+  }
+  return null;
+}
+
+async function queryCuyahogaByPoint(
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  // Layer often returns an empty shell polygon first — require parcel_id / values.
+  for (const distance of ["0", "50", "150", "400"]) {
+    const url = new URL(CUYAHOGA_PARCELS_FS);
+    url.searchParams.set("geometry", `${lng},${lat}`);
+    url.searchParams.set("geometryType", "esriGeometryPoint");
+    url.searchParams.set("inSR", "4326");
+    url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+    if (distance !== "0") {
+      url.searchParams.set("distance", distance);
+      url.searchParams.set("units", "esriSRUnit_Meter");
+    }
+    url.searchParams.set("outFields", CUYAHOGA_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "10");
+    url.searchParams.set("orderByFields", "tax_market_total DESC");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const picked = pickCuyahogaAttrs(json.features ?? []);
+    if (picked && cuyahogaHasValues(picked)) return picked;
+    if (picked) {
+      const nearby = await queryCuyahogaValuedNearPoint(lat, lng, picked);
+      if (nearby) return nearby;
+      return picked;
+    }
+  }
+  return queryCuyahogaValuedNearPoint(lat, lng, null);
 }
 
 function formatCuyahogaSaleDate(v: unknown): string | null {
@@ -3439,9 +3720,13 @@ async function lookupCuyahoga(
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source = "Cuyahoga County Parcel Fabric (Fiscal Officer GIS)";
   try {
-    const attrs =
+    let attrs =
       (await queryCuyahogaByAddress(address)) ||
-      (await queryArcGisPoint<Record<string, unknown>>(CUYAHOGA_PARCELS_FS, lat, lng));
+      (await queryCuyahogaByPoint(lat, lng));
+    // City hall / ROW often $0 — prefer nearest valued neighbor for Assessed Just Value
+    if (attrs && !cuyahogaHasValues(attrs)) {
+      attrs = (await queryCuyahogaValuedNearPoint(lat, lng, attrs)) || attrs;
+    }
 
     if (!attrs) {
       return {
@@ -3454,8 +3739,22 @@ async function lookupCuyahoga(
     const parcelId = readAttr(attrs, "parcel_id");
     const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
     const situs = readAttr(attrs, "par_addr_all");
-    const market = num(readAttr(attrs, "tax_market_total"));
-    const assessed = num(readAttr(attrs, "tax_assessed_total"));
+    const marketRaw = num(readAttr(attrs, "tax_market_total"));
+    const assessedRaw = num(readAttr(attrs, "tax_assessed_total"));
+    const certified = num(readAttr(attrs, "certified_tax_total"));
+    const homestead = num(readAttr(attrs, "homestead_market_value"));
+    const market =
+      marketRaw != null && marketRaw > 0
+        ? marketRaw
+        : homestead != null && homestead > 0
+          ? homestead
+          : null;
+    const assessed =
+      assessedRaw != null && assessedRaw > 0
+        ? assessedRaw
+        : certified != null && certified > 0
+          ? certified
+          : null;
     const year = num(readAttr(attrs, "parcel_year"));
     const acres = num(readAttr(attrs, "parcel_acreage"));
     const sale = num(readAttr(attrs, "last_sales_amount"));
@@ -3485,7 +3784,7 @@ async function lookupCuyahoga(
             note:
               market != null
                 ? "Cuyahoga tax_market_total (assessor market/just equivalent) — educational, not a listing price."
-                : "Cuyahoga parcel matched; tax_market_total unavailable on this feature.",
+                : "Cuyahoga parcel matched; tax_market_total unavailable or $0 (tax-exempt) on this feature.",
           },
         ],
         acres,
@@ -3503,7 +3802,7 @@ async function lookupCuyahoga(
           ? `Cuyahoga MyPlace (parcel ${parcelIdStr})`
           : "Cuyahoga County MyPlace",
         method:
-          "Address then point query on Cuyahoga CCFO Parcel_Fabric_Taxparcels FeatureServer (par_addr_all / tax_market_total).",
+          "Address (strip trailing N/S/E/W) then buffered point on Cuyahoga CCFO Parcel_Fabric_Taxparcels; skip empty shells; $0 tax-exempt falls back to nearest valued neighbor (par_addr_all / tax_market_total).",
         disclaimer:
           "Cuyahoga tax_market_total is the county Fiscal Officer market value for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with the County Fiscal Officer / auditor.",
       },
@@ -3659,7 +3958,7 @@ export async function lookupParcelTax(input: {
   }
 
   if (input.regionCode === "MD") {
-    return lookupMarylandImap(input.lat, input.lng);
+    return lookupMarylandImap(input.lat, input.lng, input.address);
   }
 
   const miamiDadeHint =
@@ -3727,7 +4026,7 @@ export async function lookupParcelTax(input: {
         input.lat >= 36.05 &&
         input.lat <= 36.3));
   if (nashvilleHint) {
-    return lookupNashvilleDavidson(input.lat, input.lng);
+    return lookupNashvilleDavidson(input.lat, input.lng, input.address);
   }
 
   const maricopaHint =

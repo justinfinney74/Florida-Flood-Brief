@@ -7,6 +7,30 @@
 
 ---
 
+## 2026-12-07 — Four-county assessor audit fixes (Galveston / MD iMAP / Cuyahoga / Davidson)
+
+### Exact errors + fixes (America/Toronto)
+
+| County | What was wrong | Fix |
+|--------|----------------|-----|
+| Galveston TX | `resolveStateForHint` matched `, GA` inside `, GALVESTON` → regionCode **GA**; Nominatim also mis-routed Moody Ave to League City | Whole-token state-code match; city-guard Nominatim; City of Galveston Parcel GIS centroid fallback; report uses caller street for situs LIKE |
+| Maryland iMAP | `outFields=*` returns empty on buffered MapServer queries; address stem `STATE` matched **ESTATES** statewide | Explicit SDAT outFields + city-scoped address query + valued buffered point |
+| Cuyahoga OH | `601 Lakeside Ave E` missed (trailing E); point hit empty shell; city hall `$0` tax-exempt | Strip N/S/E/W; skip null parcel_id shells; ≤0 falls back to nearest valued neighbor |
+| Davidson/Nashville TN | Census/Nominatim miss `1 Public Square`; Metro stores **`1 PUBLIC SQ`** | Civic Nominatim place/park fallbacks; PropAddr address query with Square→SQ |
+
+### Retest
+
+Local 26-county flagship assessor matrix: **26/26 pass** (soft notes only: Sarasota/Wayne/Clark/Marion IN zero assessed; Allegheny/Franklin/Cuyahoga below $50k promote floor).
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/index.ts` | `addressMentionsStateCode` whole-token USPS codes |
+| `src/lib/data/geocode.ts` | Civic Square/Plaza Nominatim; Galveston parcel centroid; city mismatch reject |
+| `src/lib/data/parcel-tax.ts` | MD explicit fields; Cuyahoga valued-neighbor; Nashville SQ address query |
+| `src/lib/report.ts` | Pass original `address` into parcel/listing lookups |
+
 ## 2026-12-07 — Eight-county assessor triage + Marion OR + Milwaukee zeros + Avenue A geocode
 
 ### Exact errors (America/Toronto)

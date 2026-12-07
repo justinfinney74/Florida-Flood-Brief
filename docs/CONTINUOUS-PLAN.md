@@ -119,7 +119,8 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 82 | done | Phase 24k: Fulton County GA Tax_ParcelCurrentDigest (TotAppr → Assessed Just Value); Shelby TN Cloudflare-blocked; Cook still blocked; production still awaiting Vercel redeploy |
 | 83 | done | Phase 24l: Mecklenburg County NC TaxParcel_camadata (totmarkval/totalvalue → Assessed Just Value); Cook still blocked; production still awaiting Vercel redeploy |
 | 84 | done | Phase 24m: Multnomah OR Metro RLIS Taxlots (TOTALVAL → Assessed Just Value; COUNTY='M'); Travis TCAD_public lacks value fields; Cook still blocked; production still awaiting Vercel redeploy |
-| 85 | pending | Phase 24n: next public assessor deepen (Bexar TX / Hillsborough FL deepen / territory PR first-pass) or fix Hennepin/Milwaukee live errors after redeploy; skip counsel/secrets/Vercel/Cook |
+| 85 | in_progress | Phase 24n: Bexar TX BCAD Parcels (TotVal) after 26/26 flagship audit green; then Hillsborough FL / PR first-pass; skip counsel/secrets/Vercel/Cook |
+| 88 | done | Four-county audit fixes (Galveston state-token + GIS centroid; MD iMAP explicit fields; Cuyahoga valued-neighbor; Davidson Public SQ) — local 26/26 pass |
 | 86 | done | Local fix pass (no deploy): FEMA NFHL retry+curl HTTP/1.1; Clark aoext_v TOTVAL÷0.35; Multnomah/Meck harden — prod Mult/Meck still `adapter not enabled` until redeploy |
 | 87 | done | Eight-county triage: Marion OR OpenDataView adapter; Milwaukee zero withhold; Avenue A geocode Nominatim/lettered candidates; Mult/Meck/Fulton/King/Franklin/Hennepin tip-OK awaiting redeploy |
 

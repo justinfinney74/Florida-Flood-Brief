@@ -89,11 +89,94 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult | n
 
   // Census often misses lettered avenues ("Avenue A") and plaza-style situs;
   // Nominatim is a last-resort public fallback — require house-number agreement.
-  const nominatim = await geocodeNominatim(withState);
-  if (nominatim && inEnabledMarket(nominatim.lat, nominatim.lng, nominatim.state)) {
-    return nominatim;
+  // Try every Census candidate (incl. place-only Square/Plaza) against Nominatim.
+  for (const candidate of censusAddressCandidates(withState)) {
+    const nominatim = await geocodeNominatim(candidate);
+    if (nominatim && inEnabledMarket(nominatim.lat, nominatim.lng, nominatim.state)) {
+      return nominatim;
+    }
+  }
+  // Extra civic queries: drop house# and append "Park" for Public Square-style sites
+  const civicDrop = withState.replace(/^\d+\s+/, "");
+  if (civicDrop !== withState && /\b(Square|Plaza|Circle|Park)\b/i.test(civicDrop)) {
+    for (const q of [civicDrop, civicDrop.replace(/\bSquare\b/i, "Square Park")]) {
+      const nominatim = await geocodeNominatim(q);
+      if (nominatim && inEnabledMarket(nominatim.lat, nominatim.lng, nominatim.state)) {
+        return nominatim;
+      }
+    }
+  }
+
+  // City of Galveston: Census/Nominatim often miss island situs or mis-route to League City.
+  // Fall back to City of Galveston Parcel FeatureServer geometry when address names Galveston.
+  if (/\bGALVESTON\b/i.test(withState) && /\bTX\b|\bTEXAS\b/i.test(withState)) {
+    const gal = await geocodeGalvestonParcel(withState);
+    if (gal && inEnabledMarket(gal.lat, gal.lng, gal.state)) return gal;
   }
   return null;
+}
+
+/** Centroid from City of Galveston Parcel GIS when national geocoders miss island addresses. */
+async function geocodeGalvestonParcel(address: string): Promise<GeocodeResult | null> {
+  const m = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .match(/^(\d+)\s+(\S+)/);
+  if (!m) return null;
+  const where = `UPPER(SITUS) LIKE '${m[1]} %${m[2].replace(/'/g, "''")}%'`;
+  try {
+    const url = new URL(
+      "https://services2.arcgis.com/uGo7PKALPg93ZiO2/arcgis/rest/services/Parcel/FeatureServer/2/query",
+    );
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", "SITUS");
+    url.searchParams.set("returnGeometry", "true");
+    url.searchParams.set("outSR", "4326");
+    url.searchParams.set("resultRecordCount", "1");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{
+        attributes?: { SITUS?: string };
+        geometry?: { rings?: number[][][]; x?: number; y?: number };
+      }>;
+    };
+    const feat = json.features?.[0];
+    if (!feat?.geometry) return null;
+    let lng: number | null = null;
+    let lat: number | null = null;
+    if (typeof feat.geometry.x === "number" && typeof feat.geometry.y === "number") {
+      lng = feat.geometry.x;
+      lat = feat.geometry.y;
+    } else if (feat.geometry.rings?.[0]?.length) {
+      const ring = feat.geometry.rings[0];
+      let sx = 0;
+      let sy = 0;
+      for (const pt of ring) {
+        sx += pt[0];
+        sy += pt[1];
+      }
+      lng = sx / ring.length;
+      lat = sy / ring.length;
+    }
+    if (lng == null || lat == null || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return null;
+    }
+    return {
+      address: feat.attributes?.SITUS?.trim() || address,
+      lat,
+      lng,
+      zip: null,
+      city: "Galveston",
+      state: "TX",
+      provider: "census",
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** Census often wants "Street"/"Avenue" instead of St/Ave abbreviations. */
@@ -107,6 +190,7 @@ function censusAddressCandidates(address: string): string[] {
     [/\bLn\b\.?/gi, "Lane"],
     [/\bCt\b\.?/gi, "Court"],
     [/\bSq\b\.?/gi, "Square"],
+    [/\bCir\b\.?/gi, "Circle"],
   ];
   const out = [address];
   let expanded = address;
@@ -127,6 +211,15 @@ function censusAddressCandidates(address: string): string[] {
   );
   if (letteredFull !== address) out.push(letteredFull);
 
+  // Plaza / square / circle civic sites: Census often lacks house#; try place-name only.
+  const civic = address.match(
+    /^(\d+)\s+(.+?\b(?:Square|Plaza|Circle|Park))\b(.*)$/i,
+  );
+  if (civic) {
+    const placeOnly = `${civic[2]}${civic[3]}`.replace(/^,\s*/, "").trim();
+    if (placeOnly.length >= 8) out.push(placeOnly);
+  }
+
   // Drop ZIP-less trailing state noise variants already covered; unique preserve order
   return Array.from(new Set(out));
 }
@@ -136,14 +229,41 @@ function extractHouseNumber(address: string): string | null {
   return m?.[1] ?? null;
 }
 
+function requestedCityToken(address: string): string | null {
+  // "722 Moody Ave, Galveston, TX" → GALVESTON
+  const parts = address.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  const city = parts[1]?.replace(/\s+[A-Z]{2}\b/gi, "").trim();
+  if (!city || city.length < 3) return null;
+  // Ignore if this segment is already a state name/code
+  if (/^[A-Z]{2}$/i.test(city)) return null;
+  return city.toUpperCase();
+}
+
+function nominatimStateCode(
+  nominatimState: string | undefined,
+  fallbackAddress: string,
+): string {
+  if (nominatimState && nominatimState.length === 2) {
+    return nominatimState.toUpperCase();
+  }
+  if (nominatimState) {
+    // Full names ("Texas") — resolve without re-parsing city tokens that collide with codes
+    return resolveStateForHint(nominatimState).code;
+  }
+  return resolveStateForHint(fallbackAddress).code;
+}
+
 async function geocodeNominatim(address: string): Promise<GeocodeResult | null> {
   const house = extractHouseNumber(address);
-  if (!house) return null;
+  const civicPlace = /\b(Square|Plaza|Circle|Park)\b/i.test(address);
+  // House number required unless this is a plaza/square civic place name
+  if (!house && !civicPlace) return null;
   try {
     const url = new URL("https://nominatim.openstreetmap.org/search");
     url.searchParams.set("format", "jsonv2");
     url.searchParams.set("addressdetails", "1");
-    url.searchParams.set("limit", "3");
+    url.searchParams.set("limit", "5");
     url.searchParams.set("countrycodes", "us");
     url.searchParams.set("q", address);
     const res = await fetch(url.toString(), {
@@ -166,24 +286,48 @@ async function geocodeNominatim(address: string): Promise<GeocodeResult | null> 
         city?: string;
         town?: string;
         village?: string;
+        county?: string;
         state?: string;
       };
     }>;
-    const hit = json.find((f) => {
+    const wantCity = requestedCityToken(address);
+    const ranked = json.filter((f) => {
+      const city =
+        f.address?.city ?? f.address?.town ?? f.address?.village ?? null;
+      // Prefer same city when the user named one (blocks League City for "Galveston, TX").
+      // Do not treat "Galveston County" in display_name as a city match.
+      if (wantCity && city) {
+        const cityU = city.toUpperCase();
+        const cityOk =
+          cityU === wantCity ||
+          cityU.startsWith(`${wantCity} `) ||
+          wantCity.startsWith(cityU);
+        if (!cityOk) return false;
+      }
       const hn = f.address?.house_number;
-      if (!hn) return false;
-      // Exact house number — reject street-only matches (common for "Avenue A")
-      return hn === house || hn.startsWith(`${house} `) || hn.startsWith(`${house}-`);
+      if (house && hn) {
+        return hn === house || hn.startsWith(`${house} `) || hn.startsWith(`${house}-`);
+      }
+      if (house && !hn) {
+        // Civic plaza/park fallback when Census missed the house#
+        return (
+          civicPlace &&
+          (f.type === "park" ||
+            f.type === "square" ||
+            f.type === "yes" ||
+            f.class === "leisure" ||
+            f.class === "place" ||
+            /square|plaza|park/i.test(f.display_name))
+        );
+      }
+      return civicPlace;
     });
+    const hit = ranked[0];
     if (!hit) return null;
     const lat = Number(hit.lat);
     const lng = Number(hit.lon);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-    const st = hit.address?.state;
-    const stateCode =
-      st && st.length === 2
-        ? st.toUpperCase()
-        : resolveStateForHint(address).code;
+    const stateCode = nominatimStateCode(hit.address?.state, address);
     return {
       address: hit.display_name,
       lat,
