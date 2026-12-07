@@ -4908,6 +4908,125 @@ async function lookupAlexandriaVa(
   }
 }
 
+const SALT_LAKE_UT_PARCELS_URL =
+  "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_SaltLake_LIR/FeatureServer/0/query";
+
+async function querySaltLakeUtByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(SALT_LAKE_UT_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PARCEL_ADD) LIKE '${safe}%' OR UPPER(PARCEL_ADD) LIKE '%${safe}%'`,
+  );
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "TOTAL_MKT_VALUE DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  const valued = feats.find((f) => {
+    const v = num(readAttr(f.attributes, "TOTAL_MKT_VALUE"));
+    return v != null && v > 0;
+  });
+  return valued?.attributes ?? feats[0]?.attributes ?? null;
+}
+
+async function lookupSaltLakeUt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Salt Lake County UT parcels LIR (TOTAL_MKT_VALUE)";
+  try {
+    const attrs =
+      (await querySaltLakeUtByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(SALT_LAKE_UT_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Salt Lake County parcel matched this address/point.",
+      };
+    }
+    const tot = num(readAttr(attrs, "TOTAL_MKT_VALUE"));
+    const land = num(readAttr(attrs, "LAND_MKT_VALUE"));
+    const market = tot != null && tot > 0 ? tot : null;
+    const pid = readAttr(attrs, "PARCEL_ID");
+    const site = readAttr(attrs, "PARCEL_ADD");
+    const city = readAttr(attrs, "PARCEL_CITY");
+    const acres = num(readAttr(attrs, "PARCEL_ACRES"));
+    const sqft = num(readAttr(attrs, "BLDG_SQFT"));
+    const idStr = pid != null ? String(pid).trim() : null;
+    const situs =
+      site != null
+        ? `${String(site).trim()}${city != null ? `, ${String(city).trim()} UT` : ", UT"}`
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Salt Lake",
+        regionCode: "UT",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land $${land.toLocaleString()} · total market $${market?.toLocaleString() ?? "—"} (Salt Lake LIR).`
+                : "Salt Lake County total market value — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://slco.org/assessor/",
+        imapLabel: idStr ? `Salt Lake parcel ${idStr}` : "Salt Lake County Assessor",
+        method:
+          "Address (PARCEL_ADD) then point query on AGRC Parcels_SaltLake_LIR (LAND_MKT_VALUE / TOTAL_MKT_VALUE).",
+        disclaimer:
+          "Salt Lake TOTAL_MKT_VALUE is for tax assessment — not a listing price or appraisal quote. Confirm with Salt Lake County Assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Salt Lake County parcel request failed",
+    };
+  }
+}
+
 const ANCHORAGE_AK_PARCELS_URL =
   "https://services2.arcgis.com/Ce3DhLRthdwbHlfF/ArcGIS/rest/services/PropertyInformation_Hosted/FeatureServer/0/query";
 
@@ -6531,6 +6650,10 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "AK") {
     return lookupAnchorageAk(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "UT") {
+    return lookupSaltLakeUt(input.lat, input.lng, input.address);
   }
 
   const kentDeHint =

@@ -7,6 +7,21 @@
 
 ---
 
+## 2026-12-07 — UT Salt Lake LIR TOTAL_MKT_VALUE (assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSaltLakeUt` — AGRC `Parcels_SaltLake_LIR`; `TOTAL_MKT_VALUE` / `LAND_MKT_VALUE` via `PARCEL_ADD` |
+
+Smoke: `450 S State St, Salt Lake City` → parcel `16063060370000`, TOTAL_MKT_VALUE ≈ $247.5M.  
+**Parity:** UT assessor ✓ · local evac ✗ (no public statewide/county evacuation polygons found this pass).
+
+### Inland assessor-only local-evac search (same turn)
+
+Searched AZ/CO/IN/MI/MN/NV/OH/OK/PA/TN/WI (+ territories keywords) for free public evacuation-zone FeatureServers. No usable statewide/county **zone polygons** found (debris-flow / opportunity-zone false positives only). Do not invent inland zones — remain `evac: none` until a real layer appears.
+
 ## 2026-12-07 — AK Anchorage assessor + KPB tsunami (full parity)
 
 ### Original code / data-sourcing
