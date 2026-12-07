@@ -77,7 +77,7 @@ const SPECS: FederalSpec[] = [
   { code: "NH", name: "New Hampshire", stateFips: "33", bbox: { minLng: -72.56, minLat: 42.7, maxLng: -70.7, maxLat: 45.31 } },
   // NJ moved to new-jersey.ts (HES 2020 hurricane evacuation) — keep out of federal-only spread
   { code: "NM", name: "New Mexico", stateFips: "35", bbox: { minLng: -109.05, minLat: 31.33, maxLng: -103.0, maxLat: 37.0 }, note: "Phase 24 Wave C: wildfire/hail/drought; HOI/closing/utilities profiles." },
-  { code: "NY", name: "New York", stateFips: "36", bbox: { minLng: -79.76, minLat: 40.5, maxLng: -71.86, maxLat: 45.01 }, note: "Phase 24 Wave D inland: winter/riverine profiles; NYC/LI coastal customs differ." },
+  // NY moved to new-york.ts (NYC/Nassau/Suffolk hurricane evacuation) — keep out of federal-only spread
   { code: "ND", name: "North Dakota", stateFips: "38", bbox: { minLng: -104.05, minLat: 45.94, maxLng: -96.55, maxLat: 49.0 }, note: "Phase 24 Wave E: Plains winter/hail; HOI/closing/utilities profiles." },
   { code: "OH", name: "Ohio", stateFips: "39", bbox: { minLng: -84.82, minLat: 38.4, maxLng: -80.52, maxLat: 41.98 } },
   { code: "OK", name: "Oklahoma", stateFips: "40", bbox: { minLng: -103.0, minLat: 33.62, maxLng: -94.43, maxLat: 37.0 }, note: "Phase 24 Wave B: Tornado Alley; Oklahoma County TaxParcelsPublics_view (AGO) live — gis/maps.oklahomacounty.org DNS dead." },

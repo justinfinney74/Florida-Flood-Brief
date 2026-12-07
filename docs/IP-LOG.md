@@ -7,6 +7,20 @@
 
 ---
 
+## 2026-12-07 — NY coastal hurricane evacuation (full parity)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/new-york.ts` | Layered NYC OEM + Nassau 2024 + Suffolk HES; skip Zone X |
+| `src/lib/data/evacuation.ts` | Layered lookup skips unusable levels (X / blank); per-layer error continue |
+| `src/lib/data/arcgis.ts` | Buffer-retry SRID/query errors continue instead of hard-fail |
+| `src/lib/regions/index.ts` / `federal-only.ts` | NY promoted from federal-only |
+
+Smoke: Battery Park → Zone **1**; Midtown Zone X → no polygon; Long Beach → Nassau Zone 1; Islip → Suffolk **C**; Albany inland → none.  
+**Parity:** NY assessor ✓ (NYC PLUTO) + local coastal evac ✓ → **full parity**.
+
 ## 2026-12-07 — CT DEMHS/DEEP hurricane evacuation (full parity)
 
 ### Original code / data-sourcing

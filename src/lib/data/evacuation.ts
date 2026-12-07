@@ -94,41 +94,49 @@ export async function lookupEvacuationZone(
   }
 }
 
+function isUsableEvacLevel(level: string): boolean {
+  const t = level.trim().toUpperCase();
+  return t.length > 0 && t !== "X" && t !== "NONE" && t !== "N/A" && t !== "NA";
+}
+
 async function lookupLayered(
   adapter: Extract<EvacuationAdapterConfig, { kind: "arcgis-layered" }>,
   lat: number,
   lng: number,
 ): Promise<SourceResult<EvacuationData>> {
-  try {
-    for (const layer of adapter.layers) {
+  let lastError: string | null = null;
+  for (const layer of adapter.layers) {
+    try {
       const attrs = await queryArcGisPoint<Record<string, unknown>>(layer.url, lat, lng);
       if (!attrs) continue;
       const levelField = layer.fields?.level;
       const fromAttr = levelField ? readAttr(attrs, levelField) : null;
       const level = fromAttr != null ? String(fromAttr) : layer.level;
+      // NYC OEM publishes Zone X (= not an evacuation zone); skip and try next layer.
+      if (!isUsableEvacLevel(level)) continue;
       return {
         status: "ok",
         source: adapter.label,
         data: {
-          level,
+          level: level.trim(),
           stormCategory: null,
           windVelocityMph: null,
           surgeHeightFt: null,
         },
       };
+    } catch (e) {
+      lastError = e instanceof Error ? e.message : "Request failed";
+      continue;
     }
-    return {
-      status: "unavailable",
-      source: adapter.label,
-      note: "No evacuation polygon at this point across configured zone layers.",
-    };
-  } catch (e) {
-    return {
-      status: "unavailable",
-      source: adapter.label,
-      note: e instanceof Error ? e.message : "Request failed",
-    };
   }
+  return {
+    status: "unavailable",
+    source: adapter.label,
+    note:
+      lastError && lastError.length > 0
+        ? `No evacuation polygon at this point across configured zone layers (${lastError}).`
+        : "No evacuation polygon at this point across configured zone layers.",
+  };
 }
 
 function mapEvac(

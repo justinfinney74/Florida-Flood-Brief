@@ -25,12 +25,19 @@ export async function queryArcGisPoint<T extends Record<string, unknown>>(
     }
 
     const res = await fetch(endpoint.toString(), { next: { revalidate: 86400 } });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      // Buffer retries can fail on some SRIDs — try the next attempt.
+      if (Object.keys(extra).length > 0) continue;
+      throw new Error(`HTTP ${res.status}`);
+    }
     const json = (await res.json()) as {
       error?: { message?: string };
       features?: Array<{ attributes: T }>;
     };
-    if (json.error?.message) throw new Error(json.error.message);
+    if (json.error?.message) {
+      if (Object.keys(extra).length > 0) continue;
+      throw new Error(json.error.message);
+    }
     const attrs = json.features?.[0]?.attributes;
     if (attrs) return attrs;
   }
