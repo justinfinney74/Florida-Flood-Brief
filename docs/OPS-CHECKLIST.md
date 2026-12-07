@@ -35,3 +35,16 @@ Production currently: https://florida-flood-brief.vercel.app (project slug `flor
 | `MORTGAGE_RATE_JUMBO_30` | Jumbo 30-year rate % |
 | `MORTGAGE_RATES_AS_OF` | Label shown in UI (e.g. week ending date) |
 | `MORTGAGE_RATES_SOURCE` | Attribution string |
+| `MLS_LISTING_API_URL` | Optional listing/MLS HTTP endpoint (`?address=&state=`) for live list price | Optional |
+| `MLS_LISTING_API_KEY` | Bearer token for MLS listing API | Optional |
+| `JUSTIN_NOTIFY_EMAIL` | Go-live + lead notify destination (falls back to `NEXT_PUBLIC_JUSTIN_EMAIL`) | Recommended |
+
+## Go-live Justin alert
+
+After deploying the full-section brief to Vercel:
+
+```bash
+node scripts/notify-golive.mjs https://florida-flood-brief.vercel.app
+```
+
+Writes `docs/DEPLOY-STATUS.md` section flags and emails Justin when `RESEND_API_KEY` is set.

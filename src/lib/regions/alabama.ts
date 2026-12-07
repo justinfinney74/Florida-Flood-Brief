@@ -1,9 +1,9 @@
 import type { StateConfig } from "./types";
 
 /**
- * Alabama coastal stub — public ArcGIS publishes Zone A/B/C as separate layers,
- * which does not fit the single-layer arcgis-point adapter yet. Keep disabled
- * until a combined polygon layer or multi-layer query adapter exists.
+ * Alabama coastal stub — the public ALMS Evacuation_Zones A/B/C service that
+ * works for Mississippi coastal points did not return hits for Mobile / Gulf
+ * Shores samples. Keep disabled until a verified Alabama polygon service exists.
  */
 export const alabama: StateConfig = {
   code: "AL",
@@ -21,8 +21,8 @@ export const alabama: StateConfig = {
   },
   evacuation: {
     kind: "none",
-    label: "Alabama evacuation (pending multi-layer adapter)",
-    note: "ArcGIS Evacuation_Zones exposes Zone A/B/C as separate layers — wire multi-layer query before enabling.",
+    label: "Alabama evacuation (pending verified AL polygon service)",
+    note: "ALMS A/B/C layers cover MS coast in testing; Mobile/Gulf Shores samples returned no hits. Need an Alabama-specific polygon service before enabling.",
   },
   surge: {
     kind: "none",
@@ -34,7 +34,7 @@ export const alabama: StateConfig = {
     stateFips: "01",
   },
   coverageNotes: [
-    "Disabled: AL zone layers are split (A/B/C) and need a multi-layer query adapter.",
-    "National FEMA/USGS/OpenFEMA FIPS 01 ready when enabled.",
+    "Blocked/disabled: no verified AL coastal polygon hits on ALMS layers (MS works).",
+    "National FEMA/USGS/OpenFEMA FIPS 01 ready when an AL layer is wired.",
   ],
 };

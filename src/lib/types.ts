@@ -139,6 +139,42 @@ export type Exchange1031Walkthrough = {
   disclaimer: string;
 };
 
+export type ClosingCostLine = {
+  id: string;
+  label: string;
+  amountUsd: number;
+  basis: string;
+  side: "buyer" | "seller" | "shared";
+};
+
+export type ClosingCostsEstimate = {
+  regionCode: string;
+  priceUsd: number;
+  propertyTypeLabel: string;
+  priceSource: "mls" | "address_parse" | "regional_median";
+  buyerTotalUsd: number;
+  sellerTotalUsd: number;
+  buyerLines: ClosingCostLine[];
+  sellerLines: ClosingCostLine[];
+  assumptions: string[];
+  method: string;
+  disclaimer: string;
+};
+
+export type ListingDetails = {
+  address: string;
+  regionCode: string;
+  priceUsd: number;
+  propertyType: HomeownersPropertyType;
+  beds: number | null;
+  baths: number | null;
+  livingAreaSqft: number | null;
+  mlsId: string | null;
+  priceSource: "mls" | "address_parse" | "regional_median";
+  propertyTypeLabel: string;
+  notes: string[];
+};
+
 export type RiskReport = {
   geocode: GeocodeResult;
   floodZone: SourceResult<FloodZoneData>;
@@ -151,6 +187,8 @@ export type RiskReport = {
   resale: SourceResult<{ impactSummary: string; severity: "low" | "moderate" | "elevated" | "high" }>;
   mortgage: SourceResult<MortgageContext>;
   exchange1031: SourceResult<Exchange1031Walkthrough>;
+  listing: SourceResult<ListingDetails>;
+  closingCosts: SourceResult<ClosingCostsEstimate>;
   generatedAt: string;
   preview: {
     floodZoneLabel: string;

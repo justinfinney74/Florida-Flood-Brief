@@ -7,6 +7,7 @@ export async function queryArcGisPoint<T extends Record<string, unknown>>(
   const attempts: Array<Record<string, string>> = [
     {},
     { distance: "250", units: "esriSRUnit_Meter" },
+    { distance: "2000", units: "esriSRUnit_Meter" },
   ];
 
   for (const extra of attempts) {

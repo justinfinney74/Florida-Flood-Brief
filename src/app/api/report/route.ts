@@ -25,7 +25,50 @@ export async function POST(req: Request) {
       report.surge.status === "unavailable" || report.surge.status === "skipped"
         ? report.surge.note || null
         : null,
+      report.listing?.status === "estimated" && report.listing.note
+        ? report.listing.note
+        : null,
     ].filter((n): n is string => Boolean(n));
+
+    /** Soft-preview strip: everything the unified lookup already prepared. */
+    const unifiedSections = [
+      {
+        id: "flood",
+        label: "Flood zone",
+        ready: report.floodZone.status === "ok" || report.floodZone.status === "estimated",
+      },
+      {
+        id: "evac",
+        label: "Evacuation polygon",
+        ready:
+          report.evacuation.status === "ok" || report.evacuation.status === "estimated",
+      },
+      {
+        id: "hoi",
+        label: "Homeowners insurance",
+        ready: Boolean(report.homeowners?.data),
+      },
+      {
+        id: "mortgage",
+        label: "Mortgage examples",
+        ready: Boolean(report.mortgage?.data),
+      },
+      {
+        id: "closing",
+        label: "Closing costs",
+        ready: Boolean(report.closingCosts?.data),
+      },
+      {
+        id: "exchange1031",
+        label: "1031 notes",
+        ready: Boolean(report.exchange1031?.data),
+      },
+      {
+        id: "listing",
+        label: "Listing details",
+        ready: Boolean(report.listing?.data),
+      },
+    ];
 
     return NextResponse.json({
       searchId,
@@ -39,6 +82,9 @@ export async function POST(req: Request) {
         sfha: report.preview.sfha,
         regionCode: report.regionCode,
         sourceNotes,
+        unifiedSections,
+        listingPriceUsd: report.listing?.data?.priceUsd ?? null,
+        listingPriceSource: report.listing?.data?.priceSource ?? null,
       },
       storage: process.env.DATABASE_URL?.trim() ? "postgres" : "memory-token",
     });

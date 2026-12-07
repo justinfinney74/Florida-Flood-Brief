@@ -173,3 +173,26 @@ Illustrative only — not tax advice. Anchors scenario to the researched address
 ### Plan decision
 
 After Alabama, Mississippi, Louisiana enablement and federal-only inland coverage, the next geography wave is **California, Oregon, and Washington (Seattle area)** using the same `StateConfig` + evacuation polygon + Census state-code routing pattern as FL/GA/VA/MD. Recorded in `docs/CONTINUOUS-PLAN.md` steps 44–49.
+
+## 2026-12-07 — Closing costs + unified lookup + go-live notify
+
+### Original
+
+| Path | Role |
+|------|------|
+| `src/lib/data/listing.ts` | MLS/listing price adapter (API → address parse → regional median) |
+| `src/lib/data/closing-costs.ts` | Buyer/seller educational closing-cost profiles by state |
+| `src/lib/report.ts` | Single `buildRiskReport` fills listing + closingCosts with other sections |
+| `src/components/FloodFunnel.tsx` | Unified address lookup UI + closing costs section |
+| `src/lib/email.ts` | `notifyJustinGoLive` |
+| `scripts/notify-golive.mjs` | Post-deploy smoke + Justin alert + `docs/DEPLOY-STATUS.md` |
+
+### Data-sourcing / methods
+
+- Closing costs: state heuristic transfer tax, recording, title, escrow, commission, origination — **educational**, not a CD.
+- Listing price: optional `MLS_LISTING_API_URL`; else parse `$` from address; else regional median with disclosure.
+- Unified lookup: one address → one report pipeline → all sections (flood/evac, HOI, mortgage, closing, 1031, listing).
+
+### Design / UI
+
+Single search field; soft-preview teaser strip names every section the lookup prepares; unlocked brief is one scroll (no tool tabs).

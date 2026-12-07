@@ -1,10 +1,12 @@
 import { lookupNfipClaims } from "./data/claims";
+import { estimateClosingCosts } from "./data/closing-costs";
 import { lookupEvacuationZone } from "./data/evacuation";
 import { lookupFloodZone } from "./data/fema";
 import { geocodeAddress, inEnabledMarket, marketLabel } from "./data/geocode";
 import { buildExchange1031Walkthrough } from "./data/exchange1031";
 import { estimateHomeownersInsurance } from "./data/homeowners";
 import { buildResaleInsight } from "./data/insights";
+import { lookupListingDetails } from "./data/listing";
 import { buildMortgageContext } from "./data/mortgage";
 import { estimatePremium } from "./data/premium";
 import { lookupStormSurge } from "./data/surge";
@@ -56,6 +58,17 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     relinquishedAddress: geocode.address,
     regionCode,
   });
+  const listing = await lookupListingDetails({
+    address: geocode.address,
+    regionCode,
+  });
+  const closingCosts = listing.data
+    ? estimateClosingCosts(listing.data)
+    : {
+        status: "unavailable" as const,
+        source: "Closing costs",
+        note: "Listing price unavailable — closing costs not calculated.",
+      };
 
   return {
     geocode,
@@ -69,6 +82,8 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     resale,
     mortgage,
     exchange1031,
+    listing,
+    closingCosts,
     generatedAt: new Date().toISOString(),
     preview: {
       floodZoneLabel: floodZone.data?.fldZone ?? "—",

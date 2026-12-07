@@ -62,12 +62,17 @@
 | 41 | pending | Phase 11c: optional soft-preview HOI teaser (keep full property-type table post-unlock) |
 | 42 | done | Phase 12: 1031 exchange step-by-step numerical walkthrough in unlocked brief |
 | 43 | pending | Phase 12b: optional second scenario (vacation-home / related-party failure cases) |
-| 44 | pending | Phase 13a: enable AL multi-layer Zone A/B/C evacuation adapter + smoke |
-| 45 | pending | Phase 13b: enable MS after verified coastal polygon service + smoke |
+| 44 | blocked | Phase 13a: AL coastal — ALMS A/B/C layers miss Mobile/Gulf Shores samples; need verified AL polygon service |
+| 45 | in_progress | Phase 13b: enable MS via ALMS multi-layer Zone A/B/C adapter + smoke |
 | 46 | pending | Phase 13c: enable LA after parish/coastal polygon layer + smoke |
 | 47 | pending | Phase 13d: federal-only mode for remaining inland states (FEMA+USGS+claims; evac=none) |
 | 48 | pending | Phase 14: West Coast wave — CA / OR / WA (Seattle area) StateConfigs with evacuation polygons + state-code routing (same pattern as FL/GA/VA/MD) |
 | 49 | pending | Phase 14b: expand smoke-markets for CA/OR/WA coastal sample addresses |
+| 50 | in_progress | Phase 15: closing costs calculator (buyer+seller) driven by listing/MLS price + state fee profiles; unlocked brief section |
+| 51 | pending | Phase 15b: optional live MLS_LISTING_API_URL wiring; keep educational median / address-price fallback |
+| 52 | in_progress | Phase 16: unified address lookup UX — one search populates flood/evac, HOI, mortgage, closing costs, 1031, listing details (no separate tabs) |
+| 53 | pending | Phase 16b: soft-preview teaser strip listing every section that the unified lookup already computed |
+| 54 | pending | Phase 17: go-live notify — `scripts/notify-golive.mjs` + `docs/DEPLOY-STATUS.md` flag; email Justin when full sections are live on Vercel |
 
 
 ## Blockers log
@@ -79,6 +84,7 @@
 | 2026-12-06 | Vercel slug | Project still named `florida-flood-brief`; URL https://florida-flood-brief.vercel.app — rename optional. |
 | 2026-12-06 | LA market | Louisiana region registered with `enabled: false` until statewide evacuation adapter is ready. |
 | 2026-12-06 | Cursor bind-app-secrets | This agent run has `repoUrl: null`, so Cursor publish secret binding is blocked; configure secrets in Vercel per OPS-CHECKLIST. |
+| 2026-12-07 | AL coastal evac | ALMS Evacuation_Zones layers 4/5/6 hit MS coast (Biloxi/Gulfport); Mobile/Gulf Shores samples returned none — keep AL disabled. |
 
 ## Current pointer
 
@@ -91,7 +97,8 @@
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled; AL/MS stubs)
 - **Next geo:** Phase 13 inland Gulf (AL → MS → LA → federal-only), then **Phase 14 West Coast (CA / OR / WA Seattle)**
-- **Last updated:** 2026-12-07 ~12:45 America/Toronto
+- **Product:** Phase 15 closing costs + Phase 16 **unified address lookup** (one entry → all deal-cost sections) + Phase 17 Justin go-live alert
+- **Last updated:** 2026-12-07 ~12:47 America/Toronto
 
 ## Mortgage rates (nationwide)
 
@@ -158,3 +165,25 @@ Order of market expansion (do not skip ahead of data readiness):
    - Expect different hazard framing (tsunami / coastal flood / wildfire adjacency notes may differ from Atlantic hurricane letter zones); keep educational disclosures
 
 **Architecture rule:** add states via config + adapters only — do not rewrite the report pipeline.
+
+## Closing costs (buyer + seller)
+
+**Goal:** From the same address lookup, estimate **buyer-side** and **seller-side** closing costs using location-specific transfer taxes, recording fees, title/escrow sketches, and typical % fees. Drive math from listing/MLS price + property type when available; otherwise educational regional median (disclosed).
+
+**Shipped shape:** `listing` + `closingCosts` on `RiskReport`; unlocked UI beside mortgage / HOI / 1031.
+
+## Unified address lookup (Phase 16)
+
+**Product rule:** One address input. One `/api/report` build. Soft preview → lead gate → full brief. **No separate tabs or secondary searches** for mortgage, HOI, flood/evac, 1031, closing costs, or listing details — every section is populated from that single lookup’s `RiskReport`.
+
+**Flow**
+1. User types / picks an address (Census or Mapbox suggest).
+2. `buildRiskReport(address)` geocodes once, then fills FEMA, USGS, evac/surge, claims, premium, HOI, mortgage, listing, closing costs, 1031, resale.
+3. Soft preview shows map + flood/elev teasers and a **section strip** of what the unified lookup already prepared.
+4. Unlock returns the same stored report — all sections render in one scrollable brief.
+
+**Do not:** add per-section search boxes, multi-step wizards, or tabbed “tools” that re-query the address.
+
+## Justin go-live alert (Phase 17)
+
+After production deploy of the full-section brief, run `node scripts/notify-golive.mjs https://florida-flood-brief.vercel.app` to smoke unlock, write `docs/DEPLOY-STATUS.md` (`LIVE_FULL_SECTIONS`), and email Justin via Resend when `RESEND_API_KEY` is set.

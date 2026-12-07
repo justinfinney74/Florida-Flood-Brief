@@ -6,6 +6,12 @@ import { MapPreview } from "./MapPreview";
 import { justin } from "@/lib/justin";
 import type { GeocodeResult, RiskReport } from "@/lib/types";
 
+type UnifiedSection = {
+  id: string;
+  label: string;
+  ready: boolean;
+};
+
 type Preview = {
   address: string;
   lat: number;
@@ -15,6 +21,9 @@ type Preview = {
   sfha: boolean | null;
   regionCode: string;
   sourceNotes?: string[];
+  unifiedSections?: UnifiedSection[];
+  listingPriceUsd?: number | null;
+  listingPriceSource?: string | null;
 };
 
 type Step = "search" | "preview" | "report";
@@ -130,9 +139,9 @@ export function FloodFunnel() {
           Parcel Flood Check
         </h1>
         <p className="max-w-2xl text-lg text-[#9bb0b8]">
-          Type an address in Florida, Georgia, Virginia, Maryland, the Carolinas, or Houston/Galveston
-          coastal Texas. PFC pulls FEMA flood zone, elevation, evacuation context, and an educational
-          insurance band — then we can talk through what it means for your deal.
+          One address lookup builds the full deal brief: flood zone and evacuation status, homeowners
+          insurance band, mortgage payment examples, closing costs, 1031 notes, and listing-driven
+          property details — all from a single search.
         </p>
         {storageMode === "memory-token" && (
           <p className="max-w-2xl text-xs leading-relaxed text-[#9bb0b8]/90">
@@ -155,7 +164,7 @@ export function FloodFunnel() {
             }}
           >
             <label className="text-sm text-[#9bb0b8]" htmlFor="address">
-              Property address
+              MLS / property address — unified lookup
             </label>
             <input
               id="address"
@@ -165,6 +174,11 @@ export function FloodFunnel() {
               className="w-full rounded-xl border border-[#e8dcc8]/20 bg-[#0b1c24] px-4 py-3 text-[#f4f7f5] outline-none ring-[#2a9d8f] placeholder:text-[#9bb0b8]/70 focus:ring-2"
               autoComplete="street-address"
             />
+            <p className="text-xs leading-relaxed text-[#9bb0b8]">
+              Returns flood + evacuation, homeowners insurance, mortgage examples, closing costs
+              (buyer &amp; seller), 1031 eligibility notes, and listing details together — not separate
+              searches.
+            </p>
             {suggestions.length > 0 && (
               <ul className="overflow-hidden rounded-xl border border-[#e8dcc8]/15 bg-[#0b1c24]">
                 {suggestions.map((s) => (
@@ -188,7 +202,7 @@ export function FloodFunnel() {
               disabled={loading || query.trim().length < 5}
               className="mt-2 inline-flex items-center justify-center rounded-xl bg-[#2a9d8f] px-5 py-3 font-medium text-[#0a151a] transition hover:bg-[#34b3a3] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {loading ? "Preparing your brief…" : "Check flood risk"}
+              {loading ? "Running unified lookup…" : "Look up this address"}
             </button>
             {!process.env.NEXT_PUBLIC_MAPBOX_TOKEN && (
               <p className="text-xs text-[#9bb0b8]">
@@ -210,7 +224,9 @@ export function FloodFunnel() {
           <div className="glass overflow-hidden rounded-2xl">
             <MapPreview lat={preview.lat} lng={preview.lng} className="h-64 w-full sm:h-80" />
             <div className="space-y-2 p-5">
-              <p className="text-sm text-[#9bb0b8]">{preview.regionCode} · soft preview</p>
+              <p className="text-sm text-[#9bb0b8]">
+                {preview.regionCode} · unified lookup · soft preview
+              </p>
               <h2 className="font-display text-2xl text-[#f4f7f5]">{preview.address}</h2>
               <div className="grid grid-cols-3 gap-3 pt-2 text-sm">
                 <Stat label="FEMA zone" value={preview.floodZoneLabel} />
@@ -220,6 +236,39 @@ export function FloodFunnel() {
                   value={preview.sfha == null ? "—" : preview.sfha ? "Yes" : "No"}
                 />
               </div>
+              {preview.listingPriceUsd != null && (
+                <p className="pt-2 text-sm text-[#9bb0b8]">
+                  Listing price driver:{" "}
+                  <span className="text-[#e8dcc8]">
+                    ${preview.listingPriceUsd.toLocaleString()}
+                  </span>
+                  {preview.listingPriceSource
+                    ? ` · ${preview.listingPriceSource.replace(/_/g, " ")}`
+                    : ""}
+                </p>
+              )}
+              {preview.unifiedSections && preview.unifiedSections.length > 0 && (
+                <div className="pt-3">
+                  <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+                    Prepared from this one search
+                  </p>
+                  <ul className="mt-2 flex flex-wrap gap-2">
+                    {preview.unifiedSections.map((s) => (
+                      <li
+                        key={s.id}
+                        className={`rounded-md border px-2.5 py-1 text-xs ${
+                          s.ready
+                            ? "border-[#2a9d8f]/40 text-[#e8dcc8]"
+                            : "border-[#e8dcc8]/15 text-[#9bb0b8]"
+                        }`}
+                      >
+                        {s.label}
+                        {s.ready ? "" : " · pending"}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {step === "preview" &&
                 preview.sourceNotes &&
                 preview.sourceNotes.length > 0 && (
@@ -235,8 +284,11 @@ export function FloodFunnel() {
           {step === "preview" && (
             <div className="glass relative rounded-2xl p-5 sm:p-6">
               <div className="locked-blur space-y-3 opacity-70">
-                <h3 className="font-display text-xl">Full flood brief</h3>
-                <p>Evacuation level, surge planning context, premium band, claims sample, resale note…</p>
+                <h3 className="font-display text-xl">Full deal brief</h3>
+                <p>
+                  Flood &amp; evacuation, homeowners band, mortgage examples, closing costs, 1031
+                  walkthrough, listing details…
+                </p>
                 <div className="h-24 rounded-lg bg-[#0b1c24]/80" />
                 <div className="h-16 rounded-lg bg-[#0b1c24]/80" />
               </div>
@@ -246,8 +298,8 @@ export function FloodFunnel() {
               >
                 <h3 className="font-display text-2xl text-[#f4f7f5]">Unlock your brief</h3>
                 <p className="text-sm text-[#9bb0b8]">
-                  Leave your name and email so {justin.name} can follow up — then the full report
-                  opens instantly.
+                  Leave your name and email so {justin.name} can follow up — every section from this
+                  lookup opens in one brief.
                 </p>
                 <input
                   required
@@ -275,7 +327,7 @@ export function FloodFunnel() {
                   disabled={loading}
                   className="rounded-xl bg-[#2a9d8f] px-4 py-3 font-medium text-[#0a151a] disabled:opacity-50"
                 >
-                  {loading ? "Unlocking…" : "Send my flood brief"}
+                  {loading ? "Unlocking…" : "Open full brief"}
                 </button>
               </form>
             </div>
@@ -424,6 +476,7 @@ function ReportPanel({
       </Section>
       {report.homeowners && <HomeownersSection homeowners={report.homeowners} />}
       {report.mortgage && <MortgageSection mortgage={report.mortgage} />}
+      {report.closingCosts && <ClosingCostsSection closingCosts={report.closingCosts} />}
       {report.exchange1031 && <Exchange1031Section exchange1031={report.exchange1031} />}
       <Section title="NFIP claims sample" status={report.claims.status}>
         {report.claims.data ? (
@@ -599,6 +652,73 @@ function MortgageSection({
 function money(n: number | undefined): string | null {
   if (n == null) return null;
   return `$${n.toLocaleString()}`;
+}
+
+function ClosingCostsSection({
+  closingCosts,
+}: {
+  closingCosts: RiskReport["closingCosts"];
+}) {
+  const data = closingCosts.data;
+  if (!data) {
+    return (
+      <Section title="Closing costs estimate (educational)" status={closingCosts.status}>
+        <p>{closingCosts.note}</p>
+        <SourceLine source={closingCosts.source} />
+      </Section>
+    );
+  }
+
+  return (
+    <Section title="Closing costs estimate (educational)" status={closingCosts.status}>
+      <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+        {data.regionCode} · {data.propertyTypeLabel} · price $
+        {data.priceUsd.toLocaleString()} ({data.priceSource.replace(/_/g, " ")})
+      </p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="rounded-lg border border-[#e8dcc8]/10 bg-[#0b1c24]/50 p-3">
+          <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">Buyer-side total</p>
+          <p className="mt-1 text-lg tabular-nums text-[#e8dcc8]">
+            ${data.buyerTotalUsd.toLocaleString()}
+          </p>
+          <ul className="mt-2 space-y-1 text-xs text-[#9bb0b8]">
+            {data.buyerLines.map((line) => (
+              <li key={line.id} className="flex justify-between gap-2">
+                <span>{line.label}</span>
+                <span className="shrink-0 tabular-nums text-[#e8dcc8]">
+                  ${line.amountUsd.toLocaleString()}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="rounded-lg border border-[#e8dcc8]/10 bg-[#0b1c24]/50 p-3">
+          <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">Seller-side total</p>
+          <p className="mt-1 text-lg tabular-nums text-[#e8dcc8]">
+            ${data.sellerTotalUsd.toLocaleString()}
+          </p>
+          <ul className="mt-2 space-y-1 text-xs text-[#9bb0b8]">
+            {data.sellerLines.map((line) => (
+              <li key={line.id} className="flex justify-between gap-2">
+                <span>{line.label}</span>
+                <span className="shrink-0 tabular-nums text-[#e8dcc8]">
+                  ${line.amountUsd.toLocaleString()}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+      <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-[#9bb0b8]">
+        {data.assumptions.map((a) => (
+          <li key={a}>{a}</li>
+        ))}
+      </ul>
+      <p className="mt-2 text-sm text-[#9bb0b8]">{data.method}</p>
+      <p className="text-sm text-[#9bb0b8]">{data.disclaimer}</p>
+      <SourceLine source={closingCosts.source} />
+    </Section>
+  );
 }
 
 function Exchange1031Section({

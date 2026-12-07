@@ -44,6 +44,10 @@ export async function lookupEvacuationZone(
     return { status: "skipped", source: adapter.label, note: adapter.note };
   }
 
+  if (adapter.kind === "arcgis-layered") {
+    return lookupLayered(adapter, lat, lng);
+  }
+
   try {
     let attrs = await queryArcGisPoint<Record<string, unknown>>(adapter.url, lat, lng);
 
@@ -81,6 +85,43 @@ export async function lookupEvacuationZone(
       };
     }
     return mapEvac(adapter, attrs);
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source: adapter.label,
+      note: e instanceof Error ? e.message : "Request failed",
+    };
+  }
+}
+
+async function lookupLayered(
+  adapter: Extract<EvacuationAdapterConfig, { kind: "arcgis-layered" }>,
+  lat: number,
+  lng: number,
+): Promise<SourceResult<EvacuationData>> {
+  try {
+    for (const layer of adapter.layers) {
+      const attrs = await queryArcGisPoint<Record<string, unknown>>(layer.url, lat, lng);
+      if (!attrs) continue;
+      const levelField = layer.fields?.level;
+      const fromAttr = levelField ? readAttr(attrs, levelField) : null;
+      const level = fromAttr != null ? String(fromAttr) : layer.level;
+      return {
+        status: "ok",
+        source: adapter.label,
+        data: {
+          level,
+          stormCategory: null,
+          windVelocityMph: null,
+          surgeHeightFt: null,
+        },
+      };
+    }
+    return {
+      status: "unavailable",
+      source: adapter.label,
+      note: "No evacuation polygon at this point across zone layers A–C.",
+    };
   } catch (e) {
     return {
       status: "unavailable",

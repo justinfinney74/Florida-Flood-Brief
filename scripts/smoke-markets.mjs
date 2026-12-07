@@ -10,6 +10,7 @@ const cases = [
   { label: "GA Savannah", address: "2 E Bay St, Savannah, GA 31401", expectRegion: "GA" },
   { label: "VA Virginia Beach", address: "1 Columbus Center, Virginia Beach, VA 23462", expectRegion: "VA" },
   { label: "MD Ocean City", address: "4001 Coastal Hwy, Ocean City, MD 21842", expectRegion: "MD" },
+  { label: "MS Gulfport", address: "1600 25th Ave, Gulfport, MS 39501", expectRegion: "MS" },
   { label: "TX Galveston", address: "2100 Strand St, Galveston, TX 77550", expectRegion: "TX" },
   { label: "NC Kill Devil Hills", address: "101 S Virginia Dare Trl, Kill Devil Hills, NC 27948", expectRegion: "NC" },
   { label: "SC Charleston", address: "200 Meeting St, Charleston, SC 29401", expectRegion: "SC" },

@@ -1,6 +1,14 @@
 import { Resend } from "resend";
 import { justin } from "./justin";
 
+function notifyTarget(): { apiKey: string | null; to: string; from: string } {
+  return {
+    apiKey: process.env.RESEND_API_KEY?.trim() || null,
+    to: process.env.JUSTIN_NOTIFY_EMAIL?.trim() || justin.email,
+    from: process.env.RESEND_FROM_EMAIL?.trim() || "Flood Brief <onboarding@resend.dev>",
+  };
+}
+
 export async function notifyJustinLead(input: {
   name: string;
   email: string;
@@ -9,9 +17,7 @@ export async function notifyJustinLead(input: {
   searchId: string;
   floodZone?: string;
 }): Promise<{ sent: boolean; reason?: string }> {
-  const apiKey = process.env.RESEND_API_KEY?.trim();
-  const to = process.env.JUSTIN_NOTIFY_EMAIL?.trim() || justin.email;
-  const from = process.env.RESEND_FROM_EMAIL?.trim() || "Flood Brief <onboarding@resend.dev>";
+  const { apiKey, to, from } = notifyTarget();
 
   if (!apiKey) {
     return { sent: false, reason: "RESEND_API_KEY not configured" };
@@ -39,6 +45,45 @@ export async function notifyJustinLead(input: {
     return {
       sent: false,
       reason: e instanceof Error ? e.message : "Resend send failed",
+    };
+  }
+}
+
+/** Alert Justin the moment the full-section product is live on Vercel. */
+export async function notifyJustinGoLive(input: {
+  url: string;
+  sections: string[];
+  verifiedAt: string;
+}): Promise<{ sent: boolean; reason?: string; to?: string }> {
+  const { apiKey, to, from } = notifyTarget();
+
+  if (!apiKey) {
+    return { sent: false, reason: "RESEND_API_KEY not configured", to };
+  }
+
+  try {
+    const resend = new Resend(apiKey);
+    await resend.emails.send({
+      from,
+      to,
+      subject: "PFC live on Vercel — full brief sections ready",
+      text: [
+        "Parcel Flood Check is deployed and viewable.",
+        `URL: ${input.url}`,
+        `Verified: ${input.verifiedAt}`,
+        "",
+        "Sections live in the unlocked brief:",
+        ...input.sections.map((s) => `• ${s}`),
+        "",
+        "Open the URL, run an address, unlock with name/email, and walk the new deal-cost sections with clients.",
+      ].join("\n"),
+    });
+    return { sent: true, to };
+  } catch (e) {
+    return {
+      sent: false,
+      reason: e instanceof Error ? e.message : "Resend send failed",
+      to,
     };
   }
 }

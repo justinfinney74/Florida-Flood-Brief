@@ -10,6 +10,15 @@ export type BBox = {
   maxLat: number;
 };
 
+export type EvacuationArcGisFields = {
+  level: string;
+  stormCategory?: string;
+  windVelocityMph?: string;
+  surgeHeightFt?: string;
+  countyName?: string;
+  emWeb?: string;
+};
+
 export type EvacuationAdapterConfig =
   | {
       kind: "arcgis-point";
@@ -17,14 +26,18 @@ export type EvacuationAdapterConfig =
       label: string;
       url: string;
       /** Attribute map — field names vary by county/state layer */
-      fields: {
+      fields: EvacuationArcGisFields;
+    }
+  | {
+      /** Query several zone layers in priority order (e.g. A then B then C). */
+      kind: "arcgis-layered";
+      label: string;
+      layers: Array<{
+        url: string;
+        /** Fixed zone letter when the layer is zone-specific */
         level: string;
-        stormCategory?: string;
-        windVelocityMph?: string;
-        surgeHeightFt?: string;
-        countyName?: string;
-        emWeb?: string;
-      };
+        fields?: Partial<EvacuationArcGisFields>;
+      }>;
     }
   | {
       kind: "none";
