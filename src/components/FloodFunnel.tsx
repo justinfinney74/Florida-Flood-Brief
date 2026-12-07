@@ -252,10 +252,24 @@ export function FloodFunnel() {
           <div className="glass overflow-hidden rounded-2xl">
             <MapPreview lat={preview.lat} lng={preview.lng} className="h-64 w-full sm:h-80" />
             <div className="space-y-2 p-5">
-              <p className="text-sm text-[#9bb0b8]">
-                {preview.regionCode} · unified lookup · soft preview
+              <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+                Soft preview · {preview.regionCode}
               </p>
               <h2 className="font-display text-2xl text-[#f4f7f5]">{preview.address}</h2>
+              {(() => {
+                const county = previewCounty(preview);
+                const hasJust =
+                  preview.listingPriceSource === "assessed_just_value" &&
+                  preview.listingPriceUsd != null;
+                // Primary headline is always Assessed Just Value when the assessor
+                // promoted listing.priceUsd — never replace with soft-preview chrome.
+                const justUsd = hasJust ? preview.listingPriceUsd : null;
+                return (
+                  <p className="pt-1 text-base font-medium leading-snug text-[#e8dcc8]">
+                    {priceLine("Assessed Just Value", justUsd, county)}
+                  </p>
+                );
+              })()}
               <div className="grid grid-cols-2 gap-3 pt-2 text-sm sm:grid-cols-4">
                 <Stat label="FEMA flood" value={preview.floodZoneLabel} />
                 <Stat label="Elevation" value={elevLabel} />
@@ -269,18 +283,8 @@ export function FloodFunnel() {
                 />
               </div>
               <div className="space-y-1 pt-2 text-sm text-[#9bb0b8]">
-                <p>
-                  <span className="text-[#e8dcc8]">
-                    {priceLine(
-                      "Assessed Just Value",
-                      preview.listingPriceSource === "assessed_just_value"
-                        ? preview.listingPriceUsd
-                        : null,
-                      preview.county,
-                    )}
-                  </span>
-                </p>
                 {(() => {
+                  const county = previewCounty(preview);
                   const hasJust =
                     preview.listingPriceSource === "assessed_just_value";
                   const secondaryUsd = hasJust
@@ -305,7 +309,7 @@ export function FloodFunnel() {
                   return (
                     <p>
                       <span className="text-[#e8dcc8]">
-                        {priceLine(secondaryLabel, secondaryUsd, preview.county)}
+                        {priceLine(secondaryLabel, secondaryUsd, county)}
                       </span>
                       <span className="text-[#9bb0b8]/80">
                         {" "}
@@ -324,7 +328,7 @@ export function FloodFunnel() {
                             ? `Assessor last sale ${preview.lastSaleDate}`
                             : "Assessor last sale",
                           preview.lastSalePriceUsd,
-                          preview.county,
+                          previewCounty(preview),
                         )}
                       </span>
                       <span className="text-[#9bb0b8]/80">
@@ -901,6 +905,16 @@ function countyDisplayName(county: string | null | undefined): string | null {
   const c = county.trim();
   if (/county/i.test(c) || /\(.*\)/.test(c)) return c;
   return `${c} County`;
+}
+
+/**
+ * Soft-preview county for `Label: $amount (County)` lines.
+ * Prefer API `preview.county` (parcel tax / hazards); never invent a price label
+ * from the "soft preview" chrome.
+ */
+function previewCounty(preview: Preview): string | null {
+  if (preview.county?.trim()) return preview.county.trim();
+  return null;
 }
 
 /** `$2,140,456 (Manatee County)` — amount first, county in parentheses after. */

@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-07 — Soft-preview price chrome vs Assessed Just Value
+
+### Original design / UI
+
+| Path | Role |
+|------|------|
+| `src/components/FloodFunnel.tsx` | Soft-preview eyebrow → discrete `Soft preview · {region}` (no longer `region · unified lookup · soft preview`, which read like a price substitute). Assessed Just Value `priceLine` moved above FEMA chips as the primary headline; `previewCounty()` isolates county for `(Manatee County)` parentheses |
+
+**Root cause (prod check):** `https://florida-flood-brief.vercel.app` still serves pre-`423afcb` JS (`Listing price driver` in `page-8f3a01d1ada08967.js`) — not tip `5e6b72b`. Manatee adapter is fine locally (`assessed_just_value` $2,140,456). Soft-preview chrome was the string users mistook for a missing just-value line; no assessor swallow path.
+
 ## 2026-12-07 — prefer-const lint fix (assessor street parsers)
 
 ### Original code
