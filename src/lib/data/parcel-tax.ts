@@ -4799,6 +4799,366 @@ async function lookupNycPluto(
   }
 }
 
+const ALEXANDRIA_VA_PARCELS_URL =
+  "https://maps.alexandriava.gov/arcgis/rest/services/alxParcelsWm/MapServer/0/query";
+const ALEXANDRIA_VA_OUT_FIELDS =
+  "PID_GIS,ADDRESS_GIS,LAND_CYR,IMP_CYR,TOT_CYR,LAND_SF,ZONING,ACCOUNTNO";
+
+async function queryAlexandriaVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const where = `UPPER(ADDRESS_GIS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(ALEXANDRIA_VA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ALEXANDRIA_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "TOT_CYR"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupAlexandriaVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "City of Alexandria VA parcels (TOT_CYR current-year total)";
+  try {
+    const attrs =
+      (await queryAlexandriaVaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(ALEXANDRIA_VA_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Alexandria VA parcel matched this address/point.",
+      };
+    }
+    const tot = num(readAttr(attrs, "TOT_CYR"));
+    const land = num(readAttr(attrs, "LAND_CYR"));
+    const imp = num(readAttr(attrs, "IMP_CYR"));
+    const market = tot != null && tot > 0 ? tot : null;
+    const pid = readAttr(attrs, "PID_GIS") ?? readAttr(attrs, "ACCOUNTNO");
+    const site = readAttr(attrs, "ADDRESS_GIS");
+    const sf = num(readAttr(attrs, "LAND_SF"));
+    const zone = readAttr(attrs, "ZONING");
+    const idStr = pid != null ? String(pid).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Alexandria (independent city)",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress: site != null ? `${String(site).trim()}, Alexandria VA` : null,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || imp != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${imp?.toLocaleString() ?? "—"} (Alexandria TOT_CYR).`
+                : "Alexandria current-year total assessed value — educational, not a listing price.",
+          },
+        ],
+        acres: sf != null && sf > 0 ? sf / 43560 : null,
+        landUse: zone != null ? String(zone) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.alexandriava.gov/real-estate-assessments",
+        imapLabel: idStr ? `Alexandria parcel ${idStr}` : "Alexandria Real Estate Assessments",
+        method:
+          "Address (ADDRESS_GIS) then point query on maps.alexandriava.gov alxParcelsWm (LAND_CYR / IMP_CYR / TOT_CYR).",
+        disclaimer:
+          "Alexandria TOT_CYR is the city assessor's current-year total — not a listing price or appraisal. Confirm with Real Estate Assessments.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Alexandria VA parcel request failed",
+    };
+  }
+}
+
+const EBR_TAX_PARCELS_URL =
+  "https://services.arcgis.com/KYvXadMcgf0K1EzK/arcgis/rest/services/Tax_Parcels_2026/FeatureServer/0/query";
+const EBR_OUT_FIELDS =
+  "ASSESSMENT_NUM,PHYSICAL_ADDRESS,SUM_FAIR_MARKET_VALUE,SUM_ASSESSED_VALUE,SUM_LAND_VALUE,SUM_IMPROVEMENT_VALUE,OWNER";
+
+async function queryEbrByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const where = `UPPER(PHYSICAL_ADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(EBR_TAX_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", EBR_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const want = `${parts.num} `;
+  const feats = (json.features ?? [])
+    .map((f) => {
+      const site = String(readAttr(f.attributes, "PHYSICAL_ADDRESS") ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      const fmv = num(readAttr(f.attributes, "SUM_FAIR_MARKET_VALUE"));
+      const assessed = num(readAttr(f.attributes, "SUM_ASSESSED_VALUE"));
+      const market = fmv != null && fmv > 0 ? fmv : assessed != null && assessed > 0 ? assessed : 0;
+      const exact = site.startsWith(want) && site.includes(stem);
+      return { attrs: f.attributes, market, exact };
+    })
+    .filter((x) => x.market > 0 && x.exact)
+    .sort((a, b) => b.market - a.market);
+  return feats[0]?.attrs ?? null;
+}
+
+async function lookupEbrLa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "East Baton Rouge Tax Parcels 2026 (SUM_ASSESSED_VALUE)";
+  try {
+    const attrs =
+      (await queryEbrByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(EBR_TAX_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No East Baton Rouge tax parcel matched this address/point.",
+      };
+    }
+    const fmv = num(readAttr(attrs, "SUM_FAIR_MARKET_VALUE"));
+    const assessed = num(readAttr(attrs, "SUM_ASSESSED_VALUE"));
+    const land = num(readAttr(attrs, "SUM_LAND_VALUE"));
+    const improv = num(readAttr(attrs, "SUM_IMPROVEMENT_VALUE"));
+    const market =
+      fmv != null && fmv > 0 ? fmv : assessed != null && assessed > 0 ? assessed : null;
+    const acct = readAttr(attrs, "ASSESSMENT_NUM");
+    const site = readAttr(attrs, "PHYSICAL_ADDRESS");
+    const idStr = acct != null ? String(acct).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "East Baton Rouge",
+        regionCode: "LA",
+        parcelId: idStr,
+        situsAddress: site != null ? `${String(site).trim()}, Baton Rouge LA` : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: 2026,
+        history: [
+          {
+            year: 2026,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land $${land.toLocaleString()} · assessed $${assessed?.toLocaleString() ?? "—"} (EBR Tax Parcels 2026).`
+                : "East Baton Rouge assessed / fair-market totals — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.ebrassessor.com/",
+        imapLabel: idStr ? `EBR assessment ${idStr}` : "East Baton Rouge Assessor",
+        method:
+          "Address (PHYSICAL_ADDRESS) then point query on Tax_Parcels_2026 FeatureServer (SUM_ASSESSED_VALUE / SUM_FAIR_MARKET_VALUE).",
+        disclaimer:
+          "EBR assessed values are for tax purposes — not a listing price or appraisal. Confirm with the East Baton Rouge Parish Assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "East Baton Rouge parcel request failed",
+    };
+  }
+}
+
+const HINDS_MS_PARCELS_URL =
+  "https://services8.arcgis.com/dXKNoCSoFLBzx24o/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const HINDS_MS_OUT_FIELDS =
+  "PARNO,ALTPARNO,SITEADD,SCITY,SZIP,LANDVAL,IMPVAL1,IMPVAL2,TOTVAL,OWNNAME,TAXYEAR,GISACRES";
+
+function hindsMarket(attrs: Record<string, unknown>): number | null {
+  const tot = num(readAttr(attrs, "TOTVAL"));
+  if (tot != null && tot > 0) return tot;
+  const sum =
+    (num(readAttr(attrs, "LANDVAL")) ?? 0) +
+    (num(readAttr(attrs, "IMPVAL1")) ?? 0) +
+    (num(readAttr(attrs, "IMPVAL2")) ?? 0);
+  return sum > 0 ? sum : null;
+}
+
+async function queryHindsByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const where = `UPPER(SITEADD) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(HINDS_MS_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", HINDS_MS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? [])
+    .map((f) => ({ attrs: f.attributes, market: hindsMarket(f.attributes) }))
+    .filter((x) => x.market != null && x.market > 0)
+    .sort((a, b) => (b.market ?? 0) - (a.market ?? 0));
+  return feats[0]?.attrs ?? null;
+}
+
+async function lookupHindsMs(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Hinds County MS parcels (CAMA LANDVAL / IMPVAL / TOTVAL)";
+  try {
+    const attrs =
+      (await queryHindsByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(HINDS_MS_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hinds County MS parcel matched this address/point.",
+      };
+    }
+    const market = hindsMarket(attrs);
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const imp1 = num(readAttr(attrs, "IMPVAL1"));
+    const imp2 = num(readAttr(attrs, "IMPVAL2"));
+    const parno = readAttr(attrs, "PARNO") ?? readAttr(attrs, "ALTPARNO");
+    const site = readAttr(attrs, "SITEADD");
+    const city = readAttr(attrs, "SCITY");
+    const zip = readAttr(attrs, "SZIP");
+    const year = num(readAttr(attrs, "TAXYEAR"));
+    const acres = num(readAttr(attrs, "GISACRES"));
+    const idStr = parno != null ? String(parno).trim() : null;
+    const situs =
+      site != null
+        ? [String(site).trim(), city != null ? String(city).trim() : "Jackson", "MS", zip != null ? String(zip).trim() : ""]
+            .filter(Boolean)
+            .join(", ")
+            .replace(/,\s*$/, "")
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hinds",
+        regionCode: "MS",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year && year > 1990 ? year : null,
+        history: [
+          {
+            year: year && year > 1990 ? year : null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || imp1 != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${((imp1 ?? 0) + (imp2 ?? 0)).toLocaleString()} (Hinds CAMA).`
+                : "Hinds County CAMA total — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.hinds.ms.us/",
+        imapLabel: idStr ? `Hinds parcel ${idStr}` : "Hinds County parcels",
+        method:
+          "Address (SITEADD) then point query on Hinds County CAMA FeatureServer (TOTVAL or LANDVAL+IMPVAL).",
+        disclaimer:
+          "Hinds CAMA values are for tax purposes — not a listing price or appraisal. Confirm with the county tax assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Hinds County parcel request failed",
+    };
+  }
+}
+
 async function lookupManatee(
   lat: number,
   lng: number,
@@ -5079,6 +5439,50 @@ export async function lookupParcelTax(input: {
         input.lat <= 40.92));
   if (nycHint) {
     return lookupNycPluto(input.lat, input.lng, input.address);
+  }
+
+  const alexandriaVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("ALEXANDRIA") ||
+      addr.includes("ALEXANDRIA") ||
+      /\b2230[0-9]\b/.test(addr) ||
+      /\b2231[0-4]\b/.test(addr) ||
+      (input.lng >= -77.15 &&
+        input.lng <= -77.03 &&
+        input.lat >= 38.79 &&
+        input.lat <= 38.86));
+  if (alexandriaVaHint) {
+    return lookupAlexandriaVa(input.lat, input.lng, input.address);
+  }
+
+  const ebrHint =
+    input.regionCode === "LA" &&
+    (county.includes("EAST BATON ROUGE") ||
+      county.includes("BATON ROUGE") ||
+      addr.includes("BATON ROUGE") ||
+      /\b7080[0-9]\b/.test(addr) ||
+      /\b7081[0-9]\b/.test(addr) ||
+      (input.lng >= -91.3 &&
+        input.lng <= -90.9 &&
+        input.lat >= 30.3 &&
+        input.lat <= 30.6));
+  if (ebrHint) {
+    return lookupEbrLa(input.lat, input.lng, input.address);
+  }
+
+  const hindsHint =
+    input.regionCode === "MS" &&
+    (county.includes("HINDS") ||
+      county.includes("JACKSON") ||
+      addr.includes("JACKSON") ||
+      /\b3920[0-9]\b/.test(addr) ||
+      /\b3921[0-6]\b/.test(addr) ||
+      (input.lng >= -90.4 &&
+        input.lng <= -90.05 &&
+        input.lat >= 32.15 &&
+        input.lat <= 32.45));
+  if (hindsHint) {
+    return lookupHindsMs(input.lat, input.lng, input.address);
   }
 
   const miamiDadeHint =
@@ -5443,6 +5847,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO, Alexandria VA, East Baton Rouge LA, Hinds MS).",
   };
 }

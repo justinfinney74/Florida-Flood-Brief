@@ -64,6 +64,43 @@ Smoke: `601 E Kennedy Blvd, Tampa, FL` → FOLIO `1935570000`, JUST ≈ $74.3M (
 - **AL:** Mobile assessor ✓ + coastal evac ✓ → **full parity**  
 - **DC:** assessor ✓ · local evac ✗ (still federal-only polygons)
 
+## 2026-12-07 — Per-market completion reporting (standing)
+
+Justin: report **every single state/territory completion individually** as it finishes (assessor or local-evac). No batching multiple markets in one update.
+
+## 2026-12-07 — LA East Baton Rouge Tax Parcels (full parity)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupEbrLa` — Tax_Parcels_2026 FeatureServer; `SUM_ASSESSED_VALUE` / FMV via exact `PHYSICAL_ADDRESS` match |
+
+Smoke: `2001 S Sherwood Forest Blvd` → assessment `010-0240-6`, assessed ≈ $1.61M; `510 Oneal Ln` ≈ $211k.  
+**Parity:** LA assessor ✓ + local HES evac ✓ → **full parity**.
+
+## 2026-12-07 — MS Hinds CAMA (full parity)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHindsMs` — Hinds County CAMA FeatureServer; `TOTVAL` or `LANDVAL`+`IMPVAL` via `SITEADD` |
+
+Smoke: `226 N State St, Jackson, MS` → PARNO `000300000003000000`, ≈ $999.8k.  
+**Parity:** MS assessor ✓ + local ALMS evac ✓ → **full parity**.
+
+## 2026-12-07 — VA Alexandria TOT_CYR (full parity)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAlexandriaVa` — `maps.alexandriava.gov` alxParcelsWm; `TOT_CYR` / `LAND_CYR` / `IMP_CYR` via `ADDRESS_GIS` |
+
+Smoke: `301 King St, Alexandria, VA` → PID `075.01-01-03`, TOT_CYR ≈ $40.6M.  
+**Parity:** VA assessor ✓ + local VDEM evac ✓ → **full parity**.
+
 ## 2026-12-07 — NYC PLUTO AssessTot (NY assessor deepen)
 
 ### Original code / data-sourcing

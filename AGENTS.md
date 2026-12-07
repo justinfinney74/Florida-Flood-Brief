@@ -37,5 +37,5 @@ After the initial feature set is mapped (unified lookup with mortgage, flood, in
 5. **Prioritize by density and flood/coastal risk**, but keep marching the full backlog until all 56 hit the parity bar.
 6. For each market land: flood (where applicable), local evac, closing fees, utilities, assessor/iMap, property history, insurance bands — disclose gaps; never block the brief on one missing layer.
 7. Keep `docs/CONTINUOUS-PLAN.md` as the queue; re-arm `real-estate-plan-auto-advance` while any of the **56** lack full parity.
-8. **Report progress** when each market reaches full parity (or each adapter that lands).
+8. **Report every market individually** the moment it lands — assessor adapter **or** local-evac polygons **or** full parity. One market per update; **do not batch or summarize** multiple states/territories in a single progress report. Name the `regionCode`, what landed, and parity delta (assessor ✓/✗, local evac ✓/✗), then move to the next market only after that callout.
 9. **Always-on plan runner:** `/cursor/stores/self/plan-runner/` + `npm run plan:worker:start` + `npm run plan:resume` on wake; re-arm Cursor timer `real-estate-plan-auto-advance`.
