@@ -44,9 +44,9 @@ export default function AdminPage() {
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-10">
-      <h1 className="font-display text-3xl text-[#f4f7f5]">Justin · Lead inbox</h1>
+      <h1 className="font-display text-3xl text-[#f4f7f5]">Lead inbox</h1>
       <p className="mt-2 text-sm text-[#9bb0b8]">
-        Password defaults to <code>justin-flood-admin</code> unless ADMIN_PASSWORD is set.
+        Set <code>ADMIN_PASSWORD</code> for production; a local demo default applies when unset.
       </p>
       {storage === "memory-token" && (
         <p className="mt-3 text-sm text-[#9bb0b8]">

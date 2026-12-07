@@ -7,6 +7,22 @@
 
 ---
 
+## 2026-12-07 — Remove personal name from user-visible branding
+
+### Original design / UI
+
+| Path | Role |
+|------|------|
+| `src/components/FloodFunnel.tsx` | Hero “PFC” only (no personal name); neutral unlock/CTA/note copy |
+| `src/app/page.tsx` | About/contact copy without personal name |
+| `src/app/admin/page.tsx` | “Lead inbox” title; no personal name in heading |
+| `src/lib/justin.ts` | Contact profile display name → Parcel Flood Check |
+| `src/lib/legal.ts` | LEGAL_OWNER_NAME / IP_SHORT / section disclaimers → product name |
+| `src/lib/data/premium.ts`, `insights.ts` | Neutral agent/heuristic attribution |
+| `src/components/SiteFooter.tsx` | IP line muted to match discreet banner treatment |
+
+Internal code identifiers (`justin.ts`, notify helpers, admin password default string) unchanged for compatibility.
+
 ## 2026-12-07 — Soften unlocked-brief IP banner
 
 ### Original design / UI

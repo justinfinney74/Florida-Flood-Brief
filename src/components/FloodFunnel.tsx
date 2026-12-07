@@ -155,7 +155,7 @@ export function FloodFunnel() {
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-8 px-4 pb-20 pt-10 sm:px-6">
       <header className="anim-rise flex flex-col gap-4">
-        <p className="text-sm uppercase tracking-[0.22em] text-[#2a9d8f]">PFC · {justin.name}</p>
+        <p className="text-sm uppercase tracking-[0.22em] text-[#2a9d8f]">PFC</p>
         <h1 className="font-display text-4xl leading-tight text-[#f4f7f5] sm:text-5xl md:text-6xl">
           Parcel Flood Check
         </h1>
@@ -349,8 +349,8 @@ export function FloodFunnel() {
               >
                 <h3 className="font-display text-2xl text-[#f4f7f5]">Unlock your brief</h3>
                 <p className="text-sm text-[#9bb0b8]">
-                  Leave your name and email so {justin.name} can follow up — every section from this
-                  lookup opens in one brief.
+                  Leave your name and email for follow-up — every section from this lookup opens in
+                  one brief.
                 </p>
                 <input
                   required
@@ -382,7 +382,7 @@ export function FloodFunnel() {
                 </button>
                 <p className="text-[10px] leading-relaxed text-[#9bb0b8]">
                   By unlocking you agree this brief is educational only (not advice or a guarantee)
-                  and acknowledge Justin’s{" "}
+                  and acknowledge{" "}
                   <Link className="text-[#2a9d8f] underline-offset-2 hover:underline" href="/terms">
                     Terms
                   </Link>{" "}
@@ -420,7 +420,7 @@ export function FloodFunnel() {
 
       <aside className="anim-rise glass flex flex-col gap-4 rounded-2xl p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
         <div className="max-w-2xl">
-          <p className="font-display text-xl text-[#f4f7f5]">A note from {justin.name}</p>
+          <p className="font-display text-xl text-[#f4f7f5]">About this brief</p>
           <p className="mt-2 text-sm leading-relaxed text-[#9bb0b8]">{justin.note}</p>
         </div>
         <a
@@ -482,12 +482,12 @@ function ReportPanel({
         <p className="rounded-lg border border-[#e8dcc8]/15 bg-[#0b1c24]/70 px-3 py-2 text-xs text-[#9bb0b8]">
           Lead saved for this session
           {emailNotify.reason ? ` — email notify skipped (${emailNotify.reason})` : ""}. Set{" "}
-          <code>RESEND_API_KEY</code> when you want Justin notified by email automatically.
+          <code>RESEND_API_KEY</code> when you want unlock email notify enabled.
         </p>
       )}
       {emailNotify?.sent && (
         <p className="rounded-lg border border-[#2a9d8f]/25 bg-[#0b1c24]/70 px-3 py-2 text-xs text-[#9bb0b8]">
-          Justin was emailed about this unlock.
+          Unlock notification email was sent.
         </p>
       )}
       <Section title="FEMA flood zone" status={report.floodZone.status}>
@@ -592,9 +592,7 @@ function ReportPanel({
         </Section>
       )}
       <div className="rounded-xl border border-[#2a9d8f]/35 bg-[#0b1c24]/80 p-4">
-        <p className="text-xs uppercase tracking-[0.16em] text-[#2a9d8f]">
-          A note from {justin.name}
-        </p>
+        <p className="text-xs uppercase tracking-[0.16em] text-[#2a9d8f]">About this brief</p>
         <p className="mt-2 text-sm leading-relaxed text-[#f4f7f5]/90">{justin.note}</p>
         <p className="mt-3 text-xs text-[#9bb0b8]">
           {justin.title} · {justin.market}
@@ -607,7 +605,7 @@ function ReportPanel({
           rel="noreferrer"
           className="mt-4 inline-flex w-full items-center justify-center rounded-xl bg-[#2a9d8f] px-4 py-3 font-medium text-[#0a151a]"
         >
-          Book time with {justin.name}
+          Book a walkthrough
         </a>
       </div>
       <footer className="border-t border-[#e8dcc8]/10 pt-3 text-[10px] leading-relaxed text-[#9bb0b8]/60">

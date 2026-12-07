@@ -7,7 +7,7 @@
  * before sale or broad public launch.
  */
 
-export const LEGAL_OWNER_NAME = "Justin";
+export const LEGAL_OWNER_NAME = "Parcel Flood Check";
 export const LEGAL_PRODUCT_NAME = "PFC (Parcel Flood Check)";
 export const LEGAL_YEAR = new Date().getFullYear();
 
@@ -16,7 +16,7 @@ export const COPYRIGHT_NOTICE = `© ${LEGAL_YEAR} ${LEGAL_OWNER_NAME}. ${LEGAL_P
 
 /** Compact IP line for cramped UI. */
 export const IP_SHORT =
-  "Proprietary IP of Justin — content, data compilations, code, design & branding. All rights reserved.";
+  "Proprietary IP of Parcel Flood Check — content, data compilations, code, design & branding. All rights reserved.";
 
 /**
  * Master liability disclaimer — educational / public-records / no advice /
@@ -26,7 +26,7 @@ export const LIABILITY_DISCLAIMER = `${LEGAL_PRODUCT_NAME} provides educational 
 
 /** One-liner under each data section. */
 export const SECTION_DISCLAIMER_SHORT =
-  "Educational only · public-records / estimate based · not professional advice · not a guarantee · no personal liability for Justin or assignees";
+  "Educational only · public-records / estimate based · not professional advice · not a guarantee · no personal liability for Parcel Flood Check or assignees";
 
 export const SECTION_LABELS = [
   "mortgage estimates",
@@ -41,5 +41,5 @@ export const SECTION_LABELS = [
 ] as const;
 
 export function sectionDisclaimer(topic: string): string {
-  return `${topic}: educational illustration only, derived from public records or models where noted — not advice, not a guarantee. Justin and any future owner of this app bear no personal liability for decisions you make based on this section.`;
+  return `${topic}: educational illustration only, derived from public records or models where noted — not advice, not a guarantee. Parcel Flood Check and any future owner of this app bear no personal liability for decisions you make based on this section.`;
 }
