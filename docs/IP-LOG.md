@@ -7,6 +7,14 @@
 
 ---
 
+## 2026-12-07 — About tagline (address-level, all-in-one)
+
+### Original design / UI
+
+| Path | Role |
+|------|------|
+| `src/app/page.tsx` | Under “Built for real estate diligence”: discreet tagline “Parcel and Property USA is an address-level, all-in-one property diligence report.” |
+
 ## 2026-12-07 — Assessed Just Value headline + county-tagged prices
 
 ### Premium estimation & scoring / price display (v2026-12-07-just-primary)

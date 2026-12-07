@@ -40,10 +40,13 @@ export default function HomePage() {
       <section id="about" className="mx-auto w-full max-w-5xl px-4 pb-12 sm:px-6">
         <p className="text-sm uppercase tracking-[0.18em] text-[#2a9d8f]">About</p>
         <h2 className="font-display mt-2 text-3xl text-[#f4f7f5]">Built for real estate diligence</h2>
+        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#9bb0b8]">
+          Parcel and Property USA is an address-level, all-in-one property diligence report.
+        </p>
         <p className="mt-3 max-w-2xl text-[#9bb0b8]">
-          Parcel and Property USA is an address-level flood brief for deals: public FEMA zone, elevation, evacuation or
-          surge notes where available, and an educational insurance band. Estimates are labeled as
-          educational — not quotes or official determinations.
+          One address opens public FEMA zone, elevation, evacuation or surge notes where available,
+          and an educational insurance band. Estimates are labeled as educational — not quotes or
+          official determinations.
         </p>
       </section>
 
