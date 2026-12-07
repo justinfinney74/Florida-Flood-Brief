@@ -70,7 +70,7 @@ export async function lookupEvacuationZone(
             attrs = countyAttrs;
             const level = readAttr(countyAttrs, upgraded.adapter.fields.level);
             if (level != null) {
-              return mapEvac(upgraded.adapter, countyAttrs);
+              return mapEvacMaybeResolveDcRoute(upgraded.adapter, countyAttrs);
             }
           }
         }
@@ -84,7 +84,7 @@ export async function lookupEvacuationZone(
         note: "No evacuation polygon at this point (common for inland addresses).",
       };
     }
-    return mapEvac(adapter, attrs);
+    return mapEvacMaybeResolveDcRoute(adapter, attrs);
   } catch (e) {
     return {
       status: "unavailable",
@@ -139,6 +139,27 @@ async function lookupLayered(
   };
 }
 
+const DC_REGIONAL_EVAC_ROUTES_URL =
+  "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Public_Safety_WebMercator/MapServer/8/query";
+
+async function resolveDcEvacRouteName(evacId: string | number): Promise<string | null> {
+  const id = String(evacId).trim();
+  if (!/^\d+$/.test(id)) return null;
+  const url = new URL(DC_REGIONAL_EVAC_ROUTES_URL);
+  url.searchParams.set("where", `EVAC_ID=${id}`);
+  url.searchParams.set("outFields", "NAME,EVAC_ID");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const name = readAttr(json.features?.[0]?.attributes, "NAME");
+  return name != null ? String(name).trim() : null;
+}
+
 function mapEvac(
   adapter: Extract<EvacuationAdapterConfig, { kind: "arcgis-point" }>,
   attrs: Record<string, unknown>,
@@ -164,4 +185,20 @@ function mapEvac(
       surgeHeightFt: typeof surge === "number" ? surge : surge != null ? Number(surge) : null,
     },
   };
+}
+
+async function mapEvacMaybeResolveDcRoute(
+  adapter: Extract<EvacuationAdapterConfig, { kind: "arcgis-point" }>,
+  attrs: Record<string, unknown>,
+): Promise<SourceResult<EvacuationData>> {
+  const mapped = mapEvac(adapter, attrs);
+  if (mapped.status !== "ok" || !mapped.data) return mapped;
+  // DC block groups expose EVAC_ID2; resolve to the named HSEMA regional route.
+  if (adapter.url.includes("Evacuation_Route_Map") && adapter.fields.level === "EVAC_ID2") {
+    const routeName = await resolveDcEvacRouteName(mapped.data.level);
+    if (routeName) {
+      mapped.data.level = routeName;
+    }
+  }
+  return mapped;
 }

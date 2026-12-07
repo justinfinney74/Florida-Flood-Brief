@@ -3,6 +3,7 @@ import { alaska } from "./alaska";
 import { california } from "./california";
 import { connecticut } from "./connecticut";
 import { delaware } from "./delaware";
+import { districtOfColumbia } from "./district-of-columbia";
 import { federalOnlyStates } from "./federal-only";
 import { florida } from "./florida";
 import { georgia } from "./georgia";
@@ -55,6 +56,7 @@ export const nationalConfig: NationalConfig = {
     DE: delaware,
     HI: hawaii,
     AK: alaska,
+    DC: districtOfColumbia,
   },
 };
 

@@ -58,7 +58,7 @@ const SPECS: FederalSpec[] = [
   { code: "CO", name: "Colorado", stateFips: "08", bbox: { minLng: -109.06, minLat: 36.99, maxLng: -102.04, maxLat: 41.0 }, note: "Phase 24 Wave C: hail/wildfire WUI; HOI/closing/utilities profiles; Denver ODC parcels live." },
   // CT moved to connecticut.ts (DEMHS/DEEP hurricane evacuation 2014) — keep out of federal-only spread
   // DE moved to delaware.ts (Know Your Zone evacuation) — keep out of federal-only spread
-  { code: "DC", name: "District of Columbia", stateFips: "11", bbox: { minLng: -77.12, minLat: 38.79, maxLng: -76.91, maxLat: 38.99 } },
+  // DC moved to district-of-columbia.ts (HSEMA block-group → route assignment) — keep out of federal-only spread
   // HI moved to hawaii.ts (State GIS tsunami evacuation) — keep out of federal-only spread
   { code: "ID", name: "Idaho", stateFips: "16", bbox: { minLng: -117.24, minLat: 41.99, maxLng: -111.04, maxLat: 49.0 }, note: "Phase 24 Wave C: wildfire WUI / winter; HOI/closing/utilities profiles." },
   { code: "IL", name: "Illinois", stateFips: "17", bbox: { minLng: -91.51, minLat: 36.97, maxLng: -87.02, maxLat: 42.51 } },

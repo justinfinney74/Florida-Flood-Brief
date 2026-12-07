@@ -39,6 +39,6 @@ export const hawaii: StateConfig = {
   coverageNotes: [
     "Pacific deepen: HI State GIS Tsunami Evacuation Zones + national FEMA/USGS/OpenFEMA.",
     "Coastal points may need a short buffer to hit polygons; inland correctly returns none.",
-    "Assessor deepen still queued (public CAMA/value GIS not yet wired).",
+    "Assessor: Honolulu County ASMTGIS (CadastralTables/9) landvalue+buildingvalue via LEGDAT_ADDRESS / All_Parcels TMK join.",
   ],
 };

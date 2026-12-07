@@ -6176,6 +6176,298 @@ async function queryWyomingByAddress(
   );
 }
 
+const HI_ALL_PARCELS_URL =
+  "https://services.arcgis.com/tNJpAOha4mODLkXz/arcgis/rest/services/All_Parcels/FeatureServer/0/query";
+const HI_LEGDAT_ADDRESS_URL =
+  "https://services.arcgis.com/tNJpAOha4mODLkXz/arcgis/rest/services/LEGDAT_ADDRESS/FeatureServer/1/query";
+const HI_ASMTGIS_URL =
+  "https://services.arcgis.com/tNJpAOha4mODLkXz/arcgis/rest/services/CadastralTables/FeatureServer/9/query";
+const HI_FULL_ADDRESS_URL =
+  "https://services.arcgis.com/tNJpAOha4mODLkXz/arcgis/rest/services/Full_Address/FeatureServer/29/query";
+
+function normalizeHiTmk(raw: unknown): string | null {
+  if (raw == null) return null;
+  const digits = String(raw).replace(/\D/g, "");
+  if (digits.length >= 8) return digits.slice(-8);
+  if (digits.length > 0) return digits.padStart(8, "0");
+  return null;
+}
+
+async function queryHiAsmtByTmk(
+  tmk: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = tmk.replace(/'/g, "''");
+  const url = new URL(HI_ASMTGIS_URL);
+  url.searchParams.set("where", `tmk='${safe}'`);
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "tnettaxval DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  const valued = feats.find((f) => {
+    const net = num(readAttr(f.attributes, "tnettaxval"));
+    const land = num(readAttr(f.attributes, "landvalue"));
+    const bldg = num(readAttr(f.attributes, "buildingvalue"));
+    const sum = (land ?? 0) + (bldg ?? 0);
+    return (net != null && net > 0) || sum > 0;
+  });
+  return valued?.attributes ?? feats[0]?.attributes ?? null;
+}
+
+async function queryHiLegdatTmks(address: string): Promise<string[]> {
+  const parts = parseStreetParts(address);
+  if (!parts) return [];
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(AVE|AVENUE|ST|STREET|RD|ROAD|BLVD|DR|DRIVE|LN|LANE|HWY|WAY|CT|PL|PLACE|CIR|HI|HAWAII|HONOLULU)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || !/^\d+$/.test(parts.num)) return [];
+  const url = new URL(HI_LEGDAT_ADDRESS_URL);
+  url.searchParams.set(
+    "where",
+    `adrno=${parts.num} AND UPPER(adrstr) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", "tmk,parid,merged_address,adrno,adrstr");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "12");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return [];
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const tmks: string[] = [];
+  for (const f of json.features ?? []) {
+    const tmk = normalizeHiTmk(readAttr(f.attributes, "tmk"));
+    if (tmk && !tmks.includes(tmk)) tmks.push(tmk);
+  }
+  return tmks;
+}
+
+async function queryHiFullAddressPoint(
+  address: string,
+): Promise<{ lat: number; lng: number } | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(HI_FULL_ADDRESS_URL);
+  url.searchParams.set("where", `UPPER(fulladdr) LIKE '${safe}%'`);
+  url.searchParams.set("outFields", "fulladdr");
+  url.searchParams.set("returnGeometry", "true");
+  url.searchParams.set("outSR", "4326");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ geometry?: { x?: number; y?: number } }>;
+  };
+  const g = json.features?.[0]?.geometry;
+  if (g && typeof g.x === "number" && typeof g.y === "number") {
+    return { lat: g.y, lng: g.x };
+  }
+  return null;
+}
+
+async function queryHiParcelTmkAtPoint(
+  lat: number,
+  lng: number,
+): Promise<{ tmk: string; attrs: Record<string, unknown> } | null> {
+  const attrs = await queryArcGisPoint<Record<string, unknown>>(
+    HI_ALL_PARCELS_URL,
+    lat,
+    lng,
+  );
+  if (!attrs) return null;
+  const tmk = normalizeHiTmk(readAttr(attrs, "tmk"));
+  if (!tmk) return null;
+  return { tmk, attrs };
+}
+
+async function lookupHonoluluHi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Honolulu County ASMTGIS (landvalue + buildingvalue via TMK)";
+  try {
+    let tmk: string | null = null;
+    let parcelAttrs: Record<string, unknown> | null = null;
+    let situs: string | null = null;
+    let method =
+      "Point query All_Parcels → ASMTGIS (CadastralTables/9) by TMK.";
+
+    const legdatTmks = await queryHiLegdatTmks(address);
+    if (legdatTmks.length > 0) {
+      method =
+        "LEGDAT_ADDRESS (adrno/adrstr) → ASMTGIS (CadastralTables/9) by TMK.";
+      let best: { tmk: string; asmt: Record<string, unknown>; net: number } | null =
+        null;
+      for (const candidate of legdatTmks) {
+        const asmt = await queryHiAsmtByTmk(candidate);
+        if (!asmt) continue;
+        const land = num(readAttr(asmt, "landvalue")) ?? 0;
+        const bldg = num(readAttr(asmt, "buildingvalue")) ?? 0;
+        const net =
+          num(readAttr(asmt, "tnettaxval")) ?? (land > 0 || bldg > 0 ? land + bldg : 0);
+        if (!best || net > best.net) best = { tmk: candidate, asmt, net };
+      }
+      if (best) {
+        tmk = best.tmk;
+        const asmt = best.asmt;
+        const land = num(readAttr(asmt, "landvalue"));
+        const bldg = num(readAttr(asmt, "buildingvalue"));
+        const market =
+          num(readAttr(asmt, "tnettaxval")) ??
+          (land != null || bldg != null ? (land ?? 0) + (bldg ?? 0) : null);
+        const year = num(readAttr(asmt, "taxyr"));
+        const parid = readAttr(asmt, "parid");
+        const idStr = tmk;
+        situs = address.split(",")[0]?.trim() || null;
+        return {
+          status: "ok",
+          source,
+          data: {
+            county: "Honolulu",
+            regionCode: "HI",
+            parcelId: idStr,
+            situsAddress: situs ? `${situs}, HI` : null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            taxAmountEstimated: false,
+            valuationYear: year != null && Number.isFinite(year) ? Math.trunc(year) : null,
+            history: [
+              {
+                year: year != null && Number.isFinite(year) ? Math.trunc(year) : null,
+                assessedUsd: market != null && market > 0 ? market : null,
+                taxableUsd: null,
+                marketOrJustUsd: market != null && market > 0 ? market : null,
+                taxAmountUsd: null,
+                note: "Honolulu ASMTGIS landvalue+buildingvalue / tnettaxval — educational, not a listing price.",
+              },
+            ],
+            acres: null,
+            landUse: null,
+            yearBuilt: null,
+            livingAreaSqft: null,
+            lastSalePriceUsd: null,
+            lastSaleDate: null,
+            deedBook: null,
+            deedPage: null,
+            imapUrl: parid
+              ? `https://qpublic.schneidercorp.com/Application.aspx?AppID=1045&LayerID=23618&PageTypeID=4&PageID=9951&KeyValue=${encodeURIComponent(String(parid))}`
+              : "https://qpublic.schneidercorp.com/Application.aspx?AppID=1045&LayerID=23618&PageTypeID=2&PageID=9947",
+            imapLabel: idStr ? `HI TMK ${idStr}` : "Honolulu qPublic",
+            method,
+            disclaimer:
+              "Honolulu County Real Property Assessment values are for property tax — not a listing price or appraisal. Confirm on qPublic.",
+          },
+        };
+      }
+    }
+
+    const addrPoint = await queryHiFullAddressPoint(address);
+    const point = addrPoint ?? { lat, lng };
+    if (addrPoint) {
+      method =
+        "Full_Address point → All_Parcels TMK → ASMTGIS (CadastralTables/9).";
+    }
+    const parcel = await queryHiParcelTmkAtPoint(point.lat, point.lng);
+    if (parcel) {
+      tmk = parcel.tmk;
+      parcelAttrs = parcel.attrs;
+    }
+    if (!tmk) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Honolulu parcel TMK matched this address/point.",
+      };
+    }
+    const asmt = await queryHiAsmtByTmk(tmk);
+    if (!asmt) {
+      return {
+        status: "unavailable",
+        source,
+        note: `Parcel TMK ${tmk} found but ASMTGIS values unavailable.`,
+      };
+    }
+    const land = num(readAttr(asmt, "landvalue"));
+    const bldg = num(readAttr(asmt, "buildingvalue"));
+    const market =
+      num(readAttr(asmt, "tnettaxval")) ??
+      (land != null || bldg != null ? (land ?? 0) + (bldg ?? 0) : null);
+    const year = num(readAttr(asmt, "taxyr"));
+    const parid = readAttr(asmt, "parid");
+    const acres = num(readAttr(parcelAttrs, "rec_area_ac"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Honolulu",
+        regionCode: "HI",
+        parcelId: tmk,
+        situsAddress: situs
+          ? `${situs}, HI`
+          : address.split(",")[0]
+            ? `${address.split(",")[0]!.trim()}, HI`
+            : null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && Number.isFinite(year) ? Math.trunc(year) : null,
+        history: [
+          {
+            year: year != null && Number.isFinite(year) ? Math.trunc(year) : null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note: "Honolulu ASMTGIS landvalue+buildingvalue / tnettaxval — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: parid
+          ? `https://qpublic.schneidercorp.com/Application.aspx?AppID=1045&LayerID=23618&PageTypeID=4&PageID=9951&KeyValue=${encodeURIComponent(String(parid))}`
+          : "https://qpublic.schneidercorp.com/Application.aspx?AppID=1045&LayerID=23618&PageTypeID=2&PageID=9947",
+        imapLabel: `HI TMK ${tmk}`,
+        method,
+        disclaimer:
+          "Honolulu County Real Property Assessment values are for property tax — not a listing price or appraisal. Confirm on qPublic.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Honolulu parcel request failed",
+    };
+  }
+}
+
 async function lookupWyomingParcels(
   lat: number,
   lng: number,
@@ -8042,6 +8334,10 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "WY") {
     return lookupWyomingParcels(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "HI") {
+    return lookupHonoluluHi(input.lat, input.lng, input.address);
   }
 
   const kentDeHint =

@@ -7,6 +7,37 @@
 
 ---
 
+## 2026-12-07 — HI Honolulu ASMTGIS assessor (full parity)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHonoluluHi` — LEGDAT_ADDRESS / Full_Address / All_Parcels → TMK → CadastralTables ASMTGIS (`landvalue`+`buildingvalue`/`tnettaxval`) |
+| `src/lib/regions/hawaii.ts` | Coverage notes: assessor live alongside tsunami evac |
+
+Smoke: `2255 Kalakaua Ave, Honolulu` → TMK `26002006`, tnettaxval ≈ $835.0M (taxyr 2026).  
+**Parity:** HI assessor ✓ + local tsunami evac ✓ → **full parity**.
+
+## 2026-12-07 — DC HSEMA block-group route assignment (full parity)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/district-of-columbia.ts` | Evacuation Route Block Group MapServer/2 (`EVAC_ID2`) |
+| `src/lib/data/evacuation.ts` | Resolve `EVAC_ID2` → Public Safety Regional Evacuation Routes `NAME` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | DC promoted from federal-only |
+
+Smoke: Capitol Hill (−76.989, 38.890) → EVAC_ID2 `31` → **EAST CAPITOL STREET**.  
+**Parity:** DC assessor ✓ + local route-assignment polygons ✓ → **full parity** (disclosed: not lettered surge zones; not buffered route lines).  
+**Rejected:** buffering Regional Evacuation Routes polylines into corridors (would invent zones).
+
+## 2026-12-07 — VT local-evac unblock attempt (still blocked)
+
+Tried: VEM/VCGI statewide; Vermont Open Geodata Hub “evacuation” search (federated non-VT hits only — FL/RI/etc.); ANR Maps (no evac services); Burlington city ArcGIS folders (Assessor/PublicWorks/e911 — no evacuation polygons); FEMA NFHL/SFHA and dam inundation (flood/inundation ≠ official evacuation zones); university/GIS hub noise.  
+**Result:** no official Vermont evacuation-zone polygons. Keep `evac: none`; do not invent.
+
 ## 2026-12-07 — SD Minnehaha + MT DNRC + WY DOR parcels (assessor deepen)
 
 ### Original code / data-sourcing

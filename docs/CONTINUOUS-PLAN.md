@@ -138,9 +138,9 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 | 91 | done | Parity wave: **CA full parity** — LA County roll (land+imp) + SF Assessor closed roll; CA tsunami evac already live |
 | 92 | in_progress | Parity wave: **VA Alexandria TOT_CYR assessor live** (full parity with VDEM evac); SC assessor still pending (county GIS timeout/no values) |
 | 93 | done | Parity wave: **AL Mobile**, **MS Hinds**, **LA East Baton Rouge** assessors live — all three full parity with coastal/local evac |
-| 94 | in_progress | Parity wave: **VT VCGI** assessor live (evac still none); **MA/NJ/CT/NY/RI/DE/SC full parity** (Charleston ENERGOV APPRAISAL); ME/NH blocked; next VT/DC local-evac search then remaining assessor-only markets |
+| 94 | in_progress | Parity wave: **VT VCGI** assessor live (evac still none after unblock revisit); **MA/NJ/CT/NY/RI/DE/SC/HI/DC full parity**; ME/NH blocked; next remaining assessor-only + territories |
 | 95 | pending | Parity wave: remaining Midwest/Plains (IL Cook retry, IA/MO/KS/…) |
-| 96 | in_progress | Parity wave: **DC OTR NEWTOTAL assessor live** (evac still none); PR CRIM retry + GU/VI/AS/MP pending |
+| 96 | done | Parity wave: **DC OTR assessor + HSEMA block-group route assignment** → full parity (disclosed); PR CRIM retry + GU/VI/AS/MP pending |
 | 88 | done | Four-county audit fixes (Galveston state-token + GIS centroid; MD iMAP explicit fields; Cuyahoga valued-neighbor; Davidson Public SQ) — local 26/26 pass |
 | 89 | done | Always-on plan runner: disk queue + tmux worker + resume hook (`scripts/plan-runner/*`) |
 | 86 | done | Local fix pass (no deploy): FEMA NFHL retry+curl HTTP/1.1; Clark aoext_v TOTVAL÷0.35; Multnomah/Meck harden — prod Mult/Meck still `adapter not enabled` until redeploy |
@@ -163,9 +163,9 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 | 2026-12-07 | Maine assessor values | Statewide organized-town parcels expose situs only (no LAND/BLDG values); Portland/Bangor/Lewiston public GIS endpoints 404/unreachable. **Mitigated:** skip ME this pass; queued for Vision/town CAMA when public. |
 | 2026-12-07 | New Hampshire assessor values | GRANIT CAD folder token-required; Manchester/Nashua value FeatureServers not found. **Mitigated:** skip NH this pass; queued. |
 | 2026-12-07 | Oklahoma County assessor GIS | `gis.oklahomacounty.org` / `maps.oklahomacounty.org` DNS NXDOMAIN. **Resolved:** public AGO `TaxParcelsPublics_view` FeatureServer (`services8.arcgis.com/.../euhkr1dAJeQBIjV0`) + `okassessor.oklahomacounty.org` Property_Information MapServer/3 also reachable; adapter uses AGO view. |
-| 2026-12-07 | VT local evac polygons | No public statewide VEM / ArcGIS evacuation-zone FeatureServer found this pass. **Mitigated:** keep `evac: none` + NRI/NFHL; queued for revisit. |
-| 2026-12-07 | DC local evac polygons | DCGIS Public Safety layers expose regional evacuation **routes** (lines), not zone polygons. **Mitigated:** keep `evac: none`; queued if HSEMA publishes polygons. |
-| 2026-12-07 | HI assessor values | Honolulu/Oahu HOLIS + State ParcelsZoning layers are TMK/cadastral only (no assessed/market fields; `qpub_link` is portal deep-link). **Mitigated:** HI tsunami evac live; assessor queued until public CAMA values appear. |
+| 2026-12-07 | VT local evac polygons | **Revisited:** town (Burlington GIS), ANR Maps, VT Open Geodata Hub, university/federated hits, NFHL/SFHA/dam inundation — still **no** official VT evacuation-zone polygons (hub “evacuation” hits are non-VT). **Mitigated:** keep `evac: none` + NRI/NFHL; queued for revisit. |
+| 2026-12-07 | DC local evac polygons | **Resolved:** DCGIS_APPS `Evacuation_Route_Map` layer 2 = census block-group → `EVAC_ID2` route assignment (not buffered lines). Wired with disclosure; route NAME resolved from Public Safety layer 8. |
+| 2026-12-07 | HI assessor values | **Resolved:** Honolulu CadastralTables ASMTGIS (`landvalue`/`buildingvalue`/`tnettaxval`) via LEGDAT_ADDRESS / All_Parcels TMK join. |
 | 2026-12-07 | ND Cass assessor values | Cass OpenData Tax Parcels expose PIN/address/acres only — no assessed/market fields (values on `proptax.casscountynd.gov` portal, not GIS). **Mitigated:** skip ND this pass; queued. |
 | 2026-12-07 | WV/KY PVA GIS | No verified public PVA/parcel-value FeatureServer for Kanawha/Cabell or Fayette/Jefferson flagships this pass (DNS/404 on probed hosts). **Mitigated:** queued. |
 
@@ -174,22 +174,22 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Repo:** https://github.com/justinfinney74/Parcel-Flood-Check  
 - **Production:** https://florida-flood-brief.vercel.app  
 - **Mandate:** full parity (assessor + local evac) for all **56** — federal-only is incomplete  
-- **Assessor live (44 states + DC):** AK, AL, AR, AZ, CA, CO, CT, DE, FL, GA, IA, ID, IN, KS, LA, MA, MD, MI, MN, MO, MS, **MT (+DNRC)**, NC, NE, NJ, NM, NV, NY, OH, OK, OR, PA, RI, SC, **SD (+Minnehaha)**, TN, TX, UT, VA, VT, WA, WI, **WY (+DOR 2026)** + **DC OTR**  
-- **Local evac polygons (21):** AK, AL, CA, CT, DE, FL, GA, HI, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, WA  
-- **Full parity (both):** AK, AL, CA, CT, DE, FL, GA, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, WA (20).  
-- **Next (one market at a time):** WV/KY/ND (values) + ME/NH/HI assessors; territories PR/GU/VI/AS/MP; inland evac only if real public polygons appear  
-- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM; ME/NH; HI assessor TMK-only; Cass ND GIS no values; Sedgwick KS WAF; WV/KY PVA GIS not found this pass; VT/DC + inland assessor-only lack public evac polygons; counsel 68; Vercel 54; secrets 27  
+- **Assessor live (45 states + DC):** AK, AL, AR, AZ, CA, CO, CT, DE, FL, GA, **HI (+Honolulu ASMTGIS)**, IA, ID, IN, KS, LA, MA, MD, MI, MN, MO, MS, **MT (+DNRC)**, NC, NE, NJ, NM, NV, NY, OH, OK, OR, PA, RI, SC, **SD (+Minnehaha)**, TN, TX, UT, VA, VT, WA, WI, **WY (+DOR 2026)** + **DC OTR**  
+- **Local evac polygons (22):** AK, AL, CA, CT, **DC (HSEMA block-group routes)**, DE, FL, GA, HI, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, WA  
+- **Full parity (both):** AK, AL, CA, CT, **DC**, DE, FL, GA, **HI**, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, WA (22).  
+- **Next (one market at a time):** WV/KY/ND (values) + ME/NH assessors; territories PR/GU/VI/AS/MP; inland/VT evac only if real public polygons appear  
+- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM; ME/NH; Cass ND GIS no values; Sedgwick KS WAF; WV/KY PVA GIS not found this pass; **VT** + inland assessor-only lack public evac polygons; counsel 68; Vercel 54; secrets 27  
 - **Persistence:** plan-runner + `real-estate-plan-auto-advance`  
-- **Last updated:** 2026-12-07 ~18:50 America/Toronto · **SD Minnehaha** + **MT DNRC** + **WY DOR** assessors individual reports  
+- **Last updated:** 2026-12-07 ~19:00 America/Toronto · **HI** + **DC** full parity; **VT** evac still blocked after unblock revisit  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
 
-HI, IL, KY, ME, NH, ND, WV + **PR, GU, VI, AS, MP** (AK, DC, NY, VA, MS, LA, MA, NJ, CT, DE, RI, VT, SC, UT, ID, NM, AR, MO, IA, KS, NE, SD, MT, WY assessors done)
+IL, KY, ME, NH, ND, WV + **PR, GU, VI, AS, MP** (AK, DC, HI, NY, VA, MS, LA, MA, NJ, CT, DE, RI, VT, SC, UT, ID, NM, AR, MO, IA, KS, NE, SD, MT, WY assessors done)
 
 ## Local-evac backlog (still `evac: none` or pending)
 
-AR, AS, AZ, CO, DC, GU, IA, ID, IL, IN, KS, KY, ME, MI, MN, MO, MP, MT, ND, NE, NH, NM, NV, OH, OK, PA, PR, SD, TN, UT, VI, VT, WI, WV, WY (+ revisit documented-none markets)
+AR, AS, AZ, CO, GU, IA, ID, IL, IN, KS, KY, ME, MI, MN, MO, MP, MT, ND, NE, NH, NM, NV, OH, OK, PA, PR, SD, TN, UT, VI, VT, WI, WV, WY (+ revisit documented-none markets)
 
 ## Mortgage rates (nationwide)
 
