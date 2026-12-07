@@ -1746,6 +1746,269 @@ async function queryManateeByAddress(
   return null;
 }
 
+
+const MARION_INDY_PARCELS_URL =
+  "https://gis.indy.gov/server/rest/services/Common/CommonlyUsedLayers/MapServer/0/query";
+
+async function queryMarionIndyByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const m = street.match(/^(\d+)\s+(?:([NSEW])\s+)?(.+?)(?:\s+(ST|STREET|AVE|AVENUE|BLVD|RD|ROAD|DR|DRIVE|LN|LANE|CT|COURT|WAY|PL|PLACE))?$/i);
+  if (!m) return null;
+  const num = m[1];
+  const pre = m[2]?.toUpperCase() ?? "";
+  let name = (m[3] ?? "").toUpperCase().replace(/\s+/g, " ").trim();
+  // Drop trailing suffix words if still present
+  name = name.replace(/\s+(STREET|ST|AVENUE|AVE|BOULEVARD|BLVD|ROAD|RD|DRIVE|DR|LANE|LN|COURT|CT|WAY|PLACE|PL)$/i, "").trim();
+  if (!name) return null;
+  const safeName = name.replace(/'/g, "''");
+  const whereParts = [`STNUMBER='${num}'`, `UPPER(STREET_NAME) LIKE '%${safeName}%'`];
+  if (pre) whereParts.push(`PRE_DIR='${pre}'`);
+  const url = new URL(MARION_INDY_PARCELS_URL);
+  url.searchParams.set("where", whereParts.join(" AND "));
+  url.searchParams.set(
+    "outFields",
+    "PARCEL_C,STNUMBER,PRE_DIR,STREET_NAME,SUFFIX,FULL_STNAME,CITY,ZIPCODE,ASSESSORYEAR_TOTALAV,ASSESSORYEAR_LANDTOTAL,ASSESSORYEAR_IMPTOTAL,ACREAGE,PROPERTY_CLASS,ESTSQFT",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupMarionIndy(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Marion County / Indy GIS parcels (Assessor TOTALAV)";
+  try {
+    const attrs =
+      (await queryMarionIndyByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(MARION_INDY_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Marion County (Indianapolis) parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PARCEL_C");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const stNum = readAttr(attrs, "STNUMBER");
+    const fullSt = readAttr(attrs, "FULL_STNAME");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIPCODE");
+    const situs = [stNum, fullSt, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(" ");
+    const totalAv = num(readAttr(attrs, "ASSESSORYEAR_TOTALAV"));
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const landUse = readAttr(attrs, "PROPERTY_CLASS");
+    const sqft = num(readAttr(attrs, "ESTSQFT"));
+    const just = totalAv != null && totalAv > 0 ? totalAv : null;
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Marion",
+        regionCode: "IN",
+        parcelId: parcelIdStr,
+        situsAddress: situs || null,
+        assessedUsd: just,
+        taxableUsd: just,
+        marketOrJustUsd: just,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: just,
+            taxableUsd: just,
+            marketOrJustUsd: just,
+            taxAmountUsd: null,
+            note:
+              just != null
+                ? "Marion/Indy ASSESSORYEAR_TOTALAV (assessor total assessed value) — educational Assessed Just Value headline; not a listing price."
+                : "Marion parcel matched; TOTALAV unavailable or zero on this feature.",
+          },
+        ],
+        acres,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: sqft,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: parcelIdStr
+          ? `https://maps.indy.gov/Assessor/`
+          : "https://maps.indy.gov/",
+        imapLabel: parcelIdStr
+          ? `Indy / Marion Assessor (parcel ${parcelIdStr})`
+          : "Indy / Marion Assessor maps",
+        method:
+          "Address then point query on Indy CommonlyUsedLayers parcels MapServer (ASSESSORYEAR_TOTALAV).",
+        disclaimer:
+          "Marion County TOTALAV is county assessor assessed value for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with the Marion County Assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Marion County parcel request failed",
+    };
+  }
+}
+
+const WAKE_PARCELS_URL =
+  "https://maps.wake.gov/arcgis/rest/services/Property/Parcels/MapServer/0/query";
+
+async function queryWakeByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(WAKE_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITE_ADDRESS) LIKE '${safe}%' OR UPPER(SITE_ADDRESS) LIKE '%${safe}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "PIN_NUM,REID,SITE_ADDRESS,TOTAL_VALUE_ASSD,LAND_VAL,BLDG_VAL,TOTSALPRICE,SALE_DATE,YEAR_BUILT,HEATEDAREA,DEED_ACRES,DEED_BOOK,DEED_PAGE,CITY_DECODE",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+function formatWakeSaleDate(v: unknown): string | null {
+  if (typeof v === "number" && Number.isFinite(v) && v > 1e11) {
+    try {
+      return new Date(v).toISOString().slice(0, 10);
+    } catch {
+      return null;
+    }
+  }
+  if (typeof v === "string" && v.trim()) return v.trim();
+  return null;
+}
+
+async function lookupWake(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Wake County Property/Parcels (Revenue GIS)";
+  try {
+    const attrs =
+      (await queryWakeByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(WAKE_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wake County parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN_NUM");
+    const reid = readAttr(attrs, "REID");
+    const parcelIdStr =
+      (pin != null ? String(pin).trim() : null) ||
+      (reid != null ? String(reid).trim() : null);
+    const situs = readAttr(attrs, "SITE_ADDRESS");
+    const assessed = num(readAttr(attrs, "TOTAL_VALUE_ASSD"));
+    const sale = num(readAttr(attrs, "TOTSALPRICE"));
+    const saleDate = formatWakeSaleDate(attrs.SALE_DATE);
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const heated = num(readAttr(attrs, "HEATEDAREA"));
+    const acres = num(readAttr(attrs, "DEED_ACRES"));
+    const deedBook = readAttr(attrs, "DEED_BOOK");
+    const deedPage = readAttr(attrs, "DEED_PAGE");
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Wake",
+        regionCode: "NC",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs) : null,
+        assessedUsd: assessed,
+        taxableUsd: assessed,
+        marketOrJustUsd: assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: assessed,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note:
+              assessed != null
+                ? "Wake TOTAL_VALUE_ASSD (county assessed value) — educational Assessed Just Value headline; not a listing price."
+                : "Wake parcel matched; TOTAL_VALUE_ASSD unavailable on this feature.",
+          },
+        ],
+        acres,
+        landUse: null,
+        yearBuilt: yearBuilt != null ? Math.round(yearBuilt) : null,
+        livingAreaSqft: heated,
+        lastSalePriceUsd: sale && sale > 100 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: deedBook != null ? String(deedBook) : null,
+        deedPage: deedPage != null ? String(deedPage) : null,
+        imapUrl: parcelIdStr
+          ? `https://services.wake.gov/realestate/Account.asp?id=${encodeURIComponent(String(reid ?? pin))}`
+          : "https://www.wake.gov/departments-government/tax-administration",
+        imapLabel: "Wake County Real Estate / Tax Administration",
+        method:
+          "Address then point query on Wake Property/Parcels MapServer (SITE_ADDRESS / TOTAL_VALUE_ASSD).",
+        disclaimer:
+          "Wake TOTAL_VALUE_ASSD is county assessed value for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with Wake County Tax Administration.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Wake County parcel request failed",
+    };
+  }
+}
+
 const CUYAHOGA_PARCELS_FS =
   "https://gis.cuyahogacounty.gov/server/rest/services/CCFO/Parcel_Fabric_Taxparcels/FeatureServer/0/query";
 const CUYAHOGA_PARCELS_TABLE =
@@ -2205,10 +2468,42 @@ export async function lookupParcelTax(input: {
     return lookupCuyahoga(input.lat, input.lng, input.address);
   }
 
+  const marionHint =
+    input.regionCode === "IN" &&
+    (county.includes("MARION") ||
+      county.includes("INDIANAPOLIS") ||
+      addr.includes("INDIANAPOLIS") ||
+      addr.includes("SPEEDWAY") ||
+      addr.includes("BEECH GROVE") ||
+      (input.lng >= -86.35 &&
+        input.lng <= -85.9 &&
+        input.lat >= 39.6 &&
+        input.lat <= 39.95));
+  if (marionHint) {
+    return lookupMarionIndy(input.lat, input.lng, input.address);
+  }
+
+  const wakeHint =
+    input.regionCode === "NC" &&
+    (county.includes("WAKE") ||
+      county.includes("RALEIGH") ||
+      addr.includes("RALEIGH") ||
+      addr.includes("CARY") ||
+      addr.includes("APEX") ||
+      addr.includes("WAKE FOREST") ||
+      addr.includes("GARNER") ||
+      (input.lng >= -78.98 &&
+        input.lng <= -78.35 &&
+        input.lat >= 35.55 &&
+        input.lat <= 36.05));
+  if (wakeHint) {
+    return lookupWake(input.lat, input.lng, input.address);
+  }
+
   return {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC).",
   };
 }

@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-07 — Marion County IN + Wake County NC public assessors
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Marion/Indy `CommonlyUsedLayers` parcels — `ASSESSORYEAR_TOTALAV` → Assessed Just Value; Wake `Property/Parcels` MapServer — `TOTAL_VALUE_ASSD` → Assessed Just Value (+ sale/deed fields when present) |
+
+Continues Midwest Wave A (Marion) and Atlantic coastal deepen (Wake). Cook County still blocked.
+
 ## 2026-12-07 — Cuyahoga County (OH) public assessor adapter
 
 ### Original / data-sourcing
