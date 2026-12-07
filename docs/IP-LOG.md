@@ -7,6 +7,20 @@
 
 ---
 
+## 2026-12-07 — ID Ada TOTALVALUE + NM Bernalillo TOTVALUE (assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAdaId` — ACHD `OG_parcelbase2` `TOTALVALUE` via `ADDRESS` |
+| `src/lib/data/parcel-tax.ts` | `lookupBernalilloNm` — Bernalillo TIDDS Assessor Parcels `TOTVALUE` via `SITUSADD` |
+
+Smoke: `5600 N Glenwood St, Boise` → parcel `O0525110200`, TOTALVALUE ≈ $1.84M.  
+Smoke: `2200 Sunport Blvd SE, Albuquerque` → UPC `101605420230220101`, TOTVALUE ≈ $567.1M.  
+**Parity:** ID assessor ✓ · local evac ✗; NM assessor ✓ · local evac ✗.  
+**Note:** WV/KY public PVA/parcel value FeatureServers not found this pass — remain queued.
+
 ## 2026-12-07 — UT Salt Lake LIR TOTAL_MKT_VALUE (assessor deepen)
 
 ### Original code / data-sourcing

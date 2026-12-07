@@ -4908,6 +4908,281 @@ async function lookupAlexandriaVa(
   }
 }
 
+const ADA_ID_PARCELS_URL =
+  "https://gis.achdidaho.org/server/rest/services/OpenGov/OG_parcelbase2/FeatureServer/2/query";
+
+async function queryAdaIdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(ADA_ID_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDRESS) LIKE '${safe}%' OR UPPER(ADDRESS) LIKE '%${safe}%'`,
+  );
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  const valued = [...feats].sort((a, b) => {
+    const av = num(readAttr(a.attributes, "TOTALVALUE")) ?? 0;
+    const bv = num(readAttr(b.attributes, "TOTALVALUE")) ?? 0;
+    return bv - av;
+  });
+  return (
+    valued.find((f) => {
+      const v = num(readAttr(f.attributes, "TOTALVALUE"));
+      return v != null && v > 0;
+    })?.attributes ?? valued[0]?.attributes ?? null
+  );
+}
+
+async function queryAdaIdValuedNearPoint(
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  for (const extra of [
+    {},
+    { distance: "100", units: "esriSRUnit_Meter" },
+    { distance: "300", units: "esriSRUnit_Meter" },
+  ] as Array<Record<string, string>>) {
+    const url = new URL(ADA_ID_PARCELS_URL);
+    url.searchParams.set("geometry", `${lng},${lat}`);
+    url.searchParams.set("geometryType", "esriGeometryPoint");
+    url.searchParams.set("inSR", "4326");
+    url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+    url.searchParams.set("where", "TOTALVALUE > 0");
+    url.searchParams.set("outFields", "*");
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "5");
+    url.searchParams.set("f", "json");
+    for (const [k, v] of Object.entries(extra)) url.searchParams.set(k, v);
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      error?: { message?: string };
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    if (json.error?.message) continue;
+    const hit = (json.features ?? []).find((f) => {
+      const v = num(readAttr(f.attributes, "TOTALVALUE"));
+      return v != null && v > 0;
+    });
+    if (hit) return hit.attributes;
+  }
+  return null;
+}
+
+async function lookupAdaId(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Ada County ID Assessor parcels (TOTALVALUE)";
+  try {
+    const attrs =
+      (await queryAdaIdByAddress(address)) ||
+      (await queryAdaIdValuedNearPoint(lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Ada County parcel with TOTALVALUE matched this address/point.",
+      };
+    }
+    const tot = num(readAttr(attrs, "TOTALVALUE"));
+    const market = tot != null && tot > 0 ? tot : null;
+    const pid = readAttr(attrs, "PARCEL");
+    const site = readAttr(attrs, "ADDRESS");
+    const year = num(readAttr(attrs, "PROPYEAR"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const idStr = pid != null ? String(pid).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Ada",
+        regionCode: "ID",
+        parcelId: idStr,
+        situsAddress: site != null ? `${String(site).trim()}, ID` : null,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null ? Math.trunc(year) : null,
+        history: [
+          {
+            year: year != null ? Math.trunc(year) : null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note: "Ada County TOTALVALUE assessed total — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: readAttr(attrs, "PROPCODE") != null ? String(readAttr(attrs, "PROPCODE")) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://adacounty.id.gov/assessor/",
+        imapLabel: idStr ? `Ada parcel ${idStr}` : "Ada County Assessor",
+        method:
+          "Address (ADDRESS) then valued point query on ACHD OG_parcelbase2 FeatureServer (TOTALVALUE).",
+        disclaimer:
+          "Ada TOTALVALUE is for tax assessment — not a listing price or appraisal quote. Confirm with Ada County Assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Ada County parcel request failed",
+    };
+  }
+}
+
+const BERNALILLO_NM_PARCELS_URL =
+  "https://assessormap.bernco.gov/server/rest/services/Bernalillo_County_TIDDS_Map/MapServer/22/query";
+
+async function queryBernalilloNmByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(BERNALILLO_NM_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITUSADD) LIKE '${safe}%' OR UPPER(SITUSADD) LIKE '%${safe}%'`,
+  );
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "TOTVALUE DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  const valued = feats.find((f) => {
+    const v = num(readAttr(f.attributes, "TOTVALUE"));
+    return v != null && v > 0;
+  });
+  return valued?.attributes ?? feats[0]?.attributes ?? null;
+}
+
+async function lookupBernalilloNm(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Bernalillo County NM Assessor parcels (TOTVALUE)";
+  try {
+    const attrs =
+      (await queryBernalilloNmByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(BERNALILLO_NM_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Bernalillo County parcel matched this address/point.",
+      };
+    }
+    const tot = num(readAttr(attrs, "TOTVALUE"));
+    const land = num(readAttr(attrs, "LANDVALUE"));
+    const improv = num(readAttr(attrs, "IMPTVALUE"));
+    const taxable = num(readAttr(attrs, "TOTTXBLE"));
+    const market = tot != null && tot > 0 ? tot : null;
+    const upc = readAttr(attrs, "UPC");
+    const site = readAttr(attrs, "SITUSADD");
+    const yearRaw = readAttr(attrs, "TAXYR");
+    const year =
+      typeof yearRaw === "number"
+        ? yearRaw
+        : typeof yearRaw === "string" && yearRaw.trim()
+          ? Number(yearRaw.trim())
+          : null;
+    const idStr = upc != null ? String(upc).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Bernalillo",
+        regionCode: "NM",
+        parcelId: idStr,
+        situsAddress:
+          site != null && String(site).trim()
+            ? `${String(site).trim()}, NM`
+            : null,
+        assessedUsd: market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && Number.isFinite(year) ? Math.trunc(year) : null,
+        history: [
+          {
+            year: year != null && Number.isFinite(year) ? Math.trunc(year) : null,
+            assessedUsd: market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || improv != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${improv?.toLocaleString() ?? "—"} (Bernalillo TOTVALUE).`
+                : "Bernalillo County total assessed value — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "PAR_CALCAC")),
+        landUse: readAttr(attrs, "PROPCLASS") != null ? String(readAttr(attrs, "PROPCLASS")) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.bernco.gov/assessor/",
+        imapLabel: idStr ? `Bernalillo UPC ${idStr}` : "Bernalillo County Assessor",
+        method:
+          "Address (SITUSADD) then point query on Bernalillo_County_TIDDS_Map Assessor Parcels (LANDVALUE / IMPTVALUE / TOTVALUE).",
+        disclaimer:
+          "Bernalillo TOTVALUE is for tax assessment — not a listing price or appraisal quote. Confirm with Bernalillo County Assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Bernalillo County parcel request failed",
+    };
+  }
+}
+
 const SALT_LAKE_UT_PARCELS_URL =
   "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_SaltLake_LIR/FeatureServer/0/query";
 
@@ -6654,6 +6929,14 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "UT") {
     return lookupSaltLakeUt(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "ID") {
+    return lookupAdaId(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "NM") {
+    return lookupBernalilloNm(input.lat, input.lng, input.address);
   }
 
   const kentDeHint =
