@@ -15,13 +15,18 @@
 - Contact: **PAP USA** / Contact Parcel and Property USA
 - Assessors: Manatee, Cuyahoga, Marion IN, Wake NC (+ prior adapters)
 
-## Production check (before this push) — 2026-12-07 ~15:15 ET
+## Production check — 2026-12-07 ~15:15 ET (API + browser)
+
+Verified on https://florida-flood-brief.vercel.app for `2206 Avenue A, Bradenton Beach, FL` ([Check production Avenue A UI](bc-2ef04aed-db6e-5ae1-bd7c-cfaf6c564520)):
 
 | Check | Live result |
 |-------|-------------|
-| Soft-preview price label | **Listing price driver:** $2,140,456 · assessed just value |
-| About all-in-one tagline | **missing** (still “address-level flood brief for deals”) |
-| PAP USA contact | **missing** (Contact / Book a walkthrough) |
+| Soft-preview price label | **Listing price driver: $2,140,456 · assessed just value** (no county parentheses) |
+| Unlocked closing basis | **FL · SINGLE-FAMILY HOME · PRICE $2,140,456 (ASSESSED JUST VALUE)** (no county) |
+| About all-in-one tagline | **missing** — still “address-level flood brief for deals…” |
+| PAP USA contact | **missing** — CONTACT / Walk the risk on the deal / Book a walkthrough |
+
+Evidence: `/opt/cursor/artifacts/run9-3-preview-price-zoom.png`, `run9-6-closing-price-zoom.png`, `run9-7-about.png`, `run9-8-contact.png`, `run9-prod-avenue-a-lookup-and-copy-check.mp4`
 
 ## Alert rule
 
