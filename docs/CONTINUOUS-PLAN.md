@@ -177,15 +177,15 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Assessor live (50 states + DC):** AK, AL, AR, AZ, CA, CO, CT, DE, FL, GA, **HI (+Honolulu ASMTGIS)**, IA, ID, IN, **KY (+Boone PVA)**, KS, LA, MA, MD, **ME (+GeoLibrary ADB)**, MI, MN, MO, MS, **MT (+DNRC)**, NC, **ND (+Fargo)**, NE, **NH (+Manchester)**, NJ, NM, NV, NY, OH, OK, OR, PA, RI, SC, **SD (+Minnehaha)**, TN, TX, UT, VA, VT, WA, WI, **WV (+Kanawha)**, **WY (+DOR 2026)** + **DC OTR**  
 - **Local evac polygons (22):** AK, AL, CA, CT, **DC (HSEMA block-group routes)**, DE, FL, GA, HI, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, WA  
 - **Full parity (both):** AK, AL, CA, CT, **DC**, DE, FL, GA, **HI**, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, WA (22).  
-- **Next (one market at a time):** territories PR/GU/VI/AS/MP; IL Cook retry; inland/VT evac only if real public polygons appear  
+- **Next (one market at a time):** territories VI/PR/AS/MP; GU local-evac; IL Cook retry; inland/VT evac only if real public polygons appear  
 - **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM; Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship used); **VT** + inland assessor-only lack public evac polygons; counsel 68; Vercel 54; secrets 27  
 - **Persistence:** plan-runner + `real-estate-plan-auto-advance`  
-- **Last updated:** 2026-12-07 ~19:05 America/Toronto · **ND/ME/NH** assessors live; **VT** evac still blocked  
+- **Last updated:** 2026-12-07 ~19:05 America/Toronto · **GU Parcel26** assessor live; **VT** evac still blocked  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
 
-IL + **PR, GU, VI, AS, MP** (all 50 states + DC have an assessor flagship except Cook IL still timeout-blocked)
+IL + **PR, VI, AS, MP** (GU assessor done; all 50 states + DC have an assessor flagship except Cook IL still timeout-blocked)
 
 ## Local-evac backlog (still `evac: none` or pending)
 

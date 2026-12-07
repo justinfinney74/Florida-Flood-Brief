@@ -7099,6 +7099,190 @@ async function queryManchesterNhByAddress(
   return feats[0]?.attributes ?? null;
 }
 
+const GUAM_PARCEL26_URL =
+  "https://services2.arcgis.com/FPJlJZYRsD8OhCWA/arcgis/rest/services/Parcel26/FeatureServer/0/query";
+
+async function queryGuamByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const parts = parseStreetParts(address);
+  const safeStreet = street.replace(/'/g, "''");
+  const clauses = [`UPPER(Address) LIKE '%${safeStreet}%'`];
+  if (parts && /^\d+$/.test(parts.num)) {
+    const tokens = parts.name
+      .split(" ")
+      .map((t) => t.trim())
+      .filter(
+        (t) =>
+          t &&
+          !/^(AVE|AVENUE|ST|STREET|RD|ROAD|BLVD|DR|DRIVE|LN|LANE|HWY|WAY|CT|PL|PLACE|CIR|GU|GUAM|TAMUNING|HAGATNA|TUMON)$/.test(
+            t,
+          ),
+      );
+    const stem = (tokens[0] || "").replace(/'/g, "''");
+    if (stem) {
+      clauses.push(`UPPER(Address) LIKE '${parts.num} %${stem}%'`);
+      clauses.push(`UPPER(Address) LIKE '%${parts.num} %${stem}%'`);
+    }
+  }
+  const url = new URL(GUAM_PARCEL26_URL);
+  url.searchParams.set("where", clauses.join(" OR "));
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Total_Assessed_Value DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? []).filter((f) => {
+    const v =
+      num(readAttr(f.attributes, "Total_Assessed_Value")) ??
+      num(readAttr(f.attributes, "Total_Appraised_Value")) ??
+      num(readAttr(f.attributes, "Total_Assd_Value"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+/** Guam Parcel26 rejects many 4326 point SRIDs; use a small envelope instead. */
+async function queryGuamByEnvelope(
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  const delta = 0.001;
+  const url = new URL(GUAM_PARCEL26_URL);
+  url.searchParams.set(
+    "geometry",
+    JSON.stringify({
+      xmin: lng - delta,
+      ymin: lat - delta,
+      xmax: lng + delta,
+      ymax: lat + delta,
+      spatialReference: { wkid: 4326 },
+    }),
+  );
+  url.searchParams.set("geometryType", "esriGeometryEnvelope");
+  url.searchParams.set("inSR", "4326");
+  url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "Total_Assessed_Value DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? []).filter((f) => {
+    const v =
+      num(readAttr(f.attributes, "Total_Assessed_Value")) ??
+      num(readAttr(f.attributes, "Total_Appraised_Value"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupGuamParcel26(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Guam DLM Parcel26 (Total_Assessed_Value / appraised)";
+  try {
+    const attrs =
+      (await queryGuamByAddress(address)) || (await queryGuamByEnvelope(lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Guam Parcel26 feature matched this address/point.",
+      };
+    }
+    const assessed =
+      num(readAttr(attrs, "Total_Assessed_Value")) ??
+      num(readAttr(attrs, "Total_Assd_Value"));
+    const landApp = num(readAttr(attrs, "Land_Appraised_Value"));
+    const bldgApp = num(readAttr(attrs, "Bldg_Appraised_Value"));
+    const appraisedSum =
+      landApp != null || bldgApp != null ? (landApp ?? 0) + (bldgApp ?? 0) : null;
+    const appraised =
+      num(readAttr(attrs, "Total_Appraised_Value")) ??
+      (appraisedSum != null && appraisedSum > 0 ? appraisedSum : null);
+    const market =
+      appraised != null && appraised > 0
+        ? appraised
+        : assessed != null && assessed > 0
+          ? assessed
+          : null;
+    const tax = num(readAttr(attrs, "Tax_Amount")) ?? num(readAttr(attrs, "Total_Tax"));
+    const pid = readAttr(attrs, "Parcel__") ?? readAttr(attrs, "PIN") ?? readAttr(attrs, "Parcel_Sea");
+    const site = readAttr(attrs, "Address");
+    const village = readAttr(attrs, "Village");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const acres = num(readAttr(attrs, "LandArea"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: village != null ? String(village) : "Guam",
+        regionCode: "GU",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? String(site).replace(/\n/g, ", ").replace(/\s+/g, " ").trim()
+            : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: tax != null && tax > 0 ? tax : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: tax != null && tax > 0 ? tax : null,
+            note: "Guam Parcel26 assessed/appraised values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: readAttr(attrs, "ZONE") != null ? String(readAttr(attrs, "ZONE")) : null,
+        yearBuilt: null,
+        livingAreaSqft: num(readAttr(attrs, "Building_Area")),
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://dlm.guam.gov/",
+        imapLabel: idStr ? `Guam parcel ${idStr}` : "Guam DLM parcels",
+        method:
+          "Address then envelope query on Guam Parcel26 FeatureServer (Total_Assessed_Value / Total_Appraised_Value).",
+        disclaimer:
+          "Guam DLM/assessor values are for property tax — not a listing price or appraisal. Confirm with DLM.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Guam parcel request failed",
+    };
+  }
+}
+
 async function lookupManchesterNh(
   lat: number,
   lng: number,
@@ -9074,6 +9258,10 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "NH") {
     return lookupManchesterNh(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "GU") {
+    return lookupGuamParcel26(input.lat, input.lng, input.address);
   }
 
   const kentDeHint =

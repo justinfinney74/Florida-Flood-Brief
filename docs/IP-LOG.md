@@ -7,6 +7,18 @@
 
 ---
 
+## 2026-12-07 — GU Guam Parcel26 assessor (territory deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGuamParcel26` — DLM `Parcel26` `Total_Assessed_Value` / appraised via Address + envelope (4326 point SRID rejected) |
+| `src/lib/regions/federal-only.ts` | GU coverage note: assessor live; local typhoon/evac still queued |
+
+Smoke: `999 S Marine Corps Dr, Tamuning GU` → Parcel__ `1367768700`, Total_Assessed_Value ≈ $122.1k.  
+**Parity:** GU assessor ✓ · local evac ✗.
+
 ## 2026-12-07 — NH Manchester TotalValuation (assessor deepen)
 
 ### Original code / data-sourcing
