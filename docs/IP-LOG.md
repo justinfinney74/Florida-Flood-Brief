@@ -63,3 +63,15 @@ Histories were unrelated (`hello` reset vs prior app branch); port was a tree re
 - Vercel project slug remains `florida-flood-brief` (rename optional).
 - Calendly falls back to `https://calendly.com/` until `NEXT_PUBLIC_CALENDLY_URL` is set.
 - No `DATABASE_URL` / Mapbox / Resend — memory-token + Census/OSM paths as designed.
+
+## 2026-12-06 — Phase 3 multi-market + unlocked Justin note
+
+### Original UI
+
+| Path | Role |
+|------|------|
+| `src/components/FloodFunnel.tsx` | Unlocked `ReportPanel` now embeds Justin’s personal note, title/market line, and Calendly CTA (not only the page aside). |
+
+### Verification
+
+- `scripts/smoke-markets.mjs` OK on local `:3010` and production for FL Sarasota, TX Galveston (AE), NC Kill Devil Hills, SC Charleston — report + unlock.

@@ -39,4 +39,4 @@ Prior prototype lived under `Florida-Flood-Brief` / temporary Vercel slug `flori
 
 ## Status
 
-**Complete.** Funnel live on production under PFC branding — report → unlock → admin smoked at https://florida-flood-brief.vercel.app (Ringling → zone X, memory-token). Continuous plan steps 1–16 done.
+**Phase 1–3 complete.** Funnel live at https://florida-flood-brief.vercel.app. Multi-market smoke OK (FL/TX/NC/SC). Unlocked brief includes Justin’s personal note + Calendly. Continuous plan steps 1–19 done. Optional Phase 4: Postgres/Mapbox/Resend/real Calendly/LA.

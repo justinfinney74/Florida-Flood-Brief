@@ -402,14 +402,24 @@ function ReportPanel({ report }: { report: RiskReport }) {
           </ul>
         </Section>
       )}
-      <a
-        href={justin.calendlyUrl}
-        target="_blank"
-        rel="noreferrer"
-        className="inline-flex w-full items-center justify-center rounded-xl bg-[#2a9d8f] px-4 py-3 font-medium text-[#0a151a]"
-      >
-        Book time with {justin.name}
-      </a>
+      <div className="rounded-xl border border-[#2a9d8f]/35 bg-[#0b1c24]/80 p-4">
+        <p className="text-xs uppercase tracking-[0.16em] text-[#2a9d8f]">
+          A note from {justin.name}
+        </p>
+        <p className="mt-2 text-sm leading-relaxed text-[#f4f7f5]/90">{justin.note}</p>
+        <p className="mt-3 text-xs text-[#9bb0b8]">
+          {justin.title} · {justin.market}
+          {justin.email ? ` · ${justin.email}` : ""}
+        </p>
+        <a
+          href={justin.calendlyUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-4 inline-flex w-full items-center justify-center rounded-xl bg-[#2a9d8f] px-4 py-3 font-medium text-[#0a151a]"
+        >
+          Book time with {justin.name}
+        </a>
+      </div>
     </div>
   );
 }
