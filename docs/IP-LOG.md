@@ -7,6 +7,21 @@
 
 ---
 
+## 2026-12-07 — AR CAMP + MO Jackson Ascend + IA Polk AssessedTotalValue (assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupArkansasCamp` — AGISO statewide CAMP `totalvalue` / `assessvalue` via `adrlabel` |
+| `src/lib/data/parcel-tax.ts` | `lookupJacksonMo` — `ParcelsPointsAscendBackup` Ascend_GisInfo `Market_Value_Total` (Relate MapServer WHERE is broken) |
+| `src/lib/data/parcel-tax.ts` | `lookupPolkIa` — situs `StreetName` + Value table `AssessedTotalValue` join (multi-predicate situs WHERE 403s) |
+
+Smoke: `1208 W Main St, Jacksonville AR` → `12J-041.00-058.00`, totalvalue ≈ $2.29M.  
+Smoke: `3500 NE Ralph Powell Rd, Lees Summit MO` → `43-810-06-06-00-0-00-000`, Market_Value_Total ≈ $2.60M.  
+Smoke: `900 Grand Ave, Des Moines IA` → `782404380001`, AssessedTotalValue ≈ $2.92M.  
+**Parity:** AR/MO/IA assessor ✓ · local evac ✗.
+
 ## 2026-12-07 — ID Ada TOTALVALUE + NM Bernalillo TOTVALUE (assessor deepen)
 
 ### Original code / data-sourcing

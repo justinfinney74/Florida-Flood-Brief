@@ -5183,6 +5183,472 @@ async function lookupBernalilloNm(
   }
 }
 
+const AR_CAMP_PARCELS_URL =
+  "https://gis.arkansas.gov/arcgis/rest/services/FEATURESERVICES/Planning_Cadastre/FeatureServer/6/query";
+
+async function queryArkansasCampByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(AR_CAMP_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `totalvalue > 0 AND (UPPER(adrlabel) LIKE '${safe}%' OR UPPER(adrlabel) LIKE '%${safe}%')`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "parcelid,adrlabel,adrcity,adrzip5,county,countyfips,totalvalue,assessvalue,landvalue,impvalue,camadate,pubdate",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "totalvalue DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  const valued = feats.find((f) => {
+    const v = num(readAttr(f.attributes, "totalvalue"));
+    return v != null && v > 0;
+  });
+  return valued?.attributes ?? feats[0]?.attributes ?? null;
+}
+
+async function lookupArkansasCamp(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Arkansas GIS CAMP parcels (statewide totalvalue)";
+  try {
+    const attrs =
+      (await queryArkansasCampByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(AR_CAMP_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Arkansas CAMP parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "totalvalue"));
+    const assessed = num(readAttr(attrs, "assessvalue"));
+    const land = num(readAttr(attrs, "landvalue"));
+    const improv = num(readAttr(attrs, "impvalue"));
+    const pid = readAttr(attrs, "parcelid");
+    const site = readAttr(attrs, "adrlabel");
+    const city = readAttr(attrs, "adrcity");
+    const zip = readAttr(attrs, "adrzip5");
+    const countyName = readAttr(attrs, "county");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const situs =
+      site != null
+        ? [
+            String(site).trim(),
+            city != null ? String(city).trim() : null,
+            "AR",
+            zip != null ? String(zip).trim() : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: countyName != null ? String(countyName).trim() : "Arkansas",
+        regionCode: "AR",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || improv != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${improv?.toLocaleString() ?? "—"} (AR CAMP totalvalue).`
+                : "Arkansas statewide CAMP totalvalue — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://gis.arkansas.gov/",
+        imapLabel: idStr ? `AR parcel ${idStr}` : "Arkansas CAMP parcels",
+        method:
+          "Address (adrlabel) then point query on AGISO Planning_Cadastre FeatureServer/6 (totalvalue / assessvalue).",
+        disclaimer:
+          "Arkansas CAMP values are county CAMA snapshots published by AGISO — not a listing price or appraisal. Confirm with the county assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Arkansas CAMP parcel request failed",
+    };
+  }
+}
+
+// ParcelsAscendRelate MapServer/2 ignores WHERE (returns wrong rows); use PointsAscendBackup.
+const JACKSON_MO_ASCEND_QUERY =
+  "https://jcgis.jacksongov.org/arcgis/rest/services/ParcelViewer/ParcelsPointsAscendBackup/MapServer/2/query";
+const JACKSON_MO_ADDR_POINTS_QUERY =
+  "https://jcgis.jacksongov.org/arcgis/rest/services/ParcelViewer/ParcelsPointsAscendBackup/MapServer/0/query";
+
+async function queryJacksonMoAscend(
+  where: string,
+): Promise<Record<string, unknown> | null> {
+  const url = new URL(JACKSON_MO_ASCEND_QUERY);
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "parcel_number,situs_address,situs_city,situs_zip,Market_Value_Total,Assessed_Value_Total,Taxable_Value_Total,tax_year,year_built,total_sqft,property_id",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Market_Value_Total DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    error?: { message?: string };
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  if (json.error?.message) return null;
+  const feats = json.features ?? [];
+  return (
+    feats.find((f) => {
+      const v = num(readAttr(f.attributes, "Market_Value_Total"));
+      return v != null && v > 0;
+    })?.attributes ?? feats[0]?.attributes ?? null
+  );
+}
+
+async function queryJacksonMoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const where = `situs_address LIKE '${parts.num}%${stem}%'`;
+  return queryJacksonMoAscend(where);
+}
+
+async function queryJacksonMoByPoint(
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  const url = new URL(JACKSON_MO_ADDR_POINTS_QUERY);
+  url.searchParams.set("geometry", `${lng},${lat}`);
+  url.searchParams.set("geometryType", "esriGeometryPoint");
+  url.searchParams.set("inSR", "4326");
+  url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+  url.searchParams.set("distance", "40");
+  url.searchParams.set("units", "esriSRUnit_Meter");
+  url.searchParams.set("outFields", "ADDPTKEY,FULLADDR,ADDRNUM,FULLNAME");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  for (const feat of json.features ?? []) {
+    const key = readAttr(feat.attributes, "ADDPTKEY");
+    if (key == null) continue;
+    const safe = String(key).replace(/'/g, "''");
+    const attrs = await queryJacksonMoAscend(`parcel_number = '${safe}'`);
+    if (attrs) return attrs;
+  }
+  return null;
+}
+
+async function lookupJacksonMo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Jackson County MO Ascend parcels (Market_Value_Total)";
+  try {
+    const attrs =
+      (await queryJacksonMoByAddress(address)) ||
+      (await queryJacksonMoByPoint(lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Jackson County MO Ascend parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "Market_Value_Total"));
+    const assessed = num(readAttr(attrs, "Assessed_Value_Total"));
+    const taxable = num(readAttr(attrs, "Taxable_Value_Total"));
+    const pid = readAttr(attrs, "parcel_number");
+    const site = readAttr(attrs, "situs_address");
+    const city = readAttr(attrs, "situs_city");
+    const zip = readAttr(attrs, "situs_zip");
+    const yearRaw = readAttr(attrs, "tax_year");
+    const year =
+      typeof yearRaw === "number"
+        ? yearRaw
+        : typeof yearRaw === "string" && yearRaw.trim()
+          ? Number(yearRaw.trim())
+          : null;
+    const idStr = pid != null ? String(pid).trim() : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Jackson",
+        regionCode: "MO",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? [
+                String(site).trim(),
+                city != null ? String(city).trim() : null,
+                "MO",
+                zip != null ? String(zip).trim() : null,
+              ]
+                .filter(Boolean)
+                .join(", ")
+            : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && Number.isFinite(year) ? Math.trunc(year) : null,
+        history: [
+          {
+            year: year != null && Number.isFinite(year) ? Math.trunc(year) : null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : marketUsd,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Jackson County Ascend market / assessed totals — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: num(readAttr(attrs, "year_built")),
+        livingAreaSqft: num(readAttr(attrs, "total_sqft")),
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://jcgis.jacksongov.org/parcelviewer/",
+        imapLabel: idStr ? `Jackson parcel ${idStr}` : "Jackson County Parcel Viewer",
+        method:
+          "ParcelsPointsAscendBackup Ascend_GisInfo situs_address LIKE, with address-point ADDPTKEY → parcel_number fallback (Market_Value_Total).",
+        disclaimer:
+          "Jackson County assessed/market values are for tax purposes — not a listing price or appraisal. Confirm with Jackson County Assessment.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Jackson County parcel request failed",
+    };
+  }
+}
+
+const POLK_IA_SITUS_URL =
+  "https://gis4.polkcountyiowa.gov/server/rest/services/Public/Polk_County_Parcels/FeatureServer/3/query";
+const POLK_IA_VALUE_URL =
+  "https://gis4.polkcountyiowa.gov/server/rest/services/Public/Polk_County_Parcels/FeatureServer/4/query";
+
+async function queryPolkIaValueByParcel(
+  parcelNumber: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = parcelNumber.replace(/'/g, "''");
+  const url = new URL(POLK_IA_VALUE_URL);
+  url.searchParams.set("where", `ParcelNumber='${safe}'`);
+  url.searchParams.set(
+    "outFields",
+    "ParcelNumber,AssessedTotalValue,TaxableTotalValue,FullTotalValue,AssessedLandValue,AssessedBuildingValue,AssessedDwellingValue",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function queryPolkIaByAddress(
+  address: string,
+): Promise<{ situs: Record<string, unknown>; value: Record<string, unknown> } | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  // Polk's situs table often 403s on multi-predicate WHERE; query StreetName then filter StreetNumber client-side.
+  const url = new URL(POLK_IA_SITUS_URL);
+  url.searchParams.set("where", `StreetName='${stem}'`);
+  url.searchParams.set(
+    "outFields",
+    "ParcelNumber,StreetNumber,PreDirection,StreetName,StreetType,PostDirection,CityName,PostalCode",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "50");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? []).filter((f) => {
+    const sn = readAttr(f.attributes, "StreetNumber");
+    return sn != null && String(sn).trim() === parts.num;
+  });
+  const candidates = feats.length ? feats : json.features ?? [];
+  for (const feat of candidates) {
+    const pn = readAttr(feat.attributes, "ParcelNumber");
+    if (pn == null) continue;
+    const value = await queryPolkIaValueByParcel(String(pn));
+    if (!value) continue;
+    const tot = num(readAttr(value, "AssessedTotalValue")) ?? num(readAttr(value, "FullTotalValue"));
+    if (tot != null && tot > 0) return { situs: feat.attributes, value };
+  }
+  const first = candidates[0]?.attributes;
+  if (!first) return null;
+  const pn = readAttr(first, "ParcelNumber");
+  if (pn == null) return null;
+  const value = await queryPolkIaValueByParcel(String(pn));
+  return value ? { situs: first, value } : null;
+}
+
+async function lookupPolkIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Polk County IA Auditor parcels (AssessedTotalValue)";
+  try {
+    const hit = await queryPolkIaByAddress(address);
+    if (!hit) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Polk County IA parcel with AssessedTotalValue matched this address.",
+      };
+    }
+    const { situs, value } = hit;
+    const market =
+      num(readAttr(value, "FullTotalValue")) ??
+      num(readAttr(value, "AssessedTotalValue"));
+    const assessed = num(readAttr(value, "AssessedTotalValue"));
+    const taxable = num(readAttr(value, "TaxableTotalValue"));
+    const land = num(readAttr(value, "AssessedLandValue"));
+    const bldg =
+      (num(readAttr(value, "AssessedBuildingValue")) ?? 0) +
+      (num(readAttr(value, "AssessedDwellingValue")) ?? 0);
+    const pid = readAttr(situs, "ParcelNumber") ?? readAttr(value, "ParcelNumber");
+    const numStr = readAttr(situs, "StreetNumber");
+    const pre = readAttr(situs, "PreDirection");
+    const name = readAttr(situs, "StreetName");
+    const typ = readAttr(situs, "StreetType");
+    const post = readAttr(situs, "PostDirection");
+    const city = readAttr(situs, "CityName");
+    const zip = readAttr(situs, "PostalCode");
+    const streetLine = [numStr, pre, name, typ, post]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean)
+      .join(" ");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Polk",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: streetLine
+          ? [streetLine, city != null ? String(city).trim() : "Des Moines", "IA", zip != null ? String(zip).trim() : ""]
+              .filter(Boolean)
+              .join(", ")
+              .replace(/,\s*$/, "")
+          : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : marketUsd,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg > 0
+                ? `Land $${land?.toLocaleString() ?? "—"} · building/dwelling $${bldg.toLocaleString()} (Polk AssessedTotalValue).`
+                : "Polk County assessed total — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.assess.co.polk.ia.us/",
+        imapLabel: idStr ? `Polk parcel ${idStr}` : "Polk County Auditor",
+        method:
+          "Situs Address table (StreetNumber/StreetName) joined to Value table AssessedTotalValue / FullTotalValue on ParcelNumber.",
+        disclaimer:
+          "Polk County assessed values are for tax purposes — not a listing price or appraisal. Confirm with the Polk County Auditor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Polk County parcel request failed",
+    };
+  }
+}
+
 const SALT_LAKE_UT_PARCELS_URL =
   "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_SaltLake_LIR/FeatureServer/0/query";
 
@@ -6937,6 +7403,18 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "NM") {
     return lookupBernalilloNm(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "AR") {
+    return lookupArkansasCamp(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "MO") {
+    return lookupJacksonMo(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "IA") {
+    return lookupPolkIa(input.lat, input.lng, input.address);
   }
 
   const kentDeHint =
