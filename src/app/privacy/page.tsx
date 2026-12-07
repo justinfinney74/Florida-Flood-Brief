@@ -58,7 +58,7 @@ export default function PrivacyPage() {
           <section>
             <h2 className="text-lg text-[#e8dcc8]">5. Your choices</h2>
             <p className="mt-2">
-              Contact {LEGAL_OWNER_NAME} via the email shown in the app to request access,
+              Contact: PAP USA ({LEGAL_OWNER_NAME}) via the email shown in the app to request access,
               correction, or deletion where applicable law requires.
             </p>
           </section>

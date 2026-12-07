@@ -482,7 +482,10 @@ export function FloodFunnel() {
 
       <aside className="anim-rise glass flex flex-col gap-4 rounded-2xl p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
         <div className="max-w-2xl">
-          <p className="font-display text-xl text-[#f4f7f5]">About this brief</p>
+          <p className="text-xs uppercase tracking-[0.16em] text-[#2a9d8f]">Contact: PAP USA</p>
+          <p className="font-display mt-2 text-xl text-[#f4f7f5]">
+            Contact Parcel and Property USA
+          </p>
           <p className="mt-2 text-sm leading-relaxed text-[#9bb0b8]">{justin.note}</p>
         </div>
         <a
@@ -491,7 +494,7 @@ export function FloodFunnel() {
           rel="noreferrer"
           className="inline-flex shrink-0 items-center justify-center rounded-xl border border-[#e8dcc8]/25 px-5 py-3 text-[#e8dcc8] transition hover:border-[#2a9d8f] hover:text-[#2a9d8f]"
         >
-          Book a walkthrough
+          Book with PAP USA
         </a>
       </aside>
 
@@ -666,7 +669,10 @@ function ReportPanel({
         </Section>
       )}
       <div className="rounded-xl border border-[#2a9d8f]/35 bg-[#0b1c24]/80 p-4">
-        <p className="text-xs uppercase tracking-[0.16em] text-[#2a9d8f]">About this brief</p>
+        <p className="text-xs uppercase tracking-[0.16em] text-[#2a9d8f]">Contact: PAP USA</p>
+        <p className="mt-1 font-display text-lg text-[#f4f7f5]">
+          Contact Parcel and Property USA
+        </p>
         <p className="mt-2 text-sm leading-relaxed text-[#f4f7f5]/90">{justin.note}</p>
         <p className="mt-3 text-xs text-[#9bb0b8]">
           {justin.title} · {justin.market}
@@ -679,7 +685,7 @@ function ReportPanel({
           rel="noreferrer"
           className="mt-4 inline-flex w-full items-center justify-center rounded-xl bg-[#2a9d8f] px-4 py-3 font-medium text-[#0a151a]"
         >
-          Book a walkthrough
+          Book with PAP USA
         </a>
       </div>
       <footer className="border-t border-[#e8dcc8]/10 pt-3 text-[10px] leading-relaxed text-[#9bb0b8]/60">

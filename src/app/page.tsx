@@ -6,7 +6,7 @@ const nav = [
   { href: "#check", label: "Check an address" },
   { href: "#about", label: "About" },
   { href: "#how", label: "How it works" },
-  { href: "#contact", label: "Contact" },
+  { href: "#contact", label: "Contact: PAP USA" },
   { href: "/terms", label: "Terms" },
   { href: "/privacy", label: "Privacy" },
 ] as const;
@@ -77,10 +77,15 @@ export default function HomePage() {
       <section id="contact" className="mx-auto w-full max-w-5xl px-4 pb-8 sm:px-6">
         <div className="glass flex flex-col gap-4 rounded-2xl p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
           <div>
-            <p className="text-sm uppercase tracking-[0.18em] text-[#2a9d8f]">Contact</p>
-            <h2 className="font-display mt-2 text-2xl text-[#f4f7f5]">Walk the risk on the deal</h2>
+            <p className="text-sm uppercase tracking-[0.18em] text-[#2a9d8f]">
+              Contact: PAP USA
+            </p>
+            <h2 className="font-display mt-2 text-2xl text-[#f4f7f5]">
+              Contact Parcel and Property USA
+            </h2>
             <p className="mt-2 max-w-xl text-sm text-[#9bb0b8]">
-              Listing questions, flood-zone letters, or how estimates map to the deal — book a short briefing.
+              Listing questions, flood-zone letters, or how estimates map to the deal — book a short
+              briefing with PAP USA (Parcel and Property USA).
             </p>
             <p className="mt-3 text-[11px] text-[#9bb0b8]/80">{IP_SHORT}</p>
           </div>
@@ -90,7 +95,7 @@ export default function HomePage() {
             rel="noreferrer"
             className="inline-flex shrink-0 items-center justify-center rounded-xl bg-[#2a9d8f] px-5 py-3 font-medium text-[#0a151a]"
           >
-            Book a walkthrough
+            Book with PAP USA
           </a>
         </div>
       </section>

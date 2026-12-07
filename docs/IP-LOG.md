@@ -7,6 +7,19 @@
 
 ---
 
+## 2026-12-07 — Contact branding → PAP USA
+
+### Original design / UI
+
+| Path | Role |
+|------|------|
+| `src/app/page.tsx` | Nav + About contact block: `Contact: PAP USA` / `Contact Parcel and Property USA`; CTA `Book with PAP USA` |
+| `src/components/FloodFunnel.tsx` | Report + aside contact strips: same PAP USA labels (not personal names) |
+| `src/lib/justin.ts` | Public contact title/note reference PAP USA (Parcel and Property USA) |
+| `src/app/privacy/page.tsx` | Privacy contact line → `Contact: PAP USA` |
+
+Abbreviation is **PAP USA** (Parcel And Property) — not PNP.
+
 ## 2026-12-07 — About tagline (address-level, all-in-one)
 
 ### Original design / UI
