@@ -386,10 +386,10 @@ export async function buildMultiHazardAssessment(input: {
         enrichHurricaneList(fallbackBands(input.regionCode), input.evacuation, input.surge),
         input.flood,
       );
-      bands = await enrichEarthquakeUsgsPga(bands, input.lat, input.lng);
+      bands = await enrichPhase23bOverlays(bands, input.lat, input.lng);
       return {
         status: "estimated",
-        source: "Multi-hazard (regional fallback) + USGS PGA when available",
+        source: "Multi-hazard (regional fallback) + USGS PGA / SPC / WHP when available",
         data: {
           regionCode: input.regionCode,
           tractFips: null,
@@ -398,7 +398,7 @@ export async function buildMultiHazardAssessment(input: {
           compositeScore: null,
           bands,
           method:
-            "FEMA NRI tract miss — educational regional profiles + local flood/evac overlays + USGS ASCE7-22 PGA when available.",
+            "FEMA NRI tract miss — educational regional profiles + local flood/evac overlays + USGS ASCE7-22 PGA, SPC tornado tracks, and USDA WHP when available.",
           disclaimer,
         },
       };
@@ -409,7 +409,7 @@ export async function buildMultiHazardAssessment(input: {
     );
     bands = enrichHurricaneList(bands, input.evacuation, input.surge);
     bands = enrichFloodCompanions(bands, input.flood);
-    bands = await enrichEarthquakeUsgsPga(bands, input.lat, input.lng);
+    bands = await enrichPhase23bOverlays(bands, input.lat, input.lng);
 
     const tract = readAttr(attrs, "TRACTFIPS");
     const county = readAttr(attrs, "COUNTY");
@@ -418,7 +418,8 @@ export async function buildMultiHazardAssessment(input: {
 
     return {
       status: "ok",
-      source: "FEMA National Risk Index + local flood/evac overlays + USGS ASCE7-22 PGA",
+      source:
+        "FEMA National Risk Index + local flood/evac overlays + USGS ASCE7-22 PGA + SPC tornado tracks + USDA WHP",
       data: {
         regionCode: input.regionCode,
         tractFips: tract != null ? String(tract) : null,
@@ -427,7 +428,7 @@ export async function buildMultiHazardAssessment(input: {
         compositeScore,
         bands,
         method:
-          "FEMA NRI census-tract risk scores/ratings + annualized frequencies; hurricane enriched with local evacuation/surge polygons; flood companions linked to parcel NFHL; earthquake enriched with USGS ASCE 7-22 design PGA (Phase 23b).",
+          "FEMA NRI census-tract risk scores/ratings + annualized frequencies; hurricane enriched with local evacuation/surge polygons; flood companions linked to parcel NFHL; earthquake enriched with USGS ASCE 7-22 design PGA; tornado enriched with NOAA/SPC historical tracks (~40 km); wildfire enriched with USDA FS WHP 2023 class (Phase 23b).",
         disclaimer,
       },
     };
@@ -436,7 +437,7 @@ export async function buildMultiHazardAssessment(input: {
       enrichHurricaneList(fallbackBands(input.regionCode), input.evacuation, input.surge),
       input.flood,
     );
-    bands = await enrichEarthquakeUsgsPga(bands, input.lat, input.lng);
+    bands = await enrichPhase23bOverlays(bands, input.lat, input.lng);
     return {
       status: "estimated",
       source: "Multi-hazard (fallback after NRI error)",
@@ -448,11 +449,23 @@ export async function buildMultiHazardAssessment(input: {
         compositeRating: null,
         compositeScore: null,
         bands,
-        method: "NRI request failed — regional educational profiles with local overlays.",
+        method:
+          "NRI request failed — regional educational profiles with USGS PGA / SPC / WHP overlays when available.",
         disclaimer,
       },
     };
   }
+}
+
+async function enrichPhase23bOverlays(
+  bands: HazardBand[],
+  lat: number,
+  lng: number,
+): Promise<HazardBand[]> {
+  let next = await enrichEarthquakeUsgsPga(bands, lat, lng);
+  next = await enrichTornadoSpcTracks(next, lat, lng);
+  next = await enrichWildfireWhp(next, lat, lng);
+  return next;
 }
 
 function enrichHurricaneList(
@@ -489,15 +502,157 @@ async function enrichEarthquakeUsgsPga(
     const overlay = `USGS ASCE 7-22 design PGA (site Default, RC II): ${pgam.toFixed(3)} g${
       sds != null && Number.isFinite(sds) ? ` · SDS ${sds.toFixed(3)} g` : ""
     }`;
-    return bands.map((b) => {
-      if (b.id !== "earthquake") return b;
-      return {
-        ...b,
-        localOverlay: overlay,
-        summary: `${b.summary} Overlay: ${overlay}.`,
-        source: `${b.source}; USGS ASCE7-22 calculate (keyless)`,
-      };
-    });
+    return applyBandOverlay(bands, "earthquake", overlay, "USGS ASCE7-22 calculate (keyless)");
+  } catch {
+    return bands;
+  }
+}
+
+const SPC_TORNADO_TRACKS_URL =
+  "https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/Tornado_Tracks_1950_2017_1/FeatureServer/0/query";
+
+const WHP_IMAGE_URL =
+  "https://imagery.geoplatform.gov/iipp/rest/services/Fire_Aviation/USFS_EDW_RMRS_WildfireHazardPotentialClassified/ImageServer/identify";
+
+const WHP_CLASS_LABEL: Record<number, string> = {
+  1: "Very Low",
+  2: "Low",
+  3: "Moderate",
+  4: "High",
+  5: "Very High",
+  6: "Non-burnable",
+  7: "Water",
+};
+
+function applyBandOverlay(
+  bands: HazardBand[],
+  id: HazardKind,
+  overlay: string,
+  sourceBit: string,
+): HazardBand[] {
+  return bands.map((b) => {
+    if (b.id !== id) return b;
+    return {
+      ...b,
+      localOverlay: overlay,
+      summary: `${b.summary} Overlay: ${overlay}.`,
+      source: `${b.source}; ${sourceBit}`,
+    };
+  });
+}
+
+/** Phase 23b — NOAA/SPC historical tornado tracks within ~40 km (keyless FeatureServer). */
+async function enrichTornadoSpcTracks(
+  bands: HazardBand[],
+  lat: number,
+  lng: number,
+): Promise<HazardBand[]> {
+  try {
+    const baseParams: Record<string, string> = {
+      geometry: `${lng},${lat}`,
+      geometryType: "esriGeometryPoint",
+      inSR: "4326",
+      spatialRel: "esriSpatialRelIntersects",
+      distance: "40000",
+      units: "esriSRUnit_Meter",
+      f: "json",
+    };
+    const countUrl = new URL(SPC_TORNADO_TRACKS_URL);
+    for (const [k, v] of Object.entries({ ...baseParams, returnCountOnly: "true" })) {
+      countUrl.searchParams.set(k, v);
+    }
+    const countRes = await fetch(countUrl.toString(), { next: { revalidate: 86400 } });
+    if (!countRes.ok) return bands;
+    const countJson = (await countRes.json()) as {
+      count?: number;
+      error?: { message?: string };
+    };
+    if (countJson.error?.message) return bands;
+    const total = typeof countJson.count === "number" ? countJson.count : 0;
+
+    const sampleUrl = new URL(SPC_TORNADO_TRACKS_URL);
+    for (const [k, v] of Object.entries({
+      ...baseParams,
+      outFields: "yr,mag,inj,fat,len,st",
+      returnGeometry: "false",
+      orderByFields: "mag DESC",
+      resultRecordCount: "50",
+    })) {
+      sampleUrl.searchParams.set(k, v);
+    }
+    const sampleRes = await fetch(sampleUrl.toString(), { next: { revalidate: 86400 } });
+    if (!sampleRes.ok) return bands;
+    const sampleJson = (await sampleRes.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+    };
+    const feats = sampleJson.features ?? [];
+    const mags = feats
+      .map((f) => num(f.attributes?.mag))
+      .filter((m): m is number => m != null && Number.isFinite(m));
+    const maxMag = mags.length ? Math.max(...mags) : null;
+    const ef2PlusSample = mags.filter((m) => m >= 2).length;
+    const top = feats[0]?.attributes;
+    const topBit =
+      top && maxMag != null
+        ? ` · strongest nearby F/EF${maxMag}${
+            num(top.yr) != null ? ` (${num(top.yr)})` : ""
+          }`
+        : "";
+    const ef2Bit =
+      ef2PlusSample > 0
+        ? ` · ≥${ef2PlusSample} F/EF2+ in top-magnitude sample`
+        : "";
+    const overlay =
+      total === 0
+        ? "SPC/NOAA tornado tracks (1950–2017): none intersecting within ~40 km"
+        : `SPC/NOAA tornado tracks (1950–2017) within ~40 km: ${total} path${
+            total === 1 ? "" : "s"
+          }${ef2Bit}${topBit}`;
+    return applyBandOverlay(
+      bands,
+      "tornado",
+      overlay,
+      "NOAA/SPC tornado tracks FeatureServer (keyless)",
+    );
+  } catch {
+    return bands;
+  }
+}
+
+/** Phase 23b — USDA Forest Service Wildfire Hazard Potential (WHP) 2023 class. */
+async function enrichWildfireWhp(
+  bands: HazardBand[],
+  lat: number,
+  lng: number,
+): Promise<HazardBand[]> {
+  try {
+    const endpoint = new URL(WHP_IMAGE_URL);
+    endpoint.searchParams.set(
+      "geometry",
+      JSON.stringify({ x: lng, y: lat, spatialReference: { wkid: 4326 } }),
+    );
+    endpoint.searchParams.set("geometryType", "esriGeometryPoint");
+    endpoint.searchParams.set("returnGeometry", "false");
+    endpoint.searchParams.set("f", "json");
+    const res = await fetch(endpoint.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) return bands;
+    const json = (await res.json()) as { value?: string | number };
+    const raw = json.value;
+    const code =
+      typeof raw === "number"
+        ? raw
+        : typeof raw === "string" && raw.trim() !== ""
+          ? Number(raw)
+          : NaN;
+    if (!Number.isFinite(code)) return bands;
+    const label = WHP_CLASS_LABEL[code] ?? `class ${code}`;
+    const overlay = `USDA FS Wildfire Hazard Potential 2023: ${label} (${code})`;
+    return applyBandOverlay(
+      bands,
+      "wildfire",
+      overlay,
+      "USDA FS WHP 2023 ImageServer via geoplatform (keyless)",
+    );
   } catch {
     return bands;
   }

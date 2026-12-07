@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-07 — Phase 23b remainder: SPC tornado tracks + USDA WHP
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/hazards.ts` | Tornado band: NOAA/SPC historical tracks FeatureServer buffer ~40 km (count, F/EF2+, strongest); wildfire band: USDA FS WHP 2023 classified ImageServer identify (geoplatform, keyless) |
+
+Educational overlays only — not forecasts or parcel-level burn/tornado predictions. Completes Phase 23b after USGS ASCE 7-22 PGA.
+
 ## 2026-12-07 — Denver / Clark / Allegheny public assessors
 
 ### Original / data-sourcing

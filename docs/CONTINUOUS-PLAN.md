@@ -104,7 +104,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 67 | done | Phase 22: legal framework — proprietary IP + liability disclaimers + Terms/Privacy (`docs/LEGAL-FRAMEWORK.md`, `/terms`, `/privacy`, section footers) |
 | 68 | pending | Phase 22b: counsel review of Terms/Privacy before sale or broad launch; optional copyright/trademark filing |
 | 69 | done | Phase 23: multi-hazard risk assessment — FEMA NRI tract bands (hurricane, tornado, wildfire, earthquake, hail, heat, flood companions, wind, + applicable others) for all 56 markets; hurricane enriched with local evac/surge; each hazard its own unlocked band + soft-preview chips beside flood |
-| 70 | done | Phase 23b: earthquake band enriched with keyless USGS ASCE 7-22 design PGA overlay (SPC/WHP still queued) |
+| 70 | done | Phase 23b: USGS ASCE 7-22 PGA + SPC/NOAA tornado tracks (~40 km) + USDA FS WHP 2023 wildfire class overlays |
 | 71 | done | Phase 24 Wave A Midwest: HOI/closing/utilities + full Wave A smokes + Detroit/Wayne public assessor; Cook County GIS blocked (timeout/500) |
 | 72 | done | Phase 24b Wave B: OK/KS/NE/AR/TN/KY + inland TX profiles/smokes; DCAD Dallas + Nashville assessors; OK County GIS blocked |
 | 76 | done | Phase 25: Coastal deepen — Atlantic/Gulf smoke green; handed off to West Coast (public GIS only) |
@@ -138,9 +138,9 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA**/**AL**; West Coast **CA/OR/WA** tsunami adapters; federal-only for remaining of 56.
-- **Next geo:** Cook County assessor still timeout-blocked; counsel (22b) + Vercel (17) + secrets bind (27) deferred
+- **Next geo:** Cook County assessor still timeout-blocked; counsel (22b) + Vercel (17) + secrets bind (27) deferred; next unblocked: Phase 15b MLS stub or more public assessors
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~14:15 America/Toronto · Denver + Clark + Allegheny assessors live; Cook still blocked
+- **Last updated:** 2026-12-07 ~14:20 America/Toronto · Phase 23b SPC tornado + USDA WHP overlays shipped
 
 ## Mortgage rates (nationwide)
 
