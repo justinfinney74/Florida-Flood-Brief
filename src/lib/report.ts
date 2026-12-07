@@ -72,17 +72,6 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     relinquishedAddress: geocode.address,
     regionCode,
   });
-  const listing = await lookupListingDetails({
-    address: geocode.address,
-    regionCode,
-  });
-  const closingCosts = listing.data
-    ? estimateClosingCosts(listing.data)
-    : {
-        status: "unavailable" as const,
-        source: "Closing costs",
-        note: "Listing price unavailable — closing costs not calculated.",
-      };
   const parcelTax = await lookupParcelTax({
     lat: geocode.lat,
     lng: geocode.lng,
@@ -90,6 +79,48 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     regionCode,
     countyHint: geocode.city,
   });
+  let listing = await lookupListingDetails({
+    address: geocode.address,
+    regionCode,
+  });
+  // When no MLS / address-embedded price exists, backstop educational regional
+  // medians with county assessed just value (clearly labeled — not market ask).
+  const justUsd = parcelTax.data?.marketOrJustUsd;
+  if (
+    listing.data &&
+    listing.data.priceSource === "regional_median" &&
+    typeof justUsd === "number" &&
+    Number.isFinite(justUsd) &&
+    justUsd >= 50_000
+  ) {
+    listing = {
+      status: "estimated",
+      source: `${parcelTax.source ?? "County assessor"} (assessed just value backstop)`,
+      data: {
+        ...listing.data,
+        priceUsd: Math.round(justUsd),
+        priceSource: "assessed_just_value",
+        notes: [
+          `No MLS list price — using county assessed just value $${Math.round(justUsd).toLocaleString()} (not a market listing price or appraisal).`,
+          ...(parcelTax.data?.parcelId
+            ? [`Assessor parcel ${parcelTax.data.parcelId}${
+                parcelTax.data.situsAddress
+                  ? ` · ${parcelTax.data.situsAddress}`
+                  : ""
+              }.`]
+            : []),
+          ...listing.data.notes,
+        ],
+      },
+    };
+  }
+  const closingCosts = listing.data
+    ? estimateClosingCosts(listing.data)
+    : {
+        status: "unavailable" as const,
+        source: "Closing costs",
+        note: "Listing price unavailable — closing costs not calculated.",
+      };
   const utilities = estimateUtilities({
     regionCode,
     listing: listing.data,

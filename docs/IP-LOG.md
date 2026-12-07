@@ -7,6 +7,18 @@
 
 ---
 
+## 2026-12-07 — Manatee County assessor + assessed-just listing backstop
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Manatee open `General/FeatureServer/0` — `PRIMARY_ADDRESS` match (AVE↔AVENUE) then point; map `JUSTVAL` → assessed/just |
+| `src/lib/report.ts` | When listing is `regional_median` only, backstop purchase price with county `marketOrJustUsd`, labeled `assessed_just_value` |
+| `src/lib/types.ts` | Extended `priceSource` with `assessed_just_value` |
+
+Educational: JUSTVAL is assessed just value, not MLS ask. Manatee routed before Sarasota spatial fallback so Bradenton Beach is not stolen.
+
 ## 2026-12-07 — Phase 15b MLS listing stub + 56-market medians
 
 ### Original code / design

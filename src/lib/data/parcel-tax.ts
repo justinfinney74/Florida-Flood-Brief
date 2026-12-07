@@ -1696,6 +1696,138 @@ async function lookupAllegheny(
   }
 }
 
+const MANATEE_PARCELS_URL =
+  "https://www.mymanatee.org/gisits/rest/services/opendata/General/FeatureServer/0/query";
+
+async function queryManateeByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+
+  // Normalize common street abbreviations for PRIMARY_ADDRESS match
+  // (Census returns "AVE A"; Manatee PA stores "AVENUE A").
+  const variants = Array.from(
+    new Set([
+      street,
+      street.replace(/\bAVE\b/g, "AVENUE"),
+      street.replace(/\bAVENUE\b/g, "AVE"),
+      street.replace(/\bST\b/g, "STREET"),
+      street.replace(/\bSTREET\b/g, "ST"),
+      street.replace(/\bDR\b/g, "DRIVE"),
+      street.replace(/\bDRIVE\b/g, "DR"),
+      street.replace(/\bBLVD\b/g, "BOULEVARD"),
+      street.replace(/\bBOULEVARD\b/g, "BLVD"),
+    ]),
+  );
+
+  for (const variant of variants) {
+    const safe = variant.replace(/'/g, "''");
+    const where = `UPPER(PRIMARY_ADDRESS) = '${safe}' OR UPPER(PRIMARY_ADDRESS) LIKE '${safe} %'`;
+    const url = new URL(MANATEE_PARCELS_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", "*");
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "1");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const attrs = json.features?.[0]?.attributes;
+    if (attrs) return attrs;
+  }
+  return null;
+}
+
+async function lookupManatee(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Manatee County open parcels (Property Appraiser GIS)";
+  try {
+    const attrs =
+      (await queryManateeByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(MANATEE_PARCELS_URL, lat, lng));
+
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Manatee County parcel matched this address/point.",
+      };
+    }
+
+    const parcelId = readAttr(attrs, "PARCEL_ID");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const situs = readAttr(attrs, "PRIMARY_ADDRESS");
+    const just = num(readAttr(attrs, "JUSTVAL"));
+    const sale = num(readAttr(attrs, "SALEPRICE"));
+    const saleDate = readAttr(attrs, "SALEDATE");
+    const acres = num(readAttr(attrs, "ACRES"));
+    const landUse = readAttr(attrs, "FUTURE_LAND_USE");
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Manatee",
+        regionCode: "FL",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs) : null,
+        assessedUsd: just,
+        taxableUsd: null,
+        marketOrJustUsd: just,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: just,
+            taxableUsd: null,
+            marketOrJustUsd: just,
+            taxAmountUsd: null,
+            note:
+              just != null
+                ? "Manatee JUSTVAL (assessed just value) — educational, not a market listing price."
+                : "Manatee parcel matched; JUSTVAL unavailable on this feature.",
+          },
+        ],
+        acres,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale && sale > 100 ? sale : null,
+        lastSaleDate: saleDate != null ? String(saleDate) : null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: parcelIdStr
+          ? `https://www.manateepao.gov/parcel/?parid=${encodeURIComponent(parcelIdStr)}`
+          : "https://www.manateepao.gov/",
+        imapLabel: "Manatee County Property Appraiser",
+        method:
+          "Address then point query on Manatee open General FeatureServer parcels (PRIMARY_ADDRESS / JUSTVAL).",
+        disclaimer:
+          "Manatee JUSTVAL is assessed just value for tax purposes — not a listing price, appraisal, or market quote. Confirm with the Property Appraiser.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Manatee parcel request failed",
+    };
+  }
+}
+
 /**
  * Resolve parcel tax / iMap for an address. County adapters expand over time;
  * outside known pilots → skipped with disclosure.
@@ -1709,6 +1841,30 @@ export async function lookupParcelTax(input: {
 }): Promise<SourceResult<ParcelTaxRecord>> {
   const county = (input.countyHint || "").toUpperCase();
   const addr = input.address.toUpperCase();
+
+  // Manatee before Sarasota — Bradenton Beach / barrier-island points sit near the
+  // old Sarasota spatial fallback bbox and must not be stolen.
+  const manateeHint =
+    input.regionCode === "FL" &&
+    (county.includes("MANATEE") ||
+      county.includes("BRADENTON") ||
+      addr.includes("MANATEE") ||
+      addr.includes("BRADENTON") ||
+      addr.includes("ANNA MARIA") ||
+      addr.includes("HOLMES BEACH") ||
+      addr.includes("PALMETTO") ||
+      addr.includes("ELLENTON") ||
+      /\b3421[7-9]\b/.test(addr) ||
+      /\b3420[5-9]\b/.test(addr) ||
+      // Coastal Manatee / Bradenton Beach approx (west of -82.65, north of ~27.35)
+      (input.lng >= -82.85 &&
+        input.lng <= -82.55 &&
+        input.lat >= 27.35 &&
+        input.lat <= 27.65));
+  if (manateeHint) {
+    return lookupManatee(input.lat, input.lng, input.address);
+  }
+
   const sarasotaHint =
     input.regionCode === "FL" &&
     (county.includes("SARASOTA") ||
@@ -1720,13 +1876,13 @@ export async function lookupParcelTax(input: {
     return lookupSarasota(input.lat, input.lng, input.address);
   }
 
-  // Spatial fallback for FL points inside Sarasota bbox (approx)
+  // Spatial fallback for FL points inside Sarasota bbox (approx; excludes Manatee strip above)
   if (
     input.regionCode === "FL" &&
-    input.lng >= -82.7 &&
+    input.lng >= -82.65 &&
     input.lng <= -82.25 &&
     input.lat >= 27.0 &&
-    input.lat <= 27.5
+    input.lat <= 27.45
   ) {
     return lookupSarasota(input.lat, input.lng, input.address);
   }
@@ -1902,6 +2058,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny).",
   };
 }

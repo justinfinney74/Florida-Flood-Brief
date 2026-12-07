@@ -165,7 +165,7 @@ export type ClosingCostsEstimate = {
   regionCode: string;
   priceUsd: number;
   propertyTypeLabel: string;
-  priceSource: "mls" | "address_parse" | "regional_median";
+  priceSource: "mls" | "address_parse" | "regional_median" | "assessed_just_value";
   buyerTotalUsd: number;
   sellerTotalUsd: number;
   buyerLines: ClosingCostLine[];
@@ -184,7 +184,7 @@ export type ListingDetails = {
   baths: number | null;
   livingAreaSqft: number | null;
   mlsId: string | null;
-  priceSource: "mls" | "address_parse" | "regional_median";
+  priceSource: "mls" | "address_parse" | "regional_median" | "assessed_just_value";
   propertyTypeLabel: string;
   notes: string[];
 };
