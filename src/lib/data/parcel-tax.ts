@@ -6468,6 +6468,266 @@ async function lookupHonoluluHi(
   }
 }
 
+const KANAWHA_WV_PARCELS_URL =
+  "https://kanawhacountyassessorgis.com/server/rest/services/Parcel_Line_Layer/MapServer/1/query";
+
+async function queryKanawhaWvByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(AVE|AVENUE|ST|STREET|RD|ROAD|BLVD|DR|DRIVE|LN|LANE|HWY|WAY|CT|PL|PLACE|CIR|WV|WEST|VIRGINIA|CHARLESTON)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || !/^\d+$/.test(parts.num)) return null;
+  const url = new URL(KANAWHA_WV_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(Prop_Location) LIKE '${parts.num} %${stem}%' OR UPPER(Street_Address) LIKE '${parts.num} %${stem}%' OR UPPER(Prop_Location) LIKE '%${parts.num} %${stem}%')`,
+  );
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Total_Appraised DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "Total_Appraised"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupKanawhaWv(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Kanawha County WV Assessor Tax_Parcels (Total_Appraised)";
+  try {
+    const attrs =
+      (await queryKanawhaWvByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(KANAWHA_WV_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Kanawha County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "Total_Appraised"));
+    const pid = readAttr(attrs, "PARID") ?? readAttr(attrs, "Account");
+    const site =
+      readAttr(attrs, "Prop_Location") ?? readAttr(attrs, "Street_Address");
+    const sale = readAttr(attrs, "Last_Sales_Date");
+    const idStr = pid != null ? String(pid).replace(/\s+/g, " ").trim() : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Kanawha",
+        regionCode: "WV",
+        parcelId: idStr,
+        situsAddress: site != null ? `${String(site).replace(/\s+/g, " ").trim()}, WV` : null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Kanawha Total_Appraised (land+building+mineral) — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: readAttr(attrs, "Land_Use") != null ? String(readAttr(attrs, "Land_Use")) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: sale != null ? String(sale) : null,
+        deedBook: readAttr(attrs, "Deed_Book") != null ? String(readAttr(attrs, "Deed_Book")) : null,
+        deedPage: readAttr(attrs, "Deed_Page") != null ? String(readAttr(attrs, "Deed_Page")) : null,
+        imapUrl: "https://kanawhacountyassessorgis.com/portal/apps/experiencebuilder/experience/?id=90f2f9462a4c4812b814577fdf6e7565",
+        imapLabel: idStr ? `Kanawha PARID ${idStr}` : "Kanawha Assessor GIS",
+        method:
+          "Prop_Location/Street_Address then point query on Kanawha Parcel_Line_Layer Tax_Parcels (Total_Appraised).",
+        disclaimer:
+          "Kanawha County Assessor appraised values are for property tax — not a listing price or appraisal. Confirm with the Assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Kanawha parcel request failed",
+    };
+  }
+}
+
+const BOONE_KY_PARCELS_URL =
+  "https://services1.arcgis.com/kleO5B3qko1eLO4Z/arcgis/rest/services/Tax_Parcels/FeatureServer/0/query";
+
+async function queryBooneKyByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(AVE|AVENUE|ST|STREET|RD|ROAD|BLVD|DR|DRIVE|LN|LANE|HWY|WAY|CT|PL|PLACE|CIR|KY|KENTUCKY|FLORENCE|BURLINGTON|UNION|HEBRON)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || !/^\d+$/.test(parts.num)) return null;
+  const url = new URL(BOONE_KY_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `SITENUM='${parts.num}' AND UPPER(STREETNAME) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ASSESSVALU DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "ASSESSVALU"));
+    return v != null && v > 0;
+  });
+  if (feats.length === 0) {
+    // Fallback: SITEADD1 contains full situs
+    const url2 = new URL(BOONE_KY_PARCELS_URL);
+    url2.searchParams.set(
+      "where",
+      `UPPER(SITEADD1) LIKE '${parts.num} %${stem}%'`,
+    );
+    url2.searchParams.set("outFields", "*");
+    url2.searchParams.set("returnGeometry", "false");
+    url2.searchParams.set("resultRecordCount", "8");
+    url2.searchParams.set("orderByFields", "ASSESSVALU DESC");
+    url2.searchParams.set("f", "json");
+    const res2 = await fetch(url2.toString(), { next: { revalidate: 86400 } });
+    if (!res2.ok) return null;
+    const json2 = (await res2.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const feats2 = (json2.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "ASSESSVALU"));
+      return v != null && v > 0;
+    });
+    return feats2[0]?.attributes ?? null;
+  }
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupBooneKy(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Boone County KY PVA Tax_Parcels (ASSESSVALU)";
+  try {
+    const attrs =
+      (await queryBooneKyByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(BOONE_KY_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Boone County PVA parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "ASSESSVALU"));
+    const pid = readAttr(attrs, "PIDN");
+    const site = readAttr(attrs, "SITEADD1");
+    const city = readAttr(attrs, "SITEPOST");
+    const sale = num(readAttr(attrs, "SALEPRICE1"));
+    const saleDate = readAttr(attrs, "SALEDATE1");
+    const deed = readAttr(attrs, "DEEDBKPG1");
+    const acres = num(readAttr(attrs, "GMDACRE"));
+    const idStr = pid != null ? String(pid).trim() : null;
+    const assessedUsd = assessed != null && assessed > 0 ? assessed : null;
+    const situs =
+      site != null
+        ? `${String(site).replace(/\s+/g, " ").trim()}${city != null ? `, ${String(city).trim()}` : ""}, KY`
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Boone",
+        regionCode: "KY",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: null,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: null,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note: "Boone County PVA ASSESSVALU — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale != null && sale > 1 ? sale : null,
+        lastSaleDate: saleDate != null ? String(saleDate) : null,
+        deedBook: deed != null ? String(deed) : null,
+        deedPage: null,
+        imapUrl: "https://www.boonecountypva.com/",
+        imapLabel: idStr ? `Boone PIDN ${idStr}` : "Boone County PVA",
+        method:
+          "SITENUM/STREETNAME (or SITEADD1) then point query on Boone Tax_Parcels FeatureServer (ASSESSVALU).",
+        disclaimer:
+          "Boone County PVA assessed values are for property tax — not a listing price or appraisal. Confirm with the PVA.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Boone County PVA request failed",
+    };
+  }
+}
+
 async function lookupWyomingParcels(
   lat: number,
   lng: number,
@@ -8338,6 +8598,14 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "HI") {
     return lookupHonoluluHi(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "WV") {
+    return lookupKanawhaWv(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "KY") {
+    return lookupBooneKy(input.lat, input.lng, input.address);
   }
 
   const kentDeHint =

@@ -7,6 +7,20 @@
 
 ---
 
+## 2026-12-07 — WV Kanawha Total_Appraised + KY Boone ASSESSVALU (assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupKanawhaWv` — Kanawha Assessor `Parcel_Line_Layer` Tax_Parcels `Total_Appraised` via `Prop_Location` / `Street_Address` |
+| `src/lib/data/parcel-tax.ts` | `lookupBooneKy` — Boone PVA `Tax_Parcels` `ASSESSVALU` via `SITENUM`/`STREETNAME` |
+
+Smoke: `300 Virginia St E, Charleston WV` → PARID `11 3001200000000`, Total_Appraised ≈ $58.3M.  
+Smoke: `5940 Merchants St, Florence KY` → PIDN `061.00-18-013.01`, ASSESSVALU ≈ $14.0M.  
+**Parity:** WV assessor ✓ · local evac ✗; KY assessor ✓ · local evac ✗.  
+**Note:** Fayette/Jefferson KY public parcel GIS lack assessed-value fields (portal/subscription); Boone used as KY flagship.
+
 ## 2026-12-07 — HI Honolulu ASMTGIS assessor (full parity)
 
 ### Original code / data-sourcing
