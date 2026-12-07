@@ -7,6 +7,14 @@
 
 ---
 
+## 2026-12-07 — Soften unlocked-brief IP banner
+
+### Original design / UI
+
+| Path | Role |
+|------|------|
+| `src/components/FloodFunnel.tsx` | ReportPanel: IP line under title as muted 10px caption; full liability + Terms/Privacy moved to footer strip (no bordered cream header box) |
+
 ## 2026-12-07 — Manatee County assessor + assessed-just listing backstop
 
 ### Original / data-sourcing

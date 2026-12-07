@@ -472,18 +472,10 @@ function ReportPanel({
 }) {
   return (
     <div className="glass space-y-4 rounded-2xl p-5 sm:p-6">
-      <h3 className="font-display text-2xl text-[#f4f7f5]">Your flood brief</h3>
-      <div className="rounded-lg border border-[#e8dcc8]/20 bg-[#071018]/80 px-3 py-3 text-[11px] leading-relaxed text-[#9bb0b8]">
-        <p className="font-medium text-[#e8dcc8]">{IP_SHORT}</p>
-        <p className="mt-2">{LIABILITY_DISCLAIMER}</p>
-        <p className="mt-2">
-          <Link className="text-[#2a9d8f] underline-offset-2 hover:underline" href="/terms">
-            Terms of Use
-          </Link>
-          {" · "}
-          <Link className="text-[#2a9d8f] underline-offset-2 hover:underline" href="/privacy">
-            Privacy Policy
-          </Link>
+      <div>
+        <h3 className="font-display text-2xl text-[#f4f7f5]">Your flood brief</h3>
+        <p className="mt-1 max-w-2xl text-[10px] leading-snug tracking-wide text-[#9bb0b8]/55">
+          {IP_SHORT}
         </p>
       </div>
       {emailNotify && !emailNotify.sent && (
@@ -618,6 +610,18 @@ function ReportPanel({
           Book time with {justin.name}
         </a>
       </div>
+      <footer className="border-t border-[#e8dcc8]/10 pt-3 text-[10px] leading-relaxed text-[#9bb0b8]/60">
+        <p>{LIABILITY_DISCLAIMER}</p>
+        <p className="mt-2">
+          <Link className="text-[#9bb0b8]/80 underline-offset-2 hover:text-[#2a9d8f] hover:underline" href="/terms">
+            Terms of Use
+          </Link>
+          {" · "}
+          <Link className="text-[#9bb0b8]/80 underline-offset-2 hover:text-[#2a9d8f] hover:underline" href="/privacy">
+            Privacy Policy
+          </Link>
+        </p>
+      </footer>
     </div>
   );
 }
