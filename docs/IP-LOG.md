@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-07 — Inland states strategy (Phase 24)
+
+### Original design / planning
+
+| Path | Role |
+|------|------|
+| `docs/CONTINUOUS-PLAN.md` | Inland Waves A–E priority table, coverage checklist, fit vs West Coast, open questions |
+
+Caller-directed: after Gulf coastal close-out, deepen inland (already federal+NRI enabled) before West Coast local polygons. Emphasize riverine/tornado/hail/wildfire vs hurricane letter zones.
+
 ## 2026-12-07 — HCAD + Galveston parcel tax adapters (Phase 18d)
 
 ### Original / data-sourcing
