@@ -7,6 +7,22 @@
 
 ---
 
+## 2026-12-07 — Always-on plan runner (disk queue + detached worker)
+
+### Original code / design
+
+| Path | Role |
+|------|------|
+| `scripts/plan-runner/lib.mjs` | Persistent queue in `/cursor/stores/self/plan-runner/`; stale-running requeue; status mirror |
+| `scripts/plan-runner/worker.mjs` | Polling worker with heartbeat |
+| `scripts/plan-runner/handlers.mjs` | `continue-plan`, `smoke-address`, `county-matrix`, `ping` |
+| `scripts/plan-runner/start-worker.sh` | tmux `pfc-plan-runner` detach |
+| `scripts/plan-runner/resume.mjs` | Wake/reconnect hook |
+| `docs/PLAN-RUNNER-STATUS.md` | Repo-visible status snapshot |
+| `AGENTS.md` / `docs/CONTINUOUS-PLAN.md` | Wire resume + timer dual persistence |
+
+Survives client logout while the Cloud Agent store/VM remains; not a substitute for Cursor platform automations if the VM is destroyed.
+
 ## 2026-12-07 — Bexar County TX (BCAD TotVal) public assessor
 
 ### Original code / data-sourcing

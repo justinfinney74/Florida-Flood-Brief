@@ -43,3 +43,8 @@ After the initial feature set is mapped (unified lookup with mortgage, flood, in
 5. For each market — **including each of the five territories** — land: flood polygons where applicable (FEMA NFHL / equivalent), evacuation zones, closing-cost fee schedules, utility rates, assessor/tax + iMap sources, property-history records, and insurance bands — disclose gaps; never block the whole brief on one missing layer.
 6. Keep `docs/CONTINUOUS-PLAN.md` as the queue; re-arm `real-estate-plan-auto-advance` while any of the **56** remain incomplete.
 7. **Report progress** when each new state or territory lands (plan status + brief note with market code and adapters that went live).
+8. **Always-on plan runner (survives client logout within this Cloud Agent store):**
+   - Disk queue + heartbeat: `/cursor/stores/self/plan-runner/`
+   - Detached worker: `npm run plan:worker:start` (tmux `pfc-plan-runner`)
+   - On every agent wake / reconnect: `npm run plan:resume` then continue from `wake.json` / `docs/PLAN-RUNNER-STATUS.md`
+   - Also re-arm Cursor timer `real-estate-plan-auto-advance` (platform wake). The disk worker keeps smokes/matrix jobs moving between turns.

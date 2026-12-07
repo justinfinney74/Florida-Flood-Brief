@@ -26,6 +26,13 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
   - Prompt instructs the agent to resume from this file.  
   - **Re-arm** that once-timer at the end of every turn while any step is still `pending` or `in_progress`.
 - In-turn chaining: finish as many sequential steps as possible before ending a turn.
+- **Always-on disk runner (session-independent within this Cloud Agent store):**
+  - Queue/heartbeat: `/cursor/stores/self/plan-runner/` (`queue.json`, `worker.heartbeat`, `wake.json`)
+  - Detached tmux worker: `npm run plan:worker:start` (session `pfc-plan-runner`)
+  - On wake/reconnect: `npm run plan:resume` → requeues stale `running` jobs, restarts worker if dead, prints continue prompt
+  - Status mirror: `docs/PLAN-RUNNER-STATUS.md`
+  - Job types: `continue-plan`, `smoke-address`, `county-matrix`, `ping`
+  - Platform note: Cursor Cloud Agent VMs are still owned by the platform; the disk queue + tmux worker survive **client logout / chat idle** while the VM/store remains. Pair with the once-timer so a new agent turn wakes if the chat goes fully idle.
 
 **Status values:** `pending` | `in_progress` | `done` | `blocked`
 
@@ -121,6 +128,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 84 | done | Phase 24m: Multnomah OR Metro RLIS Taxlots (TOTALVAL → Assessed Just Value; COUNTY='M'); Travis TCAD_public lacks value fields; Cook still blocked; production still awaiting Vercel redeploy |
 | 85 | in_progress | Phase 24n: **Bexar TX BCAD TotVal live** (111 Soledad ≈ $45.5M); next Hillsborough FL deepen / PR first-pass; skip counsel/secrets/Vercel/Cook |
 | 88 | done | Four-county audit fixes (Galveston state-token + GIS centroid; MD iMAP explicit fields; Cuyahoga valued-neighbor; Davidson Public SQ) — local 26/26 pass |
+| 89 | done | Always-on plan runner: disk queue + tmux worker + resume hook (`scripts/plan-runner/*`) |
 | 86 | done | Local fix pass (no deploy): FEMA NFHL retry+curl HTTP/1.1; Clark aoext_v TOTVAL÷0.35; Multnomah/Meck harden — prod Mult/Meck still `adapter not enabled` until redeploy |
 | 87 | done | Eight-county triage: Marion OR OpenDataView adapter; Milwaukee zero withhold; Avenue A geocode Nominatim/lettered candidates; Mult/Meck/Fulton/King/Franklin/Hennepin tip-OK awaiting redeploy |
 

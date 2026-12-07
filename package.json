@@ -10,7 +10,12 @@
     "lint": "next lint",
     "migrate": "node scripts/migrate.mjs",
     "smoke:markets": "node scripts/smoke-markets.mjs",
-    "push:github": "bash scripts/push-github.sh"
+    "push:github": "bash scripts/push-github.sh",
+    "plan:enqueue": "node scripts/plan-runner/enqueue.mjs",
+    "plan:status": "node scripts/plan-runner/status.mjs",
+    "plan:resume": "node scripts/plan-runner/resume.mjs",
+    "plan:worker": "node scripts/plan-runner/worker.mjs",
+    "plan:worker:start": "bash scripts/plan-runner/start-worker.sh"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",
