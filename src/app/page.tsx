@@ -17,8 +17,7 @@ export default function HomePage() {
       <header className="sticky top-0 z-40 border-b border-[#e8dcc8]/15 bg-[#0b1c24]/90 backdrop-blur-md">
         <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <a href="#check" className="flex items-baseline gap-2 no-underline">
-            <span className="font-display text-xl text-[#f4f7f5]">PFC</span>
-            <span className="text-sm text-[#9bb0b8]">Parcel Flood Check</span>
+            <span className="font-display text-xl text-[#f4f7f5]">Parcel and Property USA</span>
           </a>
           <nav aria-label="Primary">
             <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-2 p-0 text-sm text-[#9bb0b8]">
@@ -42,7 +41,7 @@ export default function HomePage() {
         <p className="text-sm uppercase tracking-[0.18em] text-[#2a9d8f]">About</p>
         <h2 className="font-display mt-2 text-3xl text-[#f4f7f5]">Built for real estate diligence</h2>
         <p className="mt-3 max-w-2xl text-[#9bb0b8]">
-          PFC is an address-level flood brief for deals: public FEMA zone, elevation, evacuation or
+          Parcel and Property USA is an address-level flood brief for deals: public FEMA zone, elevation, evacuation or
           surge notes where available, and an educational insurance band. Estimates are labeled as
           educational — not quotes or official determinations.
         </p>

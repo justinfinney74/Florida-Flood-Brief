@@ -3,7 +3,7 @@ import {
   COPYRIGHT_NOTICE,
   IP_SHORT,
   LIABILITY_DISCLAIMER,
-  LEGAL_OWNER_NAME,
+  LEGAL_PRODUCT_NAME,
 } from "@/lib/legal";
 
 export function SiteFooter() {
@@ -15,7 +15,7 @@ export function SiteFooter() {
         <p className="max-w-4xl text-[#9bb0b8]/95">{LIABILITY_DISCLAIMER}</p>
         <p>
           These IP notices and liability disclaimers are part of the product and are intended to
-          apply to {LEGAL_OWNER_NAME} and any future assignee or operator of PFC.
+          apply to {LEGAL_PRODUCT_NAME} and any future assignee or operator of this product.
         </p>
         <nav aria-label="Legal" className="flex flex-wrap gap-4 pt-2 text-sm">
           <Link className="text-[#2a9d8f] hover:underline" href="/terms">

@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "PFC | Parcel Flood Check",
+  title: "Parcel and Property USA",
   description:
-    "Parcel Flood Check — address-level flood zone, elevation, evacuation context, and educational insurance bands for real estate deals.",
+    "Parcel and Property USA — address-level flood zone, elevation, evacuation context, and educational insurance bands for real estate deals.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

@@ -155,9 +155,11 @@ export function FloodFunnel() {
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-8 px-4 pb-20 pt-10 sm:px-6">
       <header className="anim-rise flex flex-col gap-4">
-        <p className="text-sm uppercase tracking-[0.22em] text-[#2a9d8f]">PFC</p>
+        <p className="text-sm uppercase tracking-[0.22em] text-[#2a9d8f]">
+          Property diligence
+        </p>
         <h1 className="font-display text-4xl leading-tight text-[#f4f7f5] sm:text-5xl md:text-6xl">
-          Parcel Flood Check
+          Parcel and Property USA
         </h1>
         <p className="max-w-2xl text-lg text-[#9bb0b8]">
           One address lookup builds the full deal brief: flood and evacuation, insurance, mortgage,

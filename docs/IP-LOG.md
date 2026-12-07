@@ -7,17 +7,30 @@
 
 ---
 
+## 2026-12-07 — Rebrand to Parcel and Property USA (UI only)
+
+### Original design / UI
+
+| Path | Role |
+|------|------|
+| `src/components/FloodFunnel.tsx` | Hero title → Parcel and Property USA; discreet eyebrow |
+| `src/app/page.tsx`, `layout.tsx` | Nav/meta/about → Parcel and Property USA |
+| `src/app/terms/page.tsx`, `privacy/page.tsx` | Titles/back links → Parcel and Property USA |
+| `src/lib/legal.ts` | Product legal display name → Parcel and Property USA; personal-name liability lines → operators/assignees (not brand-as-person) |
+| `src/lib/justin.ts` | Contact `name` emptied — personal names removed, not replaced with brand |
+| `src/components/SiteFooter.tsx` | Muted IP caption; product operator wording |
+
 ## 2026-12-07 — Remove personal name from user-visible branding
 
 ### Original design / UI
 
 | Path | Role |
 |------|------|
-| `src/components/FloodFunnel.tsx` | Hero “PFC” only (no personal name); neutral unlock/CTA/note copy |
+| `src/components/FloodFunnel.tsx` | Hero without personal name; neutral unlock/CTA/note copy |
 | `src/app/page.tsx` | About/contact copy without personal name |
 | `src/app/admin/page.tsx` | “Lead inbox” title; no personal name in heading |
-| `src/lib/justin.ts` | Contact profile display name → Parcel Flood Check |
-| `src/lib/legal.ts` | LEGAL_OWNER_NAME / IP_SHORT / section disclaimers → product name |
+| `src/lib/justin.ts` | Personal display name removed (empty) |
+| `src/lib/legal.ts` | Personal-name liability phrasing removed |
 | `src/lib/data/premium.ts`, `insights.ts` | Neutral agent/heuristic attribution |
 | `src/components/SiteFooter.tsx` | IP line muted to match discreet banner treatment |
 

@@ -68,7 +68,7 @@ export async function notifyJustinGoLive(input: {
       to,
       subject: "PFC live on Vercel — full brief sections ready",
       text: [
-        "Parcel Flood Check is deployed and viewable.",
+        "Parcel and Property USA is deployed and viewable.",
         `URL: ${input.url}`,
         `Verified: ${input.verifiedAt}`,
         "",

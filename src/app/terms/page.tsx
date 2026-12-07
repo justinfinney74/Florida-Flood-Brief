@@ -11,7 +11,7 @@ import {
 
 export const metadata = {
   title: `Terms of Use | ${LEGAL_PRODUCT_NAME}`,
-  description: "Proprietary IP and liability terms for Parcel Flood Check.",
+  description: "Proprietary IP and liability terms for Parcel and Property USA.",
 };
 
 export default function TermsPage() {
@@ -107,7 +107,7 @@ export default function TermsPage() {
 
         <p className="mt-10 text-sm">
           <Link className="text-[#2a9d8f] hover:underline" href="/">
-            ← Back to PFC
+            ← Back to Parcel and Property USA
           </Link>
         </p>
       </main>

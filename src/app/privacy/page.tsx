@@ -4,7 +4,7 @@ import { LEGAL_OWNER_NAME, LEGAL_PRODUCT_NAME, LEGAL_YEAR } from "@/lib/legal";
 
 export const metadata = {
   title: `Privacy Policy | ${LEGAL_PRODUCT_NAME}`,
-  description: "How Parcel Flood Check handles lead and usage data.",
+  description: "How Parcel and Property USA handles lead and usage data.",
 };
 
 export default function PrivacyPage() {
@@ -77,7 +77,7 @@ export default function PrivacyPage() {
 
         <p className="mt-10 text-sm">
           <Link className="text-[#2a9d8f] hover:underline" href="/">
-            ← Back to PFC
+            ← Back to Parcel and Property USA
           </Link>
         </p>
       </main>

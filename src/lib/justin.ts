@@ -1,8 +1,12 @@
 import type { JustinProfile } from "./types";
 
-/** Public contact / CTA profile — product-branded (no personal name in UI). */
+/**
+ * Public contact / CTA profile.
+ * `name` is intentionally empty — personal names are not shown in UI;
+ * product branding lives in titles/headers, not as a name substitute.
+ */
 export const justin: JustinProfile = {
-  name: "Parcel Flood Check",
+  name: "",
   title: "Property diligence brief",
   market: "Nationwide brief — coastal adapters where live; federal flood data across all 56 markets",
   phone: process.env.NEXT_PUBLIC_JUSTIN_PHONE?.trim() || "(941) 555-0142",
