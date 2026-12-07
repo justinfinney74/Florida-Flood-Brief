@@ -567,6 +567,126 @@ async function lookupGalvestonCity(
   }
 }
 
+const BEXAR_PARCELS_URL =
+  "https://maps.bexar.org/arcgis/rest/services/Parcels/MapServer/0/query";
+const BEXAR_OUT_FIELDS =
+  "PropID,Situs,AcctNumb,TotVal,LandVal,ImprVal,YrBlt,Acres,PropUse,Owner";
+
+async function queryBexarByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(Situs) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(BEXAR_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BEXAR_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "TotVal DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "TotVal"));
+    return v != null && v > 0;
+  });
+  if (feats.length === 0) return null;
+  const want = `${parts.num} ${stem}`;
+  const ranked = [...feats].sort((a, b) => {
+    const sa = String(a.attributes.Situs ?? "")
+      .toUpperCase()
+      .replace(/\s+/g, " ");
+    const sb = String(b.attributes.Situs ?? "")
+      .toUpperCase()
+      .replace(/\s+/g, " ");
+    return (sa.startsWith(want) ? 0 : 1) - (sb.startsWith(want) ? 0 : 1);
+  });
+  return ranked[0]?.attributes ?? null;
+}
+
+async function lookupBexar(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Bexar County Parcels (BCAD TotVal via maps.bexar.org)";
+  try {
+    const attrs =
+      (await queryBexarByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(BEXAR_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Bexar County / BCAD parcel matched this address/point.",
+      };
+    }
+    const tot = num(readAttr(attrs, "TotVal"));
+    const land = num(readAttr(attrs, "LandVal"));
+    const impr = num(readAttr(attrs, "ImprVal"));
+    const market = tot != null && tot > 0 ? tot : null;
+    const acct = readAttr(attrs, "AcctNumb") ?? readAttr(attrs, "PropID");
+    const situs = readAttr(attrs, "Situs");
+    const yearBuilt = num(readAttr(attrs, "YrBlt"));
+    const acres = num(readAttr(attrs, "Acres"));
+    const parcelId = acct != null ? String(acct).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Bexar",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs != null ? String(situs).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (BCAD TotVal).`
+                : "Bexar BCAD TotVal (appraised total) — educational, not a listing price.",
+          },
+        ],
+        acres,
+        landUse: readAttr(attrs, "PropUse") != null ? String(readAttr(attrs, "PropUse")) : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.bcad.org/",
+        imapLabel: "Bexar CAD property search",
+        method:
+          "Address then point query on maps.bexar.org Parcels MapServer (BCAD TotVal / LandVal / ImprVal).",
+        disclaimer:
+          "Bexar CAD appraisal sketch from county GIS export — not a tax bill. Confirm on BCAD for certified values.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Bexar parcel request failed",
+    };
+  }
+}
+
 async function queryDetroitByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -4014,6 +4134,18 @@ export async function lookupParcelTax(input: {
     if (dallasHint) {
       return lookupDallasDcad(input.lat, input.lng, input.address);
     }
+    const bexarHint =
+      county.includes("BEXAR") ||
+      addr.includes("SAN ANTONIO") ||
+      addr.includes("BEXAR") ||
+      // Bexar / San Antonio metro approx
+      (input.lng >= -98.9 &&
+        input.lng <= -98.2 &&
+        input.lat >= 29.2 &&
+        input.lat <= 29.75);
+    if (bexarHint) {
+      return lookupBexar(input.lat, input.lng, input.address);
+    }
   }
 
   const nashvilleHint =
@@ -4311,6 +4443,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR).",
   };
 }

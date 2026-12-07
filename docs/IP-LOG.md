@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-07 — Bexar County TX (BCAD TotVal) public assessor
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBexar` — `maps.bexar.org/…/Parcels/MapServer/0` address + point; `TotVal` → Assessed Just Value |
+
+Smoke: `111 Soledad St, San Antonio, TX` → AcctNumb `00909-000-0170`, TotVal ≈ $45.5M. Phase 24n deepen (step 85). Hillsborough FL / PR still queued.
+
 ## 2026-12-07 — Four-county assessor audit fixes (Galveston / MD iMAP / Cuyahoga / Davidson)
 
 ### Exact errors + fixes (America/Toronto)

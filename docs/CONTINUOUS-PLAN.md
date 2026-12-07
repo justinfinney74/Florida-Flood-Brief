@@ -119,7 +119,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 82 | done | Phase 24k: Fulton County GA Tax_ParcelCurrentDigest (TotAppr → Assessed Just Value); Shelby TN Cloudflare-blocked; Cook still blocked; production still awaiting Vercel redeploy |
 | 83 | done | Phase 24l: Mecklenburg County NC TaxParcel_camadata (totmarkval/totalvalue → Assessed Just Value); Cook still blocked; production still awaiting Vercel redeploy |
 | 84 | done | Phase 24m: Multnomah OR Metro RLIS Taxlots (TOTALVAL → Assessed Just Value; COUNTY='M'); Travis TCAD_public lacks value fields; Cook still blocked; production still awaiting Vercel redeploy |
-| 85 | in_progress | Phase 24n: Bexar TX BCAD Parcels (TotVal) after 26/26 flagship audit green; then Hillsborough FL / PR first-pass; skip counsel/secrets/Vercel/Cook |
+| 85 | in_progress | Phase 24n: **Bexar TX BCAD TotVal live** (111 Soledad ≈ $45.5M); next Hillsborough FL deepen / PR first-pass; skip counsel/secrets/Vercel/Cook |
 | 88 | done | Four-county audit fixes (Galveston state-token + GIS centroid; MD iMAP explicit fields; Cuyahoga valued-neighbor; Davidson Public SQ) — local 26/26 pass |
 | 86 | done | Local fix pass (no deploy): FEMA NFHL retry+curl HTTP/1.1; Clark aoext_v TOTVAL÷0.35; Multnomah/Meck harden — prod Mult/Meck still `adapter not enabled` until redeploy |
 | 87 | done | Eight-county triage: Marion OR OpenDataView adapter; Milwaukee zero withhold; Avenue A geocode Nominatim/lettered candidates; Mult/Meck/Fulton/King/Franklin/Hennepin tip-OK awaiting redeploy |
@@ -154,7 +154,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Contact branding:** PAP USA (Parcel and Property USA) on nav/report/privacy contact lines
 - **Production:** still shows **Listing price driver** / flood-brief About / no PAP USA (redeploy pending); live HTML+JS match `bb980bf` rebrand era, not tip Assessed Just Value UI (`423afcb`+ / tip `27f4218`+)
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~16:00 America/Toronto · Marion OR + Milwaukee zeros + Avenue A geocode; production still awaiting Vercel redeploy for Mult/Meck/Fulton/King/Franklin/Hennepin/Milwaukee tip adapters
+- **Last updated:** 2026-12-07 ~16:45 America/Toronto · Four-county audit 26/26 + Bexar TX BCAD live; next Hillsborough/PR; production still awaiting Vercel redeploy
 - **Price display:** Assessed Just Value headlines every market when assessor returns just/market; county name in parentheses after every price amount
 
 ## Mortgage rates (nationwide)
