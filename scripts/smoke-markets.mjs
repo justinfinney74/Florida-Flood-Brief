@@ -11,6 +11,7 @@ const cases = [
   { label: "VA Virginia Beach", address: "1 Columbus Center, Virginia Beach, VA 23462", expectRegion: "VA" },
   { label: "MD Ocean City", address: "4001 Coastal Hwy, Ocean City, MD 21842", expectRegion: "MD" },
   { label: "MS Gulfport", address: "1600 25th Ave, Gulfport, MS 39501", expectRegion: "MS" },
+  { label: "LA New Orleans", address: "1300 Perdido St, New Orleans, LA 70112", expectRegion: "LA" },
   { label: "IL Chicago federal-only", address: "233 S Wacker Dr, Chicago, IL 60606", expectRegion: "IL" },
   { label: "CA SF federal-only", address: "1 Market St, San Francisco, CA 94105", expectRegion: "CA" },
   { label: "TX Galveston", address: "2100 Strand St, Galveston, TX 77550", expectRegion: "TX" },

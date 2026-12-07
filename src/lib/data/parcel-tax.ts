@@ -145,6 +145,95 @@ async function lookupSarasota(
   }
 }
 
+async function lookupMarylandImap(
+  lat: number,
+  lng: number,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "MD iMAP Property Data (SDAT-linked parcel points)";
+  try {
+    const attrs = await queryArcGisPoint<Record<string, unknown>>(
+      "https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_PropertyData/MapServer/0/query",
+      lat,
+      lng,
+    );
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No MD iMAP parcel point near this address.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "NFMTTLVL"));
+    const land = num(readAttr(attrs, "NFMLNDVL"));
+    const impr = num(readAttr(attrs, "NFMIMPVL"));
+    const acct = readAttr(attrs, "ACCTID");
+    const sdat = readAttr(attrs, "SDATWEBADR");
+    const addressLine = [readAttr(attrs, "ADDRESS"), readAttr(attrs, "CITY"), readAttr(attrs, "ZIPCODE")]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const yearBuilt = num(readAttr(attrs, "YEARBLT"));
+    const sqft = num(readAttr(attrs, "SQFTSTRC"));
+    const landUse = readAttr(attrs, "DESCLU");
+    const lastAssd = readAttr(attrs, "LASTASSD");
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: String(readAttr(attrs, "JURSCODE") ?? "Maryland"),
+        regionCode: "MD",
+        parcelId: acct != null ? String(acct) : null,
+        situsAddress: addressLine || null,
+        assessedUsd: assessed,
+        taxableUsd: null,
+        marketOrJustUsd: assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          lastAssd != null && String(lastAssd).length >= 4
+            ? Number(String(lastAssd).slice(0, 4))
+            : null,
+        history: [
+          {
+            year:
+              lastAssd != null && String(lastAssd).length >= 4
+                ? Number(String(lastAssd).slice(0, 4))
+                : null,
+            assessedUsd: assessed,
+            taxableUsd: null,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (NFM* fields).`
+                : "MD iMAP total value (NFMTTLVL).",
+          },
+        ],
+        acres: null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: readAttr(attrs, "DR1LIBER") != null ? String(readAttr(attrs, "DR1LIBER")) : null,
+        deedPage: readAttr(attrs, "DR1FOLIO") != null ? String(readAttr(attrs, "DR1FOLIO")) : null,
+        imapUrl: sdat != null ? String(sdat) : null,
+        imapLabel: "Maryland SDAT real property view",
+        method:
+          "Point query against MD iMAP MD_PropertyData parcel points (SDAT valuation fields NFMTTLVL / NFMLNDVL / NFMIMPVL).",
+        disclaimer:
+          "Public SDAT-linked assessment sketch — not a tax bill. Maryland transfer/recordation taxes are separate. Confirm on SDAT for billing.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "MD iMAP request failed",
+    };
+  }
+}
+
 /**
  * Resolve parcel tax / iMap for an address. County adapters expand over time;
  * outside known pilots → skipped with disclosure.
@@ -180,10 +269,14 @@ export async function lookupParcelTax(input: {
     return lookupSarasota(input.lat, input.lng, input.address);
   }
 
+  if (input.regionCode === "MD") {
+    return lookupMarylandImap(input.lat, input.lng);
+  }
+
   return {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (Sarasota pilot live; MD iMAP, Miami-Dade, HCAD next).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (Sarasota + MD iMAP live; Miami-Dade, HCAD next).",
   };
 }

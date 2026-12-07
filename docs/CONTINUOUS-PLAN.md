@@ -79,7 +79,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 43 | pending | Phase 12b: optional second scenario (vacation-home / related-party failure cases) |
 | 44 | blocked | Phase 13a: AL coastal — ALMS A/B/C layers miss Mobile/Gulf Shores samples; need verified AL polygon service |
 | 45 | done | Phase 13b: enable MS via ALMS multi-layer Zone A/B/C adapter + smoke (Gulfport → zone A) |
-| 46 | pending | Phase 13c: enable LA after parish/coastal polygon layer + smoke |
+| 46 | done | Phase 13c: enable LA via FEMA R6 HES study-area polygons + state-code routing + NOLA smoke (Phase I–III letter zones still queued) |
 | 47 | done | Phase 13d: federal-only mode for remaining inland states + DC + five territories (FEMA+USGS+claims; evac=none) |
 | 48 | in_progress | Phase 14: West Coast — CA/OR/WA federal-only live; evacuation/tsunami polygons still pending |
 | 49 | pending | Phase 14b: expand smoke-markets for CA/OR/WA once coastal polygons land (SF federal smoke already added) |
@@ -91,7 +91,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 55 | done | Phase 18: research doc for parcel tax + iMaps sources/limitations (`docs/PARCEL-TAX-IMAP-RESEARCH.md`) |
 | 56 | done | Phase 18b: parcel tax / assessor adapter types + Sarasota ParcelHosted pilot (assessed, taxable, viewer link) in unified lookup |
 | 57 | done | Phase 18c: unlock UI section — tax / assessed value / tax amount + iMap deep-link beside closing costs |
-| 58 | pending | Phase 18d: expand adapters — MD iMAP property points, Miami-Dade history fields, HCAD/Galveston; county fallbacks for GA/VA/SC |
+| 58 | pending | Phase 18d: expand adapters — MD iMAP live; Miami-Dade history fields, HCAD/Galveston still pending |
 | 59 | done | Phase 19: educational utility bill estimates (electric, gas, water, sewer, trash) by state + size/type in unified lookup |
 | 60 | done | Phase 19b: soft-preview teaser for utilities in unified section strip |
 | 61 | done | Phase 20: property history research (`docs/PROPERTY-HISTORY-RESEARCH.md`) — MLS vs deed vs PA sale fields; limitations |
@@ -115,7 +115,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 2026-12-06 | Cursor bind-app-secrets | This agent run has `repoUrl: null`, so Cursor publish secret binding is blocked; configure secrets in Vercel per OPS-CHECKLIST. |
 | 2026-12-07 | AL coastal evac | ALMS Evacuation_Zones layers 4/5/6 hit MS coast (Biloxi/Gulfport); Mobile/Gulf Shores samples returned none — keep AL disabled. |
 | 2026-12-07 | Vercel go-live | Agent has no Vercel CLI credentials; cannot push https://florida-flood-brief.vercel.app. Local smoke + DEPLOY-STATUS.md + issue #1 comment used instead. |
-| 2026-12-07 | LA evac polygons | No verified lettered/phased polygon FeatureServer yet (GOHSEP PDF / Hub; prior “Enriched” layer is facility points). Keep LA disabled. |
+| 2026-12-07 | LA Phase I–III zones | No verified public FeatureServer for timed Phase I/II/III letter polygons (GOHSEP PDF/Hub; LADOTD routes are lines). **Mitigated:** LA enabled on FEMA R6 HES parish study-area polygons with disclosure. |
 
 ## Current pointer
 
@@ -127,8 +127,8 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Persistence:** re-arm timer when new pending steps are queued; survive app close during in-progress phases  
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
-- **Landed:** Coastal adapters FL/GA/VA/MD/NC/SC/TX/MS; **federal-only pass for remaining of 56** (incl. CA/OR/WA, DC, PR/GU/VI/AS/MP). AL/LA still disabled pending polygons.
-- **Next geo:** LA polygons (13c) · AL polygons (13a) · West Coast evac/tsunami (14) · deepen county assessors (18d)
+- **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA** (R6 HES); federal-only for remaining of 56. **AL** still disabled pending polygons.
+- **Next geo:** AL polygons (13a) · West Coast evac/tsunami deepen (14) · Miami-Dade/HCAD assessors (18d)
 - **End goal:** 56 markets with full section suite each
 - **Last updated:** 2026-12-07 ~13:00 America/Toronto
 

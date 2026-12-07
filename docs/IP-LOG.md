@@ -243,6 +243,33 @@ CONTINUOUS-PLAN steps 55–58: research → Sarasota pilot adapter → unlocked 
 
 After the initial unified brief feature set is mapped, PFC remains in continuous upgrade mode: expand coverage state-by-state nationwide (flood/evac, fees, utilities, assessor/iMaps, property history) using the FL → Atlantic → West Coast pattern, without idling for new feature requests. Documented in `AGENTS.md` and `docs/CONTINUOUS-PLAN.md` (steps 64–65).
 
+## 2026-12-07 — Market landed: Louisiana (LA)
+
+### Status before
+
+Stalled / blocked on missing Phase I/II/III evacuation polygons (`enabled: false`). Workers finished without an adapter.
+
+### Original / adapters
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/louisiana.ts` | `enabled: true`, FEMA R6_HES_Boundaries/45 (`HES_Bndry`, parish name) |
+| `scripts/smoke-markets.mjs` | New Orleans sample |
+
+### Data-sourcing
+
+FEMA Region 6 Hurricane Evacuation Study parish footprints (Southeast/Southwest LA). Not timed Phase I–III zones — disclosed in coverage notes. National FEMA/USGS/OpenFEMA FIPS 22 via Census state-code routing (same pattern as MS enablement).
+
+## 2026-12-07 — MD iMAP assessor adapter
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMarylandImap` via MD_PropertyData MapServer/0 |
+
+Queries SDAT-linked fields `NFMTTLVL` / `NFMLNDVL` / `NFMIMPVL`, `ACCTID`, `SDATWEBADR`. Ocean City coastal sample verified. Tax amount still on collector; sale history sparse on this layer.
+
 ## 2026-12-07 — Federal-only nationwide pass (Phase 13d)
 
 ### Original
