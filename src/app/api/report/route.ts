@@ -15,6 +15,18 @@ export async function POST(req: Request) {
     const report = await buildRiskReport(address);
     const { searchId, reportToken } = await saveSearch(report);
 
+    const sourceNotes = [
+      report.claims.status === "unavailable"
+        ? report.claims.note || "NFIP claims sample unavailable for this run."
+        : null,
+      report.evacuation.status === "unavailable"
+        ? report.evacuation.note || "Evacuation layer unavailable for this parcel."
+        : null,
+      report.surge.status === "unavailable" || report.surge.status === "skipped"
+        ? report.surge.note || null
+        : null,
+    ].filter((n): n is string => Boolean(n));
+
     return NextResponse.json({
       searchId,
       reportToken,
@@ -26,6 +38,7 @@ export async function POST(req: Request) {
         elevationFt: report.preview.elevationFt,
         sfha: report.preview.sfha,
         regionCode: report.regionCode,
+        sourceNotes,
       },
       storage: process.env.DATABASE_URL?.trim() ? "postgres" : "memory-token",
     });

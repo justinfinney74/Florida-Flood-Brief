@@ -87,3 +87,17 @@ Histories were unrelated (`hello` reset vs prior app branch); port was a tree re
 | `docs/OPS-CHECKLIST.md` | Secrets matrix + LA enablement path |
 
 LA remains `enabled: false` pending polygon evacuation/surge layer.
+
+## 2026-12-06 — Phase 5–6 disclosures + preview source notes
+
+### Original UI / API
+
+| Path | Role |
+|------|------|
+| `README.md` | Ops/smoke entrypoints + links to plan/checklist/IP log |
+| `src/components/FloodFunnel.tsx` | emailNotify disclosure; premium method line; soft-preview sourceNotes |
+| `src/app/api/report/route.ts` | Returns `preview.sourceNotes` for unavailable claims/evac/surge |
+
+### Blocked
+
+Cursor `bind-app-secrets` blocked on this run (`repoUrl` null) — Vercel env remains the secret path.

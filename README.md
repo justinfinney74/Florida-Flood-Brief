@@ -3,11 +3,29 @@
 Address → soft flood preview → lead gate → full brief for real estate deals.
 
 **Live:** https://florida-flood-brief.vercel.app  
-**Brief:** [`PROJECT.md`](./PROJECT.md)
+**Brief:** [`PROJECT.md`](./PROJECT.md)  
+**Plan:** [`docs/CONTINUOUS-PLAN.md`](./docs/CONTINUOUS-PLAN.md)  
+**Ops / secrets:** [`docs/OPS-CHECKLIST.md`](./docs/OPS-CHECKLIST.md)  
+**IP log:** [`docs/IP-LOG.md`](./docs/IP-LOG.md)
 
 ```bash
 npm install
-npm run dev
+npm run dev          # http://127.0.0.1:3000 (or pass -p)
+npm run build && npm run start
+npm run smoke:markets -- http://127.0.0.1:3001
 ```
 
 Admin: `/admin` (default password `justin-flood-admin` unless `ADMIN_PASSWORD` is set).
+
+## Markets
+
+- **Enabled:** Florida statewide; coastal Texas; North Carolina; South Carolina  
+- **Disabled:** Louisiana (needs parish/coastal polygon evacuation layer — see ops checklist)
+
+## No-key demo path
+
+Without secrets the app uses Census geocoding, OSM map embed, memory + HMAC `reportToken`, and skips Resend email. Unlock still works across serverless cold starts when the client holds `reportToken`.
+
+## Optional env
+
+See [`docs/OPS-CHECKLIST.md`](./docs/OPS-CHECKLIST.md) for `DATABASE_URL`, Mapbox, Resend, Calendly, and Justin contact fields.

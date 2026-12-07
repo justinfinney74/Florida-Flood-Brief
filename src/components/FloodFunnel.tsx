@@ -14,6 +14,7 @@ type Preview = {
   elevationFt: number | null;
   sfha: boolean | null;
   regionCode: string;
+  sourceNotes?: string[];
 };
 
 type Step = "search" | "preview" | "report";
@@ -32,6 +33,9 @@ export function FloodFunnel() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [emailNotify, setEmailNotify] = useState<{ sent: boolean; reason?: string } | null>(
+    null,
+  );
 
   useEffect(() => {
     if (query.trim().length < 4) {
@@ -94,6 +98,17 @@ export function FloodFunnel() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not unlock report");
       setReport(data.report);
+      setEmailNotify(
+        data.emailNotify && typeof data.emailNotify === "object"
+          ? {
+              sent: Boolean(data.emailNotify.sent),
+              reason:
+                typeof data.emailNotify.reason === "string"
+                  ? data.emailNotify.reason
+                  : undefined,
+            }
+          : null,
+      );
       setStep("report");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unlock failed");
@@ -205,6 +220,13 @@ export function FloodFunnel() {
                   value={preview.sfha == null ? "—" : preview.sfha ? "Yes" : "No"}
                 />
               </div>
+              {preview.sourceNotes && preview.sourceNotes.length > 0 && (
+                <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-[#9bb0b8]">
+                  {preview.sourceNotes.map((note) => (
+                    <li key={note}>{note}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
 
@@ -257,7 +279,9 @@ export function FloodFunnel() {
             </div>
           )}
 
-          {step === "report" && report && <ReportPanel report={report} />}
+          {step === "report" && report && (
+            <ReportPanel report={report} emailNotify={emailNotify} />
+          )}
           <button
             type="button"
             className="justify-self-start text-sm text-[#2a9d8f] underline-offset-4 hover:underline lg:col-span-2"
@@ -265,6 +289,7 @@ export function FloodFunnel() {
               setStep("search");
               setPreview(null);
               setReport(null);
+              setEmailNotify(null);
               setError(null);
             }}
           >
@@ -308,10 +333,28 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ReportPanel({ report }: { report: RiskReport }) {
+function ReportPanel({
+  report,
+  emailNotify,
+}: {
+  report: RiskReport;
+  emailNotify: { sent: boolean; reason?: string } | null;
+}) {
   return (
     <div className="glass space-y-4 rounded-2xl p-5 sm:p-6">
       <h3 className="font-display text-2xl text-[#f4f7f5]">Your flood brief</h3>
+      {emailNotify && !emailNotify.sent && (
+        <p className="rounded-lg border border-[#e8dcc8]/15 bg-[#0b1c24]/70 px-3 py-2 text-xs text-[#9bb0b8]">
+          Lead saved for this session
+          {emailNotify.reason ? ` — email notify skipped (${emailNotify.reason})` : ""}. Set{" "}
+          <code>RESEND_API_KEY</code> when you want Justin notified by email automatically.
+        </p>
+      )}
+      {emailNotify?.sent && (
+        <p className="rounded-lg border border-[#2a9d8f]/25 bg-[#0b1c24]/70 px-3 py-2 text-xs text-[#9bb0b8]">
+          Justin was emailed about this unlock.
+        </p>
+      )}
       <Section title="FEMA flood zone" status={report.floodZone.status}>
         {report.floodZone.data ? (
           <p>
@@ -369,6 +412,7 @@ function ReportPanel({ report }: { report: RiskReport }) {
             <p className="mt-1 text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
               Educational estimate · not Risk Rating 2.0 · not a binder
             </p>
+            <p className="mt-1 text-sm text-[#9bb0b8]">{report.premium.data.method}</p>
             <p className="text-sm text-[#9bb0b8]">{report.premium.data.disclaimer}</p>
           </>
         ) : (

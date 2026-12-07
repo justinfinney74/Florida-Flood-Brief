@@ -41,6 +41,12 @@
 | 20 | done | Phase 4: add CI job that runs multi-market smoke against a local `next start` (no secrets) |
 | 21 | done | Phase 4: Justin contact fields via env (`NEXT_PUBLIC_JUSTIN_EMAIL` / phone) with safe placeholders |
 | 22 | done | Phase 4: document LA enablement path + ops secrets checklist; leave LA disabled |
+| 23 | in_progress | Phase 5: README ops/smoke docs linking CONTINUOUS-PLAN + OPS-CHECKLIST |
+| 24 | pending | Phase 5: disclose Resend/emailNotify status on unlocked brief |
+| 25 | pending | Phase 5: production redeploy smoke — Justin note + multi-market still green |
+| 26 | pending | Phase 6: show premium method line on unlocked insurance band |
+| 27 | pending | Phase 6: bind optional app secret names for publish path (no values) |
+| 28 | pending | Phase 6: soft soft-preview source-unavailable notes when claims path fails |
 
 ## Blockers log
 
@@ -50,11 +56,12 @@
 | 2026-12-06 | GitHub rename | Cursor token cannot rename old `Florida-Flood-Brief` casing; product lives at `Parcel-Flood-Check`. |
 | 2026-12-06 | Vercel slug | Project still named `florida-flood-brief`; URL https://florida-flood-brief.vercel.app — rename optional. |
 | 2026-12-06 | LA market | Louisiana region registered with `enabled: false` until statewide evacuation adapter is ready. |
+| 2026-12-06 | Cursor bind-app-secrets | This agent run has `repoUrl: null`, so Cursor publish secret binding is blocked; configure secrets in Vercel per OPS-CHECKLIST. |
 
 ## Current pointer
 
 - **Repo:** https://github.com/justinfinney74/Parcel-Flood-Check  
 - **Production:** https://florida-flood-brief.vercel.app  
-- **Phase 1–4:** **done** (steps 1–22)  
-- **Persistence:** re-arm `real-estate-plan-auto-advance` only when new pending steps are added; closing the app must not drop an in-progress phase.  
-- **Last updated:** 2026-12-06 ~19:30 America/Toronto
+- **Phase 5:** in_progress (step 25 prod smoke) · **Phase 6:** done except step 27 blocked  
+- **Persistence:** keep `real-estate-plan-auto-advance` subscribed while any step is pending/in_progress.  
+- **Last updated:** 2026-12-06 ~19:32 America/Toronto
