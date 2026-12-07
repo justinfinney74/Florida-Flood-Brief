@@ -7,6 +7,18 @@
 
 ---
 
+## 2026-12-07 — SC Charleston ENERGOV APPRAISAL (full parity)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCharlestonSc` — ENERGOV `energov_css` MapServer/4; prefer `APPRAISAL > 0` near point |
+
+Smoke: `200 Meeting St` area → PID `4570802011`, APPRAISAL ≈ $49.85M.  
+**Parity:** SC assessor ✓ + local SCEMD/Horry evac ✓ → **full parity**.  
+**Note:** Georgetown open data remains cadastral-only; SCDOR/RFA are county aggregates only.
+
 ## 2026-12-07 — RI RIEMA hurricane evacuation (full parity)
 
 ### Original code / data-sourcing

@@ -4908,6 +4908,125 @@ async function lookupAlexandriaVa(
   }
 }
 
+const CHARLESTON_SC_PARCELS_URL =
+  "https://gisccapps.charlestoncounty.org/arcgis/rest/services/ENERGOV/energov_css/MapServer/4/query";
+
+async function queryCharlestonScValuedNearPoint(
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  // ENERGOV often returns $0 ROW / shell polygons first — prefer APPRAISAL > 0.
+  for (const extra of [
+    {},
+    { distance: "75", units: "esriSRUnit_Meter" },
+    { distance: "250", units: "esriSRUnit_Meter" },
+  ] as Array<Record<string, string>>) {
+    const url = new URL(CHARLESTON_SC_PARCELS_URL);
+    url.searchParams.set("geometry", `${lng},${lat}`);
+    url.searchParams.set("geometryType", "esriGeometryPoint");
+    url.searchParams.set("inSR", "4326");
+    url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+    url.searchParams.set("where", "APPRAISAL > 0");
+    url.searchParams.set("outFields", "*");
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("orderByFields", "APPRAISAL DESC");
+    url.searchParams.set("resultRecordCount", "5");
+    url.searchParams.set("f", "json");
+    for (const [k, v] of Object.entries(extra)) url.searchParams.set(k, v);
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      error?: { message?: string };
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    if (json.error?.message) continue;
+    const hit = (json.features ?? []).find((f) => {
+      const v = num(readAttr(f.attributes, "APPRAISAL"));
+      return v != null && v > 0;
+    });
+    if (hit) return hit.attributes;
+  }
+  return null;
+}
+
+async function lookupCharlestonSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Charleston County SC ENERGOV parcels (APPRAISAL)";
+  try {
+    // Public Manatron join exposes mail address, not situs — rely on valued point-in-parcel.
+    void address;
+    const attrs = await queryCharlestonScValuedNearPoint(lat, lng);
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Charleston County SC parcel with APPRAISAL matched this point.",
+      };
+    }
+    const appraisal = num(readAttr(attrs, "APPRAISAL"));
+    const land = num(readAttr(attrs, "LAND_APPR"));
+    const improv = num(readAttr(attrs, "IMP_APPR"));
+    const market = appraisal != null && appraisal > 0 ? appraisal : null;
+    const pid = readAttr(attrs, "PID");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const landUse = readAttr(attrs, "CLASS_CODE");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Charleston",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress: null,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || improv != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${improv?.toLocaleString() ?? "—"} (Charleston APPRAISAL).`
+                : "Charleston County appraisal total — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.charlestoncounty.org/departments/assessor/",
+        imapLabel: idStr ? `Charleston PID ${idStr}` : "Charleston County Assessor",
+        method:
+          "Point query on gisccapps.charlestoncounty.org ENERGOV/energov_css MapServer/4 (LAND_APPR / IMP_APPR / APPRAISAL).",
+        disclaimer:
+          "Charleston APPRAISAL is the county assessor total — not a listing price or appraisal quote. Confirm with Charleston County Assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Charleston County SC parcel request failed",
+    };
+  }
+}
+
 const EBR_TAX_PARCELS_URL =
   "https://services.arcgis.com/KYvXadMcgf0K1EzK/arcgis/rest/services/Tax_Parcels_2026/FeatureServer/0/query";
 const EBR_OUT_FIELDS =
@@ -6289,6 +6408,10 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "CT") {
     return lookupCtCama(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "SC") {
+    return lookupCharlestonSc(input.lat, input.lng, input.address);
   }
 
   const kentDeHint =
