@@ -1378,6 +1378,324 @@ async function lookupNashvilleDavidson(
   }
 }
 
+async function queryDenverByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITUS_ADDRESS_LINE1) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(
+    "https://services1.arcgis.com/zdB7qR0BtYrg0Xpl/arcgis/rest/services/ODC_PROP_PARCELS_A/FeatureServer/245/query",
+  );
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "SCHEDNUM,SITUS_ADDRESS_LINE1,SITUS_CITY,SITUS_ZIP,APPRAISED_TOTAL_VALUE,ASSESSED_TOTAL_VALUE_LOCAL,TAXABLE_AMT_LOCAL,SALE_PRICE,SALE_DATE,LAND_AREA,RES_ORIG_YEAR_BUILT,RES_ABOVE_GRADE_AREA",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupDenver(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "City & County of Denver open parcels (ODC_PROP_PARCELS_A)";
+  try {
+    const attrs =
+      (await queryDenverByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        "https://services1.arcgis.com/zdB7qR0BtYrg0Xpl/arcgis/rest/services/ODC_PROP_PARCELS_A/FeatureServer/245/query",
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Denver parcel matched this address/point.",
+      };
+    }
+    const appraised = num(readAttr(attrs, "APPRAISED_TOTAL_VALUE"));
+    const assessed = num(readAttr(attrs, "ASSESSED_TOTAL_VALUE_LOCAL"));
+    const taxable = num(readAttr(attrs, "TAXABLE_AMT_LOCAL"));
+    const sched = readAttr(attrs, "SCHEDNUM");
+    const site = [
+      readAttr(attrs, "SITUS_ADDRESS_LINE1"),
+      readAttr(attrs, "SITUS_CITY"),
+      readAttr(attrs, "SITUS_ZIP"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const saleMs = num(readAttr(attrs, "SALE_DATE"));
+    const yearBuilt = num(readAttr(attrs, "RES_ORIG_YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "RES_ABOVE_GRADE_AREA"));
+    const landArea = num(readAttr(attrs, "LAND_AREA"));
+    const schedStr = sched != null ? String(sched).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Denver",
+        regionCode: "CO",
+        parcelId: schedStr,
+        situsAddress: site || null,
+        assessedUsd: assessed && assessed > 0 ? assessed : appraised,
+        taxableUsd: taxable && taxable > 0 ? taxable : null,
+        marketOrJustUsd: appraised,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed && assessed > 0 ? assessed : appraised,
+            taxableUsd: taxable && taxable > 0 ? taxable : null,
+            marketOrJustUsd: appraised,
+            taxAmountUsd: null,
+            note: "Denver APPRAISED_TOTAL_VALUE / ASSESSED_TOTAL_VALUE_LOCAL.",
+          },
+        ],
+        acres: landArea && landArea > 0 ? landArea / 43560 : null,
+        landUse: null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: sale && sale > 0 ? sale : null,
+        lastSaleDate:
+          saleMs != null && saleMs > 0
+            ? new Date(saleMs).toISOString().slice(0, 10)
+            : null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: schedStr
+          ? `https://www.denvergov.org/Property/realproperty/${encodeURIComponent(schedStr)}`
+          : "https://www.denvergov.org/Government/Agencies-Departments-Offices/Agencies-Departments-Offices-Directory/Department-of-Finance/Our-Divisions/Assessment-Division",
+        imapLabel: "Denver Assessment Division",
+        method:
+          "Address then point query on public Denver ODC_PROP_PARCELS_A FeatureServer.",
+        disclaimer:
+          "Denver appraisal sketch — not a tax bill. Confirm with the Assessment Division for billing.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Denver parcel request failed",
+    };
+  }
+}
+
+async function lookupClarkCountyNv(
+  lat: number,
+  lng: number,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Clark County NV GISMO AssessorMapv2 Parcels (public)";
+  try {
+    const attrs = await queryArcGisPoint<Record<string, unknown>>(
+      "https://maps.clarkcountynv.gov/arcgis/rest/services/GISMO/AssessorMapv2/FeatureServer/1/query",
+      lat,
+      lng,
+    );
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Clark County parcel polygon near this point.",
+      };
+    }
+    const apn = readAttr(attrs, "APN");
+    const acres = num(readAttr(attrs, "ASSR_ACRES")) ?? num(readAttr(attrs, "CALC_ACRES"));
+    const apnStr = apn != null ? String(apn).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Clark",
+        regionCode: "NV",
+        parcelId: apnStr,
+        situsAddress: null,
+        assessedUsd: null,
+        taxableUsd: null,
+        marketOrJustUsd: null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: null,
+            taxableUsd: null,
+            marketOrJustUsd: null,
+            taxAmountUsd: null,
+            note: "Public GISMO layer exposes APN/acres only — valuation via Assessor portal.",
+          },
+        ],
+        acres,
+        landUse: readAttr(attrs, "TAX_DIST") != null ? `Tax dist ${readAttr(attrs, "TAX_DIST")}` : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: apnStr
+          ? `https://maps.clarkcountynv.gov/assessor/AssessorParcelDetail/parceldetail.aspx?parcel=${encodeURIComponent(apnStr)}`
+          : "https://www.clarkcountynv.gov/government/assessor/property_search/real-property-records",
+        imapLabel: "Clark County Assessor parcel detail",
+        method:
+          "Point query on public Clark County AssessorMapv2 FeatureServer (APN geometry; values not on public layer).",
+        disclaimer:
+          "Clark County public parcel ID/acres only — not a tax bill. Open Assessor portal for assessed values.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Clark County parcel request failed",
+    };
+  }
+}
+
+async function lookupAllegheny(
+  lat: number,
+  lng: number,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Allegheny County open parcels (+ WPRDC assessment when available)";
+  try {
+    const attrs = await queryArcGisPoint<Record<string, unknown>>(
+      "https://gisdata.alleghenycounty.us/arcgis/rest/services/OPENDATA/Parcels/MapServer/0/query",
+      lat,
+      lng,
+    );
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Allegheny County parcel polygon near this point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const pinStr = pin != null ? String(pin).trim() : null;
+    const acres = num(readAttr(attrs, "CALCACREAGE"));
+    let assessed: number | null = null;
+    let market: number | null = null;
+    let sale: number | null = null;
+    let yearBuilt: number | null = null;
+    let site: string | null = null;
+    if (pinStr) {
+      const applyAssessment = (a: Record<string, unknown>) => {
+        assessed = num(a.COUNTYTOTAL) ?? num(a.LOCALTOTAL);
+        market = num(a.FAIRMARKETTOTAL);
+        sale = num(a.SALEPRICE);
+        yearBuilt = num(a.YEARBLT);
+        const house = a.PROPERTYHOUSENUM;
+        const street = a.PROPERTYADDRESS;
+        const city = a.PROPERTYCITY;
+        site = [house, street, city]
+          .filter((x) => x != null && String(x).trim() && String(x) !== "0")
+          .join(" ");
+      };
+      try {
+        const wRes = await fetch(
+          `https://tools.wprdc.org/property-api/v0/parcels/${encodeURIComponent(pinStr)}`,
+          { next: { revalidate: 86400 } },
+        );
+        if (wRes.ok) {
+          const wJson = (await wRes.json()) as {
+            results?: Array<{
+              data?: { assessments?: Array<Record<string, unknown>> };
+            }>;
+          };
+          const a = wJson.results?.[0]?.data?.assessments?.[0];
+          if (a) applyAssessment(a);
+        }
+      } catch {
+        // Property API flaky (502) — fall through to datastore
+      }
+      if (assessed == null && market == null) {
+        try {
+          const filters = encodeURIComponent(JSON.stringify({ PARID: pinStr }));
+          const dsRes = await fetch(
+            `https://data.wprdc.org/api/3/action/datastore_search?resource_id=65855e14-549e-4992-b5be-d629afc676fa&filters=${filters}&limit=1`,
+            { next: { revalidate: 86400 } },
+          );
+          if (dsRes.ok) {
+            const dsJson = (await dsRes.json()) as {
+              result?: { records?: Array<Record<string, unknown>> };
+            };
+            const a = dsJson.result?.records?.[0];
+            if (a) applyAssessment(a);
+          }
+        } catch {
+          // WPRDC optional — PIN still useful
+        }
+      }
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Allegheny",
+        regionCode: "PA",
+        parcelId: pinStr,
+        situsAddress: site,
+        assessedUsd: assessed,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note: market != null || assessed != null
+              ? "Allegheny open PIN + WPRDC assessment fields when reachable."
+              : "Allegheny open PIN/acres; WPRDC assessment unavailable this run.",
+          },
+        ],
+        acres,
+        landUse: readAttr(attrs, "MAPBLOCKLOT") != null ? String(readAttr(attrs, "MAPBLOCKLOT")) : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale && sale > 0 ? sale : null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: pinStr
+          ? `https://www2.alleghenycounty.us/RealEstate/Search.aspx?ParcelID=${encodeURIComponent(pinStr)}`
+          : "https://www.alleghenycounty.us/real-estate/",
+        imapLabel: "Allegheny County real estate search",
+        method:
+          "Point query on Allegheny OPENDATA/Parcels MapServer; WPRDC Property API or datastore assessment join by PARID.",
+        disclaimer:
+          "Allegheny parcel sketch — not a tax bill. Confirm with the Office of Property Assessments.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Allegheny parcel request failed",
+    };
+  }
+}
+
 /**
  * Resolve parcel tax / iMap for an address. County adapters expand over time;
  * outside known pilots → skipped with disclosure.
@@ -1542,10 +1860,48 @@ export async function lookupParcelTax(input: {
     return lookupPhillyOpa(input.lat, input.lng, input.address);
   }
 
+  const denverHint =
+    input.regionCode === "CO" &&
+    (county.includes("DENVER") ||
+      addr.includes("DENVER") ||
+      (input.lng >= -105.12 &&
+        input.lng <= -104.6 &&
+        input.lat >= 39.6 &&
+        input.lat <= 39.92));
+  if (denverHint) {
+    return lookupDenver(input.lat, input.lng, input.address);
+  }
+
+  const clarkHint =
+    input.regionCode === "NV" &&
+    (county.includes("CLARK") ||
+      addr.includes("LAS VEGAS") ||
+      addr.includes("HENDERSON") ||
+      addr.includes("NORTH LAS VEGAS") ||
+      (input.lng >= -115.6 &&
+        input.lng <= -114.7 &&
+        input.lat >= 35.9 &&
+        input.lat <= 36.4));
+  if (clarkHint) {
+    return lookupClarkCountyNv(input.lat, input.lng);
+  }
+
+  const alleghenyHint =
+    input.regionCode === "PA" &&
+    (county.includes("ALLEGHENY") ||
+      addr.includes("PITTSBURGH") ||
+      (input.lng >= -80.35 &&
+        input.lng <= -79.6 &&
+        input.lat >= 40.2 &&
+        input.lat <= 40.7));
+  if (alleghenyHint) {
+    return lookupAllegheny(input.lat, input.lng);
+  }
+
   return {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny).",
   };
 }

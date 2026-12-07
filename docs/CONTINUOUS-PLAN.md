@@ -109,7 +109,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 72 | done | Phase 24b Wave B: OK/KS/NE/AR/TN/KY + inland TX profiles/smokes; DCAD Dallas + Nashville assessors; OK County GIS blocked |
 | 76 | done | Phase 25: Coastal deepen — Atlantic/Gulf smoke green; handed off to West Coast (public GIS only) |
 | 73 | done | Phase 24c Wave C Mountain/Southwest: CO/AZ/NV/UT/NM/ID/MT profiles + smokes; Maricopa Assessor live |
-| 74 | done | Phase 24d flagships: Maricopa + Oklahoma County AGO TaxParcelsPublics_view live; Cook/Denver/Clark still queued |
+| 74 | done | Phase 24d flagships: Maricopa + OK County AGO + Denver + Clark NV APN + Allegheny/WPRDC; Cook County still timeout-blocked |
 | 75 | done | Phase 24e: Wave D PA/WV/NY + Philly OPA; Wave E ND/SD/WY profiles/smokes (MT already Wave C) |
 
 
@@ -138,9 +138,9 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA**/**AL**; West Coast **CA/OR/WA** tsunami adapters; federal-only for remaining of 56.
-- **Next geo:** Assessor queue Cook/Denver/Clark/Allegheny; counsel (22b) + Vercel (17) + secrets bind (27) still deferred
+- **Next geo:** Cook County assessor still timeout-blocked; counsel (22b) + Vercel (17) + secrets bind (27) deferred
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~14:10 America/Toronto · Phases 11b/c + 12b + 23b PGA shipped; counsel/secrets/Vercel deferred
+- **Last updated:** 2026-12-07 ~14:15 America/Toronto · Denver + Clark + Allegheny assessors live; Cook still blocked
 
 ## Mortgage rates (nationwide)
 

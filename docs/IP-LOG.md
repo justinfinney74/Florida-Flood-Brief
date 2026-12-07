@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-07 — Denver / Clark / Allegheny public assessors
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Denver ODC_PROP_PARCELS_A (appraised/assessed); Clark GISMO APN/acres + portal; Allegheny OPENDATA PIN + optional WPRDC assessment |
+
+Cook County `gis.cookcountyil.gov` / `gis12` still times out from this agent — left blocked.
+
 ## 2026-12-07 — Phases 11b/c + 12b + 23b (narrowed open-phase pass)
 
 ### Original / data-sourcing / scoring
