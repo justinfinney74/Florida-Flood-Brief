@@ -15,7 +15,7 @@ const cases = [
   { label: "AL Mobile", address: "1 Government St, Mobile, AL 36602", expectRegion: "AL" },
   { label: "AL Gulf Shores", address: "401 E Beach Blvd, Gulf Shores, AL 36542", expectRegion: "AL" },
   { label: "IL Chicago inland", address: "233 S Wacker Dr, Chicago, IL 60606", expectRegion: "IL" },
-  { label: "OH Columbus inland", address: "1 Capitol Sq, Columbus, OH 43215", expectRegion: "OH" },
+  { label: "OH Columbus inland", address: "77 S High St, Columbus, OH 43215", expectRegion: "OH" },
   { label: "MO St Louis inland", address: "1 S Broadway, St Louis, MO 63102", expectRegion: "MO" },
   { label: "MN Minneapolis inland", address: "350 S 5th St, Minneapolis, MN 55415", expectRegion: "MN" },
   { label: "OK Oklahoma City inland", address: "200 N Walker Ave, Oklahoma City, OK 73102", expectRegion: "OK" },

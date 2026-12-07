@@ -82,7 +82,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 45 | done | Phase 13b: enable MS via ALMS multi-layer Zone A/B/C adapter + smoke (Gulfport → zone A) |
 | 46 | done | Phase 13c: enable LA via FEMA R6 HES study-area polygons + state-code routing + NOLA smoke (Phase I–III letter zones still queued) |
 | 47 | done | Phase 13d: federal-only mode for remaining inland states + DC + five territories (FEMA+USGS+claims; evac=none) |
-| 48 | in_progress | Phase 14: West Coast — CA/OR/WA federal-only live; evacuation/tsunami polygons still pending |
+| 48 | pending | Phase 14: West Coast deepen — CA/OR/WA federal-only+NRI live; **queued after Midwest Wave A (and inland Waves B–E per ordering)** — no parallel with inland |
 | 49 | pending | Phase 14b: expand smoke-markets for CA/OR/WA once coastal polygons land (SF federal smoke already added) |
 | 50 | done | Phase 15: closing costs calculator (buyer+seller) driven by listing/MLS price + state fee profiles; unlocked brief section |
 | 51 | pending | Phase 15b: optional live MLS_LISTING_API_URL wiring; keep educational median / address-price fallback |
@@ -135,9 +135,9 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA** (R6 HES)/**AL** (Mobile Zone 1–4 + Baldwin study-area); federal-only for remaining of 56.
-- **Next geo:** **Inland Phase 24 Wave A (Midwest)** · then B/C · West Coast polygons (14) · hazard deepen (23b) · Baldwin Zone 1–5 if public
+- **Next geo:** **Inland Phase 24 Wave A (Midwest) to completion** · then B→E · **only then** West Coast polygons (14) · hazard deepen (23b)
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~13:18 America/Toronto · Public GIS only (paid parcel APIs deferred); DFW = inland TX; Phase 24 Waves A–E
+- **Last updated:** 2026-12-07 ~13:21 America/Toronto · West Coast queued strictly after Midwest; public GIS only; DFW inland TX
 
 ## Mortgage rates (nationwide)
 
@@ -193,8 +193,8 @@ Order of market expansion (do not skip ahead of data readiness):
 
 1. **Done — Atlantic/Gulf coastal wave:** FL, GA/VA/MD, NC/SC, TX coastal pilot, MS, LA (R6 HES), AL (Mobile Zone 1–4 + Baldwin study-area).
 2. **Done — Federal-only first pass (Phase 13d / 21):** all remaining of **56** registered (FEMA NFHL + USGS + OpenFEMA; local evac=`none` until polygons exist). Multi-hazard NRI bands now apply nationwide (Phase 23).
-3. **Active — Inland states deepen (Phase 24)** — see section below (caller priority after Gulf close-out).
-4. **Queued — West Coast deepen (Phase 14):** CA/OR/WA already federal-only + NRI; still need coastal/tsunami/wildfire **local** polygon adapters and REET-aware closing polish. Runs after inland Wave A unless Justin re-prioritizes coastal West.
+3. **Active — Inland states deepen (Phase 24)** — Midwest Wave A **first**, then B→E (see section below).
+4. **Queued — West Coast deepen (Phase 14):** CA/OR/WA already federal-only + NRI; still need coastal/tsunami/wildfire **local** polygon adapters and REET-aware closing polish. **Justin 2026-12-07:** West Coast stays **strictly after Midwest** (and the inland Phase 24 sequence) — **not in parallel**.
 
 **Architecture rule:** add states via config + adapters only — do not rewrite the report pipeline.
 
@@ -227,17 +227,21 @@ Deepen checklist (Phase 24 work items):
 4. **Hazard framing** — public layers only: FEMA NFHL, FEMA NRI, USGS, NOAA/state GIS where free. Do **not** invent inland “evac zones.” **Inland TX:** no Harris hurricane-evac / surge overlays or coastal HOI wind bands for DFW/Austin — hurricane band = NRI only + disclosure that local surge polygons are Gulf-coast-only.
 5. **Coverage notes** on `StateConfig` — inland narrative (riverine/tornado/wildfire) instead of generic federal-only blurbs; TX notes must split coastal pilot vs inland DFW.
 
-### Fit in overall plan
+### Fit in overall plan (strict sequence)
 
 ```
 Coastal Atlantic/Gulf (done)
         ↓
-Inland deepen Phase 24 Waves A→E  ← caller priority
+Inland Phase 24 Wave A — Midwest riverine metros  ← complete first
         ↓
-West Coast local polygons (14) + hazard deepen 23b
+Inland Phase 24 Waves B→E (Tornado belt incl. DFW inland TX → Mountain/SW → Mid-Atlantic inland → Plains)
         ↓
-Territory local adapters · remaining county assessors · counsel (68) · Vercel go-live (54)
+West Coast local polygons (Phase 14) — only after Midwest/inland sequence
+        ↓
+Hazard deepen 23b · territory local adapters · counsel (68) · Vercel go-live (54)
 ```
+
+**Do not** start Phase 14 West Coast polygon work while Wave A Midwest is incomplete, and do not interleave CA/OR/WA adapters with Midwest assessors.
 
 Continuous nationwide rule still applies: no permanent skips; federal+NRI first-pass already satisfies “on the map”; Phase 24 is **quality deepen**, not first enablement.
 
@@ -245,12 +249,12 @@ Continuous nationwide rule still applies: no permanent skips; federal+NRI first-
 
 - **DFW / inland TX (2026-12-07):** Justin confirmed **Dallas–Fort Worth counts as inland Texas**, not coastal. Phase 24 Wave B owns DFW/Austin/non-coastal TX. Gulf hurricane-evac polygons and coastal HOI wind bands apply only in the Harris/Galveston coastal corridor.
 - **Public GIS only (2026-12-07):** Justin chose **public GIS layers as the sole data source** for flood, NRI/hazards, wildfire, and parcel/assessor work. **Paid parcel APIs deferred indefinitely** — not optional-later in Phase 24; reopen only on explicit ask.
+- **West Coast after Midwest (2026-12-07):** Justin confirmed West Coast stays **queued behind Midwest** — Phase 14 follows inland Phase 24 (Wave A first, then B–E); **not parallel**.
 
 ### Open questions (do not block Wave A)
 
 1. **Justin lead geography** — besides DFW (inland TX), which inland metros should soft-preview / Calendly framing emphasize first (Chicago, Phoenix, Denver, Nashville)?
-2. **West Coast timing** — keep West Coast polygon work queued behind Inland Wave A, or interleave CA wildfire/tsunami with Midwest assessors?
-3. **Inland “storm” UX** — keep hurricane band visible (often NRI Not Applicable / low inland) for consistency, or soft-hide non-applicable hazards inland to reduce noise?
+2. **Inland “storm” UX** — keep hurricane band visible (often NRI Not Applicable / low inland) for consistency, or soft-hide non-applicable hazards inland to reduce noise?
 
 ## Closing costs (buyer + seller)
 

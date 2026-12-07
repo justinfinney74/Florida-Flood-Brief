@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-07 — West Coast queued after Midwest
+
+### Original design / planning
+
+Justin: Phase 14 West Coast deepen runs **after** inland Phase 24 Midwest Wave A (then B–E) — **not in parallel**. West Coast timing open question removed from `docs/CONTINUOUS-PLAN.md`.
+
 ## 2026-12-07 — Public GIS only (no paid parcel APIs)
 
 ### Original design / planning
