@@ -42,6 +42,7 @@ export const texas: StateConfig = {
   coverageNotes: [
     "Statewide TX via Census state-code routing + FEMA NFHL/USGS/OpenFEMA FIPS 48 + NRI multi-hazard.",
     "Gulf coast: Harris County Hurricane Evac Zones (Houston/Galveston Bay). Inland TX (DFW, Austin, etc.) is Phase 24 Wave B — not coastal; no Harris evac/surge overlay expected.",
-    "Assessor: public HCAD + Galveston city GIS only; paid parcel APIs deferred indefinitely.",
+    "Assessor: public HCAD + Galveston city GIS + DCAD Dallas (Wave B inland flagship); paid parcel APIs deferred indefinitely.",
+    "Inland HOI uses TX_INLAND hail/tornado band when lat/lng outside Gulf coastal corridor.",
   ],
 };

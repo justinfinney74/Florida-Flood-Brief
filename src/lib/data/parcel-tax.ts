@@ -782,6 +782,257 @@ async function lookupMarylandImap(
   }
 }
 
+/** DCAD MapServer rejects 4326 point intersects — query in Web Mercator. */
+function toWebMercator(lng: number, lat: number): { x: number; y: number } {
+  const x = (lng * 20037508.34) / 180;
+  let y = Math.log(Math.tan(((90 + lat) * Math.PI) / 360)) / (Math.PI / 180);
+  y = (y * 20037508.34) / 180;
+  return { x, y };
+}
+
+async function queryDcadByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITEADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(
+    "https://maps.dcad.org/prdwa/rest/services/Property/ParcelQuery/MapServer/4/query",
+  );
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "PARCELID,SITEADDRESS,LNDVALUE,IMPVALUE,CNTASSDVAL,PRVASSDVAL,REVALYR,RESYRBLT,RESFLRAREA,USEDSCRP,SCHLDSCRP",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (feats.length === 0) return null;
+  const want = `${parts.num} ${stem}`;
+  const ranked = [...feats].sort((a, b) => {
+    const sa = String(a.attributes.SITEADDRESS ?? "").toUpperCase();
+    const sb = String(b.attributes.SITEADDRESS ?? "").toUpperCase();
+    return (sa.startsWith(want) ? 0 : 1) - (sb.startsWith(want) ? 0 : 1);
+  });
+  return ranked[0]?.attributes ?? null;
+}
+
+async function queryDcadByPoint(
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  const { x, y } = toWebMercator(lng, lat);
+  const attempts: Array<Record<string, string>> = [
+    {},
+    { distance: "50", units: "esriSRUnit_Meter" },
+    { distance: "250", units: "esriSRUnit_Meter" },
+  ];
+  for (const extra of attempts) {
+    const url = new URL(
+      "https://maps.dcad.org/prdwa/rest/services/Property/ParcelQuery/MapServer/4/query",
+    );
+    url.searchParams.set("geometry", `${x},${y}`);
+    url.searchParams.set("geometryType", "esriGeometryPoint");
+    url.searchParams.set("inSR", "102100");
+    url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+    url.searchParams.set(
+      "outFields",
+      "PARCELID,SITEADDRESS,LNDVALUE,IMPVALUE,CNTASSDVAL,PRVASSDVAL,REVALYR,RESYRBLT,RESFLRAREA,USEDSCRP,SCHLDSCRP",
+    );
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "1");
+    url.searchParams.set("f", "json");
+    for (const [k, v] of Object.entries(extra)) url.searchParams.set(k, v);
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      error?: { message?: string };
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    if (json.error?.message) continue;
+    const attrs = json.features?.[0]?.attributes;
+    if (attrs) return attrs;
+  }
+  return null;
+}
+
+async function lookupDallasDcad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Dallas Central Appraisal District ParcelPublishing (DCAD)";
+  try {
+    const attrs =
+      (await queryDcadByAddress(address)) || (await queryDcadByPoint(lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No DCAD parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "CNTASSDVAL"));
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    const impr = num(readAttr(attrs, "IMPVALUE"));
+    const parcelId = readAttr(attrs, "PARCELID");
+    const site = readAttr(attrs, "SITEADDRESS");
+    const year = num(readAttr(attrs, "REVALYR"));
+    const yearBuilt = num(readAttr(attrs, "RESYRBLT"));
+    const sqft = num(readAttr(attrs, "RESFLRAREA"));
+    const parcelStr = parcelId != null ? String(parcelId).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Dallas",
+        regionCode: "TX",
+        parcelId: parcelStr,
+        situsAddress: site != null ? String(site).trim() || null : null,
+        assessedUsd: assessed,
+        taxableUsd: null,
+        marketOrJustUsd: assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year && year > 1900 ? year : null,
+        history: [
+          {
+            year: year && year > 1900 ? year : null,
+            assessedUsd: assessed,
+            taxableUsd: null,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (DCAD CNTASSDVAL).`
+                : "DCAD county assessed value (CNTASSDVAL).",
+          },
+        ],
+        acres: null,
+        landUse: readAttr(attrs, "USEDSCRP") != null ? String(readAttr(attrs, "USEDSCRP")) : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: parcelStr
+          ? `https://www.dallascad.org/AcctDetailRes.aspx?ID=${encodeURIComponent(parcelStr)}`
+          : "https://www.dallascad.org/",
+        imapLabel: "DCAD account detail",
+        method:
+          "Address then Web-Mercator point query on public DCAD ParcelPublishing MapServer (maps.dcad.org).",
+        disclaimer:
+          "DCAD appraisal sketch — not a tax bill. Texas tax amounts depend on local jurisdictions/exemptions; confirm with the tax office.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "DCAD parcel request failed",
+    };
+  }
+}
+
+async function lookupNashvilleDavidson(
+  lat: number,
+  lng: number,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Metro Nashville / Davidson County Cadastral Parcels";
+  try {
+    const attrs = await queryArcGisPoint<Record<string, unknown>>(
+      "https://maps.nashville.gov/arcgis/rest/services/Cadastral/Parcels/MapServer/0/query",
+      lat,
+      lng,
+    );
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Nashville / Davidson parcel polygon near this point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "TotlAssd"));
+    const appraised = num(readAttr(attrs, "TotlAppr"));
+    const land = num(readAttr(attrs, "LandAppr"));
+    const impr = num(readAttr(attrs, "ImprAppr"));
+    const apn = readAttr(attrs, "APN") ?? readAttr(attrs, "STANPAR");
+    const site = [
+      readAttr(attrs, "PropAddr"),
+      readAttr(attrs, "PropCity"),
+      readAttr(attrs, "PropZip"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const acres = num(readAttr(attrs, "Acres"));
+    const assessMs = num(readAttr(attrs, "AssessDate"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Davidson",
+        regionCode: "TN",
+        parcelId: apn != null ? String(apn).trim() : null,
+        situsAddress: site || null,
+        assessedUsd: assessed && assessed > 0 ? assessed : appraised,
+        taxableUsd: assessed && assessed > 0 ? assessed : null,
+        marketOrJustUsd: appraised,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          assessMs != null && assessMs > 0
+            ? new Date(assessMs).getUTCFullYear()
+            : null,
+        history: [
+          {
+            year:
+              assessMs != null && assessMs > 0
+                ? new Date(assessMs).getUTCFullYear()
+                : null,
+            assessedUsd: assessed && assessed > 0 ? assessed : appraised,
+            taxableUsd: assessed && assessed > 0 ? assessed : null,
+            marketOrJustUsd: appraised,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land appraised $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Metro TotlAppr / TotlAssd).`
+                : "Metro Nashville TotlAppr / TotlAssd.",
+          },
+        ],
+        acres,
+        landUse: readAttr(attrs, "LUDesc") != null ? String(readAttr(attrs, "LUDesc")) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale && sale > 0 ? sale : null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.nashville.gov/departments/assessor",
+        imapLabel: "Metro Nashville Assessor",
+        method:
+          "Point query on public Metro Nashville Cadastral/Parcels MapServer (maps.nashville.gov).",
+        disclaimer:
+          "Davidson County appraisal sketch — not a tax bill. Confirm with Metro Nashville Assessor for billing.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Nashville parcel request failed",
+    };
+  }
+}
+
 /**
  * Resolve parcel tax / iMap for an address. County adapters expand over time;
  * outside known pilots → skipped with disclosure.
@@ -863,6 +1114,30 @@ export async function lookupParcelTax(input: {
     if (harrisHint) {
       return lookupHcad(input.lat, input.lng, input.address);
     }
+    const dallasHint =
+      county.includes("DALLAS") ||
+      addr.includes("DALLAS") ||
+      // Dallas County approx bbox (inland TX Wave B flagship)
+      (input.lng >= -97.05 &&
+        input.lng <= -96.5 &&
+        input.lat >= 32.55 &&
+        input.lat <= 33.05);
+    if (dallasHint) {
+      return lookupDallasDcad(input.lat, input.lng, input.address);
+    }
+  }
+
+  const nashvilleHint =
+    input.regionCode === "TN" &&
+    (county.includes("DAVIDSON") ||
+      county.includes("NASHVILLE") ||
+      addr.includes("NASHVILLE") ||
+      (input.lng >= -87.05 &&
+        input.lng <= -86.6 &&
+        input.lat >= 36.05 &&
+        input.lat <= 36.3));
+  if (nashvilleHint) {
+    return lookupNashvilleDavidson(input.lat, input.lng);
   }
 
   const detroitHint =
@@ -882,6 +1157,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson).",
   };
 }

@@ -213,6 +213,22 @@ const STATE_UTILS: Record<string, StateUtilityProfile> = {
     trashBaseUsd: 26,
     notes: ["KS Plains utility sketch."],
   },
+  NE: {
+    electricBaseUsd: 128,
+    gasBaseUsd: 62,
+    waterBaseUsd: 36,
+    sewerBaseUsd: 40,
+    trashBaseUsd: 26,
+    notes: ["NE Plains / Omaha utility sketch (Wave B)."],
+  },
+  AR: {
+    electricBaseUsd: 136,
+    gasBaseUsd: 55,
+    waterBaseUsd: 36,
+    sewerBaseUsd: 40,
+    trashBaseUsd: 26,
+    notes: ["AR mid-South utility sketch (Wave B)."],
+  },
   TN: {
     electricBaseUsd: 142,
     gasBaseUsd: 60,

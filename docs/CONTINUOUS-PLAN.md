@@ -106,7 +106,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 69 | done | Phase 23: multi-hazard risk assessment — FEMA NRI tract bands (hurricane, tornado, wildfire, earthquake, hail, heat, flood companions, wind, + applicable others) for all 56 markets; hurricane enriched with local evac/surge; each hazard its own unlocked band + soft-preview chips beside flood |
 | 70 | pending | Phase 23b: deepen hazard overlays — USGS NSHM PGA point, NOAA/SPC storm-event counts, WHP wildfire rasters where public point APIs stay keyless |
 | 71 | done | Phase 24 Wave A Midwest: HOI/closing/utilities + full Wave A smokes + Detroit/Wayne public assessor; Cook County GIS blocked (timeout/500) |
-| 72 | pending | Phase 24b: inland Wave B Tornado/hail + DFW — after Midwest→Coastal→West Coast chain |
+| 72 | done | Phase 24b Wave B: OK/KS/NE/AR/TN/KY + inland TX profiles/smokes; DCAD Dallas + Nashville assessors; OK County GIS blocked |
 | 76 | done | Phase 25: Coastal deepen — Atlantic/Gulf smoke green; handed off to West Coast (public GIS only) |
 | 73 | pending | Phase 24c: inland Wave C Mountain/Southwest profiles + smoke |
 | 74 | pending | Phase 24d: flagship inland assessors (Cook, Maricopa, Oklahoma County, Denver) when public GIS allows |
@@ -125,6 +125,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 2026-12-07 | LA Phase I–III zones | No verified public FeatureServer for timed Phase I/II/III letter polygons (GOHSEP PDF/Hub; LADOTD routes are lines). **Mitigated:** LA enabled on FEMA R6 HES parish study-area polygons with disclosure. |
 | 2026-12-07 | AL Baldwin Zone 1–5 | Official Baldwin letter polygons are county JPG/map only; no public FeatureServer. **Mitigated:** AEMA Baldwin county footprint as disclosed study-area fallback (FEMA R4 has no public R4_HES_Boundaries twin of R6). Mobile Zone 1–4 live via AL GSA CMP. |
 | 2026-12-07 | Cook County IL assessor GIS | `gis.cookcountyil.gov` times out / HTTP 500 from this agent — no verified public FeatureServer for Cook parcels yet. **Mitigated:** Midwest Wave A uses federal NFHL+NRI + educational profiles; Detroit/Wayne public parcels wired as MI flagship; Cook queued when public endpoint is stable. |
+| 2026-12-07 | Oklahoma County assessor GIS | Hostnames for Oklahoma County parcel MapServers do not resolve from this agent (DNS). **Mitigated:** Wave B uses federal+NRI + educational profiles; DCAD Dallas + Metro Nashville public parcels as Wave B flagships; OK County queued when DNS/public endpoint is reachable. |
 
 ## Current pointer
 
@@ -137,9 +138,9 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA**/**AL**; West Coast **CA/OR/WA** tsunami adapters; federal-only for remaining of 56.
-- **Next geo:** Continuous chain Midwest → Coastal deepen → West Coast **complete** (CA/OR/WA tsunami live); next inland Wave B (Tornado/hail + DFW)
+- **Next geo:** Phase 24 Wave B **done** → next Wave C Mountain/Southwest (CO/AZ/NV/UT/NM/ID)
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~13:40 America/Toronto · Phase 14/25 done; CA/OR/WA tsunami adapters live; 33-market smoke green
+- **Last updated:** 2026-12-07 ~13:45 America/Toronto · Wave B done; DCAD+Nashville assessors; 33-market smoke; OK County GIS blocker logged
 
 ## Mortgage rates (nationwide)
 

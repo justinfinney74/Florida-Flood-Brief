@@ -7,6 +7,19 @@
 
 ---
 
+## 2026-12-07 — Phase 24 Wave B tornado/hail deepen
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/homeowners.ts` | Wave B HOI bases (OK/KS/NE/AR/TN/KY) + `TX_INLAND` vs Gulf |
+| `src/lib/data/closing-costs.ts` / `utilities.ts` | NE + AR educational profiles (OK/KS/TN/KY already present) |
+| `src/lib/data/parcel-tax.ts` | DCAD Dallas (Web Mercator point + address) + Metro Nashville/Davidson parcels |
+| `src/lib/regions/federal-only.ts` / `texas.ts` | Wave B coverage notes; DCAD inland TX flagship |
+
+Public GIS only. Oklahoma County assessor DNS unresolved — queued.
+
 ## 2026-12-07 — West Coast tsunami adapters (Phase 14)
 
 ### Original / data-sourcing

@@ -405,6 +405,38 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
     escrowPaidBy: "split",
     notes: ["KS Plains educational closing sketch."],
   },
+  NE: {
+    transferTaxRate: 0.00225, // documentary stamp sketch ~$2.25 / $1000
+    transferTaxPaidBy: "seller",
+    transferTaxLabel: "Nebraska documentary stamp tax (sketch)",
+    mortgageTaxRate: 0,
+    mortgageTaxLabel: null,
+    recordingDeedUsd: 50,
+    recordingMortgageUsd: 50,
+    ownersTitleRate: 0.005,
+    lendersTitleRate: 0.0035,
+    titlePaidBy: "buyer",
+    escrowFlatUsd: 500,
+    escrowRate: 0.001,
+    escrowPaidBy: "split",
+    notes: ["NE Wave B documentary stamp educational sketch."],
+  },
+  AR: {
+    transferTaxRate: 0.0033, // ~$3.30 / $1000 sketch
+    transferTaxPaidBy: "seller",
+    transferTaxLabel: "Arkansas real property transfer tax (sketch)",
+    mortgageTaxRate: 0,
+    mortgageTaxLabel: null,
+    recordingDeedUsd: 50,
+    recordingMortgageUsd: 50,
+    ownersTitleRate: 0.005,
+    lendersTitleRate: 0.0035,
+    titlePaidBy: "buyer",
+    escrowFlatUsd: 500,
+    escrowRate: 0.001,
+    escrowPaidBy: "split",
+    notes: ["AR Wave B transfer tax educational sketch."],
+  },
   TN: {
     transferTaxRate: 0.0037, // transfer + mortgage taxes sketch
     transferTaxPaidBy: "buyer",
