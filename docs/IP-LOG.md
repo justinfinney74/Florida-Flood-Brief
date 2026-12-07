@@ -68,6 +68,17 @@ Smoke: `601 E Kennedy Blvd, Tampa, FL` → FOLIO `1935570000`, JUST ≈ $74.3M (
 
 Justin: report **every single state/territory completion individually** as it finishes (assessor or local-evac). No batching multiple markets in one update.
 
+## 2026-12-07 — NJ MOD-IV statewide composite (assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupNjModiv` — NJ GIN `Parcels_Composite_NJ_WM`; `NET_VALUE` / land / improv; city-scoped `PROP_LOC` + ZIP prefer |
+
+Smoke: `491 Delavan Ave, Newark, NJ` → PIN `0714_702_3`, NET_VALUE $247,900 (Essex).  
+**Parity:** NJ assessor ✓ · local evac ✗ (queued).
+
 ## 2026-12-07 — MA Boston Assessing FY26 (assessor deepen)
 
 ### Original code / data-sourcing

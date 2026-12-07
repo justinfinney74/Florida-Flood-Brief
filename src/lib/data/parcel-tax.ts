@@ -5283,6 +5283,154 @@ async function lookupBostonMa(
   }
 }
 
+const NJ_MODIV_PARCELS_URL =
+  "https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/arcgis/rest/services/Parcels_Composite_NJ_WM/FeatureServer/0/query";
+const NJ_MODIV_OUT_FIELDS =
+  "PAMS_PIN,PROP_LOC,ST_ADDRESS,MUN_NAME,COUNTY,LAND_VAL,IMPRVT_VAL,NET_VALUE,LAST_YR_TX,ZIP_CODE,PROP_CLASS,CALC_ACRE";
+
+async function queryNjModivByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const addrUpper = address.toUpperCase().replace(/\./g, "");
+  const zipMatch = addrUpper.match(/\b(0\d{4})\b/);
+  const zip = zipMatch?.[1] ?? null;
+  // City token before ", NJ" when present (e.g. NEWARK)
+  const cityMatch = addrUpper.match(/,\s*([A-Z ]+?)\s*,\s*NJ\b/) || addrUpper.match(/,\s*([A-Z ]+?)\s+NJ\b/);
+  const cityHint = cityMatch?.[1]?.trim().replace(/\s+/g, " ") || null;
+  let where = `UPPER(PROP_LOC) LIKE '${parts.num} %${stem}%'`;
+  if (cityHint) {
+    const cityStem = cityHint.split(" ")[0].replace(/'/g, "''");
+    where = `(${where}) AND UPPER(MUN_NAME) LIKE '%${cityStem}%'`;
+  }
+  const url = new URL(NJ_MODIV_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", NJ_MODIV_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "12");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const want = `${parts.num} `;
+  const feats = (json.features ?? [])
+    .map((f) => {
+      const site = String(readAttr(f.attributes, "PROP_LOC") ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      const mun = String(readAttr(f.attributes, "MUN_NAME") ?? "").toUpperCase();
+      const zipAttr = String(readAttr(f.attributes, "ZIP_CODE") ?? "").slice(0, 5);
+      const net = num(readAttr(f.attributes, "NET_VALUE")) ?? 0;
+      const exact = site.startsWith(want) && site.includes(stem);
+      const zipHit = zip != null && zipAttr === zip;
+      return { attrs: f.attributes, net, exact, zipHit, mun };
+    })
+    .filter((x) => x.net > 0 && x.exact)
+    .sort((a, b) => Number(b.zipHit) - Number(a.zipHit) || b.net - a.net);
+  return feats[0]?.attrs ?? null;
+}
+
+async function lookupNjModiv(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "NJ GIN Parcels / MOD-IV composite (NET_VALUE)";
+  try {
+    const attrs =
+      (await queryNjModivByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(NJ_MODIV_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No New Jersey MOD-IV parcel matched this address/point.",
+      };
+    }
+    const net = num(readAttr(attrs, "NET_VALUE"));
+    const land = num(readAttr(attrs, "LAND_VAL"));
+    const impr = num(readAttr(attrs, "IMPRVT_VAL"));
+    const tax = num(readAttr(attrs, "LAST_YR_TX"));
+    const market = net != null && net > 0 ? net : null;
+    const pin = readAttr(attrs, "PAMS_PIN");
+    const site = readAttr(attrs, "PROP_LOC") ?? readAttr(attrs, "ST_ADDRESS");
+    const mun = readAttr(attrs, "MUN_NAME");
+    const county = readAttr(attrs, "COUNTY");
+    const zip = readAttr(attrs, "ZIP_CODE");
+    const acres = num(readAttr(attrs, "CALC_ACRE"));
+    const use = readAttr(attrs, "PROP_CLASS");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const situs =
+      site != null
+        ? [
+            String(site).trim(),
+            mun != null ? String(mun).trim() : null,
+            county != null ? `${String(county).trim()} County` : null,
+            "NJ",
+            zip != null ? String(zip).trim().slice(0, 5) : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: county != null ? String(county) : "New Jersey",
+        regionCode: "NJ",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: tax != null && tax > 0 ? tax : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: tax != null && tax > 0 ? tax : null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (NJ MOD-IV NET_VALUE).`
+                : "NJ MOD-IV net taxable value — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.state.nj.us/treasury/taxation/lpt/lpt-property-tax.shtml",
+        imapLabel: idStr ? `NJ MOD-IV PIN ${idStr}` : "NJ Division of Taxation MOD-IV",
+        method:
+          "Address (PROP_LOC) then point query on NJ GIN Parcels_Composite_NJ_WM MOD-IV (LAND_VAL / IMPRVT_VAL / NET_VALUE).",
+        disclaimer:
+          "NJ MOD-IV net values are for local property tax purposes — not a listing price or appraisal. Confirm with the municipal assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "NJ MOD-IV parcel request failed",
+    };
+  }
+}
+
 async function lookupManatee(
   lat: number,
   lng: number,
@@ -5628,6 +5776,10 @@ export async function lookupParcelTax(input: {
         input.lat <= 42.4));
   if (bostonHint) {
     return lookupBostonMa(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "NJ") {
+    return lookupNjModiv(input.lat, input.lng, input.address);
   }
 
   const miamiDadeHint =
@@ -5992,6 +6144,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO, Alexandria VA, East Baton Rouge LA, Hinds MS, Boston MA).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO, Alexandria VA, East Baton Rouge LA, Hinds MS, Boston MA, NJ MOD-IV).",
   };
 }
