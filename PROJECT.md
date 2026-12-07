@@ -1,12 +1,12 @@
 # PFC — Parcel Flood Check
 
 **Official name:** PFC (Parcel Flood Check)  
-**Owner:** Justin Finney  
-**Repo:** https://github.com/justinfinney74/parcel-flood-check
+**Brand:** PFC  
+**Repo:** https://github.com/justinfinney74/Parcel-Flood-Check
 
 ## What it is
 
-A real-estate lead magnet: type a property address → soft flood-risk preview → name/email gate → full brief with Justin’s walkthrough CTA.
+A real-estate lead magnet: type a property address → soft flood-risk preview → name/email gate → full brief with PFC’s walkthrough CTA.
 
 The brief pulls public risk context (FEMA flood zone, elevation, evacuation / surge planning where available, educational insurance band, NFIP claims sample) and labels estimates as educational — not quotes or official determinations.
 
@@ -25,7 +25,7 @@ Next.js (App Router) + TypeScript. Runs without Postgres (memory + HMAC report t
 2. **Funnel v1** — address search → preview → unlock → full report + admin inbox *(done on main)*  
 3. **No-key deploy** — memory-token path + OSM fallback; production host on Vercel *(done)*  
 4. **Multi-state** — FL core; TX coastal / NC / SC via `src/lib/regions` configs  
-5. **Polish** — Justin branding, Calendly CTA, source disclosures, educational premium labeling  
+5. **Polish** — PFC branding, Calendly CTA (“Walk the risk with PFC”), source disclosures, educational premium labeling  
 6. **Ops** — durable DB for leads, optional Mapbox/email secrets, CI
 
 ## Related
@@ -39,4 +39,4 @@ Prior prototype lived under `Florida-Flood-Brief` / temporary Vercel slug `flori
 
 ## Status
 
-**Phase 1–3 complete.** Funnel live at https://florida-flood-brief.vercel.app. Multi-market smoke OK (FL/TX/NC/SC). Unlocked brief includes Justin’s personal note + Calendly. Continuous plan steps 1–19 done. Optional Phase 4: Postgres/Mapbox/Resend/real Calendly/LA.
+**Phases 1–9 complete** (step 27 secrets bind still blocked). Funnel live at https://florida-flood-brief.vercel.app. Multi-market smoke OK (FL/TX/NC/SC). Phase 9 adds sample address chips, shareable preview resume links, print brief, and admin CSV export. Optional next: Postgres/Mapbox/Resend/real Calendly/LA.

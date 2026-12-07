@@ -29,11 +29,11 @@ type MemoryBag = {
 };
 
 function memory(): MemoryBag {
-  const g = globalThis as typeof globalThis & { __justinFloodStore?: MemoryBag };
-  if (!g.__justinFloodStore) {
-    g.__justinFloodStore = { searches: new Map(), leads: new Map() };
+  const g = globalThis as typeof globalThis & { __pfcFloodStore?: MemoryBag };
+  if (!g.__pfcFloodStore) {
+    g.__pfcFloodStore = { searches: new Map(), leads: new Map() };
   }
-  return g.__justinFloodStore;
+  return g.__pfcFloodStore;
 }
 
 function hasPostgres(): boolean {
@@ -44,7 +44,7 @@ function tokenSecret(): string {
   return (
     process.env.REPORT_TOKEN_SECRET?.trim() ||
     process.env.ADMIN_PASSWORD?.trim() ||
-    "justin-flood-demo-secret"
+    "pfc-flood-demo-secret"
   );
 }
 

@@ -51,6 +51,11 @@
 | 30 | done | Phase 7: README troubleshooting for CI multi-market smoke job |
 | 31 | done | Phase 7: admin empty-state links to OPS-CHECKLIST for durable inbox |
 | 32 | done | Phase 8: hide soft-preview sourceNotes after unlock (avoid duplicate claims note) |
+| 33 | done | Phase 9: sample market address chips (FL/TX/NC/SC) on search |
+| 34 | done | Phase 9: shareable preview resume via `sid`/`rt` query + `/api/report/resume` |
+| 35 | done | Phase 9: print stylesheet + Print brief on unlocked report |
+| 36 | done | Phase 9: admin CSV export for loaded leads |
+| 37 | done | Phase 10: remove personal name branding; PFC-only UI/docs; contact tagline “Walk the risk with PFC” |
 
 ## Blockers log
 
@@ -65,10 +70,12 @@
 ## Current pointer
 
 - **Repo:** https://github.com/justinfinney74/Parcel-Flood-Check  
-- **Production:** https://florida-flood-brief.vercel.app  
+- **Production:** https://florida-flood-brief.vercel.app (redeploy after Phase 9 merge)  
 - **Phase 5–6:** **done** (steps 23–26, 28); step 27 **blocked** (Cursor secrets bind)  
 - **Prototype (no approve gate):** https://florida-flood-brief.vercel.app · local http://127.0.0.1:3020/  
 - **Phase 7:** **done** (steps 29–31)  
+- **Phase 8:** **done** (step 32)  
+- **Phase 9:** **done** (steps 33–36)  
+- **Phase 10:** **done** (step 37 — PFC-only branding) · step 27 still blocked  
 - **Persistence:** re-arm timer when new pending steps are queued; survive app close during in-progress phases  
-- **Phase 8:** **done** (step 32) · step 27 still blocked
-- **Last updated:** 2026-12-06 ~19:38 America/Toronto
+- **Last updated:** 2026-12-06 ~22:40 America/Toronto

@@ -7,9 +7,10 @@ No secrets required for the demo path (memory-token + Census + OSM). Optional up
 | `DATABASE_URL` | Durable Postgres leads (unlock survives cold starts without client token) | Optional |
 | `NEXT_PUBLIC_MAPBOX_TOKEN` | Mapbox geocode + map tiles | Optional (Census/OSM fallback works) |
 | `RESEND_API_KEY` / from-email | Lead notification email | Optional |
-| `NEXT_PUBLIC_CALENDLY_URL` | Real booking link in Justin CTA | Recommended for production |
-| `NEXT_PUBLIC_JUSTIN_EMAIL` | Contact email on unlocked brief | Recommended |
-| `NEXT_PUBLIC_JUSTIN_PHONE` | Contact phone on unlocked brief | Optional |
+| `NEXT_PUBLIC_CALENDLY_URL` | Real booking link in PFC CTA | Recommended for production |
+| `NEXT_PUBLIC_PFC_EMAIL` | Contact email on unlocked brief | Recommended |
+| `NEXT_PUBLIC_PFC_PHONE` | Contact phone on unlocked brief | Optional |
+| `PFC_NOTIFY_EMAIL` | Lead notify destination | Optional |
 | `REPORT_TOKEN_SECRET` | HMAC secret for `reportToken` (set a stable value in Vercel) | Recommended when no DB |
 
 ## Louisiana enablement path

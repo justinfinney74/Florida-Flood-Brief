@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { MapPreview } from "./MapPreview";
-import { justin } from "@/lib/justin";
+import { pfc } from "@/lib/pfc";
+import { SAMPLE_ADDRESSES } from "@/lib/sample-addresses";
 import type { GeocodeResult, RiskReport } from "@/lib/types";
 
 type Preview = {
@@ -18,6 +19,23 @@ type Preview = {
 };
 
 type Step = "search" | "preview" | "report";
+
+function writePreviewParams(searchId: string, reportToken: string) {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  url.searchParams.set("sid", searchId);
+  url.searchParams.set("rt", reportToken);
+  window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+function clearPreviewParams() {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  url.searchParams.delete("sid");
+  url.searchParams.delete("rt");
+  const qs = url.searchParams.toString();
+  window.history.replaceState({}, "", `${url.pathname}${qs ? `?${qs}` : ""}${url.hash}`);
+}
 
 export function FloodFunnel() {
   const [query, setQuery] = useState("");
@@ -36,6 +54,8 @@ export function FloodFunnel() {
   const [emailNotify, setEmailNotify] = useState<{ sent: boolean; reason?: string } | null>(
     null,
   );
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [resuming, setResuming] = useState(false);
 
   useEffect(() => {
     if (query.trim().length < 4) {
@@ -54,9 +74,49 @@ export function FloodFunnel() {
     return () => clearTimeout(t);
   }, [query]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    const sid = url.searchParams.get("sid");
+    const rt = url.searchParams.get("rt");
+    if (!sid || !rt) return;
+
+    let cancelled = false;
+    setResuming(true);
+    setError(null);
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/report/resume?searchId=${encodeURIComponent(sid)}&reportToken=${encodeURIComponent(rt)}`,
+        );
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not resume preview");
+        if (cancelled) return;
+        setSearchId(data.searchId);
+        setReportToken(data.reportToken ?? rt);
+        setStorageMode(typeof data.storage === "string" ? data.storage : null);
+        setPreview(data.preview);
+        setQuery(data.preview?.address ?? "");
+        setStep("preview");
+      } catch (e) {
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : "Could not resume preview");
+          clearPreviewParams();
+        }
+      } finally {
+        if (!cancelled) setResuming(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   async function runReport(address: string) {
     setLoading(true);
     setError(null);
+    setLinkCopied(false);
     try {
       const res = await fetch("/api/report", {
         method: "POST",
@@ -71,10 +131,28 @@ export function FloodFunnel() {
       setPreview(data.preview);
       setStep("preview");
       setSuggestions([]);
+      if (data.searchId && data.reportToken) {
+        writePreviewParams(data.searchId, data.reportToken);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function copyPreviewLink() {
+    if (!searchId || !reportToken || typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("sid", searchId);
+    url.searchParams.set("rt", reportToken);
+    url.hash = "check";
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 2200);
+    } catch {
+      setError("Could not copy link — copy the address bar URL instead.");
     }
   }
 
@@ -125,7 +203,7 @@ export function FloodFunnel() {
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-8 px-4 pb-20 pt-10 sm:px-6">
       <header className="anim-rise flex flex-col gap-4">
-        <p className="text-sm uppercase tracking-[0.22em] text-[#2a9d8f]">PFC · {justin.name}</p>
+        <p className="text-sm uppercase tracking-[0.22em] text-[#2a9d8f]">PFC</p>
         <h1 className="font-display text-4xl leading-tight text-[#f4f7f5] sm:text-5xl md:text-6xl">
           Parcel Flood Check
         </h1>
@@ -185,11 +263,30 @@ export function FloodFunnel() {
             )}
             <button
               type="submit"
-              disabled={loading || query.trim().length < 5}
+              disabled={loading || resuming || query.trim().length < 5}
               className="mt-2 inline-flex items-center justify-center rounded-xl bg-[#2a9d8f] px-5 py-3 font-medium text-[#0a151a] transition hover:bg-[#34b3a3] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {loading ? "Preparing your brief…" : "Check flood risk"}
+              {loading || resuming ? "Preparing your brief…" : "Check flood risk"}
             </button>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <span className="w-full text-xs uppercase tracking-[0.16em] text-[#9bb0b8]">
+                Try a sample
+              </span>
+              {SAMPLE_ADDRESSES.map((sample) => (
+                <button
+                  key={sample.region}
+                  type="button"
+                  disabled={loading || resuming}
+                  onClick={() => {
+                    setQuery(sample.address);
+                    void runReport(sample.address);
+                  }}
+                  className="rounded-lg border border-[#e8dcc8]/20 bg-[#0b1c24]/80 px-3 py-1.5 text-xs text-[#e8dcc8] transition hover:border-[#2a9d8f] hover:text-[#2a9d8f] disabled:opacity-50"
+                >
+                  {sample.label}
+                </button>
+              ))}
+            </div>
             {!process.env.NEXT_PUBLIC_MAPBOX_TOKEN && (
               <p className="text-xs text-[#9bb0b8]">
                 Autocomplete uses Census when Mapbox is unset — enter a full street address.
@@ -246,7 +343,7 @@ export function FloodFunnel() {
               >
                 <h3 className="font-display text-2xl text-[#f4f7f5]">Unlock your brief</h3>
                 <p className="text-sm text-[#9bb0b8]">
-                  Leave your name and email so {justin.name} can follow up — then the full report
+                  Leave your name and email so {pfc.name} can follow up — then the full report
                   opens instantly.
                 </p>
                 <input
@@ -277,6 +374,13 @@ export function FloodFunnel() {
                 >
                   {loading ? "Unlocking…" : "Send my flood brief"}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => void copyPreviewLink()}
+                  className="no-print text-left text-xs text-[#9bb0b8] underline-offset-4 hover:text-[#2a9d8f] hover:underline"
+                >
+                  {linkCopied ? "Preview link copied" : "Copy shareable preview link"}
+                </button>
               </form>
             </div>
           )}
@@ -286,13 +390,15 @@ export function FloodFunnel() {
           )}
           <button
             type="button"
-            className="justify-self-start text-sm text-[#2a9d8f] underline-offset-4 hover:underline lg:col-span-2"
+            className="no-print justify-self-start text-sm text-[#2a9d8f] underline-offset-4 hover:underline lg:col-span-2"
             onClick={() => {
               setStep("search");
               setPreview(null);
               setReport(null);
               setEmailNotify(null);
               setError(null);
+              setLinkCopied(false);
+              clearPreviewParams();
             }}
           >
             Check another address
@@ -300,13 +406,18 @@ export function FloodFunnel() {
         </section>
       )}
 
-      <aside className="anim-rise glass flex flex-col gap-4 rounded-2xl p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+      <aside className="anim-rise glass no-print flex flex-col gap-4 rounded-2xl p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
         <div className="max-w-2xl">
-          <p className="font-display text-xl text-[#f4f7f5]">A note from {justin.name}</p>
-          <p className="mt-2 text-sm leading-relaxed text-[#9bb0b8]">{justin.note}</p>
+          <p className="font-display text-xl text-[#f4f7f5]">{pfc.contactTagline}</p>
+          <p className="mt-2 text-sm leading-relaxed text-[#9bb0b8]">{pfc.note}</p>
+          <p className="mt-3 text-xs text-[#9bb0b8]">
+            {pfc.title} · {pfc.market}
+            {pfc.email ? ` · ${pfc.email}` : ""}
+            {pfc.phone ? ` · ${pfc.phone}` : ""}
+          </p>
         </div>
         <a
-          href={justin.calendlyUrl}
+          href={pfc.calendlyUrl}
           target="_blank"
           rel="noreferrer"
           className="inline-flex shrink-0 items-center justify-center rounded-xl border border-[#e8dcc8]/25 px-5 py-3 text-[#e8dcc8] transition hover:border-[#2a9d8f] hover:text-[#2a9d8f]"
@@ -315,7 +426,7 @@ export function FloodFunnel() {
         </a>
       </aside>
 
-      <p className="text-center text-xs text-[#9bb0b8]/80">
+      <p className="no-print text-center text-xs text-[#9bb0b8]/80">
         Educational only — not an official FEMA determination, elevation certificate, or insurance
         quote.{" "}
         <Link className="underline" href="/admin">
@@ -343,18 +454,27 @@ function ReportPanel({
   emailNotify: { sent: boolean; reason?: string } | null;
 }) {
   return (
-    <div className="glass space-y-4 rounded-2xl p-5 sm:p-6">
-      <h3 className="font-display text-2xl text-[#f4f7f5]">Your flood brief</h3>
+    <div className="glass print-brief space-y-4 rounded-2xl p-5 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-display text-2xl text-[#f4f7f5]">Your flood brief</h3>
+        <button
+          type="button"
+          onClick={() => window.print()}
+          className="no-print rounded-lg border border-[#e8dcc8]/25 px-3 py-2 text-sm text-[#e8dcc8] transition hover:border-[#2a9d8f] hover:text-[#2a9d8f]"
+        >
+          Print brief
+        </button>
+      </div>
       {emailNotify && !emailNotify.sent && (
         <p className="rounded-lg border border-[#e8dcc8]/15 bg-[#0b1c24]/70 px-3 py-2 text-xs text-[#9bb0b8]">
           Lead saved for this session
           {emailNotify.reason ? ` — email notify skipped (${emailNotify.reason})` : ""}. Set{" "}
-          <code>RESEND_API_KEY</code> when you want Justin notified by email automatically.
+          <code>RESEND_API_KEY</code> when you want PFC notified by email automatically.
         </p>
       )}
       {emailNotify?.sent && (
         <p className="rounded-lg border border-[#2a9d8f]/25 bg-[#0b1c24]/70 px-3 py-2 text-xs text-[#9bb0b8]">
-          Justin was emailed about this unlock.
+          PFC was emailed about this unlock.
         </p>
       )}
       <Section title="FEMA flood zone" status={report.floodZone.status}>
@@ -450,21 +570,21 @@ function ReportPanel({
       )}
       <div className="rounded-xl border border-[#2a9d8f]/35 bg-[#0b1c24]/80 p-4">
         <p className="text-xs uppercase tracking-[0.16em] text-[#2a9d8f]">
-          A note from {justin.name}
+          {pfc.contactTagline}
         </p>
-        <p className="mt-2 text-sm leading-relaxed text-[#f4f7f5]/90">{justin.note}</p>
+        <p className="mt-2 text-sm leading-relaxed text-[#f4f7f5]/90">{pfc.note}</p>
         <p className="mt-3 text-xs text-[#9bb0b8]">
-          {justin.title} · {justin.market}
-          {justin.email ? ` · ${justin.email}` : ""}
-          {justin.phone ? ` · ${justin.phone}` : ""}
+          {pfc.title} · {pfc.market}
+          {pfc.email ? ` · ${pfc.email}` : ""}
+          {pfc.phone ? ` · ${pfc.phone}` : ""}
         </p>
         <a
-          href={justin.calendlyUrl}
+          href={pfc.calendlyUrl}
           target="_blank"
           rel="noreferrer"
           className="mt-4 inline-flex w-full items-center justify-center rounded-xl bg-[#2a9d8f] px-4 py-3 font-medium text-[#0a151a]"
         >
-          Book time with {justin.name}
+          Book time with PFC
         </a>
       </div>
     </div>

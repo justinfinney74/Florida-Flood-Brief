@@ -14,6 +14,35 @@ type LeadRow = {
   floodZone: string | null;
 };
 
+function csvEscape(value: string): string {
+  if (/[",\n\r]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
+function downloadLeadsCsv(leads: LeadRow[]) {
+  const header = ["when_et", "name", "email", "phone", "address", "flood_zone", "unlocked", "search_id"];
+  const rows = leads.map((l) => [
+    new Date(l.createdAt).toLocaleString("en-US", { timeZone: "America/Toronto" }),
+    l.name ?? "",
+    l.email ?? "",
+    l.phone ?? "",
+    l.address,
+    l.floodZone ?? "",
+    l.unlocked ? "yes" : "no",
+    l.searchId,
+  ]);
+  const body = [header, ...rows].map((row) => row.map((cell) => csvEscape(String(cell))).join(",")).join("\n");
+  const blob = new Blob([body], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `pfc-leads-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export default function AdminPage() {
   const [password, setPassword] = useState("");
   const [leads, setLeads] = useState<LeadRow[] | null>(null);
@@ -44,9 +73,9 @@ export default function AdminPage() {
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-10">
-      <h1 className="font-display text-3xl text-[#f4f7f5]">Justin · Lead inbox</h1>
+      <h1 className="font-display text-3xl text-[#f4f7f5]">PFC · Lead inbox</h1>
       <p className="mt-2 text-sm text-[#9bb0b8]">
-        Password defaults to <code>justin-flood-admin</code> unless ADMIN_PASSWORD is set.
+        Password defaults to <code>pfc-flood-admin</code> unless ADMIN_PASSWORD is set.
       </p>
       {storage === "memory-token" && (
         <p className="mt-3 text-sm text-[#9bb0b8]">
@@ -70,6 +99,15 @@ export default function AdminPage() {
         >
           {loading ? "Loading…" : "Load leads"}
         </button>
+        {leads && leads.length > 0 && (
+          <button
+            type="button"
+            onClick={() => downloadLeadsCsv(leads)}
+            className="rounded-lg border border-[#e8dcc8]/25 px-4 py-2 text-[#e8dcc8] transition hover:border-[#2a9d8f] hover:text-[#2a9d8f]"
+          >
+            Export CSV
+          </button>
+        )}
       </form>
 
       {error && <p className="mt-4 text-sm text-[#b23a3a]">{error}</p>}

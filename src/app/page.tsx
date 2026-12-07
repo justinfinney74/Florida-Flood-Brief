@@ -10,7 +10,7 @@ const nav = [
 export default function HomePage() {
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-[#e8dcc8]/15 bg-[#0b1c24]/90 backdrop-blur-md">
+      <header className="no-print sticky top-0 z-40 border-b border-[#e8dcc8]/15 bg-[#0b1c24]/90 backdrop-blur-md">
         <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <a href="#check" className="flex items-baseline gap-2 no-underline">
             <span className="font-display text-xl text-[#f4f7f5]">PFC</span>
@@ -61,7 +61,7 @@ export default function HomePage() {
           <li className="glass rounded-2xl p-4">
             <p className="font-display text-2xl text-[#e8dcc8]">03</p>
             <p className="mt-2 font-medium text-[#f4f7f5]">Unlock the full brief</p>
-            <p className="mt-1 text-sm text-[#9bb0b8]">Name and email open the full report plus Justin’s walkthrough CTA.</p>
+            <p className="mt-1 text-sm text-[#9bb0b8]">Name and email open the full report plus PFC’s walkthrough CTA.</p>
           </li>
         </ol>
       </section>
@@ -70,7 +70,7 @@ export default function HomePage() {
         <div className="glass flex flex-col gap-4 rounded-2xl p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
           <div>
             <p className="text-sm uppercase tracking-[0.18em] text-[#2a9d8f]">Contact</p>
-            <h2 className="font-display mt-2 text-2xl text-[#f4f7f5]">Walk the risk with Justin</h2>
+            <h2 className="font-display mt-2 text-2xl text-[#f4f7f5]">Walk the risk with PFC</h2>
             <p className="mt-2 max-w-xl text-sm text-[#9bb0b8]">
               Listing questions, flood-zone letters, or how estimates map to the deal — book a short briefing.
             </p>

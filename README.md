@@ -15,7 +15,7 @@ npm run build && npm run start
 npm run smoke:markets -- http://127.0.0.1:3001
 ```
 
-Admin: `/admin` (default password `justin-flood-admin` unless `ADMIN_PASSWORD` is set).
+Admin: `/admin` (default password `pfc-flood-admin` unless `ADMIN_PASSWORD` is set).
 
 ## Markets
 
@@ -28,7 +28,7 @@ Without secrets the app uses Census geocoding, OSM map embed, memory + HMAC `rep
 
 ## Optional env
 
-See [`docs/OPS-CHECKLIST.md`](./docs/OPS-CHECKLIST.md) for `DATABASE_URL`, Mapbox, Resend, Calendly, and Justin contact fields.
+See [`docs/OPS-CHECKLIST.md`](./docs/OPS-CHECKLIST.md) for `DATABASE_URL`, Mapbox, Resend, Calendly, and PFC contact fields.
 
 ## Troubleshooting
 

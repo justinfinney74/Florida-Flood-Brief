@@ -72,12 +72,13 @@ export type RiskReport = {
   coverageNotes: string[];
 };
 
-export type JustinProfile = {
+export type PfcProfile = {
   name: string;
   title: string;
   market: string;
   phone: string;
   email: string;
   calendlyUrl: string;
+  contactTagline: string;
   note: string;
 };

@@ -4,7 +4,7 @@ import { listLeads } from "@/lib/store";
 export const runtime = "nodejs";
 
 function authorized(req: Request): boolean {
-  const expected = process.env.ADMIN_PASSWORD?.trim() || "justin-flood-admin";
+  const expected = process.env.ADMIN_PASSWORD?.trim() || "pfc-flood-admin";
   const header = req.headers.get("x-admin-password") ?? "";
   return header === expected;
 }

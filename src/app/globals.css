@@ -78,3 +78,34 @@ body {
 .anim-pulse {
   animation: pulse-soft 2.2s ease-in-out infinite;
 }
+
+@media print {
+  body {
+    background: #fff !important;
+    color: #111 !important;
+  }
+
+  header,
+  nav,
+  .no-print,
+  aside.glass,
+  a[href="/admin"] {
+    display: none !important;
+  }
+
+  .glass {
+    background: #fff !important;
+    border: 1px solid #ccc !important;
+    backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
+
+  .print-brief,
+  .print-brief * {
+    color: #111 !important;
+  }
+
+  .print-brief a {
+    text-decoration: underline;
+  }
+}

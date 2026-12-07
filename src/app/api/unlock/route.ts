@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { notifyJustinLead } from "@/lib/email";
+import { notifyPfcLead } from "@/lib/email";
 import { unlockSearch } from "@/lib/store";
 
 export const runtime = "nodejs";
@@ -28,7 +28,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: result.error }, { status: 404 });
     }
 
-    const notify = await notifyJustinLead({
+    const notify = await notifyPfcLead({
       name: body.name,
       email: body.email,
       phone: body.phone,

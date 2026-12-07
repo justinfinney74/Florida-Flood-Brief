@@ -18,6 +18,6 @@ Always append to `docs/IP-LOG.md` at meaningful milestones.
 ## Product rules
 
 - Soft preview → name/email lead gate → full report.
-- Justin branding + Calendly CTA.
+- PFC branding + Calendly CTA. Contact tagline: “Walk the risk with PFC”.
 - Label insurance numbers as educational estimates, not quotes.
 - Disclose unavailable data sources.

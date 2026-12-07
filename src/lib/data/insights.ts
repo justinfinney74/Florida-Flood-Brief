@@ -27,7 +27,7 @@ export function buildResaleInsight(
 
   return {
     status: "estimated",
-    source: "Justin market heuristic (educational)",
+    source: "PFC market heuristic (educational)",
     data: { impactSummary, severity },
   };
 }

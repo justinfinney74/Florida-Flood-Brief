@@ -109,3 +109,46 @@ Cursor `bind-app-secrets` blocked on this run (`repoUrl` null) — Vercel env re
 | Path | Role |
 |------|------|
 | `src/components/FloodFunnel.tsx` | Soft-preview `sourceNotes` only while `step === "preview"`; unlocked brief keeps claims/evac sections |
+
+---
+
+## 2026-12-06 — Phase 9 funnel ops (samples, resume, print, CSV)
+
+### Original code / UI
+
+| Path | Role |
+|------|------|
+| `src/lib/sample-addresses.ts` | Shared FL/TX/NC/SC demo addresses (aligned with smoke script) |
+| `src/app/api/report/resume/route.ts` | Resume soft-preview from HMAC `reportToken` without unlocking |
+| `src/components/FloodFunnel.tsx` | Sample chips; `sid`/`rt` URL sync; copy preview link; print button |
+| `src/app/globals.css` | `@media print` rules hiding chrome; `.print-brief` ink styles |
+| `src/app/admin/page.tsx` | Client CSV export of loaded leads (America/Toronto timestamps) |
+
+### Data-sourcing methods
+
+No new external APIs. Resume verifies existing HMAC token payload (report embedded) via `verifyReportToken`.
+
+### Design decisions
+
+- Shareable preview links reopen the gate, not the unlocked brief (lead still required).
+- Print path is browser print CSS — no PDF dependency for MVP.
+
+---
+
+## 2026-12-06 — Phase 10 PFC-only branding
+
+### Original code / UI
+
+| Path | Role |
+|------|------|
+| `src/lib/pfc.ts` (replaces `justin.ts`) | Brand profile: name PFC, contactTagline “Walk the risk with PFC” |
+| `src/lib/types.ts` | `PfcProfile` replaces `JustinProfile` |
+| `src/lib/email.ts` | `notifyPfcLead` + `PFC_NOTIFY_EMAIL` |
+| `src/components/FloodFunnel.tsx` | Contact aside + unlocked CTA use PFC tagline/copy |
+| `src/app/page.tsx` | Contact headline “Walk the risk with PFC” |
+| `src/app/admin/page.tsx` | “PFC · Lead inbox”; default password `pfc-flood-admin` |
+
+### Design decisions
+
+- Public-facing brand is **PFC only** — no personal name in UI, metadata, or product docs.
+- Contact surfaces share the fixed tagline “Walk the risk with PFC”.
