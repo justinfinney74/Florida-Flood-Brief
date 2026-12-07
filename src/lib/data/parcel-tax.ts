@@ -145,6 +145,148 @@ async function lookupSarasota(
   }
 }
 
+async function queryMiamiDadeByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const where = `UPPER(TRUE_SITE_ADDR) LIKE '${safe}%' OR UPPER(TRUE_SITE_ADDR_NO_UNIT) LIKE '${safe}%'`;
+  const url = new URL(
+    "https://gis.miamidade.gov/arcgis/rest/services/MD_Communications/MapServer/1/query",
+  );
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "FOLIO,TRUE_SITE_ADDR,TRUE_SITE_CITY,TRUE_SITE_ZIP_CODE,ASSESSED_VAL_CUR,ASSESSED_VAL_PRI,ASSESSED_VAL_2_PRI,CNTY_TAXABLE_VAL_CUR,TOTAL_VAL_CUR,ASSESSMENT_YEAR_CUR,ASSESSMENT_YEAR_PRI,ASSESSMENT_YEAR_2_PRI,YEAR_BUILT",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (feats.length === 0) return null;
+  // Prefer a taxable residential-scale folio when multi-hit (avoid huge public tracts)
+  const ranked = [...feats].sort((a, b) => {
+    const ta = num(a.attributes.CNTY_TAXABLE_VAL_CUR) ?? 0;
+    const tb = num(b.attributes.CNTY_TAXABLE_VAL_CUR) ?? 0;
+    if (ta !== tb) return tb - ta;
+    const aa = num(a.attributes.ASSESSED_VAL_CUR) ?? Number.MAX_SAFE_INTEGER;
+    const ab = num(b.attributes.ASSESSED_VAL_CUR) ?? Number.MAX_SAFE_INTEGER;
+    return aa - ab;
+  });
+  return ranked[0]?.attributes ?? null;
+}
+
+async function lookupMiamiDade(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Miami-Dade County PaParcel (Property Appraiser GIS)";
+  try {
+    const attrs =
+      (await queryMiamiDadeByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        "https://gis.miamidade.gov/arcgis/rest/services/MD_Communications/MapServer/1/query",
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Miami-Dade parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "ASSESSED_VAL_CUR"));
+    const taxable = num(readAttr(attrs, "CNTY_TAXABLE_VAL_CUR"));
+    const market = num(readAttr(attrs, "TOTAL_VAL_CUR"));
+    const year = num(readAttr(attrs, "ASSESSMENT_YEAR_CUR"));
+    const folio = readAttr(attrs, "FOLIO");
+    const site = readAttr(attrs, "TRUE_SITE_ADDR");
+    const city = readAttr(attrs, "TRUE_SITE_CITY");
+    const zip = readAttr(attrs, "TRUE_SITE_ZIP_CODE");
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const history = [
+      {
+        year: num(readAttr(attrs, "ASSESSMENT_YEAR_CUR")),
+        assessedUsd: assessed,
+        taxableUsd: taxable,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+      },
+      {
+        year: num(readAttr(attrs, "ASSESSMENT_YEAR_PRI")),
+        assessedUsd: num(readAttr(attrs, "ASSESSED_VAL_PRI")),
+        taxableUsd: null,
+        marketOrJustUsd: null,
+        taxAmountUsd: null,
+      },
+      {
+        year: num(readAttr(attrs, "ASSESSMENT_YEAR_2_PRI")),
+        assessedUsd: num(readAttr(attrs, "ASSESSED_VAL_2_PRI")),
+        taxableUsd: null,
+        marketOrJustUsd: null,
+        taxAmountUsd: null,
+      },
+    ].filter((h) => h.year != null || h.assessedUsd != null);
+
+    const folioStr = folio != null ? String(folio) : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Miami-Dade",
+        regionCode: "FL",
+        parcelId: folioStr,
+        situsAddress: [site, city, zip]
+          .filter((x) => x != null && String(x).trim())
+          .map((x) => String(x).replace(/-0000$/, ""))
+          .join(", "),
+        assessedUsd: assessed,
+        taxableUsd: taxable,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year,
+        history,
+        acres: null,
+        landUse: null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: folioStr
+          ? `https://www.miamidade.gov/Apps/PA/propertysearch/#/?folio=${encodeURIComponent(folioStr)}`
+          : "https://www.miamidade.gov/propertysearch/",
+        imapLabel: "Miami-Dade Property Appraiser search",
+        method:
+          "Address/point query on Miami-Dade MD_Communications PaParcel (multi-year ASSESSED_VAL_* + CNTY_TAXABLE_VAL_CUR).",
+        disclaimer:
+          "Public appraisal roll with multi-year assessed values — not a tax bill. Confirm millage and amounts with the tax collector.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Miami-Dade parcel request failed",
+    };
+  }
+}
+
 async function lookupMarylandImap(
   lat: number,
   lng: number,
@@ -273,10 +415,27 @@ export async function lookupParcelTax(input: {
     return lookupMarylandImap(input.lat, input.lng);
   }
 
+  const miamiDadeHint =
+    input.regionCode === "FL" &&
+    (county.includes("MIAMI") ||
+      county.includes("DADE") ||
+      addr.includes("MIAMI") ||
+      addr.includes("CORAL GABLES") ||
+      addr.includes("MIAMI BEACH") ||
+      // Miami-Dade approx bbox
+      (input.lng >= -80.9 &&
+        input.lng <= -80.05 &&
+        input.lat >= 25.3 &&
+        input.lat <= 25.98));
+
+  if (miamiDadeHint) {
+    return lookupMiamiDade(input.lat, input.lng, input.address);
+  }
+
   return {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (Sarasota + MD iMAP live; Miami-Dade, HCAD next).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (Sarasota + MD iMAP + Miami-Dade live; HCAD next).",
   };
 }

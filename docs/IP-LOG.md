@@ -260,6 +260,16 @@ Stalled / blocked on missing Phase I/II/III evacuation polygons (`enabled: false
 
 FEMA Region 6 Hurricane Evacuation Study parish footprints (Southeast/Southwest LA). Not timed Phase I–III zones — disclosed in coverage notes. National FEMA/USGS/OpenFEMA FIPS 22 via Census state-code routing (same pattern as MS enablement).
 
+## 2026-12-07 — Miami-Dade PaParcel assessor adapter
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMiamiDade` — address WHERE then point; multi-year assessed history |
+
+Fields: `ASSESSED_VAL_CUR/PRI/2_PRI`, `CNTY_TAXABLE_VAL_CUR`, `FOLIO`, PA search deep-link. Triggered for Miami-Dade FL hints.
+
 ## 2026-12-07 — MD iMAP assessor adapter
 
 ### Original / data-sourcing

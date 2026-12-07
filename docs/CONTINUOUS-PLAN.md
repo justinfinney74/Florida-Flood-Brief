@@ -91,7 +91,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 55 | done | Phase 18: research doc for parcel tax + iMaps sources/limitations (`docs/PARCEL-TAX-IMAP-RESEARCH.md`) |
 | 56 | done | Phase 18b: parcel tax / assessor adapter types + Sarasota ParcelHosted pilot (assessed, taxable, viewer link) in unified lookup |
 | 57 | done | Phase 18c: unlock UI section — tax / assessed value / tax amount + iMap deep-link beside closing costs |
-| 58 | pending | Phase 18d: expand adapters — MD iMAP live; Miami-Dade history fields, HCAD/Galveston still pending |
+| 58 | in_progress | Phase 18d: MD iMAP + Miami-Dade PaParcel live; HCAD/Galveston still pending |
 | 59 | done | Phase 19: educational utility bill estimates (electric, gas, water, sewer, trash) by state + size/type in unified lookup |
 | 60 | done | Phase 19b: soft-preview teaser for utilities in unified section strip |
 | 61 | done | Phase 20: property history research (`docs/PROPERTY-HISTORY-RESEARCH.md`) — MLS vs deed vs PA sale fields; limitations |
