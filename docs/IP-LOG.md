@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-07 — King County WA (Seattle) public assessor
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | King County `PARCEL_ADDRESS_PUB_AREA_3069` — `APPRLNDVAL`+`APPR_IMPR` → Assessed Just Value; `TAX_LNDVAL`+`TAX_IMPR` → taxable; eRealProperty iMap by PIN |
+
+West Coast deepen (WA flagship). Smoke: 400 Broadway, Seattle → PIN `9826700260`, just ≈ $36.1M (commercial). Cook County still blocked.
+
 ## 2026-12-07 — Franklin County OH (Columbus) public assessor
 
 ### Original / data-sourcing

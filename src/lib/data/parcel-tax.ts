@@ -1749,6 +1749,138 @@ async function queryManateeByAddress(
 
 
 
+
+const KING_WA_PARCELS_URL =
+  "https://services.arcgis.com/Ej0PsM5Aw677QF1W/arcgis/rest/services/PARCEL_ADDRESS_PUB_AREA_3069/FeatureServer/0/query";
+
+async function queryKingWaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(KING_WA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDR_FULL) LIKE '${safe}%' OR UPPER(ADDR_FULL) LIKE '%${safe}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "PIN,ADDR_FULL,CTYNAME,ZIP5,APPRLNDVAL,APPR_IMPR,TAX_LNDVAL,TAX_IMPR,KCTP_TAXYR,PREUSE_DESC",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupKingWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "King County WA PARCEL_ADDRESS_PUB (Assessor open data)";
+  try {
+    const attrs =
+      (await queryKingWaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(KING_WA_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No King County parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const parcelIdStr = pin != null ? String(pin).trim() : null;
+    const situs = readAttr(attrs, "ADDR_FULL");
+    const city = readAttr(attrs, "CTYNAME");
+    const zip = readAttr(attrs, "ZIP5");
+    const land = num(readAttr(attrs, "APPRLNDVAL"));
+    const impr = num(readAttr(attrs, "APPR_IMPR"));
+    const market =
+      land != null || impr != null
+        ? Math.round((land ?? 0) + (impr ?? 0))
+        : null;
+    const taxLand = num(readAttr(attrs, "TAX_LNDVAL"));
+    const taxImpr = num(readAttr(attrs, "TAX_IMPR"));
+    const taxable =
+      taxLand != null || taxImpr != null
+        ? Math.round((taxLand ?? 0) + (taxImpr ?? 0))
+        : null;
+    const year = num(readAttr(attrs, "KCTP_TAXYR"));
+    const landUse = readAttr(attrs, "PREUSE_DESC");
+    const situsFull = [situs, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(", ");
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "King",
+        regionCode: "WA",
+        parcelId: parcelIdStr,
+        situsAddress: situsFull || null,
+        assessedUsd: market,
+        taxableUsd: taxable && taxable > 0 ? taxable : market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null ? Math.round(year) : null,
+            assessedUsd: market,
+            taxableUsd: taxable && taxable > 0 ? taxable : market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "King County APPRLNDVAL+APPR_IMPR (appraised market) — educational Assessed Just Value headline; not a listing price."
+                : "King County parcel matched; appraised values unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: parcelIdStr
+          ? `https://blue.kingcounty.com/Assessor/eRealProperty/Dashboard.aspx?ParcelNbr=${encodeURIComponent(parcelIdStr)}`
+          : "https://www.kingcounty.gov/depts/assessor.aspx",
+        imapLabel: parcelIdStr
+          ? `King County eRealProperty (PIN ${parcelIdStr})`
+          : "King County Assessor",
+        method:
+          "Address then point query on King County PARCEL_ADDRESS_PUB_AREA FeatureServer (APPRLNDVAL + APPR_IMPR).",
+        disclaimer:
+          "King County appraised land+improvement values are for tax assessment — not a listing price, appraisal quote, or insurance quote. Confirm with the King County Assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "King County parcel request failed",
+    };
+  }
+}
+
 const FRANKLIN_OH_PARCELS_URL =
   "https://gis.franklincountyohio.gov/hosting/rest/services/ParcelFeatures/Parcel_Features_WebMercator/FeatureServer/0/query";
 
@@ -2832,6 +2964,23 @@ export async function lookupParcelTax(input: {
     return lookupDenver(input.lat, input.lng, input.address);
   }
 
+  const kingHint =
+    input.regionCode === "WA" &&
+    (county.includes("KING") ||
+      county.includes("SEATTLE") ||
+      addr.includes("SEATTLE") ||
+      addr.includes("BELLEVUE") ||
+      addr.includes("KIRKLAND") ||
+      addr.includes("REDMOND") ||
+      addr.includes("RENTON") ||
+      (input.lng >= -122.55 &&
+        input.lng <= -121.7 &&
+        input.lat >= 47.15 &&
+        input.lat <= 47.8));
+  if (kingHint) {
+    return lookupKingWa(input.lat, input.lng, input.address);
+  }
+
   const clarkHint =
     input.regionCode === "NV" &&
     (county.includes("CLARK") ||
@@ -2961,6 +3110,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Hennepin MN, Milwaukee WI, Franklin OH).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA).",
   };
 }
