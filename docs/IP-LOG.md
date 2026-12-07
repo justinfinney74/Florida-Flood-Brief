@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-07 — Cuyahoga County (OH) public assessor adapter
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Cuyahoga CCFO `Parcel_Fabric_Taxparcels` FeatureServer — address on table layer `par_addr_all`, point on polygon layer; `tax_market_total` → `marketOrJustUsd` (headline Assessed Just Value); `tax_assessed_total` → assessed/taxable |
+
+Midwest Wave A flagship after Cook County GIS remains timeout/403-blocked. Educational market value only — not MLS ask.
+
 ## 2026-12-07 — Contact branding → PAP USA
 
 ### Original design / UI

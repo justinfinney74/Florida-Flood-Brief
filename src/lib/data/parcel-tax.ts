@@ -1746,6 +1746,138 @@ async function queryManateeByAddress(
   return null;
 }
 
+const CUYAHOGA_PARCELS_FS =
+  "https://gis.cuyahogacounty.gov/server/rest/services/CCFO/Parcel_Fabric_Taxparcels/FeatureServer/0/query";
+const CUYAHOGA_PARCELS_TABLE =
+  "https://gis.cuyahogacounty.gov/server/rest/services/CCFO/Parcel_Fabric_Taxparcels/FeatureServer/1/query";
+
+async function queryCuyahogaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  // Match street line against par_addr_all (e.g. "10304 IGNATIUS AVE, CLEVELAND…")
+  const where = `UPPER(par_addr_all) LIKE '${safe}%' OR UPPER(par_addr_all) LIKE '%${safe}%'`;
+  const url = new URL(CUYAHOGA_PARCELS_TABLE);
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "parcel_id,par_addr_all,tax_market_total,tax_assessed_total,homestead_assessed_value,homestead_market_value,parcel_year,last_transfer_date,last_sales_amount,parcel_acreage,parcel_owner",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+function formatCuyahogaSaleDate(v: unknown): string | null {
+  if (typeof v === "number" && Number.isFinite(v) && v > 1e11) {
+    try {
+      return new Date(v).toISOString().slice(0, 10);
+    } catch {
+      return null;
+    }
+  }
+  if (typeof v === "string" && v.trim()) return v.trim();
+  return null;
+}
+
+async function lookupCuyahoga(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Cuyahoga County Parcel Fabric (Fiscal Officer GIS)";
+  try {
+    const attrs =
+      (await queryCuyahogaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(CUYAHOGA_PARCELS_FS, lat, lng));
+
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cuyahoga County parcel matched this address/point.",
+      };
+    }
+
+    const parcelId = readAttr(attrs, "parcel_id");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const situs = readAttr(attrs, "par_addr_all");
+    const market = num(readAttr(attrs, "tax_market_total"));
+    const assessed = num(readAttr(attrs, "tax_assessed_total"));
+    const year = num(readAttr(attrs, "parcel_year"));
+    const acres = num(readAttr(attrs, "parcel_acreage"));
+    const sale = num(readAttr(attrs, "last_sales_amount"));
+    const saleDate = formatCuyahogaSaleDate(attrs.last_transfer_date);
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cuyahoga",
+        regionCode: "OH",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs) : null,
+        assessedUsd: assessed,
+        taxableUsd: assessed,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null ? Math.round(year) : null,
+            assessedUsd: assessed,
+            taxableUsd: assessed,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "Cuyahoga tax_market_total (assessor market/just equivalent) — educational, not a listing price."
+                : "Cuyahoga parcel matched; tax_market_total unavailable on this feature.",
+          },
+        ],
+        acres,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale && sale > 100 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: parcelIdStr
+          ? `https://myplace.cuyahogacounty.us/`
+          : "https://myplace.cuyahogacounty.us/",
+        imapLabel: parcelIdStr
+          ? `Cuyahoga MyPlace (parcel ${parcelIdStr})`
+          : "Cuyahoga County MyPlace",
+        method:
+          "Address then point query on Cuyahoga CCFO Parcel_Fabric_Taxparcels FeatureServer (par_addr_all / tax_market_total).",
+        disclaimer:
+          "Cuyahoga tax_market_total is the county Fiscal Officer market value for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with the County Fiscal Officer / auditor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Cuyahoga parcel request failed",
+    };
+  }
+}
+
 async function lookupManatee(
   lat: number,
   lng: number,
@@ -2054,10 +2186,29 @@ export async function lookupParcelTax(input: {
     return lookupAllegheny(input.lat, input.lng);
   }
 
+  // Wave A Midwest flagship — Cuyahoga (Cleveland) public Fiscal Officer fabric
+  const cuyahogaHint =
+    input.regionCode === "OH" &&
+    (county.includes("CUYAHOGA") ||
+      county.includes("CLEVELAND") ||
+      addr.includes("CLEVELAND") ||
+      addr.includes("LAKEWOOD") ||
+      addr.includes("PARMA") ||
+      addr.includes("EUCLID") ||
+      addr.includes("CLEVELAND HEIGHTS") ||
+      // Cuyahoga County approx bbox
+      (input.lng >= -81.97 &&
+        input.lng <= -81.38 &&
+        input.lat >= 41.28 &&
+        input.lat <= 41.65));
+  if (cuyahogaHint) {
+    return lookupCuyahoga(input.lat, input.lng, input.address);
+  }
+
   return {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH).",
   };
 }

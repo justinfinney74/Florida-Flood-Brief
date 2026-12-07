@@ -111,6 +111,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 73 | done | Phase 24c Wave C Mountain/Southwest: CO/AZ/NV/UT/NM/ID/MT profiles + smokes; Maricopa Assessor live |
 | 74 | done | Phase 24d flagships: Maricopa + OK County AGO + Denver + Clark NV APN + Allegheny/WPRDC; Cook County still timeout-blocked |
 | 75 | done | Phase 24e: Wave D PA/WV/NY + Philly OPA; Wave E ND/SD/WY profiles/smokes (MT already Wave C) |
+| 77 | done | Phase 24f: Cuyahoga County OH Fiscal Officer Parcel Fabric assessor (tax_market_total → Assessed Just Value headline); Cook County still blocked |
 
 
 ## Blockers log
@@ -138,9 +139,10 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA**/**AL**; West Coast **CA/OR/WA** tsunami adapters; federal-only for remaining of 56.
-- **Next geo:** Cook County assessor still timeout-blocked; counsel (22b) + Vercel (17) + secrets bind (27) deferred; next unblocked: more public assessors or territory deepen
+- **Next geo:** Cook County assessor still timeout/403-blocked; **Cuyahoga OH Fiscal Officer fabric live** as Midwest Wave A flagship; counsel (22b) + Vercel (17) + secrets bind (27) deferred; next unblocked: more public assessors or territory deepen
+- **Contact branding:** PAP USA (Parcel and Property USA) on nav/report/privacy contact lines
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~15:10 America/Toronto · Assessed Just Value is nationwide headline; prices format as `Label: $amount (County)`; MLS/pasted/median secondary only
+- **Last updated:** 2026-12-07 ~15:15 America/Toronto · Cuyahoga OH assessor adapter; Assessed Just Value nationwide headline; `Label: $amount (County)` price format; PAP USA contact
 - **Price display:** Assessed Just Value headlines every market when assessor returns just/market; county name in parentheses after every price amount
 
 ## Mortgage rates (nationwide)
