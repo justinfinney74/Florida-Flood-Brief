@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-07 — Hennepin MN + Milwaukee WI public assessors
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Hennepin Met Council `Parcels_2025` — `EMV_TOTAL` → Assessed Just Value; Milwaukee LIO `Parcels_w_Officials` — `Fair_Mkt_Val` (fallback `AssessedValue`) → Assessed Just Value |
+
+Midwest Wave A deepen (MN/WI). Cook County still blocked.
+
 ## 2026-12-07 — Marion County IN + Wake County NC public assessors
 
 ### Original / data-sourcing

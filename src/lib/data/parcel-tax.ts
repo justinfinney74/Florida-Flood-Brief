@@ -1747,6 +1747,282 @@ async function queryManateeByAddress(
 }
 
 
+
+const HENNEPIN_PARCELS_URL =
+  "https://arcgis.metc.state.mn.us/data1/rest/services/parcels/Parcels_2025/FeatureServer/3/query";
+
+async function queryHennepinByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const m = street.match(/^(\d+)\s+(?:([NSEW]|NE|NW|SE|SW)\s+)?(.+)$/i);
+  if (!m) return null;
+  const num = Number(m[1]);
+  if (!Number.isFinite(num)) return null;
+  let name = (m[3] ?? "")
+    .toUpperCase()
+    .replace(/\s+(STREET|ST|AVENUE|AVE|BOULEVARD|BLVD|ROAD|RD|DRIVE|DR|LANE|LN|COURT|CT|WAY|PLACE|PL|PARKWAY|PKWY)$/i, "")
+    .trim();
+  if (!name) return null;
+  const safe = name.replace(/'/g, "''");
+  const url = new URL(HENNEPIN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `ANUMBER=${num} AND UPPER(ST_NAME) LIKE '%${safe}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "COUNTY_PIN,ANUMBER,ST_PRE_DIR,ST_NAME,ST_POS_TYP,CTU_NAME,ZIP,EMV_TOTAL,TAX_YEAR,SALE_VALUE,SALE_DATE,YEAR_BUILT,FIN_SQ_FT,ACRES_POLY,TOTAL_TAX,USECLASS1",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+function formatEpochSaleDate(v: unknown): string | null {
+  if (typeof v === "number" && Number.isFinite(v) && v > 1e11) {
+    try {
+      return new Date(v).toISOString().slice(0, 10);
+    } catch {
+      return null;
+    }
+  }
+  if (typeof v === "string" && v.trim()) return v.trim();
+  return null;
+}
+
+async function lookupHennepin(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Hennepin County parcels (Met Council Parcels_2025)";
+  try {
+    const attrs =
+      (await queryHennepinByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(HENNEPIN_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hennepin County parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "COUNTY_PIN");
+    const parcelIdStr = pin != null ? String(pin).trim() : null;
+    const num = readAttr(attrs, "ANUMBER");
+    const pre = readAttr(attrs, "ST_PRE_DIR");
+    const stName = readAttr(attrs, "ST_NAME");
+    const stType = readAttr(attrs, "ST_POS_TYP");
+    const city = readAttr(attrs, "CTU_NAME");
+    const zip = readAttr(attrs, "ZIP");
+    const situs = [num, pre, stName, stType, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(" ");
+    const emv = numVal(readAttr(attrs, "EMV_TOTAL"));
+    const taxYear = numVal(readAttr(attrs, "TAX_YEAR"));
+    const sale = numVal(readAttr(attrs, "SALE_VALUE"));
+    const saleDate = formatEpochSaleDate(attrs.SALE_DATE);
+    const yearBuilt = numVal(readAttr(attrs, "YEAR_BUILT"));
+    const sqft = numVal(readAttr(attrs, "FIN_SQ_FT"));
+    const acres = numVal(readAttr(attrs, "ACRES_POLY"));
+    const taxAmt = numVal(readAttr(attrs, "TOTAL_TAX"));
+    const landUse = readAttr(attrs, "USECLASS1");
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hennepin",
+        regionCode: "MN",
+        parcelId: parcelIdStr,
+        situsAddress: situs || null,
+        assessedUsd: emv,
+        taxableUsd: emv,
+        marketOrJustUsd: emv,
+        taxAmountUsd: taxAmt,
+        taxAmountEstimated: false,
+        valuationYear: taxYear != null ? Math.round(taxYear) : null,
+        history: [
+          {
+            year: taxYear != null ? Math.round(taxYear) : null,
+            assessedUsd: emv,
+            taxableUsd: emv,
+            marketOrJustUsd: emv,
+            taxAmountUsd: taxAmt,
+            note:
+              emv != null
+                ? "Hennepin EMV_TOTAL (estimated market value) — educational Assessed Just Value headline; not a listing price."
+                : "Hennepin parcel matched; EMV_TOTAL unavailable on this feature.",
+          },
+        ],
+        acres,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: yearBuilt != null ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: sale && sale > 100 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: parcelIdStr
+          ? `https://gis.hennepin.us/property/`
+          : "https://gis.hennepin.us/property/",
+        imapLabel: parcelIdStr
+          ? `Hennepin Property Map (PIN ${parcelIdStr})`
+          : "Hennepin County Property Map",
+        method:
+          "Address then point query on Met Council Hennepin Parcels_2025 FeatureServer (EMV_TOTAL).",
+        disclaimer:
+          "Hennepin EMV_TOTAL is estimated market value for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with Hennepin County Property Tax.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Hennepin parcel request failed",
+    };
+  }
+}
+
+/** Local alias so inserted block can call existing num() helper. */
+function numVal(v: unknown): number | null {
+  return num(v);
+}
+
+const MILWAUKEE_PARCELS_URL =
+  "https://lio.milwaukeecountywi.gov/arcgis/rest/services/PropertyInfo/Parcels_w_Officials/FeatureServer/0/query";
+
+async function queryMilwaukeeByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(MILWAUKEE_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Parcel_Addr) LIKE '${safe}%' OR UPPER(Parcel_Addr) LIKE '%${safe}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "Taxkey,Parcel_Addr,AssessedValue,Fair_Mkt_Val,LandValue,ImpValue,Tax_Yr,Acres,Parcel_Info_Link,Net_Tax,Zoning_Desc",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupMilwaukee(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Milwaukee County Parcels_w_Officials (LIO)";
+  try {
+    const attrs =
+      (await queryMilwaukeeByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(MILWAUKEE_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Milwaukee County parcel matched this address/point.",
+      };
+    }
+    const taxkey = readAttr(attrs, "Taxkey");
+    const parcelIdStr = taxkey != null ? String(taxkey).trim() : null;
+    const situs = readAttr(attrs, "Parcel_Addr");
+    const fair = num(readAttr(attrs, "Fair_Mkt_Val"));
+    const assessed = num(readAttr(attrs, "AssessedValue"));
+    const just = fair && fair > 0 ? fair : assessed;
+    const year = num(readAttr(attrs, "Tax_Yr"));
+    const acres = num(readAttr(attrs, "Acres"));
+    const taxAmt = num(readAttr(attrs, "Net_Tax"));
+    const landUse = readAttr(attrs, "Zoning_Desc");
+    const imap = readAttr(attrs, "Parcel_Info_Link");
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Milwaukee",
+        regionCode: "WI",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs) : null,
+        assessedUsd: assessed,
+        taxableUsd: assessed,
+        marketOrJustUsd: just,
+        taxAmountUsd: taxAmt,
+        taxAmountEstimated: false,
+        valuationYear: year != null ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null ? Math.round(year) : null,
+            assessedUsd: assessed,
+            taxableUsd: assessed,
+            marketOrJustUsd: just,
+            taxAmountUsd: taxAmt,
+            note:
+              just != null
+                ? "Milwaukee Fair_Mkt_Val (fallback AssessedValue) — educational Assessed Just Value headline; not a listing price."
+                : "Milwaukee parcel matched; fair market / assessed value unavailable on this feature.",
+          },
+        ],
+        acres,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          imap != null
+            ? String(imap)
+            : parcelIdStr
+              ? `https://assessments.milwaukee.gov/searchresults.asp?searchparcel=${encodeURIComponent(parcelIdStr)}`
+              : "https://lio.milwaukeecountywi.gov/",
+        imapLabel: "Milwaukee County / City assessment parcel card",
+        method:
+          "Address then point query on Milwaukee County LIO Parcels_w_Officials FeatureServer (Fair_Mkt_Val / AssessedValue).",
+        disclaimer:
+          "Milwaukee fair market / assessed values are for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with Milwaukee County / City Assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Milwaukee parcel request failed",
+    };
+  }
+}
+
 const MARION_INDY_PARCELS_URL =
   "https://gis.indy.gov/server/rest/services/Common/CommonlyUsedLayers/MapServer/0/query";
 
@@ -2468,6 +2744,37 @@ export async function lookupParcelTax(input: {
     return lookupCuyahoga(input.lat, input.lng, input.address);
   }
 
+  const hennepinHint =
+    input.regionCode === "MN" &&
+    (county.includes("HENNEPIN") ||
+      county.includes("MINNEAPOLIS") ||
+      addr.includes("MINNEAPOLIS") ||
+      addr.includes("BLOOMINGTON") ||
+      addr.includes("EDINA") ||
+      addr.includes("ST LOUIS PARK") ||
+      addr.includes("SAINT LOUIS PARK") ||
+      (input.lng >= -93.65 &&
+        input.lng <= -93.15 &&
+        input.lat >= 44.85 &&
+        input.lat <= 45.25));
+  if (hennepinHint) {
+    return lookupHennepin(input.lat, input.lng, input.address);
+  }
+
+  const milwaukeeHint =
+    input.regionCode === "WI" &&
+    (county.includes("MILWAUKEE") ||
+      addr.includes("MILWAUKEE") ||
+      addr.includes("WAUWATOSA") ||
+      addr.includes("WEST ALLIS") ||
+      (input.lng >= -88.1 &&
+        input.lng <= -87.85 &&
+        input.lat >= 42.9 &&
+        input.lat <= 43.2));
+  if (milwaukeeHint) {
+    return lookupMilwaukee(input.lat, input.lng, input.address);
+  }
+
   const marionHint =
     input.regionCode === "IN" &&
     (county.includes("MARION") ||
@@ -2504,6 +2811,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Hennepin MN, Milwaukee WI).",
   };
 }

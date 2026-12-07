@@ -113,6 +113,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 75 | done | Phase 24e: Wave D PA/WV/NY + Philly OPA; Wave E ND/SD/WY profiles/smokes (MT already Wave C) |
 | 77 | done | Phase 24f: Cuyahoga County OH Fiscal Officer Parcel Fabric assessor (tax_market_total → Assessed Just Value headline); Cook County still blocked |
 | 78 | done | Phase 24g: Marion County IN (Indy TOTALAV) + Wake County NC (TOTAL_VALUE_ASSD) public assessor adapters; Cook still blocked |
+| 79 | done | Phase 24h: Hennepin MN (EMV_TOTAL) + Milwaukee WI (Fair_Mkt_Val) public assessor adapters; Cook still blocked |
 
 
 ## Blockers log
@@ -140,10 +141,11 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA**/**AL**; West Coast **CA/OR/WA** tsunami adapters; federal-only for remaining of 56.
-- **Next geo:** Cook County assessor still timeout/403-blocked; **Cuyahoga OH**, **Marion IN**, **Wake NC** assessors live; counsel (22b) + Vercel (17) + secrets bind (27) deferred; next unblocked: more public assessors or territory deepen
+- **Next geo:** Cook County assessor still timeout/403-blocked; **Cuyahoga OH**, **Marion IN**, **Wake NC**, **Hennepin MN**, **Milwaukee WI** assessors live; counsel (22b) + Vercel (17) + secrets bind (27) deferred; next unblocked: more public assessors or territory deepen
 - **Contact branding:** PAP USA (Parcel and Property USA) on nav/report/privacy contact lines
+- **Production:** deploy branch tip pushed; live site still awaiting Justin Vercel redeploy for Assessed Just Value label / PAP USA UI
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~15:20 America/Toronto · Marion IN + Wake NC assessors; Cuyahoga OH; Assessed Just Value nationwide; `Label: $amount (County)`; PAP USA contact
+- **Last updated:** 2026-12-07 ~15:25 America/Toronto · Hennepin MN + Milwaukee WI assessors; Assessed Just Value nationwide; PAP USA contact
 - **Price display:** Assessed Just Value headlines every market when assessor returns just/market; county name in parentheses after every price amount
 
 ## Mortgage rates (nationwide)
