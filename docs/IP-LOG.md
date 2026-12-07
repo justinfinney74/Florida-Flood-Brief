@@ -7,6 +7,18 @@
 
 ---
 
+## 2026-12-07 — NJ HES 2020 hurricane evacuation (full parity)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/new-jersey.ts` | `HES_Hurricane_Evacuation_Zones_NJ_2020` FeatureServer; `Zone_Label` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | NJ promoted from federal-only to coastal adapter |
+
+Smoke: Atlantic City → **Atlantic-B**; Asbury Park → **Monmouth-D**; Newark → **Essex-F**.  
+**Parity:** NJ assessor ✓ (MOD-IV) + local evac ✓ → **full parity**.
+
 ## 2026-12-07 — MA MassGIS / MEMA hurricane evacuation (full parity)
 
 ### Original code / data-sourcing

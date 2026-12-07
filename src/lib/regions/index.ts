@@ -7,6 +7,7 @@ import { louisiana } from "./louisiana";
 import { maryland } from "./maryland";
 import { massachusetts } from "./massachusetts";
 import { mississippi } from "./mississippi";
+import { newJersey } from "./new-jersey";
 import { northCarolina } from "./north-carolina";
 import { oregon } from "./oregon";
 import { southCarolina } from "./south-carolina";
@@ -41,6 +42,7 @@ export const nationalConfig: NationalConfig = {
     OR: oregon,
     WA: washington,
     MA: massachusetts,
+    NJ: newJersey,
   },
 };
 

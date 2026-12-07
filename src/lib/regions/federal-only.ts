@@ -75,7 +75,7 @@ const SPECS: FederalSpec[] = [
   { code: "NE", name: "Nebraska", stateFips: "31", bbox: { minLng: -104.05, minLat: 39.99, maxLng: -95.31, maxLat: 43.0 }, note: "Phase 24 Wave B: Plains hail/convective; HOI/closing/utilities profiles; no local evac polygons." },
   { code: "NV", name: "Nevada", stateFips: "32", bbox: { minLng: -120.01, minLat: 35.0, maxLng: -114.04, maxLat: 42.0 }, note: "Phase 24 Wave C: desert heat/wildfire; HOI/closing/utilities profiles; Clark GISMO APN/acres live." },
   { code: "NH", name: "New Hampshire", stateFips: "33", bbox: { minLng: -72.56, minLat: 42.7, maxLng: -70.7, maxLat: 45.31 } },
-  { code: "NJ", name: "New Jersey", stateFips: "34", bbox: { minLng: -75.56, minLat: 38.93, maxLng: -73.89, maxLat: 41.36 } },
+  // NJ moved to new-jersey.ts (HES 2020 hurricane evacuation) — keep out of federal-only spread
   { code: "NM", name: "New Mexico", stateFips: "35", bbox: { minLng: -109.05, minLat: 31.33, maxLng: -103.0, maxLat: 37.0 }, note: "Phase 24 Wave C: wildfire/hail/drought; HOI/closing/utilities profiles." },
   { code: "NY", name: "New York", stateFips: "36", bbox: { minLng: -79.76, minLat: 40.5, maxLng: -71.86, maxLat: 45.01 }, note: "Phase 24 Wave D inland: winter/riverine profiles; NYC/LI coastal customs differ." },
   { code: "ND", name: "North Dakota", stateFips: "38", bbox: { minLng: -104.05, minLat: 45.94, maxLng: -96.55, maxLat: 49.0 }, note: "Phase 24 Wave E: Plains winter/hail; HOI/closing/utilities profiles." },
