@@ -39,4 +39,4 @@ Prior prototype lived under `Florida-Flood-Brief` / temporary Vercel slug `flori
 
 ## Status
 
-Funnel restored on `main` under PFC branding (ported from `cursor/florida-flood-phase1-232d`). Live host: https://florida-flood-brief.vercel.app
+**Complete.** Funnel live on production under PFC branding — report → unlock → admin smoked at https://florida-flood-brief.vercel.app (Ringling → zone X, memory-token). Continuous plan steps 1–16 done.

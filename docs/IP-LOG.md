@@ -49,3 +49,17 @@ Report pipeline, lead gate, admin, region adapters, and memory-token store resto
 ### Note
 
 Histories were unrelated (`hello` reset vs prior app branch); port was a tree restore + brand reconcile, not a git merge.
+
+## 2026-12-06 — Production funnel live (PFC)
+
+### Milestone
+
+- Pushed funnel port commit `931723b` to `main` on `justinfinney74/Parcel-Flood-Check`.
+- Production https://florida-flood-brief.vercel.app serves interactive Parcel Flood Check (report → lead gate → unlock → admin).
+- Live smoke: Ringling Blvd → zone **X**, elevation ~13 ft, `memory-token` storage, unlock OK, `/admin` 200.
+
+### Reasonable defaults noted
+
+- Vercel project slug remains `florida-flood-brief` (rename optional).
+- Calendly falls back to `https://calendly.com/` until `NEXT_PUBLIC_CALENDLY_URL` is set.
+- No `DATABASE_URL` / Mapbox / Resend — memory-token + Census/OSM paths as designed.
