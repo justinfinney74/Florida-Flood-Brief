@@ -566,6 +566,133 @@ async function lookupGalvestonCity(
   }
 }
 
+async function queryDetroitByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  // Detroit layer often drops street suffix (AVE/ST)
+  const stem = safe.replace(/\b(ST|AVE|BLVD|DR|RD|LN|CT|PL)\b$/g, "").trim();
+  const where = `UPPER(address) = '${safe}' OR UPPER(address) LIKE '${safe}%' OR UPPER(address) = '${stem}' OR UPPER(address) LIKE '${stem}%'`;
+  const url = new URL(
+    "https://services2.arcgis.com/PpbvckyUgaYqseNQ/arcgis/rest/services/Detroit_MP_Parcel_Authoritative/FeatureServer/0/query",
+  );
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "parcel_id,address,amt_assessed_value,amt_taxable_value,year_built,sale_date,sale_price,zoning_district,total_floor_area,total_acreage,zip_code",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (feats.length === 0) return null;
+  const ranked = [...feats].sort((a, b) => {
+    const aa = num(a.attributes.amt_assessed_value) ?? 0;
+    const ab = num(b.attributes.amt_assessed_value) ?? 0;
+    return ab - aa;
+  });
+  return ranked[0]?.attributes ?? null;
+}
+
+async function lookupDetroit(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Detroit Master Plan parcels (Wayne County / City of Detroit GIS)";
+  try {
+    const attrs =
+      (await queryDetroitByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        "https://services2.arcgis.com/PpbvckyUgaYqseNQ/arcgis/rest/services/Detroit_MP_Parcel_Authoritative/FeatureServer/0/query",
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Detroit/Wayne parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "amt_assessed_value"));
+    const taxable = num(readAttr(attrs, "amt_taxable_value"));
+    const parcelId = readAttr(attrs, "parcel_id");
+    const site = readAttr(attrs, "address");
+    const zip = readAttr(attrs, "zip_code");
+    const yearBuilt = num(readAttr(attrs, "year_built"));
+    const sqft = num(readAttr(attrs, "total_floor_area"));
+    const acres = num(readAttr(attrs, "total_acreage"));
+    const salePrice = num(readAttr(attrs, "sale_price"));
+    const saleMs = num(readAttr(attrs, "sale_date"));
+    const zoning = readAttr(attrs, "zoning_district");
+    const idStr = parcelId != null ? String(parcelId) : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Wayne (Detroit)",
+        regionCode: "MI",
+        parcelId: idStr,
+        situsAddress: [site, zip != null ? `Detroit MI ${zip}` : "Detroit, MI"]
+          .filter((x) => x != null && String(x).trim())
+          .join(", "),
+        assessedUsd: assessed,
+        taxableUsd: taxable,
+        marketOrJustUsd: assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: taxable,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note: "Detroit MP parcel amt_assessed_value / amt_taxable_value.",
+          },
+        ],
+        acres,
+        landUse: zoning != null ? String(zoning) : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: salePrice && salePrice > 0 ? salePrice : null,
+        lastSaleDate:
+          saleMs != null && saleMs > 0
+            ? new Date(saleMs).toISOString().slice(0, 10)
+            : null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://detroitmi.gov/departments/assessors-office",
+        imapLabel: "Detroit Assessor / parcel resources",
+        method:
+          "Address/point query on public Detroit_MP_Parcel_Authoritative FeatureServer (assessed, taxable, sale, zoning).",
+        disclaimer:
+          "City of Detroit public parcel sketch — not a tax bill. Confirm with Wayne County / Detroit Assessor for billing.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Detroit parcel request failed",
+    };
+  }
+}
+
 async function lookupMarylandImap(
   lat: number,
   lng: number,
@@ -738,10 +865,23 @@ export async function lookupParcelTax(input: {
     }
   }
 
+  const detroitHint =
+    input.regionCode === "MI" &&
+    (county.includes("WAYNE") ||
+      county.includes("DETROIT") ||
+      addr.includes("DETROIT") ||
+      (input.lng >= -83.3 &&
+        input.lng <= -82.9 &&
+        input.lat >= 42.25 &&
+        input.lat <= 42.45));
+  if (detroitHint) {
+    return lookupDetroit(input.lat, input.lng, input.address);
+  }
+
   return {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (Sarasota + MD iMAP + Miami-Dade + HCAD + Galveston live).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne).",
   };
 }

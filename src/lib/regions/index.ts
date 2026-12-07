@@ -1,4 +1,5 @@
 import { alabama } from "./alabama";
+import { california } from "./california";
 import { federalOnlyStates } from "./federal-only";
 import { florida } from "./florida";
 import { georgia } from "./georgia";
@@ -6,9 +7,11 @@ import { louisiana } from "./louisiana";
 import { maryland } from "./maryland";
 import { mississippi } from "./mississippi";
 import { northCarolina } from "./north-carolina";
+import { oregon } from "./oregon";
 import { southCarolina } from "./south-carolina";
 import { texas } from "./texas";
 import { virginia } from "./virginia";
+import { washington } from "./washington";
 import type { NationalConfig, StateConfig } from "./types";
 
 export type { BBox, StateConfig } from "./types";
@@ -33,6 +36,9 @@ export const nationalConfig: NationalConfig = {
     LA: louisiana,
     AL: alabama,
     MS: mississippi,
+    CA: california,
+    OR: oregon,
+    WA: washington,
   },
 };
 

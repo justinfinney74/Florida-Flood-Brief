@@ -7,6 +7,48 @@
 
 ---
 
+## 2026-12-07 — West Coast tsunami adapters (Phase 14)
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/california.ts` | CGS/Cal OES Tsunami Hazard Area (`Evacuate` Yes* filter) |
+| `src/lib/regions/oregon.ts` | DOGAMI OTGC-1 MapServer/12 Local/Distant evacuation zones |
+| `src/lib/regions/washington.ts` | WGS/DNR Tsunami Hazard Area FeatureServer/36 |
+| `src/lib/regions/index.ts` / `federal-only.ts` | CA/OR/WA override federal-only spread |
+| `scripts/smoke-markets.mjs` | SF, Santa Cruz, Seaside OR, Ocean Shores WA |
+
+Public ArcGIS only — `gis.conservation.ca.gov`, `gis.dogami.oregon.gov`, `gis.dnr.wa.gov`. No paid parcel APIs.
+
+## 2026-12-07 — Continuous chain Midwest → Coastal → West Coast
+
+### Original design / planning
+
+Justin: one continuous run — Midwest Wave A first, coastal deepen next, West Coast last. Public GIS only.
+
+## 2026-12-07 — Detroit/Wayne public assessor (Midwest flagship)
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDetroit` — Detroit_MP_Parcel_Authoritative FeatureServer |
+
+Fields: assessed/taxable, sale, zoning, floor area. Cook County IL public GIS timed out / 500 — queued.
+
+## 2026-12-07 — Inland Wave A Midwest profiles + smokes
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/homeowners.ts` | Midwest + Tornado-belt + Mountain HOI bases; `TX_INLAND` vs Gulf coast |
+| `src/lib/data/closing-costs.ts` / `utilities.ts` | Inland state educational profiles |
+| `scripts/smoke-markets.mjs` | IL/OH/MO/MN + Wave B/C metros; Columbus High St fix |
+
+Wave A verified green on local `:3001` (full smoke suite).
+
 ## 2026-12-07 — West Coast queued after Midwest
 
 ### Original design / planning

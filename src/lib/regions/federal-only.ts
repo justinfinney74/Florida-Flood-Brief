@@ -54,7 +54,7 @@ const SPECS: FederalSpec[] = [
   { code: "AK", name: "Alaska", stateFips: "02", bbox: { minLng: -179.15, minLat: 51.21, maxLng: -129.98, maxLat: 71.39 } },
   { code: "AZ", name: "Arizona", stateFips: "04", bbox: { minLng: -114.82, minLat: 31.33, maxLng: -109.04, maxLat: 37.0 } },
   { code: "AR", name: "Arkansas", stateFips: "05", bbox: { minLng: -94.62, minLat: 33.0, maxLng: -89.64, maxLat: 36.5 } },
-  { code: "CA", name: "California", stateFips: "06", bbox: { minLng: -124.48, minLat: 32.53, maxLng: -114.13, maxLat: 42.01 }, note: "West Coast wave: federal-only until CA evacuation/tsunami polygons wired." },
+  // CA moved to california.ts (Tsunami Hazard Area adapter) — keep out of federal-only spread
   { code: "CO", name: "Colorado", stateFips: "08", bbox: { minLng: -109.06, minLat: 36.99, maxLng: -102.04, maxLat: 41.0 } },
   { code: "CT", name: "Connecticut", stateFips: "09", bbox: { minLng: -73.73, minLat: 40.99, maxLng: -71.79, maxLat: 42.05 } },
   { code: "DE", name: "Delaware", stateFips: "10", bbox: { minLng: -75.79, minLat: 38.45, maxLng: -74.98, maxLat: 39.84 } },
@@ -81,14 +81,14 @@ const SPECS: FederalSpec[] = [
   { code: "ND", name: "North Dakota", stateFips: "38", bbox: { minLng: -104.05, minLat: 45.94, maxLng: -96.55, maxLat: 49.0 } },
   { code: "OH", name: "Ohio", stateFips: "39", bbox: { minLng: -84.82, minLat: 38.4, maxLng: -80.52, maxLat: 41.98 } },
   { code: "OK", name: "Oklahoma", stateFips: "40", bbox: { minLng: -103.0, minLat: 33.62, maxLng: -94.43, maxLat: 37.0 } },
-  { code: "OR", name: "Oregon", stateFips: "41", bbox: { minLng: -124.57, minLat: 41.99, maxLng: -116.46, maxLat: 46.29 }, note: "West Coast wave: federal-only until OR coastal/tsunami adapters wired." },
+  // OR moved to oregon.ts (DOGAMI tsunami evacuation) — keep out of federal-only spread
   { code: "PA", name: "Pennsylvania", stateFips: "42", bbox: { minLng: -80.52, minLat: 39.72, maxLng: -74.69, maxLat: 42.27 } },
   { code: "RI", name: "Rhode Island", stateFips: "44", bbox: { minLng: -71.86, minLat: 41.15, maxLng: -71.12, maxLat: 42.02 } },
   { code: "SD", name: "South Dakota", stateFips: "46", bbox: { minLng: -104.06, minLat: 42.48, maxLng: -96.44, maxLat: 45.95 } },
   { code: "TN", name: "Tennessee", stateFips: "47", bbox: { minLng: -90.31, minLat: 34.98, maxLng: -81.65, maxLat: 36.68 } },
   { code: "UT", name: "Utah", stateFips: "49", bbox: { minLng: -114.05, minLat: 36.99, maxLng: -109.04, maxLat: 42.0 } },
   { code: "VT", name: "Vermont", stateFips: "50", bbox: { minLng: -73.44, minLat: 42.73, maxLng: -71.46, maxLat: 45.02 } },
-  { code: "WA", name: "Washington", stateFips: "53", bbox: { minLng: -124.79, minLat: 45.54, maxLng: -116.92, maxLat: 49.0 }, note: "West Coast / Seattle: federal-only until WA REET-aware closing + coastal/tsunami evac polygons." },
+  // WA moved to washington.ts (WGS tsunami hazard) — keep out of federal-only spread
   { code: "WV", name: "West Virginia", stateFips: "54", bbox: { minLng: -82.64, minLat: 37.2, maxLng: -77.72, maxLat: 40.64 } },
   { code: "WI", name: "Wisconsin", stateFips: "55", bbox: { minLng: -92.89, minLat: 42.49, maxLng: -86.81, maxLat: 47.08 } },
   { code: "WY", name: "Wyoming", stateFips: "56", bbox: { minLng: -111.06, minLat: 40.99, maxLng: -104.05, maxLat: 45.01 } },
