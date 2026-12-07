@@ -68,6 +68,18 @@ Smoke: `601 E Kennedy Blvd, Tampa, FL` → FOLIO `1935570000`, JUST ≈ $74.3M (
 
 Justin: report **every single state/territory completion individually** as it finishes (assessor or local-evac). No batching multiple markets in one update.
 
+## 2026-12-07 — MA Boston Assessing FY26 (assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBostonMa` — Boston Assessing `PROPERTY_ASSESSMENT_PARCEL_JOIN_FY26`; `total_value` via `full_address` |
+
+Smoke: `24 Beacon St, Boston, MA` → PID `0501615000`, total_value ≈ $178.0M.  
+**Parity:** MA assessor ✓ · local evac ✗ (queued).  
+**Note:** SC assessor still blocked this turn — Columbia/Georgetown layers lack assessed values; county GIS roots unreachable.
+
 ## 2026-12-07 — LA East Baton Rouge Tax Parcels (full parity)
 
 ### Original code / data-sourcing

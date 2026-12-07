@@ -5159,6 +5159,130 @@ async function lookupHindsMs(
   }
 }
 
+const BOSTON_MA_PARCELS_URL =
+  "https://gisportal.boston.gov/arcgis/rest/services/Assessing/PROPERTY_ASSESSMENT_PARCEL_JOIN_FY26/FeatureServer/0/query";
+const BOSTON_MA_OUT_FIELDS =
+  "pid,full_address,st_num,st_name,unit_num,city,zipcode,land_value,bldg_value,total_value,gross_tax,lu,yr_built,living_area,land_sf";
+
+async function queryBostonMaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const where = `UPPER(full_address) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(BOSTON_MA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BOSTON_MA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const want = `${parts.num} `;
+  const feats = (json.features ?? [])
+    .map((f) => {
+      const site = String(readAttr(f.attributes, "full_address") ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      const tot = num(readAttr(f.attributes, "total_value")) ?? 0;
+      const exact = site.startsWith(want) && site.includes(stem);
+      return { attrs: f.attributes, tot, exact };
+    })
+    .filter((x) => x.tot > 0 && x.exact)
+    .sort((a, b) => b.tot - a.tot);
+  return feats[0]?.attrs ?? null;
+}
+
+async function lookupBostonMa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "City of Boston Assessing FY26 parcel join (total_value)";
+  try {
+    const attrs =
+      (await queryBostonMaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(BOSTON_MA_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Boston Assessing parcel matched this address/point.",
+      };
+    }
+    const tot = num(readAttr(attrs, "total_value"));
+    const land = num(readAttr(attrs, "land_value"));
+    const bldg = num(readAttr(attrs, "bldg_value"));
+    const tax = num(readAttr(attrs, "gross_tax"));
+    const market = tot != null && tot > 0 ? tot : null;
+    const pid = readAttr(attrs, "pid");
+    const site = readAttr(attrs, "full_address");
+    const yearBuilt = num(readAttr(attrs, "yr_built"));
+    const living = num(readAttr(attrs, "living_area"));
+    const landSf = num(readAttr(attrs, "land_sf"));
+    const lu = readAttr(attrs, "lu");
+    const idStr = pid != null ? String(pid).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Suffolk (Boston)",
+        regionCode: "MA",
+        parcelId: idStr,
+        situsAddress: site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: tax != null && tax > 0 ? tax : null,
+        taxAmountEstimated: false,
+        valuationYear: 2026,
+        history: [
+          {
+            year: 2026,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: tax != null && tax > 0 ? tax : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Boston FY26 total_value).`
+                : "Boston Assessing FY26 total_value — educational, not a listing price.",
+          },
+        ],
+        acres: landSf != null && landSf > 0 ? landSf / 43560 : null,
+        landUse: lu != null ? String(lu) : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: living && living > 0 ? living : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: idStr
+          ? `https://www.cityofboston.gov/assessing/search/?pid=${encodeURIComponent(idStr)}`
+          : "https://www.boston.gov/departments/assessing",
+        imapLabel: idStr ? `Boston Assessing PID ${idStr}` : "Boston Assessing",
+        method:
+          "Address (full_address) then point query on Boston Assessing PROPERTY_ASSESSMENT_PARCEL_JOIN_FY26 (total_value).",
+        disclaimer:
+          "Boston Assessing total_value is for tax purposes — not a listing price or appraisal. Confirm with the Assessing Department.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Boston Assessing request failed",
+    };
+  }
+}
+
 async function lookupManatee(
   lat: number,
   lng: number,
@@ -5483,6 +5607,27 @@ export async function lookupParcelTax(input: {
         input.lat <= 32.45));
   if (hindsHint) {
     return lookupHindsMs(input.lat, input.lng, input.address);
+  }
+
+  const bostonHint =
+    input.regionCode === "MA" &&
+    (county.includes("SUFFOLK") ||
+      county.includes("BOSTON") ||
+      addr.includes("BOSTON") ||
+      addr.includes("EAST BOSTON") ||
+      addr.includes("SOUTH BOSTON") ||
+      addr.includes("CHARLESTOWN") ||
+      addr.includes("ROXBURY") ||
+      addr.includes("DORCHESTER") ||
+      addr.includes("JAMAICA PLAIN") ||
+      /\b021[0-9]{2}\b/.test(addr) ||
+      /\b0221[0-5]\b/.test(addr) ||
+      (input.lng >= -71.2 &&
+        input.lng <= -70.95 &&
+        input.lat >= 42.22 &&
+        input.lat <= 42.4));
+  if (bostonHint) {
+    return lookupBostonMa(input.lat, input.lng, input.address);
   }
 
   const miamiDadeHint =
@@ -5847,6 +5992,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO, Alexandria VA, East Baton Rouge LA, Hinds MS).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO, Alexandria VA, East Baton Rouge LA, Hinds MS, Boston MA).",
   };
 }
