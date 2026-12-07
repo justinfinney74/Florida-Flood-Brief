@@ -196,3 +196,28 @@ After Alabama, Mississippi, Louisiana enablement and federal-only inland coverag
 ### Design / UI
 
 Single search field; soft-preview teaser strip names every section the lookup prepares; unlocked brief is one scroll (no tool tabs).
+
+## 2026-12-07 — Parcel tax + iMaps research (Phase 18 plan)
+
+### Research / data-sourcing methods
+
+Documented in `docs/PARCEL-TAX-IMAP-RESEARCH.md`:
+
+- **FL Sarasota** ParcelHosted (JUST/ASSD/TXBL, HYPERLINK, polygon)
+- **FL Miami-Dade** PaParcel multi-year assessed/taxable fields
+- **MD iMAP** statewide property points (SDAT-linked)
+- **TX** HCAD + Galveston CAD parcels; tax amount often separate / TexasTaxAPI
+- **NC** NC1Map_Parcels assessed core attrs (secure endpoint risk)
+- **VA** VGIN parcels = boundaries/id only — locality assessor required for values
+- **Limits:** no free national tax-history API; assessed ≠ list price; millage × taxable is estimate
+
+### Plan
+
+CONTINUOUS-PLAN steps 55–58: research → Sarasota pilot adapter → unlocked UI → expand MD/Miami-Dade/HCAD.
+
+### Original (pilot shipped)
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Sarasota ParcelHosted assessor/iMap adapter in unified lookup |
+| `src/components/FloodFunnel.tsx` | Parcel tax & iMap unlocked section |

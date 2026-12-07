@@ -8,6 +8,7 @@ import { estimateHomeownersInsurance } from "./data/homeowners";
 import { buildResaleInsight } from "./data/insights";
 import { lookupListingDetails } from "./data/listing";
 import { buildMortgageContext } from "./data/mortgage";
+import { lookupParcelTax } from "./data/parcel-tax";
 import { estimatePremium } from "./data/premium";
 import { lookupStormSurge } from "./data/surge";
 import { lookupElevation } from "./data/usgs";
@@ -69,6 +70,13 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
         source: "Closing costs",
         note: "Listing price unavailable — closing costs not calculated.",
       };
+  const parcelTax = await lookupParcelTax({
+    lat: geocode.lat,
+    lng: geocode.lng,
+    address: geocode.address,
+    regionCode,
+    countyHint: geocode.city,
+  });
 
   return {
     geocode,
@@ -84,6 +92,7 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     exchange1031,
     listing,
     closingCosts,
+    parcelTax,
     generatedAt: new Date().toISOString(),
     preview: {
       floodZoneLabel: floodZone.data?.fldZone ?? "—",

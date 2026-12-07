@@ -477,6 +477,7 @@ function ReportPanel({
       {report.homeowners && <HomeownersSection homeowners={report.homeowners} />}
       {report.mortgage && <MortgageSection mortgage={report.mortgage} />}
       {report.closingCosts && <ClosingCostsSection closingCosts={report.closingCosts} />}
+      {report.parcelTax && <ParcelTaxSection parcelTax={report.parcelTax} />}
       {report.exchange1031 && <Exchange1031Section exchange1031={report.exchange1031} />}
       <Section title="NFIP claims sample" status={report.claims.status}>
         {report.claims.data ? (
@@ -652,6 +653,61 @@ function MortgageSection({
 function money(n: number | undefined): string | null {
   if (n == null) return null;
   return `$${n.toLocaleString()}`;
+}
+
+function ParcelTaxSection({
+  parcelTax,
+}: {
+  parcelTax: RiskReport["parcelTax"];
+}) {
+  const data = parcelTax.data;
+  if (!data) {
+    return (
+      <Section title="Parcel tax & iMap" status={parcelTax.status}>
+        <p>{parcelTax.note}</p>
+        <SourceLine source={parcelTax.source} />
+      </Section>
+    );
+  }
+
+  return (
+    <Section title="Parcel tax & iMap" status={parcelTax.status}>
+      <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+        {data.county} County · {data.regionCode}
+        {data.parcelId ? ` · parcel ${data.parcelId}` : ""}
+      </p>
+      {data.situsAddress && (
+        <p className="mt-1 text-sm text-[#9bb0b8]">Assessor situs: {data.situsAddress}</p>
+      )}
+      <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+        <Stat label="Assessed" value={money(data.assessedUsd ?? undefined) || "—"} />
+        <Stat label="Taxable" value={money(data.taxableUsd ?? undefined) || "—"} />
+        <Stat label="Just / market" value={money(data.marketOrJustUsd ?? undefined) || "—"} />
+        <Stat
+          label="Tax amount"
+          value={
+            money(data.taxAmountUsd ?? undefined) ||
+            (data.taxAmountEstimated ? "est. n/a" : "Not on GIS layer")
+          }
+        />
+      </div>
+      {data.imapUrl && (
+        <p className="mt-3 text-sm">
+          <a
+            href={data.imapUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="text-[#2a9d8f] underline-offset-2 hover:underline"
+          >
+            Open {data.imapLabel}
+          </a>
+        </p>
+      )}
+      <p className="mt-2 text-sm text-[#9bb0b8]">{data.method}</p>
+      <p className="text-sm text-[#9bb0b8]">{data.disclaimer}</p>
+      <SourceLine source={parcelTax.source} />
+    </Section>
+  );
 }
 
 function ClosingCostsSection({

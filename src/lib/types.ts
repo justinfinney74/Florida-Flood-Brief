@@ -175,6 +175,37 @@ export type ListingDetails = {
   notes: string[];
 };
 
+export type ParcelTaxYear = {
+  year: number | null;
+  assessedUsd: number | null;
+  taxableUsd: number | null;
+  marketOrJustUsd: number | null;
+  taxAmountUsd: number | null;
+  note?: string;
+};
+
+export type ParcelTaxRecord = {
+  county: string;
+  regionCode: string;
+  parcelId: string | null;
+  situsAddress: string | null;
+  assessedUsd: number | null;
+  taxableUsd: number | null;
+  marketOrJustUsd: number | null;
+  taxAmountUsd: number | null;
+  taxAmountEstimated: boolean;
+  valuationYear: number | null;
+  history: ParcelTaxYear[];
+  acres: number | null;
+  landUse: string | null;
+  yearBuilt: number | null;
+  livingAreaSqft: number | null;
+  imapUrl: string | null;
+  imapLabel: string;
+  method: string;
+  disclaimer: string;
+};
+
 export type RiskReport = {
   geocode: GeocodeResult;
   floodZone: SourceResult<FloodZoneData>;
@@ -189,6 +220,7 @@ export type RiskReport = {
   exchange1031: SourceResult<Exchange1031Walkthrough>;
   listing: SourceResult<ListingDetails>;
   closingCosts: SourceResult<ClosingCostsEstimate>;
+  parcelTax: SourceResult<ParcelTaxRecord>;
   generatedAt: string;
   preview: {
     floodZoneLabel: string;

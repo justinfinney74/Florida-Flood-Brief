@@ -68,11 +68,15 @@
 | 47 | pending | Phase 13d: federal-only mode for remaining inland states (FEMA+USGS+claims; evac=none) |
 | 48 | pending | Phase 14: West Coast wave — CA / OR / WA (Seattle area) StateConfigs with evacuation polygons + state-code routing (same pattern as FL/GA/VA/MD) |
 | 49 | pending | Phase 14b: expand smoke-markets for CA/OR/WA coastal sample addresses |
-| 50 | in_progress | Phase 15: closing costs calculator (buyer+seller) driven by listing/MLS price + state fee profiles; unlocked brief section |
+| 50 | done | Phase 15: closing costs calculator (buyer+seller) driven by listing/MLS price + state fee profiles; unlocked brief section |
 | 51 | pending | Phase 15b: optional live MLS_LISTING_API_URL wiring; keep educational median / address-price fallback |
-| 52 | in_progress | Phase 16: unified address lookup UX — one search populates flood/evac, HOI, mortgage, closing costs, 1031, listing details (no separate tabs) |
-| 53 | pending | Phase 16b: soft-preview teaser strip listing every section that the unified lookup already computed |
-| 54 | pending | Phase 17: go-live notify — `scripts/notify-golive.mjs` + `docs/DEPLOY-STATUS.md` flag; email Justin when full sections are live on Vercel |
+| 52 | done | Phase 16: unified address lookup UX — one search populates flood/evac, HOI, mortgage, closing costs, 1031, listing details (no separate tabs) |
+| 53 | done | Phase 16b: soft-preview teaser strip listing every section that the unified lookup already computed |
+| 54 | in_progress | Phase 17: go-live notify — `scripts/notify-golive.mjs` + `docs/DEPLOY-STATUS.md` flag; email Justin when full sections are live on Vercel |
+| 55 | done | Phase 18: research doc for parcel tax + iMaps sources/limitations (`docs/PARCEL-TAX-IMAP-RESEARCH.md`) |
+| 56 | done | Phase 18b: parcel tax / assessor adapter types + Sarasota ParcelHosted pilot (assessed, taxable, viewer link) in unified lookup |
+| 57 | done | Phase 18c: unlock UI section — tax / assessed value / tax amount + iMap deep-link beside closing costs |
+| 58 | pending | Phase 18d: expand adapters — MD iMAP property points, Miami-Dade history fields, HCAD/Galveston; county fallbacks for GA/VA/SC |
 
 
 ## Blockers log
@@ -97,8 +101,8 @@
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled; AL/MS stubs)
 - **Next geo:** Phase 13 inland Gulf (AL → MS → LA → federal-only), then **Phase 14 West Coast (CA / OR / WA Seattle)**
-- **Product:** Phase 15 closing costs + Phase 16 **unified address lookup** (one entry → all deal-cost sections) + Phase 17 Justin go-live alert
-- **Last updated:** 2026-12-07 ~12:47 America/Toronto
+- **Product:** Phase 15 closing costs + Phase 16 unified lookup + Phase 17 go-live alert + **Phase 18 parcel tax / iMaps**
+- **Last updated:** 2026-12-07 ~12:50 America/Toronto
 
 ## Mortgage rates (nationwide)
 
@@ -187,3 +191,11 @@ Order of market expansion (do not skip ahead of data readiness):
 ## Justin go-live alert (Phase 17)
 
 After production deploy of the full-section brief, run `node scripts/notify-golive.mjs https://florida-flood-brief.vercel.app` to smoke unlock, write `docs/DEPLOY-STATUS.md` (`LIVE_FULL_SECTIONS`), and email Justin via Resend when `RESEND_API_KEY` is set.
+
+## Parcel tax records & iMaps (Phase 18)
+
+**Goal:** Unified address lookup also pulls **county assessor** assessed/taxable value, tax history when published, tax amount when available, and **parcel GIS / iMap** context (polygon + viewer deep-link), shown with closing costs, insurance, flood, 1031, and mortgage.
+
+**Research:** `docs/PARCEL-TAX-IMAP-RESEARCH.md` — public ArcGIS PA layers preferred (Sarasota ParcelHosted, Miami-Dade PaParcel, MD iMAP, HCAD, NC1Map); VA statewide parcels lack tax attrs; annual tax bills often on collector sites; commercial LightBox/PropertyLayer/TexasTaxAPI optional later.
+
+**Implementation rule:** county adapters + normalize into `RiskReport.parcelTax` / map overlay — do not add a second search UI.
