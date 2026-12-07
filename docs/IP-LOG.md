@@ -7,6 +7,17 @@
 
 ---
 
+## 2026-12-07 — HCAD + Galveston parcel tax adapters (Phase 18d)
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHcad` (Harris FeatureServer) + `lookupGalvestonCity` (COG Parcel) |
+
+HCAD: address `site_str_num`/`site_str_name` then point; `total_appraised_val` / `tax_value` / public.hcad.org deep-link.  
+Galveston: SITUS WHERE then point; `VAL_TOT`/`VAL_LAND`/`VAL_IMP`; Galveston CAD search link.
+
 ## 2026-12-07 — Multi-hazard risk assessment (Phase 23)
 
 ### Original / data-sourcing

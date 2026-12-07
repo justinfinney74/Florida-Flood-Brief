@@ -287,6 +287,285 @@ async function lookupMiamiDade(
   }
 }
 
+function parseStreetParts(address: string): { num: string; name: string } | null {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street) return null;
+  const m = street.match(/^(\d+)\s+(.+)$/);
+  if (!m) return null;
+  let name = m[2]
+    .replace(/\bSTREET\b/g, "ST")
+    .replace(/\bAVENUE\b/g, "AVE")
+    .replace(/\bBOULEVARD\b/g, "BLVD")
+    .replace(/\bDRIVE\b/g, "DR")
+    .replace(/\bLANE\b/g, "LN")
+    .replace(/\bROAD\b/g, "RD")
+    .replace(/\bCOURT\b/g, "CT")
+    .replace(/\bPLACE\b/g, "PL")
+    .replace(/\bNORTH\b/g, "N")
+    .replace(/\bSOUTH\b/g, "S")
+    .replace(/\bEAST\b/g, "E")
+    .replace(/\bWEST\b/g, "W");
+  // Drop trailing suffix token for LIKE stem (HCAD stores suffix separately)
+  name = name.replace(/\b(ST|AVE|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)\b$/g, "").trim();
+  if (!name) return null;
+  return { num: m[1], name };
+}
+
+async function queryHcadByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const safeName = parts.name.replace(/'/g, "''");
+  const where = `site_str_num=${parts.num} AND UPPER(site_str_name) LIKE '${safeName.split(" ")[0]}%'`;
+  const url = new URL(
+    "https://www.gis.hctx.net/arcgishcpid/rest/services/HCAD/Parcels/FeatureServer/0/query",
+  );
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "HCAD_NUM,acct_num,total_appraised_val,total_market_val,tax_value,tax_year,site_str_num,site_str_name,site_str_sfx,site_city,site_zip,Acreage,land_use,new_owner_date,land_value,bld_value",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (feats.length === 0) return null;
+  // Prefer exact street name stem match
+  const stem = parts.name.split(" ")[0];
+  const exact = feats.find((f) => {
+    const n = String(f.attributes.site_str_name ?? "").toUpperCase();
+    return n === stem || n.startsWith(stem);
+  });
+  return (exact ?? feats[0]).attributes;
+}
+
+async function lookupHcad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Harris County Appraisal District (HCAD) Parcels";
+  try {
+    const attrs =
+      (await queryHcadByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        "https://www.gis.hctx.net/arcgishcpid/rest/services/HCAD/Parcels/FeatureServer/0/query",
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No HCAD parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "total_appraised_val"));
+    const market = num(readAttr(attrs, "total_market_val"));
+    const taxable = num(readAttr(attrs, "tax_value"));
+    const year = num(readAttr(attrs, "tax_year"));
+    const acct = readAttr(attrs, "HCAD_NUM") ?? readAttr(attrs, "acct_num");
+    const site = [
+      readAttr(attrs, "site_str_num"),
+      readAttr(attrs, "site_str_name"),
+      readAttr(attrs, "site_str_sfx"),
+      readAttr(attrs, "site_city"),
+      readAttr(attrs, "site_zip"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(" ");
+    const acresRaw = readAttr(attrs, "Acreage");
+    const acres =
+      typeof acresRaw === "number"
+        ? acresRaw
+        : typeof acresRaw === "string"
+          ? num(acresRaw.replace(/[^0-9.]/g, ""))
+          : null;
+    const acctStr = acct != null ? String(acct) : null;
+    const saleMs = num(readAttr(attrs, "new_owner_date"));
+    return {
+      status: "ok",
+      data: {
+        county: "Harris",
+        regionCode: "TX",
+        parcelId: acctStr,
+        situsAddress: site || null,
+        assessedUsd: assessed,
+        taxableUsd: taxable,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year,
+        history: [
+          {
+            year,
+            assessedUsd: assessed,
+            taxableUsd: taxable,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note: "HCAD total_appraised_val / tax_value for current tax_year.",
+          },
+        ],
+        acres,
+        landUse: readAttr(attrs, "land_use") != null ? String(readAttr(attrs, "land_use")) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate:
+          saleMs != null && saleMs > 0
+            ? new Date(saleMs).toISOString().slice(0, 10)
+            : null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: acctStr
+          ? `https://public.hcad.org/records/details.asp?acct=${encodeURIComponent(acctStr)}`
+          : "https://hcad.org/property-search/",
+        imapLabel: "HCAD public property record",
+        method:
+          "Address (site_str_num/name) then point query on HCAD Parcels FeatureServer — appraised, market, and taxable values.",
+        disclaimer:
+          "HCAD appraisal roll values — not a tax bill. Texas tax amounts depend on local jurisdictions/exemptions; confirm with the tax office.",
+      },
+      source,
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "HCAD parcel request failed",
+    };
+  }
+}
+
+async function queryGalvestonByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITUS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(
+    "https://services2.arcgis.com/uGo7PKALPg93ZiO2/arcgis/rest/services/Parcel/FeatureServer/2/query",
+  );
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "XREF,ID,PARID,SITUS,VAL_TOT,VAL_LAND,VAL_IMP,YearBuilt,ACRES,LANDUSE",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (feats.length === 0) return null;
+  // Prefer situs that starts with the house number + stem
+  const want = `${parts.num} ${stem}`;
+  const ranked = [...feats].sort((a, b) => {
+    const sa = String(a.attributes.SITUS ?? "").toUpperCase();
+    const sb = String(b.attributes.SITUS ?? "").toUpperCase();
+    const saHit = sa.startsWith(want) ? 0 : 1;
+    const sbHit = sb.startsWith(want) ? 0 : 1;
+    return saHit - sbHit;
+  });
+  return ranked[0]?.attributes ?? null;
+}
+
+async function lookupGalvestonCity(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "City of Galveston Parcel GIS (CAD-linked values)";
+  try {
+    const attrs =
+      (await queryGalvestonByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        "https://services2.arcgis.com/uGo7PKALPg93ZiO2/arcgis/rest/services/Parcel/FeatureServer/2/query",
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Galveston city parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "VAL_TOT"));
+    const land = num(readAttr(attrs, "VAL_LAND"));
+    const impr = num(readAttr(attrs, "VAL_IMP"));
+    const xref = readAttr(attrs, "XREF");
+    const situs = readAttr(attrs, "SITUS");
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const xrefStr = xref != null ? String(xref) : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Galveston",
+        regionCode: "TX",
+        parcelId: xrefStr ?? (readAttr(attrs, "PARID") != null ? String(readAttr(attrs, "PARID")) : null),
+        situsAddress: situs != null ? String(situs).trim() || null : null,
+        assessedUsd: assessed,
+        taxableUsd: null,
+        marketOrJustUsd: assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: null,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (city GIS VAL_*).`
+                : "City of Galveston parcel VAL_TOT.",
+          },
+        ],
+        acres,
+        landUse: readAttr(attrs, "LANDUSE") != null ? String(readAttr(attrs, "LANDUSE")) : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.galvestoncad.org/",
+        imapLabel: "Galveston CAD property search",
+        method:
+          "Address/point query on City of Galveston Parcel FeatureServer (VAL_TOT/LAND/IMP CAD-linked attributes).",
+        disclaimer:
+          "City GIS valuation sketch linked to CAD attributes — not a tax bill. Confirm on Galveston CAD for certified values and taxes.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Galveston parcel request failed",
+    };
+  }
+}
+
 async function lookupMarylandImap(
   lat: number,
   lng: number,
@@ -432,10 +711,37 @@ export async function lookupParcelTax(input: {
     return lookupMiamiDade(input.lat, input.lng, input.address);
   }
 
+  if (input.regionCode === "TX") {
+    const galvestonHint =
+      county.includes("GALVESTON") ||
+      addr.includes("GALVESTON") ||
+      // Galveston Island / west-end approx
+      (input.lng >= -95.2 &&
+        input.lng <= -94.7 &&
+        input.lat >= 29.05 &&
+        input.lat <= 29.45);
+    if (galvestonHint) {
+      return lookupGalvestonCity(input.lat, input.lng, input.address);
+    }
+    const harrisHint =
+      county.includes("HARRIS") ||
+      addr.includes("HOUSTON") ||
+      addr.includes("PASADENA") ||
+      addr.includes("BAYTOWN") ||
+      // Harris County approx bbox
+      (input.lng >= -95.95 &&
+        input.lng <= -94.9 &&
+        input.lat >= 29.5 &&
+        input.lat <= 30.2);
+    if (harrisHint) {
+      return lookupHcad(input.lat, input.lng, input.address);
+    }
+  }
+
   return {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (Sarasota + MD iMAP + Miami-Dade live; HCAD next).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (Sarasota + MD iMAP + Miami-Dade + HCAD + Galveston live).",
   };
 }

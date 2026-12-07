@@ -91,7 +91,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 55 | done | Phase 18: research doc for parcel tax + iMaps sources/limitations (`docs/PARCEL-TAX-IMAP-RESEARCH.md`) |
 | 56 | done | Phase 18b: parcel tax / assessor adapter types + Sarasota ParcelHosted pilot (assessed, taxable, viewer link) in unified lookup |
 | 57 | done | Phase 18c: unlock UI section — tax / assessed value / tax amount + iMap deep-link beside closing costs |
-| 58 | in_progress | Phase 18d: MD iMAP + Miami-Dade PaParcel live; HCAD/Galveston still pending |
+| 58 | done | Phase 18d: MD iMAP + Miami-Dade + HCAD + Galveston city parcel adapters live |
 | 59 | done | Phase 19: educational utility bill estimates (electric, gas, water, sewer, trash) by state + size/type in unified lookup |
 | 60 | done | Phase 19b: soft-preview teaser for utilities in unified section strip |
 | 61 | done | Phase 20: property history research (`docs/PROPERTY-HISTORY-RESEARCH.md`) — MLS vs deed vs PA sale fields; limitations |
@@ -129,7 +129,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA** (R6 HES)/**AL** (Mobile Zone 1–4 + Baldwin study-area); federal-only for remaining of 56.
-- **Next geo:** West Coast evac/tsunami deepen (14) · HCAD assessors (18d) · hazard deepen (23b) · Baldwin Zone 1–5 if a public FeatureServer appears
+- **Next geo:** West Coast evac/tsunami deepen (14) · hazard deepen (23b) · Baldwin Zone 1–5 if a public FeatureServer appears
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
 - **Last updated:** 2026-12-07 ~13:15 America/Toronto · **Multi-hazard (Phase 23) landed** — NRI bands beside flood in unified lookup
 
