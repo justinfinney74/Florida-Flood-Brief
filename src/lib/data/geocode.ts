@@ -140,7 +140,6 @@ async function geocodeCensus(address: string): Promise<GeocodeResult | null> {
 }
 
 export function marketLabel(): string {
-  return getEnabledStates()
-    .map((s) => s.name)
-    .join(", ");
+  const n = getEnabledStates().length;
+  return `enabled US markets (${n} of 56 — states, DC, and territories; federal-only or coastal adapters)`;
 }

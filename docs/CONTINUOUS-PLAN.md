@@ -80,9 +80,9 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 44 | blocked | Phase 13a: AL coastal — ALMS A/B/C layers miss Mobile/Gulf Shores samples; need verified AL polygon service |
 | 45 | done | Phase 13b: enable MS via ALMS multi-layer Zone A/B/C adapter + smoke (Gulfport → zone A) |
 | 46 | pending | Phase 13c: enable LA after parish/coastal polygon layer + smoke |
-| 47 | pending | Phase 13d: federal-only mode for remaining inland states (FEMA+USGS+claims; evac=none) |
-| 48 | pending | Phase 14: West Coast wave — CA / OR / WA (Seattle area) StateConfigs with evacuation polygons + state-code routing (same pattern as FL/GA/VA/MD) |
-| 49 | pending | Phase 14b: expand smoke-markets for CA/OR/WA coastal sample addresses |
+| 47 | done | Phase 13d: federal-only mode for remaining inland states + DC + five territories (FEMA+USGS+claims; evac=none) |
+| 48 | in_progress | Phase 14: West Coast — CA/OR/WA federal-only live; evacuation/tsunami polygons still pending |
+| 49 | pending | Phase 14b: expand smoke-markets for CA/OR/WA once coastal polygons land (SF federal smoke already added) |
 | 50 | done | Phase 15: closing costs calculator (buyer+seller) driven by listing/MLS price + state fee profiles; unlocked brief section |
 | 51 | pending | Phase 15b: optional live MLS_LISTING_API_URL wiring; keep educational median / address-price fallback |
 | 52 | done | Phase 16: unified address lookup UX — one search populates flood/evac, HOI, mortgage, closing costs, 1031, listing details (no separate tabs) |
@@ -98,7 +98,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 62 | done | Phase 20b: property history section from county last-sale fields (separate from tax roll); Sarasota pilot |
 | 63 | pending | Phase 20c: optional MapWise / MLS history adapters behind env keys; official-records deep-links |
 | 64 | done | Standing rule: continuous nationwide upgrade mode (AGENTS.md + this plan) — expand state-by-state after core brief |
-| 65 | pending | Phase 21: nationwide queue — after West Coast, continue until **all 56** (50 states + DC + PR/GU/VI/AS/MP) have federal-only or full adapters; prioritize density/risk; no permanent skips |
+| 65 | done | Phase 21: federal-only registration for remaining of **56** (50+DC+PR/GU/VI/AS/MP); deepen local adapters ongoing (AL/LA still disabled) |
 | 66 | done | Standing rule update: end goal all 56 markets (50 states + DC + five territories PR, GU, VI, AS, MP); full section suite per market |
 | 67 | done | Phase 22: legal framework — proprietary IP + liability disclaimers + Terms/Privacy (`docs/LEGAL-FRAMEWORK.md`, `/terms`, `/privacy`, section footers) |
 | 68 | pending | Phase 22b: counsel review of Terms/Privacy before sale or broad launch; optional copyright/trademark filing |
@@ -127,11 +127,10 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Persistence:** re-arm timer when new pending steps are queued; survive app close during in-progress phases  
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
-- **Landed markets:** FL, GA, VA, MD, NC, SC, TX coastal, **MS** (ALMS layered A/B/C; Gulfport smoke zone A)
-- **Next geo:** LA (13c) → federal-only inland (13d) → West Coast CA/OR/WA (14) → remaining of **56** (65)
-- **End goal:** 50 states + DC + **PR, GU, VI, AS, MP** (five territories, no exceptions) — full brief suite each
-- **Product:** core unified brief mapped → **continuous nationwide upgrade mode**
-- **Last updated:** 2026-12-07 ~12:57 America/Toronto
+- **Landed:** Coastal adapters FL/GA/VA/MD/NC/SC/TX/MS; **federal-only pass for remaining of 56** (incl. CA/OR/WA, DC, PR/GU/VI/AS/MP). AL/LA still disabled pending polygons.
+- **Next geo:** LA polygons (13c) · AL polygons (13a) · West Coast evac/tsunami (14) · deepen county assessors (18d)
+- **End goal:** 56 markets with full section suite each
+- **Last updated:** 2026-12-07 ~13:00 America/Toronto
 
 ## Mortgage rates (nationwide)
 

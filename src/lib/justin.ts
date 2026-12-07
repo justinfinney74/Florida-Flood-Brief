@@ -3,7 +3,7 @@ import type { JustinProfile } from "./types";
 export const justin: JustinProfile = {
   name: "Justin",
   title: "Florida Real Estate Advisor",
-  market: "Florida, Georgia, Virginia, Maryland, Carolinas, and Houston/Galveston coastal Texas",
+  market: "Nationwide brief — coastal adapters where live; federal flood data across all 56 markets",
   phone:
     process.env.NEXT_PUBLIC_JUSTIN_PHONE?.trim() || "(941) 555-0142",
   email:

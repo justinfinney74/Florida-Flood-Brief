@@ -1,4 +1,5 @@
 import { alabama } from "./alabama";
+import { federalOnlyStates } from "./federal-only";
 import { florida } from "./florida";
 import { georgia } from "./georgia";
 import { louisiana } from "./louisiana";
@@ -14,11 +15,14 @@ export type { BBox, StateConfig } from "./types";
 
 /**
  * Registry of markets. Only `enabled: true` states enter geocode/report routing.
- * Add a state via StateConfig — do not fork the FEMA/USGS/premium pipeline.
+ * Coastal adapters override federal-only entries for the same code when both exist.
+ * End goal: all 56 markets (50 + DC + PR/GU/VI/AS/MP).
  */
 export const nationalConfig: NationalConfig = {
   defaultStateCode: "FL",
   states: {
+    ...federalOnlyStates,
+    // Explicit coastal / Gulf adapters win over federal-only spreads
     FL: florida,
     GA: georgia,
     VA: virginia,

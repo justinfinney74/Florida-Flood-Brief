@@ -243,6 +243,19 @@ CONTINUOUS-PLAN steps 55–58: research → Sarasota pilot adapter → unlocked 
 
 After the initial unified brief feature set is mapped, PFC remains in continuous upgrade mode: expand coverage state-by-state nationwide (flood/evac, fees, utilities, assessor/iMaps, property history) using the FL → Atlantic → West Coast pattern, without idling for new feature requests. Documented in `AGENTS.md` and `docs/CONTINUOUS-PLAN.md` (steps 64–65).
 
+## 2026-12-07 — Federal-only nationwide pass (Phase 13d)
+
+### Original
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/federal-only.ts` | Factory + specs for remaining states, DC, PR/GU/VI/AS/MP |
+| `src/lib/regions/index.ts` | Merge federal-only under coastal overrides |
+
+### Progress
+
+Enabled federal-only routing for markets without local evac adapters (including West Coast first pass and all five territories). Smoke: Chicago IL + San Francisco CA. Continuous upgrade continues toward full adapters per market.
+
 ## 2026-12-07 — Legal IP + liability framework (Phase 22)
 
 ### Original
