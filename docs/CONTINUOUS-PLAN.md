@@ -118,7 +118,8 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 81 | done | Phase 24j: King County WA PARCEL_ADDRESS_PUB (APPRLNDVAL+APPR_IMPR → Assessed Just Value); Cook still blocked; production still awaiting Vercel redeploy |
 | 82 | done | Phase 24k: Fulton County GA Tax_ParcelCurrentDigest (TotAppr → Assessed Just Value); Shelby TN Cloudflare-blocked; Cook still blocked; production still awaiting Vercel redeploy |
 | 83 | done | Phase 24l: Mecklenburg County NC TaxParcel_camadata (totmarkval/totalvalue → Assessed Just Value); Cook still blocked; production still awaiting Vercel redeploy |
-| 84 | pending | Phase 24m: next public assessor deepen (Multnomah OR / Travis TX TCAD values) or territory first-pass; skip counsel/secrets/Vercel/Cook |
+| 84 | done | Phase 24m: Multnomah OR Metro RLIS Taxlots (TOTALVAL → Assessed Just Value; COUNTY='M'); Travis TCAD_public lacks value fields; Cook still blocked; production still awaiting Vercel redeploy |
+| 85 | pending | Phase 24n: next public assessor deepen (Bexar TX / Hillsborough FL deepen / territory PR first-pass) or fix Hennepin/Milwaukee live errors after redeploy; skip counsel/secrets/Vercel/Cook |
 
 
 ## Blockers log
@@ -146,11 +147,11 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA**/**AL**; West Coast **CA/OR/WA** tsunami adapters; federal-only for remaining of 56.
-- **Next geo:** Cook County assessor still timeout/403-blocked; **Cuyahoga OH**, **Franklin OH**, **Marion IN**, **Wake NC**, **Mecklenburg NC**, **Hennepin MN**, **Milwaukee WI**, **King WA**, **Fulton GA** assessors live; Shelby TN Cloudflare-blocked; counsel (22b) + Vercel (17) + secrets bind (27) deferred; next unblocked: Multnomah OR / Travis TX (TCAD public lacks value fields) or territory deepen
+- **Next geo:** Cook County assessor still timeout/403-blocked; **Cuyahoga OH**, **Franklin OH**, **Marion IN**, **Wake NC**, **Mecklenburg NC**, **Hennepin MN**, **Milwaukee WI**, **King WA**, **Fulton GA**, **Multnomah OR** assessors live; Shelby TN Cloudflare-blocked; Travis TCAD_public lacks assessed fields; counsel (22b) + Vercel (17) + secrets bind (27) deferred; next unblocked: Bexar TX / territory PR or post-redeploy Hennepin/Milwaukee triage
 - **Contact branding:** PAP USA (Parcel and Property USA) on nav/report/privacy contact lines
-- **Production:** still shows **Listing price driver** / flood-brief About / no PAP USA (redeploy pending); live HTML+JS match `bb980bf` rebrand era, not tip Assessed Just Value UI (`423afcb`+ / tip)
+- **Production:** still shows **Listing price driver** / flood-brief About / no PAP USA (redeploy pending); live HTML+JS match `bb980bf` rebrand era, not tip Assessed Just Value UI (`423afcb`+ / tip `27f4218`+)
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~15:30 America/Toronto · Mecklenburg NC assessor; production still awaiting Vercel redeploy
+- **Last updated:** 2026-12-07 ~15:30 America/Toronto · Multnomah OR assessor; production still awaiting Vercel redeploy
 - **Price display:** Assessed Just Value headlines every market when assessor returns just/market; county name in parentheses after every price amount
 
 ## Mortgage rates (nationwide)

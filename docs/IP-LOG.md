@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-07 — Multnomah County OR (Portland) public assessor
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Oregon Metro RLIS `Taxlots_(Public)` — filter `COUNTY='M'`; `TOTALVAL` → Assessed Just Value; `ASSESSVAL` → assessed/taxable; PortlandMaps iMap by situs |
+
+West Coast deepen (OR flagship). Smoke: 1234 NW 25th Ave, Portland → TLID `1N1E33BB  -13000`, TOTALVAL ≈ $1.38M / ASSESSVAL ≈ $611k. Cook still blocked.
+
 ## 2026-12-07 — Mecklenburg County NC (Charlotte) public assessor
 
 ### Original / data-sourcing

@@ -1881,6 +1881,151 @@ async function lookupKingWa(
   }
 }
 
+const MULTNOMAH_OR_TAXLOTS_URL =
+  "https://services2.arcgis.com/McQ0OlIABe29rJJy/arcgis/rest/services/Taxlots_(Public)/FeatureServer/3/query";
+
+async function queryMultnomahOrByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const outFields =
+    "TLID,SITEADDR,SITECITY,SITEZIP,TOTALVAL,ASSESSVAL,LANDVAL,BLDGVAL,YEARBUILT,SALEPRICE,BLDGSQFT,A_T_ACRES,LANDUSE,SALEDATE,COUNTY";
+
+  const tryWhere = async (where: string) => {
+    const url = new URL(MULTNOMAH_OR_TAXLOTS_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", outFields);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "1");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    return json.features?.[0]?.attributes ?? null;
+  };
+
+  // COUNTY='M' = Multnomah in Metro RLIS taxlots
+  const prefix = await tryWhere(
+    `COUNTY='M' AND UPPER(SITEADDR) LIKE '${safe}%'`,
+  );
+  if (prefix) return prefix;
+  return tryWhere(`COUNTY='M' AND UPPER(SITEADDR) LIKE '%${safe}%'`);
+}
+
+async function lookupMultnomahOr(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Oregon Metro RLIS Taxlots (Public) — Multnomah";
+  try {
+    let attrs = await queryMultnomahOrByAddress(address);
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        MULTNOMAH_OR_TAXLOTS_URL,
+        lat,
+        lng,
+      );
+      const countyCode = readAttr(pointAttrs, "COUNTY");
+      if (pointAttrs && String(countyCode ?? "").toUpperCase() === "M") {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Multnomah County taxlot matched this address/point.",
+      };
+    }
+    const tlid = readAttr(attrs, "TLID");
+    const tlidStr = tlid != null ? String(tlid).trim() : null;
+    const situs = readAttr(attrs, "SITEADDR");
+    const city = readAttr(attrs, "SITECITY");
+    const zip = readAttr(attrs, "SITEZIP");
+    const market = num(readAttr(attrs, "TOTALVAL"));
+    const assessed = num(readAttr(attrs, "ASSESSVAL"));
+    const yearBuilt = num(readAttr(attrs, "YEARBUILT"));
+    const sqft = num(readAttr(attrs, "BLDGSQFT"));
+    const acres = num(readAttr(attrs, "A_T_ACRES"));
+    const landUse = readAttr(attrs, "LANDUSE");
+    const sale = num(readAttr(attrs, "SALEPRICE"));
+    const saleDateRaw = readAttr(attrs, "SALEDATE");
+    const situsFull = [situs, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(", ");
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Multnomah",
+        regionCode: "OR",
+        parcelId: tlidStr,
+        situsAddress: situsFull || null,
+        assessedUsd: assessed && assessed > 0 ? Math.round(assessed) : null,
+        taxableUsd: assessed && assessed > 0 ? Math.round(assessed) : null,
+        marketOrJustUsd: market && market > 0 ? Math.round(market) : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed && assessed > 0 ? Math.round(assessed) : null,
+            taxableUsd: assessed && assessed > 0 ? Math.round(assessed) : null,
+            marketOrJustUsd: market && market > 0 ? Math.round(market) : null,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "Metro RLIS TOTALVAL (real market) — educational Assessed Just Value headline; ASSESSVAL is taxable assessed. Not a listing price."
+                : "Multnomah taxlot matched; TOTALVAL unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: sale != null && sale > 100 ? Math.round(sale) : null,
+        lastSaleDate:
+          saleDateRaw != null && String(saleDateRaw).trim()
+            ? String(saleDateRaw).trim()
+            : null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: situs
+          ? `https://www.portlandmaps.com/detail/property/${encodeURIComponent(String(situs).replace(/\s+/g, "-"))}/`
+          : "https://multco.us/assessment-taxation",
+        imapLabel: tlidStr
+          ? `PortlandMaps / Multnomah A&T (TLID ${tlidStr})`
+          : "Multnomah County Assessment & Taxation",
+        method:
+          "Address then point query on Oregon Metro RLIS Taxlots_(Public) FeatureServer filtered COUNTY='M' (TOTALVAL → Assessed Just Value).",
+        disclaimer:
+          "Oregon Metro TOTALVAL/ASSESSVAL are assessment figures — not a listing price, appraisal quote, or insurance quote. Confirm with Multnomah County Assessment & Taxation.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Multnomah County taxlot request failed",
+    };
+  }
+}
+
 const FULTON_GA_PARCELS_URL =
   "https://gismaps.fultoncountyga.gov/arcgispub2/rest/services/Tax/Tax_ParcelCurrentDigest_GCS_WGS_1984/MapServer/0/query";
 
@@ -3269,6 +3414,22 @@ export async function lookupParcelTax(input: {
     return lookupKingWa(input.lat, input.lng, input.address);
   }
 
+  const multnomahHint =
+    input.regionCode === "OR" &&
+    (county.includes("MULTNOMAH") ||
+      addr.includes("PORTLAND") ||
+      addr.includes("GRESHAM") ||
+      addr.includes("TROUTDALE") ||
+      addr.includes("FAIRVIEW") ||
+      addr.includes("WOOD VILLAGE") ||
+      (input.lng >= -122.95 &&
+        input.lng <= -122.4 &&
+        input.lat >= 45.4 &&
+        input.lat <= 45.7));
+  if (multnomahHint) {
+    return lookupMultnomahOr(input.lat, input.lng, input.address);
+  }
+
   const fultonHint =
     input.regionCode === "GA" &&
     (county.includes("FULTON") ||
@@ -3433,6 +3594,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR).",
   };
 }
