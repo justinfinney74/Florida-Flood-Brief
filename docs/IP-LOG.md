@@ -243,6 +243,35 @@ CONTINUOUS-PLAN steps 55–58: research → Sarasota pilot adapter → unlocked 
 
 After the initial unified brief feature set is mapped, PFC remains in continuous upgrade mode: expand coverage state-by-state nationwide (flood/evac, fees, utilities, assessor/iMaps, property history) using the FL → Atlantic → West Coast pattern, without idling for new feature requests. Documented in `AGENTS.md` and `docs/CONTINUOUS-PLAN.md` (steps 64–65).
 
+## 2026-12-07 — Legal IP + liability framework (Phase 22)
+
+### Original
+
+| Path | Role |
+|------|------|
+| `src/lib/legal.ts` | Central copyright + liability copy |
+| `docs/LEGAL-FRAMEWORK.md` | Terms/Privacy outline; sale/assignment posture |
+| `src/app/terms/page.tsx` | Terms of Use |
+| `src/app/privacy/page.tsx` | Privacy Policy |
+| `src/components/SiteFooter.tsx` | Persistent IP + disclaimer footer |
+| `src/components/FloodFunnel.tsx` | Brief banner + per-section disclaimer strip |
+
+### Design / legal decisions
+
+Two layers on every data surface: (1) Justin proprietary IP, (2) educational disclaimers with no personal liability for Justin or future assignees. Terms assignment clause so a sale inherits the same posture.
+
+## 2026-12-07 — Mortgage PMMS live refresh (Phase 10b)
+
+### Original
+
+| Path | Role |
+|------|------|
+| `src/lib/data/mortgage.ts` | Fetch Freddie Mac `PMMS_history.csv`; env overrides; soft-preview teaser |
+
+### Methods
+
+Weekly PMMS 30yr/15yr from official CSV; ARM/FHA/VA/jumbo educational spreads off 30yr; `next.revalidate` 12h. Not a lender quote.
+
 ## 2026-12-07 — Standing rule: all 56 markets (50 + DC + five territories)
 
 ### Decision

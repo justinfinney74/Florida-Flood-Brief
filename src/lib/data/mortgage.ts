@@ -2,8 +2,9 @@ import type { MortgageContext, SourceResult } from "../types";
 
 /**
  * Nationwide educational mortgage context — NOT a lender quote.
- * Rates default to a documented national snapshot; override via env for refresh
- * without code change. Live Freddie Mac PMMS / lender APIs are a later plan step.
+ * Prefers live Freddie Mac PMMS weekly averages (CSV), then env overrides,
+ * then static educational fallbacks. ARM/FHA/VA/jumbo use documented spreads
+ * off the PMMS 30-year when only 30/15 are published.
  *
  * Payment = principal & interest only (taxes, insurance, HOA, MIP/funding fee excluded).
  */
@@ -21,6 +22,21 @@ export type MortgageRateTable = {
 
 const EXAMPLE_LOAN_AMOUNTS_USD = [250_000, 400_000, 600_000] as const;
 
+const FALLBACK: MortgageRateTable = {
+  fixed30: 7.21,
+  fixed15: 6.5,
+  arm51: 6.55,
+  fha30: 6.95,
+  va30: 6.85,
+  jumbo30: 7.35,
+  asOfLabel: "educational fallback (PMMS fetch unavailable)",
+  source: "Educational fallback rates — set MORTGAGE_RATE_* or enable PMMS fetch",
+};
+
+const PMMS_CSV_URL =
+  process.env.MORTGAGE_PMMS_CSV_URL?.trim() ||
+  "https://www.freddiemac.com/pmms/docs/PMMS_history.csv";
+
 function envRate(name: string, fallback: number): number {
   const raw = process.env[name]?.trim();
   if (!raw) return fallback;
@@ -28,20 +44,68 @@ function envRate(name: string, fallback: number): number {
   return Number.isFinite(n) && n > 0 && n < 30 ? n : fallback;
 }
 
-/** Educational national snapshot — supersede via MORTGAGE_RATE_* env vars. */
-export function nationalRateTable(): MortgageRateTable {
+function parsePmmsCsv(text: string): { fixed30: number; fixed15: number; dateLabel: string } | null {
+  const lines = text
+    .trim()
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return null;
+  // Skip header; walk from end for last usable row
+  for (let i = lines.length - 1; i >= 1; i--) {
+    const cols = lines[i].split(",");
+    const dateLabel = cols[0]?.trim();
+    const r30 = Number(cols[1]);
+    const r15 = Number(cols[3]);
+    if (dateLabel && Number.isFinite(r30) && r30 > 0 && Number.isFinite(r15) && r15 > 0) {
+      return { fixed30: r30, fixed15: r15, dateLabel };
+    }
+  }
+  return null;
+}
+
+async function fetchPmmsRates(): Promise<MortgageRateTable | null> {
+  if (process.env.MORTGAGE_PMMS_DISABLE?.trim() === "1") return null;
+  try {
+    const res = await fetch(PMMS_CSV_URL, {
+      next: { revalidate: 60 * 60 * 12 }, // refresh at most twice daily
+      headers: { Accept: "text/csv,text/plain,*/*" },
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    const parsed = parsePmmsCsv(text);
+    if (!parsed) return null;
+    const fixed30 = parsed.fixed30;
+    const fixed15 = parsed.fixed15;
+    // Educational spreads off PMMS 30yr when product not in survey
+    return {
+      fixed30,
+      fixed15,
+      arm51: Math.round((fixed30 - 0.6) * 100) / 100,
+      fha30: Math.round((fixed30 - 0.25) * 100) / 100,
+      va30: Math.round((fixed30 - 0.35) * 100) / 100,
+      jumbo30: Math.round((fixed30 + 0.15) * 100) / 100,
+      asOfLabel: `Freddie Mac PMMS week of ${parsed.dateLabel}`,
+      source: "Freddie Mac Primary Mortgage Market Survey (PMMS) weekly averages + educational product spreads",
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Resolve rate table: env overrides win per field; PMMS fills defaults when available. */
+export async function nationalRateTable(): Promise<MortgageRateTable> {
+  const pmms = await fetchPmmsRates();
+  const base = pmms ?? FALLBACK;
   return {
-    // Illustrative US averages for product education (update via env / later PMMS fetch)
-    fixed30: envRate("MORTGAGE_RATE_FIXED_30", 6.75),
-    fixed15: envRate("MORTGAGE_RATE_FIXED_15", 6.0),
-    arm51: envRate("MORTGAGE_RATE_ARM_51", 6.15),
-    fha30: envRate("MORTGAGE_RATE_FHA_30", 6.45),
-    va30: envRate("MORTGAGE_RATE_VA_30", 6.35),
-    jumbo30: envRate("MORTGAGE_RATE_JUMBO_30", 6.9),
-    asOfLabel: process.env.MORTGAGE_RATES_AS_OF?.trim() || "educational snapshot (override with MORTGAGE_RATE_* env)",
-    source:
-      process.env.MORTGAGE_RATES_SOURCE?.trim() ||
-      "Educational national rate bands (configure from Freddie Mac PMMS / lender sheets)",
+    fixed30: envRate("MORTGAGE_RATE_FIXED_30", base.fixed30),
+    fixed15: envRate("MORTGAGE_RATE_FIXED_15", base.fixed15),
+    arm51: envRate("MORTGAGE_RATE_ARM_51", base.arm51),
+    fha30: envRate("MORTGAGE_RATE_FHA_30", base.fha30),
+    va30: envRate("MORTGAGE_RATE_VA_30", base.va30),
+    jumbo30: envRate("MORTGAGE_RATE_JUMBO_30", base.jumbo30),
+    asOfLabel: process.env.MORTGAGE_RATES_AS_OF?.trim() || base.asOfLabel,
+    source: process.env.MORTGAGE_RATES_SOURCE?.trim() || base.source,
   };
 }
 
@@ -62,8 +126,8 @@ function roundMoney(n: number): number {
   return Math.round(n);
 }
 
-export function buildMortgageContext(): SourceResult<MortgageContext> {
-  const rates = nationalRateTable();
+export async function buildMortgageContext(): Promise<SourceResult<MortgageContext>> {
+  const rates = await nationalRateTable();
   const products = [
     {
       id: "fixed30",

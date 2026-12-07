@@ -21,6 +21,7 @@ Always append to `docs/IP-LOG.md` at meaningful milestones.
 - Justin branding + Calendly CTA.
 - Label insurance numbers as educational estimates, not quotes.
 - Disclose unavailable data sources.
+- **Legal posture (every section):** proprietary IP notices (Justin) + liability disclaimers (educational / public records / not advice / not a guarantee / no personal liability for Justin or assignees). Keep `/terms` + `/privacy` linked. See `docs/LEGAL-FRAMEWORK.md` and `src/lib/legal.ts`.
 - **Unified address lookup:** one address → flood/evac, HOI, mortgage, closing costs, utilities, parcel tax/iMaps, property history, 1031 — no separate tool tabs.
 
 ## Standing rule: continuous nationwide upgrade mode

@@ -1,10 +1,14 @@
 import { FloodFunnel } from "@/components/FloodFunnel";
+import { SiteFooter } from "@/components/SiteFooter";
+import { IP_SHORT } from "@/lib/legal";
 
 const nav = [
   { href: "#check", label: "Check an address" },
   { href: "#about", label: "About" },
   { href: "#how", label: "How it works" },
   { href: "#contact", label: "Contact" },
+  { href: "/terms", label: "Terms" },
+  { href: "/privacy", label: "Privacy" },
 ] as const;
 
 export default function HomePage() {
@@ -68,7 +72,7 @@ export default function HomePage() {
         </ol>
       </section>
 
-      <section id="contact" className="mx-auto w-full max-w-5xl px-4 pb-20 sm:px-6">
+      <section id="contact" className="mx-auto w-full max-w-5xl px-4 pb-8 sm:px-6">
         <div className="glass flex flex-col gap-4 rounded-2xl p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
           <div>
             <p className="text-sm uppercase tracking-[0.18em] text-[#2a9d8f]">Contact</p>
@@ -76,6 +80,7 @@ export default function HomePage() {
             <p className="mt-2 max-w-xl text-sm text-[#9bb0b8]">
               Listing questions, flood-zone letters, or how estimates map to the deal — book a short briefing.
             </p>
+            <p className="mt-3 text-[11px] text-[#9bb0b8]/80">{IP_SHORT}</p>
           </div>
           <a
             href={process.env.NEXT_PUBLIC_CALENDLY_URL?.trim() || "https://calendly.com/"}
@@ -87,6 +92,7 @@ export default function HomePage() {
           </a>
         </div>
       </section>
+      <SiteFooter />
     </>
   );
 }

@@ -4,6 +4,12 @@ import Link from "next/link";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { MapPreview } from "./MapPreview";
 import { justin } from "@/lib/justin";
+import {
+  COPYRIGHT_NOTICE,
+  IP_SHORT,
+  LIABILITY_DISCLAIMER,
+  SECTION_DISCLAIMER_SHORT,
+} from "@/lib/legal";
 import type { GeocodeResult, RiskReport } from "@/lib/types";
 
 type UnifiedSection = {
@@ -24,6 +30,11 @@ type Preview = {
   unifiedSections?: UnifiedSection[];
   listingPriceUsd?: number | null;
   listingPriceSource?: string | null;
+  mortgageTeaser?: {
+    asOfLabel: string;
+    fixed30?: number;
+    fixed15?: number;
+  } | null;
 };
 
 type Step = "search" | "preview" | "report";
@@ -247,6 +258,20 @@ export function FloodFunnel() {
                     : ""}
                 </p>
               )}
+              {preview.mortgageTeaser?.fixed30 != null && (
+                <p className="pt-1 text-sm text-[#9bb0b8]">
+                  Mortgage teaser:{" "}
+                  <span className="text-[#e8dcc8]">
+                    30-yr {preview.mortgageTeaser.fixed30.toFixed(2)}%
+                    {preview.mortgageTeaser.fixed15 != null
+                      ? ` · 15-yr ${preview.mortgageTeaser.fixed15.toFixed(2)}%`
+                      : ""}
+                  </span>
+                  {preview.mortgageTeaser.asOfLabel
+                    ? ` · ${preview.mortgageTeaser.asOfLabel}`
+                    : ""}
+                </p>
+              )}
               {preview.unifiedSections && preview.unifiedSections.length > 0 && (
                 <div className="pt-3">
                   <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
@@ -329,6 +354,21 @@ export function FloodFunnel() {
                 >
                   {loading ? "Unlocking…" : "Open full brief"}
                 </button>
+                <p className="text-[10px] leading-relaxed text-[#9bb0b8]">
+                  By unlocking you agree this brief is educational only (not advice or a guarantee)
+                  and acknowledge Justin’s{" "}
+                  <Link className="text-[#2a9d8f] underline-offset-2 hover:underline" href="/terms">
+                    Terms
+                  </Link>{" "}
+                  &{" "}
+                  <Link
+                    className="text-[#2a9d8f] underline-offset-2 hover:underline"
+                    href="/privacy"
+                  >
+                    Privacy
+                  </Link>
+                  . {IP_SHORT}
+                </p>
               </form>
             </div>
           )}
@@ -367,13 +407,23 @@ export function FloodFunnel() {
         </a>
       </aside>
 
-      <p className="text-center text-xs text-[#9bb0b8]/80">
-        Educational only — not an official FEMA determination, elevation certificate, or insurance
-        quote.{" "}
-        <Link className="underline" href="/admin">
-          Agent inbox
-        </Link>
-      </p>
+      <div className="space-y-2 text-center text-xs leading-relaxed text-[#9bb0b8]/80">
+        <p>{SECTION_DISCLAIMER_SHORT}</p>
+        <p className="mx-auto max-w-3xl text-[10px] text-[#9bb0b8]/70">{COPYRIGHT_NOTICE}</p>
+        <p>
+          <Link className="text-[#2a9d8f] underline-offset-2 hover:underline" href="/terms">
+            Terms
+          </Link>
+          {" · "}
+          <Link className="text-[#2a9d8f] underline-offset-2 hover:underline" href="/privacy">
+            Privacy
+          </Link>
+          {" · "}
+          <Link className="underline" href="/admin">
+            Agent inbox
+          </Link>
+        </p>
+      </div>
     </div>
   );
 }
@@ -397,6 +447,19 @@ function ReportPanel({
   return (
     <div className="glass space-y-4 rounded-2xl p-5 sm:p-6">
       <h3 className="font-display text-2xl text-[#f4f7f5]">Your flood brief</h3>
+      <div className="rounded-lg border border-[#e8dcc8]/20 bg-[#071018]/80 px-3 py-3 text-[11px] leading-relaxed text-[#9bb0b8]">
+        <p className="font-medium text-[#e8dcc8]">{IP_SHORT}</p>
+        <p className="mt-2">{LIABILITY_DISCLAIMER}</p>
+        <p className="mt-2">
+          <Link className="text-[#2a9d8f] underline-offset-2 hover:underline" href="/terms">
+            Terms of Use
+          </Link>
+          {" · "}
+          <Link className="text-[#2a9d8f] underline-offset-2 hover:underline" href="/privacy">
+            Privacy Policy
+          </Link>
+        </p>
+      </div>
       {emailNotify && !emailNotify.sent && (
         <p className="rounded-lg border border-[#e8dcc8]/15 bg-[#0b1c24]/70 px-3 py-2 text-xs text-[#9bb0b8]">
           Lead saved for this session
@@ -1010,6 +1073,9 @@ function Section({
         <span className="text-[11px] uppercase tracking-wide text-[#9bb0b8]">{status}</span>
       </div>
       <div className="space-y-2 text-sm text-[#f4f7f5]/90">{children}</div>
+      <p className="mt-3 border-t border-[#e8dcc8]/10 pt-2 text-[10px] leading-relaxed text-[#9bb0b8]/85">
+        {SECTION_DISCLAIMER_SHORT}
+      </p>
     </div>
   );
 }

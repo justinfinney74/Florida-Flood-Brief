@@ -56,7 +56,7 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     evacuation: evacuation.data,
   });
   const resale = buildResaleInsight(floodZone, evacuation);
-  const mortgage = buildMortgageContext();
+  const mortgage = await buildMortgageContext();
   const exchange1031 = buildExchange1031Walkthrough({
     relinquishedAddress: geocode.address,
     regionCode,

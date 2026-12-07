@@ -100,6 +100,15 @@ export async function POST(req: Request) {
         unifiedSections,
         listingPriceUsd: report.listing?.data?.priceUsd ?? null,
         listingPriceSource: report.listing?.data?.priceSource ?? null,
+        mortgageTeaser: report.mortgage?.data
+          ? {
+              asOfLabel: report.mortgage.data.asOfLabel,
+              fixed30: report.mortgage.data.products.find((p) => p.id === "fixed30")
+                ?.rateAprPct,
+              fixed15: report.mortgage.data.products.find((p) => p.id === "fixed15")
+                ?.rateAprPct,
+            }
+          : null,
       },
       storage: process.env.DATABASE_URL?.trim() ? "postgres" : "memory-token",
     });

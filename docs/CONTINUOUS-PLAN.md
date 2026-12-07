@@ -70,8 +70,8 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 34 | done | Phase 9: route markets by Census state code (prefer over bbox) to avoid FL/GA collisions |
 | 35 | done | Phase 9: register AL/MS disabled stubs; expand smoke-markets for GA/VA/MD |
 | 36 | done | Phase 10: plan + ship nationwide educational mortgage section (15/30 fixed, ARM, FHA, VA, jumbo + example P&I) |
-| 37 | pending | Phase 10b: refresh rates from Freddie Mac PMMS (or lender feed) on a schedule; drop static snapshot defaults |
-| 38 | pending | Phase 10c: optional soft-preview teaser line for mortgage context (post-unlock remains full table) |
+| 37 | done | Phase 10b: refresh rates from Freddie Mac PMMS CSV (with env overrides + fallback); educational product spreads |
+| 38 | done | Phase 10c: soft-preview mortgage teaser (30/15 + as-of) from unified lookup |
 | 39 | done | Phase 11: location-aware educational homeowners insurance bands by region + risk proxies + property types |
 | 40 | pending | Phase 11b: calibrate HOI bands with public state DOI / NAIC averages where available |
 | 41 | pending | Phase 11c: optional soft-preview HOI teaser (keep full property-type table post-unlock) |
@@ -87,7 +87,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 51 | pending | Phase 15b: optional live MLS_LISTING_API_URL wiring; keep educational median / address-price fallback |
 | 52 | done | Phase 16: unified address lookup UX — one search populates flood/evac, HOI, mortgage, closing costs, 1031, listing details (no separate tabs) |
 | 53 | done | Phase 16b: soft-preview teaser strip listing every section that the unified lookup already computed |
-| 54 | in_progress | Phase 17: go-live notify — `scripts/notify-golive.mjs` + `docs/DEPLOY-STATUS.md` flag; email Justin when full sections are live on Vercel |
+| 54 | blocked | Phase 17: go-live — local full sections verified; `docs/DEPLOY-STATUS.md` written; production redeploy needs Vercel token / dashboard |
 | 55 | done | Phase 18: research doc for parcel tax + iMaps sources/limitations (`docs/PARCEL-TAX-IMAP-RESEARCH.md`) |
 | 56 | done | Phase 18b: parcel tax / assessor adapter types + Sarasota ParcelHosted pilot (assessed, taxable, viewer link) in unified lookup |
 | 57 | done | Phase 18c: unlock UI section — tax / assessed value / tax amount + iMap deep-link beside closing costs |
@@ -100,6 +100,8 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 64 | done | Standing rule: continuous nationwide upgrade mode (AGENTS.md + this plan) — expand state-by-state after core brief |
 | 65 | pending | Phase 21: nationwide queue — after West Coast, continue until **all 56** (50 states + DC + PR/GU/VI/AS/MP) have federal-only or full adapters; prioritize density/risk; no permanent skips |
 | 66 | done | Standing rule update: end goal all 56 markets (50 states + DC + five territories PR, GU, VI, AS, MP); full section suite per market |
+| 67 | done | Phase 22: legal framework — proprietary IP + liability disclaimers + Terms/Privacy (`docs/LEGAL-FRAMEWORK.md`, `/terms`, `/privacy`, section footers) |
+| 68 | pending | Phase 22b: counsel review of Terms/Privacy before sale or broad launch; optional copyright/trademark filing |
 
 
 ## Blockers log
@@ -112,6 +114,8 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 2026-12-06 | LA market | Louisiana region registered with `enabled: false` until statewide evacuation adapter is ready. |
 | 2026-12-06 | Cursor bind-app-secrets | This agent run has `repoUrl: null`, so Cursor publish secret binding is blocked; configure secrets in Vercel per OPS-CHECKLIST. |
 | 2026-12-07 | AL coastal evac | ALMS Evacuation_Zones layers 4/5/6 hit MS coast (Biloxi/Gulfport); Mobile/Gulf Shores samples returned none — keep AL disabled. |
+| 2026-12-07 | Vercel go-live | Agent has no Vercel CLI credentials; cannot push https://florida-flood-brief.vercel.app. Local smoke + DEPLOY-STATUS.md + issue #1 comment used instead. |
+| 2026-12-07 | LA evac polygons | No verified lettered/phased polygon FeatureServer yet (GOHSEP PDF / Hub; prior “Enriched” layer is facility points). Keep LA disabled. |
 
 ## Current pointer
 
@@ -230,6 +234,15 @@ After production deploy of the full-section brief, run `node scripts/notify-goli
 **Goal:** Unified lookup includes educational **monthly** electricity, gas, water, sewer, and trash bands from state/regional averages, scaled by living area and property type. Disclose usage-dependence.
 
 **Data:** EIA-style state residential electric bills (2024 Table 5A style); gas/water/sewer/trash as planning estimates (no single official national water/trash bill series). See `src/lib/data/utilities.ts`.
+
+## Legal protection — IP + liability (Phase 22)
+
+**Two layers baked into every section** (see `docs/LEGAL-FRAMEWORK.md`, `src/lib/legal.ts`):
+
+1. **Proprietary IP** — content, data compilations, code, design, branding owned by Justin; copyright/ownership notices in footer, unlock gate, unlocked brief, Terms.
+2. **Liability disclaimers** — educational only; public records / estimates; not professional advice; not a guarantee; **no personal liability** for Justin **or future assignees** for decisions based on the app. Applies to mortgage, insurance, flood, closing costs, utilities, tax/parcel, property history, 1031.
+
+**Terms of Use + Privacy Policy** at `/terms` and `/privacy` — assignment clause so a buyer inherits the same disclaimed posture. Counsel review before sale (step 68).
 
 ## Property history (Phase 20)
 
