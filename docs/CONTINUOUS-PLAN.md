@@ -130,7 +130,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA** (R6 HES); federal-only for remaining of 56. **AL** still disabled pending polygons.
 - **Next geo:** AL polygons (13a) · West Coast evac/tsunami deepen (14) · Miami-Dade/HCAD assessors (18d)
 - **End goal:** 56 markets with full section suite each
-- **Last updated:** 2026-12-07 ~13:00 America/Toronto
+- **Last updated:** 2026-12-07 ~13:05 America/Toronto · **LA landed** (R6 HES Southeast LA on NOLA smoke)
 
 ## Mortgage rates (nationwide)
 
