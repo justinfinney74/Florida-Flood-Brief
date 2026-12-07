@@ -139,9 +139,9 @@ export function FloodFunnel() {
           Parcel Flood Check
         </h1>
         <p className="max-w-2xl text-lg text-[#9bb0b8]">
-          One address lookup builds the full deal brief: flood zone and evacuation status, homeowners
-          insurance band, mortgage payment examples, closing costs, 1031 notes, and listing-driven
-          property details — all from a single search.
+          One address lookup builds the full deal brief: flood and evacuation, insurance, mortgage,
+          closing costs, utilities, parcel tax/iMap, property history, 1031 notes, and listing
+          details — all from a single search.
         </p>
         {storageMode === "memory-token" && (
           <p className="max-w-2xl text-xs leading-relaxed text-[#9bb0b8]/90">
@@ -175,9 +175,9 @@ export function FloodFunnel() {
               autoComplete="street-address"
             />
             <p className="text-xs leading-relaxed text-[#9bb0b8]">
-              Returns flood + evacuation, homeowners insurance, mortgage examples, closing costs
-              (buyer &amp; seller), 1031 eligibility notes, and listing details together — not separate
-              searches.
+              Returns flood + evacuation, insurance, mortgage, closing costs, utility estimates,
+              parcel tax/iMap, property history, 1031 notes, and listing details together — not
+              separate searches.
             </p>
             {suggestions.length > 0 && (
               <ul className="overflow-hidden rounded-xl border border-[#e8dcc8]/15 bg-[#0b1c24]">
@@ -477,7 +477,11 @@ function ReportPanel({
       {report.homeowners && <HomeownersSection homeowners={report.homeowners} />}
       {report.mortgage && <MortgageSection mortgage={report.mortgage} />}
       {report.closingCosts && <ClosingCostsSection closingCosts={report.closingCosts} />}
+      {report.utilities && <UtilitiesSection utilities={report.utilities} />}
       {report.parcelTax && <ParcelTaxSection parcelTax={report.parcelTax} />}
+      {report.propertyHistory && (
+        <PropertyHistorySection propertyHistory={report.propertyHistory} />
+      )}
       {report.exchange1031 && <Exchange1031Section exchange1031={report.exchange1031} />}
       <Section title="NFIP claims sample" status={report.claims.status}>
         {report.claims.data ? (
@@ -653,6 +657,124 @@ function MortgageSection({
 function money(n: number | undefined): string | null {
   if (n == null) return null;
   return `$${n.toLocaleString()}`;
+}
+
+function UtilitiesSection({
+  utilities,
+}: {
+  utilities: RiskReport["utilities"];
+}) {
+  const data = utilities.data;
+  if (!data) {
+    return (
+      <Section title="Utility bill estimates (educational)" status={utilities.status}>
+        <p>{utilities.note}</p>
+        <SourceLine source={utilities.source} />
+      </Section>
+    );
+  }
+  return (
+    <Section title="Utility bill estimates (educational)" status={utilities.status}>
+      <p className="text-lg text-[#e8dcc8]">
+        ${data.totalMonthlyLowUsd.toLocaleString()} – ${data.totalMonthlyHighUsd.toLocaleString()}{" "}
+        / month combined
+      </p>
+      <p className="mt-1 text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+        {data.regionCode} · {data.propertyTypeLabel}
+        {data.livingAreaSqft ? ` · ${data.livingAreaSqft.toLocaleString()} sq ft` : ""}
+      </p>
+      <ul className="mt-3 space-y-1.5 text-sm text-[#9bb0b8]">
+        {data.lines.map((line) => (
+          <li key={line.id} className="flex justify-between gap-3">
+            <span>
+              {line.label}
+              <span className="block text-xs opacity-80">{line.basis}</span>
+            </span>
+            <span className="shrink-0 tabular-nums text-[#e8dcc8]">
+              ${line.monthlyLowUsd.toLocaleString()} – ${line.monthlyHighUsd.toLocaleString()}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-[#9bb0b8]">
+        {data.assumptions.map((a) => (
+          <li key={a}>{a}</li>
+        ))}
+      </ul>
+      <p className="mt-2 text-sm text-[#9bb0b8]">{data.sourcesNote}</p>
+      <p className="text-sm text-[#9bb0b8]">{data.disclaimer}</p>
+      <SourceLine source={utilities.source} />
+    </Section>
+  );
+}
+
+function PropertyHistorySection({
+  propertyHistory,
+}: {
+  propertyHistory: RiskReport["propertyHistory"];
+}) {
+  const data = propertyHistory.data;
+  if (!data) {
+    return (
+      <Section title="Property history (sales & transfers)" status={propertyHistory.status}>
+        <p>{propertyHistory.note}</p>
+        <SourceLine source={propertyHistory.source} />
+      </Section>
+    );
+  }
+  return (
+    <Section title="Property history (sales & transfers)" status={propertyHistory.status}>
+      <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+        Separate from tax/assessed-value section
+        {data.county ? ` · ${data.county}` : ""}
+        {data.parcelId ? ` · parcel ${data.parcelId}` : ""}
+      </p>
+      {data.events.length === 0 ? (
+        <p className="mt-2 text-sm text-[#9bb0b8]">
+          No recorded sale events on the public adapter for this address yet.
+        </p>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {data.events.map((ev) => (
+            <li
+              key={ev.id}
+              className="rounded-lg border border-[#e8dcc8]/10 bg-[#0b1c24]/50 p-3 text-sm"
+            >
+              <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+                {ev.kind}
+                {ev.dateLabel ? ` · ${ev.dateLabel}` : ""}
+              </p>
+              <p className="mt-1 text-[#e8dcc8]">
+                {ev.priceUsd != null ? `$${ev.priceUsd.toLocaleString()}` : "Price not published"}
+                {ev.deedRef ? ` · ${ev.deedRef}` : ""}
+              </p>
+              <p className="mt-1 text-xs text-[#9bb0b8]">{ev.detail}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {data.officialRecordsUrl && (
+        <p className="mt-3 text-sm">
+          <a
+            href={data.officialRecordsUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="text-[#2a9d8f] underline-offset-2 hover:underline"
+          >
+            Open parcel / records link
+          </a>
+        </p>
+      )}
+      <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-[#9bb0b8]">
+        {data.limitations.map((l) => (
+          <li key={l}>{l}</li>
+        ))}
+      </ul>
+      <p className="mt-2 text-sm text-[#9bb0b8]">{data.method}</p>
+      <p className="text-sm text-[#9bb0b8]">{data.disclaimer}</p>
+      <SourceLine source={propertyHistory.source} />
+    </Section>
+  );
 }
 
 function ParcelTaxSection({

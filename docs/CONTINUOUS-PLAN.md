@@ -77,6 +77,11 @@
 | 56 | done | Phase 18b: parcel tax / assessor adapter types + Sarasota ParcelHosted pilot (assessed, taxable, viewer link) in unified lookup |
 | 57 | done | Phase 18c: unlock UI section — tax / assessed value / tax amount + iMap deep-link beside closing costs |
 | 58 | pending | Phase 18d: expand adapters — MD iMAP property points, Miami-Dade history fields, HCAD/Galveston; county fallbacks for GA/VA/SC |
+| 59 | done | Phase 19: educational utility bill estimates (electric, gas, water, sewer, trash) by state + size/type in unified lookup |
+| 60 | done | Phase 19b: soft-preview teaser for utilities in unified section strip |
+| 61 | done | Phase 20: property history research (`docs/PROPERTY-HISTORY-RESEARCH.md`) — MLS vs deed vs PA sale fields; limitations |
+| 62 | done | Phase 20b: property history section from county last-sale fields (separate from tax roll); Sarasota pilot |
+| 63 | pending | Phase 20c: optional MapWise / MLS history adapters behind env keys; official-records deep-links |
 
 
 ## Blockers log
@@ -101,8 +106,8 @@
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled; AL/MS stubs)
 - **Next geo:** Phase 13 inland Gulf (AL → MS → LA → federal-only), then **Phase 14 West Coast (CA / OR / WA Seattle)**
-- **Product:** Phase 15 closing costs + Phase 16 unified lookup + Phase 17 go-live alert + **Phase 18 parcel tax / iMaps**
-- **Last updated:** 2026-12-07 ~12:50 America/Toronto
+- **Product:** unified lookup + closing costs + parcel tax/iMaps + **utilities (19)** + **property history (20)**
+- **Last updated:** 2026-12-07 ~12:53 America/Toronto
 
 ## Mortgage rates (nationwide)
 
@@ -199,3 +204,19 @@ After production deploy of the full-section brief, run `node scripts/notify-goli
 **Research:** `docs/PARCEL-TAX-IMAP-RESEARCH.md` — public ArcGIS PA layers preferred (Sarasota ParcelHosted, Miami-Dade PaParcel, MD iMAP, HCAD, NC1Map); VA statewide parcels lack tax attrs; annual tax bills often on collector sites; commercial LightBox/PropertyLayer/TexasTaxAPI optional later.
 
 **Implementation rule:** county adapters + normalize into `RiskReport.parcelTax` / map overlay — do not add a second search UI.
+
+## Utility bill estimates (Phase 19)
+
+**Goal:** Unified lookup includes educational **monthly** electricity, gas, water, sewer, and trash bands from state/regional averages, scaled by living area and property type. Disclose usage-dependence.
+
+**Data:** EIA-style state residential electric bills (2024 Table 5A style); gas/water/sewer/trash as planning estimates (no single official national water/trash bill series). See `src/lib/data/utilities.ts`.
+
+## Property history (Phase 20)
+
+**Goal:** Past **sales**, ownership transfers, price changes, and major recorded events — **separate from** tax/assessed-value section.
+
+**Research:** `docs/PROPERTY-HISTORY-RESEARCH.md`
+
+- Public PA GIS often exposes **last sale** (Sarasota) or county **All Sales** layers (e.g. Orange Co. OCPA) with book/page/grantor/grantee.
+- Full chain / MLS list-price history needs clerk OR portals, MLS IDX contracts, or paid APIs (MapWise, LightBox, etc.).
+- Limitations: not a title commitment; scraping consumer portals out of scope; deploy-without-keys prefers county GIS first.

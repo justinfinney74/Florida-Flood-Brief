@@ -9,8 +9,10 @@ import { buildResaleInsight } from "./data/insights";
 import { lookupListingDetails } from "./data/listing";
 import { buildMortgageContext } from "./data/mortgage";
 import { lookupParcelTax } from "./data/parcel-tax";
+import { buildPropertyHistory } from "./data/property-history";
 import { estimatePremium } from "./data/premium";
 import { lookupStormSurge } from "./data/surge";
+import { estimateUtilities } from "./data/utilities";
 import { lookupElevation } from "./data/usgs";
 import { resolveStateForPoint } from "./regions";
 import type { RiskReport } from "./types";
@@ -77,6 +79,13 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     regionCode,
     countyHint: geocode.city,
   });
+  const utilities = estimateUtilities({
+    regionCode,
+    listing: listing.data,
+    livingAreaSqft: listing.data?.livingAreaSqft ?? parcelTax.data?.livingAreaSqft ?? null,
+    propertyType: listing.data?.propertyType ?? null,
+  });
+  const propertyHistory = buildPropertyHistory({ regionCode, parcelTax });
 
   return {
     geocode,
@@ -93,6 +102,8 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     listing,
     closingCosts,
     parcelTax,
+    utilities,
+    propertyHistory,
     generatedAt: new Date().toISOString(),
     preview: {
       floodZoneLabel: floodZone.data?.fldZone ?? "—",

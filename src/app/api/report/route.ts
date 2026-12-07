@@ -73,6 +73,16 @@ export async function POST(req: Request) {
         label: "Parcel tax / iMap",
         ready: Boolean(report.parcelTax?.data),
       },
+      {
+        id: "utilities",
+        label: "Utility estimates",
+        ready: Boolean(report.utilities?.data),
+      },
+      {
+        id: "propertyHistory",
+        label: "Property history",
+        ready: Boolean(report.propertyHistory?.data?.events?.length),
+      },
     ];
 
     return NextResponse.json({

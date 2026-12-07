@@ -1,5 +1,5 @@
 import { queryArcGisPoint, readAttr } from "./arcgis";
-import type { SourceResult } from "../types";
+import type { ParcelTaxRecord, ParcelTaxYear, SourceResult } from "../types";
 
 /**
  * County assessor / parcel tax + iMap lookup.
@@ -8,36 +8,7 @@ import type { SourceResult } from "../types";
  * never a separate search UI.
  */
 
-export type ParcelTaxYear = {
-  year: number | null;
-  assessedUsd: number | null;
-  taxableUsd: number | null;
-  marketOrJustUsd: number | null;
-  taxAmountUsd: number | null;
-  note?: string;
-};
-
-export type ParcelTaxRecord = {
-  county: string;
-  regionCode: string;
-  parcelId: string | null;
-  situsAddress: string | null;
-  assessedUsd: number | null;
-  taxableUsd: number | null;
-  marketOrJustUsd: number | null;
-  taxAmountUsd: number | null;
-  taxAmountEstimated: boolean;
-  valuationYear: number | null;
-  history: ParcelTaxYear[];
-  acres: number | null;
-  landUse: string | null;
-  yearBuilt: number | null;
-  livingAreaSqft: number | null;
-  imapUrl: string | null;
-  imapLabel: string;
-  method: string;
-  disclaimer: string;
-};
+export type { ParcelTaxRecord };
 
 function num(v: unknown): number | null {
   if (typeof v === "number" && Number.isFinite(v)) return v;
@@ -109,9 +80,18 @@ async function lookupSarasota(
     const hyperlink = readAttr(attrs, "HYPERLINK");
     const fullAddress = readAttr(attrs, "FullAddress") ?? readAttr(attrs, "FULLADDRESS");
     const saleAmt = num(readAttr(attrs, "SALE_AMT"));
+    const saleDateRaw = readAttr(attrs, "SALE_DATE");
+    const deedBook = readAttr(attrs, "OR_BOOK");
+    const deedPage = readAttr(attrs, "OR_PAGE");
     const living = num(readAttr(attrs, "LIVING"));
     const yrbl = num(readAttr(attrs, "YRBL"));
     const acres = num(readAttr(attrs, "MeasuredAcreage"));
+    const lastSaleDate =
+      saleDateRaw == null
+        ? null
+        : typeof saleDateRaw === "number"
+          ? new Date(saleDateRaw).toISOString().slice(0, 10)
+          : String(saleDateRaw);
 
     // Tax amount is not on ParcelHosted — disclose estimate gap (collector millage).
     const history: ParcelTaxYear[] = [
@@ -144,13 +124,16 @@ async function lookupSarasota(
         landUse: null,
         yearBuilt: yrbl && yrbl > 1800 ? yrbl : null,
         livingAreaSqft: living && living > 0 ? living : null,
+        lastSalePriceUsd: saleAmt && saleAmt > 0 ? saleAmt : null,
+        lastSaleDate,
+        deedBook: deedBook != null ? String(deedBook) : null,
+        deedPage: deedPage != null ? String(deedPage) : null,
         imapUrl: hyperlink != null ? String(hyperlink) : null,
         imapLabel: "Sarasota County Property Appraiser parcel card",
         method:
           "Point/address query against Sarasota ParcelHosted FeatureServer (JUST/ASSD/TXBL + HYPERLINK).",
         disclaimer:
-          "Public appraisal roll — not a tax bill. Annual tax due is set by the tax collector using millage and exemptions; amount not published on this GIS layer. Last sale field is informational only" +
-          (saleAmt && saleAmt > 0 ? ` (recorded sale $${saleAmt.toLocaleString()}).` : "."),
+          "Public appraisal roll — not a tax bill. Annual tax due is set by the tax collector using millage and exemptions; amount not published on this GIS layer. Last sale belongs in Property history when present.",
       },
     };
   } catch (e) {

@@ -200,10 +200,57 @@ export type ParcelTaxRecord = {
   landUse: string | null;
   yearBuilt: number | null;
   livingAreaSqft: number | null;
+  /** Last sale fields when present on PA GIS — also fed into propertyHistory */
+  lastSalePriceUsd: number | null;
+  lastSaleDate: string | null;
+  deedBook: string | null;
+  deedPage: string | null;
   imapUrl: string | null;
   imapLabel: string;
   method: string;
   disclaimer: string;
+};
+
+export type UtilityLine = {
+  id: "electricity" | "gas" | "water" | "sewer" | "trash";
+  label: string;
+  monthlyLowUsd: number;
+  monthlyHighUsd: number;
+  basis: string;
+};
+
+export type UtilitiesEstimate = {
+  regionCode: string;
+  propertyTypeLabel: string;
+  livingAreaSqft: number | null;
+  totalMonthlyLowUsd: number;
+  totalMonthlyHighUsd: number;
+  lines: UtilityLine[];
+  assumptions: string[];
+  method: string;
+  disclaimer: string;
+  sourcesNote: string;
+};
+
+export type PropertyHistoryEvent = {
+  id: string;
+  kind: "sale" | "transfer" | "listing_price" | "other";
+  dateLabel: string | null;
+  priceUsd: number | null;
+  parties: string | null;
+  deedRef: string | null;
+  detail: string;
+};
+
+export type PropertyHistory = {
+  regionCode: string;
+  county: string | null;
+  parcelId: string | null;
+  events: PropertyHistoryEvent[];
+  officialRecordsUrl: string | null;
+  method: string;
+  disclaimer: string;
+  limitations: string[];
 };
 
 export type RiskReport = {
@@ -221,6 +268,8 @@ export type RiskReport = {
   listing: SourceResult<ListingDetails>;
   closingCosts: SourceResult<ClosingCostsEstimate>;
   parcelTax: SourceResult<ParcelTaxRecord>;
+  utilities: SourceResult<UtilitiesEstimate>;
+  propertyHistory: SourceResult<PropertyHistory>;
   generatedAt: string;
   preview: {
     floodZoneLabel: string;

@@ -221,3 +221,18 @@ CONTINUOUS-PLAN steps 55–58: research → Sarasota pilot adapter → unlocked 
 |------|------|
 | `src/lib/data/parcel-tax.ts` | Sarasota ParcelHosted assessor/iMap adapter in unified lookup |
 | `src/components/FloodFunnel.tsx` | Parcel tax & iMap unlocked section |
+
+## 2026-12-07 — Utilities + property history (unified lookup)
+
+### Original
+
+| Path | Role |
+|------|------|
+| `src/lib/data/utilities.ts` | Educational monthly utility bands by state + size/type |
+| `src/lib/data/property-history.ts` | Sale/transfer history section (separate from tax) |
+| `docs/PROPERTY-HISTORY-RESEARCH.md` | MLS vs deed vs PA sale sources + limitations |
+
+### Data-sourcing / methods
+
+- Utilities: EIA-style 2024 state residential electric averages; gas/water/sewer/trash planning estimates; usage disclosure.
+- Property history: county PA last-sale fields first; multi-sale county layers / MapWise / MLS later; not a title plant.
