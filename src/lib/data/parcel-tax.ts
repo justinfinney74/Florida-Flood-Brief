@@ -5889,6 +5889,373 @@ async function lookupDouglasNe(
   }
 }
 
+const MINNEHAHA_SD_PARCELS_URL =
+  "https://gis.minnehahacounty.gov/minnemap/rest/services/Equalization/AssessedValues/MapServer/0/query";
+
+async function queryMinnehahaSdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(MINNEHAHA_SD_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `TOTAL > 0 AND (UPPER(FULL_ADDRE) LIKE '${safe}%' OR UPPER(FULL_ADDRE) LIKE '%${safe}%')`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "TAG,MRRDID,FULL_ADDRE,TOTAL,AGVALUE,NAVALUE,MRALVL,MRABVL,TOTAL_ACRE",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  return (
+    feats.find((f) => {
+      const v = num(readAttr(f.attributes, "TOTAL"));
+      return v != null && v > 0;
+    })?.attributes ?? feats[0]?.attributes ?? null
+  );
+}
+
+async function lookupMinnehahaSd(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Minnehaha County SD Equalization AssessedValues (TOTAL)";
+  try {
+    const attrs =
+      (await queryMinnehahaSdByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(MINNEHAHA_SD_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Minnehaha County SD parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TOTAL"));
+    const ag = num(readAttr(attrs, "AGVALUE"));
+    const na = num(readAttr(attrs, "NAVALUE"));
+    const pid = readAttr(attrs, "TAG") ?? readAttr(attrs, "MRRDID");
+    const site = readAttr(attrs, "FULL_ADDRE");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Minnehaha",
+        regionCode: "SD",
+        parcelId: idStr,
+        situsAddress: site != null ? `${String(site).trim()}, SD` : null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              ag != null || na != null
+                ? `Ag $${ag?.toLocaleString() ?? "—"} · non-ag $${na?.toLocaleString() ?? "—"} (Minnehaha TOTAL).`
+                : "Minnehaha assessed total — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "TOTAL_ACRE")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.minnehahacounty.gov/dept/eq/eq.php",
+        imapLabel: idStr ? `Minnehaha TAG ${idStr}` : "Minnehaha County Equalization",
+        method:
+          "Address (FULL_ADDRE) then point query on Equalization/AssessedValues MapServer (TOTAL / AGVALUE / NAVALUE).",
+        disclaimer:
+          "Minnehaha assessed values are for tax equalization — not a listing price or appraisal. Confirm with Minnehaha County Equalization.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Minnehaha County parcel request failed",
+    };
+  }
+}
+
+const MONTANA_CADASTRAL_URL =
+  "https://gis.dnrc.mt.gov/arcgis/rest/services/DNRALL/Cadastral/FeatureServer/0/query";
+
+async function queryMontanaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(MONTANA_CADASTRAL_URL);
+  url.searchParams.set(
+    "where",
+    `TotalValue > 0 AND (UPPER(AddressLine1) LIKE '${safe}%' OR UPPER(AddressLine1) LIKE '%${safe}%')`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "PARCELID,AddressLine1,CityStateZip,TotalValue,TotalLandValue,TotalBuildingValue,TaxYear,COUNTYCD,TotalAcres",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  return (
+    feats.find((f) => {
+      const v = num(readAttr(f.attributes, "TotalValue"));
+      return v != null && v > 0;
+    })?.attributes ?? feats[0]?.attributes ?? null
+  );
+}
+
+async function lookupMontanaCadastral(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Montana DNRC cadastral (TotalValue)";
+  try {
+    const attrs =
+      (await queryMontanaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(MONTANA_CADASTRAL_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Montana cadastral parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TotalValue"));
+    const land = num(readAttr(attrs, "TotalLandValue"));
+    const bldg = num(readAttr(attrs, "TotalBuildingValue"));
+    const year = num(readAttr(attrs, "TaxYear"));
+    const pid = readAttr(attrs, "PARCELID");
+    const site = readAttr(attrs, "AddressLine1");
+    const cityZip = readAttr(attrs, "CityStateZip");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Montana",
+        regionCode: "MT",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).trim()}${cityZip != null ? `, ${String(cityZip).trim()}` : ""}, MT`
+                .replace(/\s+,/g, ",")
+                .replace(/,\s*,/g, ",")
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null ? Math.trunc(year) : null,
+        history: [
+          {
+            year: year != null ? Math.trunc(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (MT TotalValue).`
+                : "Montana cadastral TotalValue — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "TotalAcres")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+        imapLabel: idStr ? `MT parcel ${idStr}` : "Montana Cadastral",
+        method:
+          "Address (AddressLine1) then point query on DNRC DNRALL/Cadastral FeatureServer (TotalLandValue / TotalBuildingValue / TotalValue).",
+        disclaimer:
+          "Montana cadastral values come from DOR ORION snapshots — not a listing price or appraisal. Confirm with the county or MT Department of Revenue.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Montana cadastral request failed",
+    };
+  }
+}
+
+const WYOMING_PARCELS_URL =
+  "https://services3.arcgis.com/r0iJ85SKZ4zAzz3P/arcgis/rest/services/Wyoming_Parcels_for_2026/FeatureServer/0/query";
+
+async function queryWyomingByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  // WY locationad often has doubled spaces; normalize query with flexible LIKE stem.
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const url = new URL(WYOMING_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `actualvalu > 0 AND UPPER(locationad) LIKE '${parts.num}%${stem}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "parcelnb,accountno,jurisdicti,locationad,actualvalu,assessedva,taxyear,landgrossa",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "actualvalu DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  return (
+    feats.find((f) => {
+      const v = num(readAttr(f.attributes, "actualvalu"));
+      return v != null && v > 0;
+    })?.attributes ?? feats[0]?.attributes ?? null
+  );
+}
+
+async function lookupWyomingParcels(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Wyoming DOR statewide parcels 2026 (actualvalu)";
+  try {
+    const attrs =
+      (await queryWyomingByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(WYOMING_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wyoming statewide parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "actualvalu"));
+    const assessed = num(readAttr(attrs, "assessedva"));
+    const yearRaw = readAttr(attrs, "taxyear");
+    const year =
+      typeof yearRaw === "number"
+        ? yearRaw
+        : typeof yearRaw === "string" && yearRaw.trim()
+          ? Number(yearRaw.trim())
+          : null;
+    const pid = readAttr(attrs, "parcelnb") ?? readAttr(attrs, "accountno");
+    const site = readAttr(attrs, "locationad");
+    const county = readAttr(attrs, "jurisdicti");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: county != null ? String(county).trim() : "Wyoming",
+        regionCode: "WY",
+        parcelId: idStr,
+        situsAddress: site != null ? `${String(site).replace(/\s+/g, " ").trim()}, WY` : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && Number.isFinite(year) ? Math.trunc(year) : null,
+        history: [
+          {
+            year: year != null && Number.isFinite(year) ? Math.trunc(year) : null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Wyoming actualvalu (market) / assessedva — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "landgrossa")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://wyo-prop-tax.wyo.gov/",
+        imapLabel: idStr ? `WY parcel ${idStr}` : "Wyoming DOR parcels",
+        method:
+          "Address (locationad) then point query on Wyoming_Parcels_for_2026 FeatureServer (actualvalu / assessedva).",
+        disclaimer:
+          "Wyoming DOR parcel values are for property tax — not a listing price or appraisal. Confirm with the county assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Wyoming parcel request failed",
+    };
+  }
+}
+
 const SALT_LAKE_UT_PARCELS_URL =
   "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_SaltLake_LIR/FeatureServer/0/query";
 
@@ -7663,6 +8030,18 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "NE") {
     return lookupDouglasNe(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "SD") {
+    return lookupMinnehahaSd(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "MT") {
+    return lookupMontanaCadastral(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "WY") {
+    return lookupWyomingParcels(input.lat, input.lng, input.address);
   }
 
   const kentDeHint =

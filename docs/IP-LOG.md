@@ -7,6 +7,22 @@
 
 ---
 
+## 2026-12-07 — SD Minnehaha + MT DNRC + WY DOR parcels (assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMinnehahaSd` — Equalization AssessedValues `TOTAL` via `FULL_ADDRE` |
+| `src/lib/data/parcel-tax.ts` | `lookupMontanaCadastral` — DNRC statewide `TotalValue` via `AddressLine1` |
+| `src/lib/data/parcel-tax.ts` | `lookupWyomingParcels` — DOR `Wyoming_Parcels_for_2026` `actualvalu` via `locationad` |
+
+Smoke: `423 S Main Ave, Sioux Falls` → TAG `011734353001000`, TOTAL ≈ $458k.  
+Smoke: `16125 Pryor Rd, Billings` → PARCELID `03063012207010000`, TotalValue ≈ $134k.  
+Smoke: `809 Seymour Ave, Cheyenne` → parcelnb `13660521100600`, actualvalu ≈ $185k.  
+**Parity:** SD/MT/WY assessor ✓ · local evac ✗.  
+**Note:** Cass ND Tax Parcels GIS has no assessed-value fields (portal-only); WV/KY PVA FeatureServers still not found this pass.
+
 ## 2026-12-07 — KS Shawnee TOTVAL + NE Douglas TOTAL_VALU (assessor deepen)
 
 ### Original code / data-sourcing
