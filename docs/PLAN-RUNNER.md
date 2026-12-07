@@ -1,6 +1,8 @@
 # Always-on plan runner
 
-Session-independent job runner for the continuous real-estate plan. Survives **client logout / chat idle** while this Cloud Agent store/VM remains.
+Session-independent job runner for the continuous real-estate plan.
+
+**Platform baseline:** Cursor Cloud Agents already keep running after the client closes — the chat UI is a viewer, not the executor. Continuity across *idle turns* still needs an armed timer / Automation wake. This disk runner adds an in-VM job queue so smokes and matrix jobs keep draining between turns and status is readable on reconnect (`wake.json`, `PLAN-RUNNER-STATUS.md`).
 
 ## Pieces
 
@@ -32,5 +34,5 @@ npm run plan:resume                # on every agent wake / reconnect
 ## Limits
 
 - Does **not** outlive destruction of the Cloud Agent VM/store.
-- Pair with Cursor timer `real-estate-plan-auto-advance` so a new agent turn wakes if the chat fully idles.
+- Pair with Cursor timer `real-estate-plan-auto-advance` (person-owned chat subscriptions) so a new agent turn wakes if the chat fully idles. Automations spawn *new* agents on a schedule — use for independent wakes; use the timer to continue *this* conversation.
 - Job types are allowlisted (`continue-plan`, `smoke-address`, `county-matrix`, `ping`) — not arbitrary shell.
