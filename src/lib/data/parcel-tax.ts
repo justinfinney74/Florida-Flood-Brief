@@ -5649,6 +5649,246 @@ async function lookupPolkIa(
   }
 }
 
+const SHAWNEE_KS_PARCELS_URL =
+  "https://gis.sncoapps.us/arcgis2/rest/services/Appraiser/AppraisalDataPro/MapServer/4/query";
+
+async function queryShawneeKsByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(SHAWNEE_KS_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `TOTVAL > 0 AND (UPPER(PADDRESS) LIKE '${safe}%' OR UPPER(PADDRESS) LIKE '%${safe}%')`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "PID,PARCELNUM,QUICKREFID,PADDRESS,PADDRESS2,LDVAL,BLDGVAL,TOTVAL,ACRES",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTVAL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  return (
+    feats.find((f) => {
+      const v = num(readAttr(f.attributes, "TOTVAL"));
+      return v != null && v > 0;
+    })?.attributes ?? feats[0]?.attributes ?? null
+  );
+}
+
+async function lookupShawneeKs(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Shawnee County KS Appraiser parcels (TOTVAL)";
+  try {
+    const attrs =
+      (await queryShawneeKsByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(SHAWNEE_KS_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Shawnee County KS parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TOTVAL"));
+    const land = num(readAttr(attrs, "LDVAL"));
+    const bldg = num(readAttr(attrs, "BLDGVAL"));
+    const pid = readAttr(attrs, "PID") ?? readAttr(attrs, "QUICKREFID");
+    const site = readAttr(attrs, "PADDRESS");
+    const site2 = readAttr(attrs, "PADDRESS2");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Shawnee",
+        regionCode: "KS",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).trim()}${site2 != null ? `, ${String(site2).trim()}` : ""}, KS`
+                .replace(/\s+,/g, ",")
+                .replace(/,\s*,/g, ",")
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Shawnee TOTVAL).`
+                : "Shawnee County appraised total — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "ACRES")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.snco.us/ap/",
+        imapLabel: idStr ? `Shawnee PID ${idStr}` : "Shawnee County Appraiser",
+        method:
+          "Address (PADDRESS) then point query on AppraisalDataPro MapServer/4 (LDVAL / BLDGVAL / TOTVAL).",
+        disclaimer:
+          "Shawnee TOTVAL is county appraised value for tax purposes — not a listing price or appraisal quote. Confirm with the Shawnee County Appraiser.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Shawnee County parcel request failed",
+    };
+  }
+}
+
+const DOUGLAS_NE_PARCELS_URL =
+  "https://dcgis.org/server/rest/services/vector/SmartGov_Parcels/MapServer/0/query";
+
+async function queryDouglasNeByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(DOUGLAS_NE_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `TOTAL_VALU > 0 AND (UPPER(PROPERTY_A) LIKE '${safe}%' OR UPPER(PROPERTY_A) LIKE '%${safe}%')`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "PIN,PROPERTY_A,LAND_VALUE,IMPROVEMEN,TOTAL_VALU",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VALU DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  return (
+    feats.find((f) => {
+      const v = num(readAttr(f.attributes, "TOTAL_VALU"));
+      return v != null && v > 0;
+    })?.attributes ?? feats[0]?.attributes ?? null
+  );
+}
+
+async function lookupDouglasNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Douglas County NE Assessor SmartGov parcels (TOTAL_VALU)";
+  try {
+    const attrs =
+      (await queryDouglasNeByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(DOUGLAS_NE_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Douglas County NE parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TOTAL_VALU"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const improv = num(readAttr(attrs, "IMPROVEMEN"));
+    const pid = readAttr(attrs, "PIN");
+    const site = readAttr(attrs, "PROPERTY_A");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Douglas",
+        regionCode: "NE",
+        parcelId: idStr,
+        situsAddress: site != null ? `${String(site).trim()}, NE` : null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || improv != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${improv?.toLocaleString() ?? "—"} (Douglas TOTAL_VALU).`
+                : "Douglas County total value — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.douglascountyassessor.org/",
+        imapLabel: idStr ? `Douglas PIN ${idStr}` : "Douglas County Assessor",
+        method:
+          "Address (PROPERTY_A) then point query on SmartGov_Parcels MapServer (LAND_VALUE / IMPROVEMEN / TOTAL_VALU).",
+        disclaimer:
+          "Douglas TOTAL_VALU is for tax assessment — not a listing price or appraisal quote. Confirm with the Douglas County Assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Douglas County parcel request failed",
+    };
+  }
+}
+
 const SALT_LAKE_UT_PARCELS_URL =
   "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_SaltLake_LIR/FeatureServer/0/query";
 
@@ -7415,6 +7655,14 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "IA") {
     return lookupPolkIa(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "KS") {
+    return lookupShawneeKs(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "NE") {
+    return lookupDouglasNe(input.lat, input.lng, input.address);
   }
 
   const kentDeHint =

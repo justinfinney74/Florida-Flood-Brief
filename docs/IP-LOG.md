@@ -7,6 +7,20 @@
 
 ---
 
+## 2026-12-07 — KS Shawnee TOTVAL + NE Douglas TOTAL_VALU (assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupShawneeKs` — AppraisalDataPro MapServer/4 `TOTVAL` via `PADDRESS` |
+| `src/lib/data/parcel-tax.ts` | `lookupDouglasNe` — SmartGov_Parcels `TOTAL_VALU` via `PROPERTY_A` |
+
+Smoke: `3425 S Kansas Ave, Topeka` → PID `1341803005009000`, TOTVAL ≈ $675.7k.  
+Smoke: `26170 West Dodge Rd, Omaha` → PIN `0916435095`, TOTAL_VALU ≈ $1.58M.  
+**Parity:** KS/NE assessor ✓ · local evac ✗.  
+**Note:** Sedgwick KS MyLocalTaxes WAF-rejects agent queries — Shawnee used as KS flagship.
+
 ## 2026-12-07 — AR CAMP + MO Jackson Ascend + IA Polk AssessedTotalValue (assessor deepen)
 
 ### Original code / data-sourcing

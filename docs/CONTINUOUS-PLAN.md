@@ -172,18 +172,18 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Repo:** https://github.com/justinfinney74/Parcel-Flood-Check  
 - **Production:** https://florida-flood-brief.vercel.app  
 - **Mandate:** full parity (assessor + local evac) for all **56** — federal-only is incomplete  
-- **Assessor live (39 states + DC):** AK, AL, **AR (+CAMP)**, AZ, CA, CO, CT, DE, FL, GA, **IA (+Polk)**, ID, IN, LA, MA, MD, MI, MN, **MO (+Jackson)**, MS, NC, NJ, NM, NV, NY, OH, OK, OR, PA, RI, SC, TN, TX, UT, VA, VT, WA, WI + **DC OTR**  
+- **Assessor live (41 states + DC):** AK, AL, AR, AZ, CA, CO, CT, DE, FL, GA, IA, ID, IN, **KS (+Shawnee)**, LA, MA, MD, MI, MN, MO, MS, NC, **NE (+Douglas)**, NJ, NM, NV, NY, OH, OK, OR, PA, RI, SC, TN, TX, UT, VA, VT, WA, WI + **DC OTR**  
 - **Local evac polygons (21):** AK, AL, CA, CT, DE, FL, GA, HI, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, WA  
 - **Full parity (both):** AK, AL, CA, CT, DE, FL, GA, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, WA (20).  
-- **Next (one market at a time):** KS/NE/ND/SD/MT/WY/WV/KY assessors; territories; inland evac only if real public polygons appear  
-- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM; ME/NH; HI assessor TMK-only; WV/KY PVA GIS not found this pass; VT/DC + inland assessor-only lack public evac polygons; counsel 68; Vercel 54; secrets 27  
+- **Next (one market at a time):** ND/SD/MT/WY/WV/KY assessors; territories; inland evac only if real public polygons appear  
+- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM; ME/NH; HI assessor TMK-only; Sedgwick KS WAF; WV/KY PVA GIS not found this pass; VT/DC + inland assessor-only lack public evac polygons; counsel 68; Vercel 54; secrets 27  
 - **Persistence:** plan-runner + `real-estate-plan-auto-advance`  
-- **Last updated:** 2026-12-07 ~18:40 America/Toronto · **AR CAMP** + **MO Jackson** + **IA Polk** assessors individual reports  
+- **Last updated:** 2026-12-07 ~18:45 America/Toronto · **KS Shawnee** + **NE Douglas** assessors individual reports  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
 
-HI, IL, KS, KY, ME, MT, NE, NH, ND, SD, WV, WY + **PR, GU, VI, AS, MP** (AK, DC, NY, VA, MS, LA, MA, NJ, CT, DE, RI, VT, SC, UT, ID, NM, AR, MO, IA assessors done)
+HI, IL, KY, ME, MT, NH, ND, SD, WV, WY + **PR, GU, VI, AS, MP** (AK, DC, NY, VA, MS, LA, MA, NJ, CT, DE, RI, VT, SC, UT, ID, NM, AR, MO, IA, KS, NE assessors done)
 
 ## Local-evac backlog (still `evac: none` or pending)
 
