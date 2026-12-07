@@ -46,7 +46,10 @@
 | 25 | done | Phase 5: production redeploy smoke — sourceNotes live + FL/TX/NC/SC unlock green |
 | 26 | done | Phase 6: show premium method line on unlocked insurance band |
 | 27 | blocked | Phase 6: Cursor bind-app-secrets needs repo-scoped run; use Vercel env / OPS-CHECKLIST |
-| 28 | pending | Phase 6: soft soft-preview source-unavailable notes when claims path fails |
+| 28 | done | Phase 6: surface soft-preview sourceNotes when claims/evac/surge unavailable |
+| 29 | done | Phase 7: surface Justin phone on unlocked brief contact strip |
+| 30 | done | Phase 7: README troubleshooting for CI multi-market smoke job |
+| 31 | done | Phase 7: admin empty-state links to OPS-CHECKLIST for durable inbox |
 
 ## Blockers log
 
