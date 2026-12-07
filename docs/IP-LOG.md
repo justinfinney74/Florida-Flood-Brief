@@ -75,3 +75,15 @@ Histories were unrelated (`hello` reset vs prior app branch); port was a tree re
 ### Verification
 
 - `scripts/smoke-markets.mjs` OK on local `:3010` and production for FL Sarasota, TX Galveston (AE), NC Kill Devil Hills, SC Charleston — report + unlock.
+
+## 2026-12-06 — Phase 4 ops hardening (no new secrets required)
+
+### Original / ops
+
+| Path | Role |
+|------|------|
+| `.github/workflows/ci.yml` | After build, start local server and run `scripts/smoke-markets.mjs` |
+| `src/lib/justin.ts` | Email/phone/Calendly via `NEXT_PUBLIC_JUSTIN_*` / `NEXT_PUBLIC_CALENDLY_URL` |
+| `docs/OPS-CHECKLIST.md` | Secrets matrix + LA enablement path |
+
+LA remains `enabled: false` pending polygon evacuation/surge layer.

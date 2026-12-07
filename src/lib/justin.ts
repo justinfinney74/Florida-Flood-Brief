@@ -4,8 +4,10 @@ export const justin: JustinProfile = {
   name: "Justin",
   title: "Florida Real Estate Advisor",
   market: "Florida, Carolinas, and Houston/Galveston coastal Texas",
-  phone: "(941) 555-0142",
-  email: "justin@example.com",
+  phone:
+    process.env.NEXT_PUBLIC_JUSTIN_PHONE?.trim() || "(941) 555-0142",
+  email:
+    process.env.NEXT_PUBLIC_JUSTIN_EMAIL?.trim() || "justin@example.com",
   calendlyUrl:
     process.env.NEXT_PUBLIC_CALENDLY_URL?.trim() || "https://calendly.com/",
   note:

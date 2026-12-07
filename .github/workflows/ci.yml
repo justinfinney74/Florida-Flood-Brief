@@ -19,3 +19,18 @@ jobs:
         env:
           # Build without Postgres; migrate script no-ops
           DATABASE_URL: ""
+      - name: Multi-market smoke (local server)
+        env:
+          DATABASE_URL: ""
+        run: |
+          set -euo pipefail
+          env -u DATABASE_URL npm run start -- -p 3001 -H 127.0.0.1 &
+          pid=$!
+          trap 'kill $pid 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -sf "http://127.0.0.1:3001/" >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          node scripts/smoke-markets.mjs http://127.0.0.1:3001

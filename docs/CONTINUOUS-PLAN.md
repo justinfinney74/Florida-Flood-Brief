@@ -38,6 +38,9 @@
 | 17 | done | Phase 3: multi-market smoke FL/TX/NC/SC (local + production) via `scripts/smoke-markets.mjs` |
 | 18 | done | Phase 3: unlocked brief polish — Justin personal note + title/market + Calendly CTA inside ReportPanel |
 | 19 | done | Phase 3: commit/push polish; mark Phase 3 complete; persistence timer may idle only when no pending steps |
+| 20 | done | Phase 4: add CI job that runs multi-market smoke against a local `next start` (no secrets) |
+| 21 | done | Phase 4: Justin contact fields via env (`NEXT_PUBLIC_JUSTIN_EMAIL` / phone) with safe placeholders |
+| 22 | done | Phase 4: document LA enablement path + ops secrets checklist; leave LA disabled |
 
 ## Blockers log
 
@@ -52,6 +55,6 @@
 
 - **Repo:** https://github.com/justinfinney74/Parcel-Flood-Check  
 - **Production:** https://florida-flood-brief.vercel.app  
-- **Phase 1–3:** **done** (steps 1–19)  
-- **Next (optional Phase 4 / ops):** durable Postgres leads, Mapbox token, Resend, real Calendly URL, LA enablement, Vercel slug rename — not started; add as steps 20+ when picked up.  
-- **Last updated:** 2026-12-06 ~19:26 America/Toronto
+- **Phase 1–4:** **done** (steps 1–22)  
+- **Persistence:** re-arm `real-estate-plan-auto-advance` only when new pending steps are added; closing the app must not drop an in-progress phase.  
+- **Last updated:** 2026-12-06 ~19:30 America/Toronto
