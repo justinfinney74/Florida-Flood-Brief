@@ -120,7 +120,7 @@ async function lookupLayered(
     return {
       status: "unavailable",
       source: adapter.label,
-      note: "No evacuation polygon at this point across zone layers A–C.",
+      note: "No evacuation polygon at this point across configured zone layers.",
     };
   } catch (e) {
     return {

@@ -104,19 +104,28 @@ export function estimateHomeownersInsurance(input: {
     factors.push("0.2% annual-chance flood area — modest coastal/riverine risk signal");
   }
 
-  const evac = input.evacuation?.level?.toString().trim().toUpperCase() ?? "";
+  const evacRaw = input.evacuation?.level?.toString().trim().toUpperCase() ?? "";
+  const evacNum = evacRaw.match(/\bZONE\s*([1-5])\b/)?.[1] ?? evacRaw;
+  const evac =
+    evacNum === "1" || evacNum === "2" || evacNum === "3" || evacNum === "4" || evacNum === "5"
+      ? evacNum
+      : evacRaw;
   if (evac === "A" || evac === "1" || evac === "COASTAL") {
     low *= 1.25;
     high *= 1.4;
-    factors.push(`Evacuation zone ${evac} — earlier surge/wind order proxy`);
+    factors.push(`Evacuation zone ${evacRaw || evac} — earlier surge/wind order proxy`);
   } else if (evac === "B" || evac === "2") {
     low *= 1.12;
     high *= 1.22;
-    factors.push(`Evacuation zone ${evac} — elevated coastal planning zone`);
+    factors.push(`Evacuation zone ${evacRaw || evac} — elevated coastal planning zone`);
   } else if (evac === "C" || evac === "3") {
     low *= 1.05;
     high *= 1.12;
-    factors.push(`Evacuation zone ${evac}`);
+    factors.push(`Evacuation zone ${evacRaw || evac}`);
+  } else if (evac === "4" || evac === "5" || evacRaw.includes("BALDWIN") || evacRaw.includes("STUDY")) {
+    low *= 1.04;
+    high *= 1.1;
+    factors.push(`Evacuation / coastal study context (${evacRaw || evac})`);
   }
 
   const band = clampBand(low, high);

@@ -77,7 +77,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 41 | pending | Phase 11c: optional soft-preview HOI teaser (keep full property-type table post-unlock) |
 | 42 | done | Phase 12: 1031 exchange step-by-step numerical walkthrough in unlocked brief |
 | 43 | pending | Phase 12b: optional second scenario (vacation-home / related-party failure cases) |
-| 44 | blocked | Phase 13a: AL coastal — ALMS A/B/C layers miss Mobile/Gulf Shores samples; need verified AL polygon service |
+| 44 | done | Phase 13a: AL coastal — Mobile Zone 1–4 (GSA CMP) + Baldwin study-area fallback; smoke Mobile/Gulf Shores |
 | 45 | done | Phase 13b: enable MS via ALMS multi-layer Zone A/B/C adapter + smoke (Gulfport → zone A) |
 | 46 | done | Phase 13c: enable LA via FEMA R6 HES study-area polygons + state-code routing + NOLA smoke (Phase I–III letter zones still queued) |
 | 47 | done | Phase 13d: federal-only mode for remaining inland states + DC + five territories (FEMA+USGS+claims; evac=none) |
@@ -98,7 +98,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 62 | done | Phase 20b: property history section from county last-sale fields (separate from tax roll); Sarasota pilot |
 | 63 | pending | Phase 20c: optional MapWise / MLS history adapters behind env keys; official-records deep-links |
 | 64 | done | Standing rule: continuous nationwide upgrade mode (AGENTS.md + this plan) — expand state-by-state after core brief |
-| 65 | done | Phase 21: federal-only registration for remaining of **56** (50+DC+PR/GU/VI/AS/MP); deepen local adapters ongoing (AL/LA still disabled) |
+| 65 | done | Phase 21: federal-only registration for remaining of **56** (50+DC+PR/GU/VI/AS/MP); deepen local adapters ongoing (AL/LA coastal enabled) |
 | 66 | done | Standing rule update: end goal all 56 markets (50 states + DC + five territories PR, GU, VI, AS, MP); full section suite per market |
 | 67 | done | Phase 22: legal framework — proprietary IP + liability disclaimers + Terms/Privacy (`docs/LEGAL-FRAMEWORK.md`, `/terms`, `/privacy`, section footers) |
 | 68 | pending | Phase 22b: counsel review of Terms/Privacy before sale or broad launch; optional copyright/trademark filing |
@@ -111,11 +111,10 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 2026-12-06 | Optional secrets | Postgres / Mapbox / Resend / real Calendly URL not required for demo; memory-token + Census/OSM used. |
 | 2026-12-06 | GitHub rename | Cursor token cannot rename old `Florida-Flood-Brief` casing; product lives at `Parcel-Flood-Check`. |
 | 2026-12-06 | Vercel slug | Project still named `florida-flood-brief`; URL https://florida-flood-brief.vercel.app — rename optional. |
-| 2026-12-06 | LA market | Louisiana region registered with `enabled: false` until statewide evacuation adapter is ready. |
 | 2026-12-06 | Cursor bind-app-secrets | This agent run has `repoUrl: null`, so Cursor publish secret binding is blocked; configure secrets in Vercel per OPS-CHECKLIST. |
-| 2026-12-07 | AL coastal evac | ALMS Evacuation_Zones layers 4/5/6 hit MS coast (Biloxi/Gulfport); Mobile/Gulf Shores samples returned none — keep AL disabled. |
 | 2026-12-07 | Vercel go-live | Agent has no Vercel CLI credentials; cannot push https://florida-flood-brief.vercel.app. Local smoke + DEPLOY-STATUS.md + issue #1 comment used instead. |
 | 2026-12-07 | LA Phase I–III zones | No verified public FeatureServer for timed Phase I/II/III letter polygons (GOHSEP PDF/Hub; LADOTD routes are lines). **Mitigated:** LA enabled on FEMA R6 HES parish study-area polygons with disclosure. |
+| 2026-12-07 | AL Baldwin Zone 1–5 | Official Baldwin letter polygons are county JPG/map only; no public FeatureServer. **Mitigated:** AEMA Baldwin county footprint as disclosed study-area fallback (FEMA R4 has no public R4_HES_Boundaries twin of R6). Mobile Zone 1–4 live via AL GSA CMP. |
 
 ## Current pointer
 
@@ -127,8 +126,8 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Persistence:** re-arm timer when new pending steps are queued; survive app close during in-progress phases  
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
-- **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA** (R6 HES); federal-only for remaining of 56. **AL** still disabled pending polygons.
-- **Next geo:** AL polygons (13a) · West Coast evac/tsunami deepen (14) · Miami-Dade/HCAD assessors (18d)
+- **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA** (R6 HES)/**AL** (Mobile Zone 1–4 + Baldwin study-area); federal-only for remaining of 56.
+- **Next geo:** West Coast evac/tsunami deepen (14) · HCAD assessors (18d) · Baldwin Zone 1–5 if a public FeatureServer appears
 - **End goal:** 56 markets with full section suite each
 - **Last updated:** 2026-12-07 ~13:05 America/Toronto · **LA landed** (R6 HES Southeast LA on NOLA smoke)
 

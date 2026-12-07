@@ -7,6 +7,23 @@
 
 ---
 
+## 2026-12-07 — Alabama coastal evacuation adapter (Phase 13a)
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/alabama.ts` | `enabled: true`; `arcgis-layered` Mobile Zone 1–4 then Baldwin study-area |
+| `src/lib/data/evacuation.ts` | Generic layered miss note |
+| `src/lib/data/homeowners.ts` | Recognize `Zone 1–5` / Baldwin study-area in HOI proxies |
+| `scripts/smoke-markets.mjs` | Mobile + Gulf Shores AL cases |
+
+**Mobile:** AL GSA `CMP/Natural_Hazards` MapServer/6 (`NAME` = Zone 1–4) — official county hurricane evacuation polygons.  
+**Baldwin:** No public Zone 1–5 FeatureServer; FEMA R4 has no public `R4_HES_Boundaries` twin of R6. Fallback = AEMA `Activation_Map` Baldwin county footprint, disclosed as study-area context (LA-style).  
+**Rejected:** ALMS Evacuation_Zones A/B/C (Mississippi-only in testing).
+
+---
+
 ## 2026-12-06 — Repo scaffold
 
 ### Original structure
