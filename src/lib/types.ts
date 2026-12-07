@@ -104,6 +104,41 @@ export type MortgageContext = {
   examples: MortgagePaymentExample[];
 };
 
+export type Exchange1031StepDollars = {
+  salePriceUsd?: number;
+  sellingCostsUsd?: number;
+  mortgagePayoffUsd?: number;
+  netCashToQiUsd?: number;
+  illustratedAdjustedBasisUsd?: number;
+  illustratedRealizedGainUsd?: number;
+  identifiedProperties?: Array<{ label: string; priceUsd: number }>;
+  replacementPriceUsd?: number;
+  cashFromQiUsd?: number;
+  newMortgageUsd?: number;
+  deferredGainIfCompleteUsd?: number;
+  taxIfTaxableSaleSketchUsd?: number;
+  bootCashKeptUsd?: number;
+  gainRecognizedUsd?: number;
+};
+
+export type Exchange1031Step = {
+  step: number;
+  title: string;
+  dateLabel: string;
+  dollars: Exchange1031StepDollars | null;
+  detail: string;
+};
+
+export type Exchange1031Walkthrough = {
+  title: string;
+  scenarioSummary: string;
+  relinquishedAddress: string;
+  regionCode: string;
+  rulesOfThumb: string[];
+  steps: Exchange1031Step[];
+  disclaimer: string;
+};
+
 export type RiskReport = {
   geocode: GeocodeResult;
   floodZone: SourceResult<FloodZoneData>;
@@ -115,6 +150,7 @@ export type RiskReport = {
   surge: SourceResult<{ summary: string; categoryHint: string | null }>;
   resale: SourceResult<{ impactSummary: string; severity: "low" | "moderate" | "elevated" | "high" }>;
   mortgage: SourceResult<MortgageContext>;
+  exchange1031: SourceResult<Exchange1031Walkthrough>;
   generatedAt: string;
   preview: {
     floodZoneLabel: string;

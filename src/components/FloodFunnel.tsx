@@ -422,8 +422,9 @@ function ReportPanel({
         )}
         <SourceLine source={report.premium.source} />
       </Section>
-      <HomeownersSection homeowners={report.homeowners} />
-      <MortgageSection mortgage={report.mortgage} />
+      {report.homeowners && <HomeownersSection homeowners={report.homeowners} />}
+      {report.mortgage && <MortgageSection mortgage={report.mortgage} />}
+      {report.exchange1031 && <Exchange1031Section exchange1031={report.exchange1031} />}
       <Section title="NFIP claims sample" status={report.claims.status}>
         {report.claims.data ? (
           <p>
@@ -591,6 +592,106 @@ function MortgageSection({
       </div>
       <p className="mt-2 text-sm text-[#9bb0b8]">{data.disclaimer}</p>
       <SourceLine source={mortgage.source} />
+    </Section>
+  );
+}
+
+function money(n: number | undefined): string | null {
+  if (n == null) return null;
+  return `$${n.toLocaleString()}`;
+}
+
+function Exchange1031Section({
+  exchange1031,
+}: {
+  exchange1031: RiskReport["exchange1031"];
+}) {
+  const data = exchange1031.data;
+  if (!data) {
+    return (
+      <Section title="1031 exchange walkthrough (educational)" status={exchange1031.status}>
+        <p>{exchange1031.note}</p>
+        <SourceLine source={exchange1031.source} />
+      </Section>
+    );
+  }
+
+  return (
+    <Section title="1031 exchange walkthrough (educational)" status={exchange1031.status}>
+      <p className="text-sm text-[#f4f7f5]/90">{data.scenarioSummary}</p>
+      <p className="mt-1 text-xs text-[#9bb0b8]">
+        Anchored to researched address: {data.relinquishedAddress} ({data.regionCode})
+      </p>
+      <ol className="mt-4 space-y-3 p-0">
+        {data.steps.map((s) => (
+          <li
+            key={s.step}
+            className="list-none rounded-lg border border-[#e8dcc8]/10 bg-[#0b1c24]/50 p-3"
+          >
+            <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+              Step {s.step} · {s.dateLabel}
+            </p>
+            <p className="mt-1 font-medium text-[#f4f7f5]">{s.title}</p>
+            <p className="mt-1 text-sm text-[#9bb0b8]">{s.detail}</p>
+            {s.dollars && (
+              <ul className="mt-2 grid gap-1 text-xs tabular-nums text-[#e8dcc8] sm:grid-cols-2">
+                {money(s.dollars.salePriceUsd) && (
+                  <li>Sale price: {money(s.dollars.salePriceUsd)}</li>
+                )}
+                {money(s.dollars.sellingCostsUsd) && (
+                  <li>Selling costs: {money(s.dollars.sellingCostsUsd)}</li>
+                )}
+                {money(s.dollars.mortgagePayoffUsd) && (
+                  <li>Loan payoff: {money(s.dollars.mortgagePayoffUsd)}</li>
+                )}
+                {money(s.dollars.netCashToQiUsd) && (
+                  <li>Cash to QI: {money(s.dollars.netCashToQiUsd)}</li>
+                )}
+                {money(s.dollars.illustratedAdjustedBasisUsd) && (
+                  <li>Illustrated basis: {money(s.dollars.illustratedAdjustedBasisUsd)}</li>
+                )}
+                {money(s.dollars.illustratedRealizedGainUsd) && (
+                  <li>Illustrated gain: {money(s.dollars.illustratedRealizedGainUsd)}</li>
+                )}
+                {money(s.dollars.replacementPriceUsd) && (
+                  <li>Replacement price: {money(s.dollars.replacementPriceUsd)}</li>
+                )}
+                {money(s.dollars.cashFromQiUsd) && (
+                  <li>QI cash applied: {money(s.dollars.cashFromQiUsd)}</li>
+                )}
+                {money(s.dollars.newMortgageUsd) && (
+                  <li>New loan: {money(s.dollars.newMortgageUsd)}</li>
+                )}
+                {money(s.dollars.deferredGainIfCompleteUsd) && (
+                  <li>Gain deferred: {money(s.dollars.deferredGainIfCompleteUsd)}</li>
+                )}
+                {money(s.dollars.taxIfTaxableSaleSketchUsd) && (
+                  <li>Taxable-sale sketch (20%): {money(s.dollars.taxIfTaxableSaleSketchUsd)}</li>
+                )}
+                {money(s.dollars.bootCashKeptUsd) && (
+                  <li>Cash boot: {money(s.dollars.bootCashKeptUsd)}</li>
+                )}
+                {money(s.dollars.gainRecognizedUsd) != null &&
+                  s.dollars.gainRecognizedUsd !== undefined && (
+                    <li>Gain recognized: {money(s.dollars.gainRecognizedUsd)}</li>
+                  )}
+                {s.dollars.identifiedProperties?.map((p) => (
+                  <li key={p.label}>
+                    ID: {p.label} — {money(p.priceUsd)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ol>
+      <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-[#9bb0b8]">
+        {data.rulesOfThumb.map((r) => (
+          <li key={r}>{r}</li>
+        ))}
+      </ul>
+      <p className="mt-2 text-sm text-[#9bb0b8]">{data.disclaimer}</p>
+      <SourceLine source={exchange1031.source} />
     </Section>
   );
 }

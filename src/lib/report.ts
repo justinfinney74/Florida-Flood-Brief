@@ -2,6 +2,7 @@ import { lookupNfipClaims } from "./data/claims";
 import { lookupEvacuationZone } from "./data/evacuation";
 import { lookupFloodZone } from "./data/fema";
 import { geocodeAddress, inEnabledMarket, marketLabel } from "./data/geocode";
+import { buildExchange1031Walkthrough } from "./data/exchange1031";
 import { estimateHomeownersInsurance } from "./data/homeowners";
 import { buildResaleInsight } from "./data/insights";
 import { buildMortgageContext } from "./data/mortgage";
@@ -51,6 +52,10 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
   });
   const resale = buildResaleInsight(floodZone, evacuation);
   const mortgage = buildMortgageContext();
+  const exchange1031 = buildExchange1031Walkthrough({
+    relinquishedAddress: geocode.address,
+    regionCode,
+  });
 
   return {
     geocode,
@@ -63,6 +68,7 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     surge,
     resale,
     mortgage,
+    exchange1031,
     generatedAt: new Date().toISOString(),
     preview: {
       floodZoneLabel: floodZone.data?.fldZone ?? "—",

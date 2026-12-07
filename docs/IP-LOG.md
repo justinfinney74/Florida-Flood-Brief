@@ -154,3 +154,16 @@ Mortgage figures are educational P&I illustrations only; not Loan Estimates. Flo
 ### Scoring note
 
 Homeowners heuristic is separate from NFIP/flood educational band and from nationwide mortgage P&I illustrations. All three remain labeled educational estimates.
+
+## 2026-12-07 — Phase 12 1031 numerical walkthrough
+
+### Original
+
+| Path | Role |
+|------|------|
+| `src/lib/data/exchange1031.ts` | Step-by-step §1031 example with dates + dollar amounts |
+| `src/components/FloodFunnel.tsx` | Unlocked brief 1031 walkthrough UI |
+
+### Note
+
+Illustrative only — not tax advice. Anchors scenario to the researched address string for deal context.

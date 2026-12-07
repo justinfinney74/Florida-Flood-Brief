@@ -60,6 +60,8 @@
 | 39 | done | Phase 11: location-aware educational homeowners insurance bands by region + risk proxies + property types |
 | 40 | pending | Phase 11b: calibrate HOI bands with public state DOI / NAIC averages where available |
 | 41 | pending | Phase 11c: optional soft-preview HOI teaser (keep full property-type table post-unlock) |
+| 42 | done | Phase 12: 1031 exchange step-by-step numerical walkthrough in unlocked brief |
+| 43 | pending | Phase 12b: optional second scenario (vacation-home / related-party failure cases) |
 
 
 ## Blockers log
@@ -119,3 +121,15 @@
 3. **Out of scope for v1:** live carrier rating, roof-age APIs, claims history, credit scoring.
 
 **Joins:** Flood brief + mortgage P&I table + HOI estimate = deal cost context for Justin’s walkthrough.
+
+## 1031 exchanges (educational walkthrough)
+
+**Goal:** Unlocked-brief section that walks a concrete §1031 like-kind exchange with dollar amounts and calendar dates — not abstract definitions only.
+
+**Shipped example mechanics**
+- Relinquished sale **$620,000**, costs **$37,200**, loan payoff **$240,000**, QI cash **~$342,800**, illustrated gain **~$272,800**
+- Identify by **day 45 (2026-05-30)**; close replacement by **day 180 (2026-10-12)**
+- Replacement **$780,000** with QI cash + new loan; contrast **$50,000 boot** recognition case
+- QI requirement, eligibility (investment use), equal-or-up value/equity for full deferral
+
+**Joins:** Flood brief + HOI estimate + mortgage P&I + 1031 walkthrough for Justin deal conversations.
