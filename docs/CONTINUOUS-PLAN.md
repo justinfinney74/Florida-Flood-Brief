@@ -33,6 +33,8 @@
 | 12 | done | Final smoke + IP-log milestone; mark goal complete only when 6–11 are done or explicitly blocked |
 | 13 | done | RequestAccess + push `cursor/florida-flood-phase1-232d` and `main` complete |
 | 14 | done | Durable host: https://florida-flood-brief.vercel.app — report + unlock smoked; production live |
+| 15 | done | Rebrand to PFC / Parcel Flood Check; repo `justinfinney74/Parcel-Flood-Check` |
+| 16 | done | Port full funnel onto PFC `main` + production redeploy; live smoke report/unlock/admin |
 
 ## Blockers log
 
@@ -46,8 +48,8 @@
 
 ## Current pointer
 
-- **Repo:** https://github.com/justinfinney74/Florida-Flood-Brief  
+- **Repo:** https://github.com/justinfinney74/Parcel-Flood-Check  
 - **Production:** https://florida-flood-brief.vercel.app  
-- **All steps:** **done**  
+- **All steps:** **done** (incl. PFC funnel port #15–16)  
 - **Goal:** complete  
-- **Last updated:** 2026-12-06 ~14:36 America/Toronto
+- **Last updated:** 2026-12-06 ~19:20 America/Toronto
