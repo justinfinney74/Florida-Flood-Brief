@@ -4056,6 +4056,584 @@ async function lookupHillsborough(
   }
 }
 
+const LA_COUNTY_PARCELS_URL =
+  "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
+const LA_COUNTY_OUT_FIELDS =
+  "AIN,APN,SitusHouseNo,SitusDirection,SitusStreet,SitusAddress,SitusFullAddress,SitusCity,SitusZIP,Roll_LandValue,Roll_ImpValue,Roll_PersPropValue,Roll_FixtureValue,Roll_Year,UseType,YearBuilt1,SQFTmain1";
+
+async function queryLaCountyByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  // Skip leading N/S/E/W so "200 N SPRING" stems on SPRING, not N
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || parts.name.split(" ")[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  // Prefer SitusFullAddress LIKE — house# + street stem filters are flaky on this layer
+  const where = `UPPER(SitusFullAddress) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(LA_COUNTY_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", LA_COUNTY_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? []).filter((f) => {
+    const land = num(readAttr(f.attributes, "Roll_LandValue")) ?? 0;
+    const imp = num(readAttr(f.attributes, "Roll_ImpValue")) ?? 0;
+    const street = String(
+      readAttr(f.attributes, "SitusStreet") ?? readAttr(f.attributes, "SitusFullAddress") ?? "",
+    ).toUpperCase();
+    return land + imp > 0 && street.includes(stem);
+  });
+  if (feats.length === 0) return null;
+  const want = `${parts.num} `;
+  const ranked = [...feats].sort((a, b) => {
+    const sa = String(a.attributes.SitusFullAddress ?? "").toUpperCase();
+    const sb = String(b.attributes.SitusFullAddress ?? "").toUpperCase();
+    const score = (s: string) => (s.startsWith(want) && s.includes(stem) ? 0 : 1);
+    const landA =
+      (num(readAttr(a.attributes, "Roll_LandValue")) ?? 0) +
+      (num(readAttr(a.attributes, "Roll_ImpValue")) ?? 0);
+    const landB =
+      (num(readAttr(b.attributes, "Roll_LandValue")) ?? 0) +
+      (num(readAttr(b.attributes, "Roll_ImpValue")) ?? 0);
+    return score(sa) - score(sb) || landB - landA;
+  });
+  return ranked[0]?.attributes ?? null;
+}
+
+async function lookupLaCounty(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Los Angeles County Parcel (public GIS roll values)";
+  try {
+    const attrs =
+      (await queryLaCountyByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(LA_COUNTY_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Los Angeles County parcel matched this address/point.",
+      };
+    }
+    const land = num(readAttr(attrs, "Roll_LandValue"));
+    const imp = num(readAttr(attrs, "Roll_ImpValue"));
+    const pers = num(readAttr(attrs, "Roll_PersPropValue"));
+    const fix = num(readAttr(attrs, "Roll_FixtureValue"));
+    const sum =
+      (land != null && land > 0 ? land : 0) +
+      (imp != null && imp > 0 ? imp : 0) +
+      (pers != null && pers > 0 ? pers : 0) +
+      (fix != null && fix > 0 ? fix : 0);
+    const market = sum > 0 ? sum : null;
+    const ain = readAttr(attrs, "AIN") ?? readAttr(attrs, "APN");
+    const site =
+      readAttr(attrs, "SitusFullAddress") ?? readAttr(attrs, "SitusAddress");
+    const year = num(readAttr(attrs, "Roll_Year"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt1"));
+    const sqft = num(readAttr(attrs, "SQFTmain1"));
+    const use = readAttr(attrs, "UseType");
+    const idStr = ain != null ? String(ain).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Los Angeles",
+        regionCode: "CA",
+        parcelId: idStr,
+        situsAddress: site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year && year > 1990 ? year : null,
+        history: [
+          {
+            year: year && year > 1990 ? year : null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || imp != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${imp?.toLocaleString() ?? "—"} (LA County roll).`
+                : "LA County roll land+improvement total — educational Assessed Just Value headline.",
+          },
+        ],
+        acres: null,
+        landUse: use != null ? String(use) : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: idStr
+          ? `https://portal.assessor.lacounty.gov/parceldetail/${encodeURIComponent(idStr)}`
+          : "https://assessor.lacounty.gov/",
+        imapLabel: idStr
+          ? `LA County Assessor (AIN ${idStr})`
+          : "Los Angeles County Assessor",
+        method:
+          "Address (SitusFullAddress) then point query on public.gis.lacounty.gov LACounty_Parcel (Roll_LandValue + Roll_ImpValue).",
+        disclaimer:
+          "LA County roll values are assessed land/improvement totals for tax purposes — not a listing price or appraisal. Confirm on the Assessor portal for certified values.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "LA County parcel request failed",
+    };
+  }
+}
+
+const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
+
+async function querySfAssessorByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  // SF pads house numbers inside property_location; LIKE on "NUM STEM" works
+  const where = `upper(property_location) like '%${parts.num} ${stem}%'`;
+  const url = new URL(SF_ASSESSOR_URL);
+  url.searchParams.set("$where", where);
+  url.searchParams.set("$order", "closed_roll_year DESC");
+  url.searchParams.set("$limit", "12");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const rows = (await res.json()) as Array<Record<string, unknown>>;
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  const scored = rows
+    .map((r) => {
+      const loc = String(r.property_location ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      const land = num(r.assessed_land_value) ?? 0;
+      const imp = num(r.assessed_improvement_value) ?? 0;
+      const total = land + imp;
+      const houseHit = new RegExp(`(?:^|\\s)0*${parts.num}\\s+`).test(loc);
+      const stemHit = loc.includes(stem);
+      return { r, total, rank: houseHit && stemHit ? 0 : stemHit ? 1 : 2 };
+    })
+    .filter((x) => x.total > 0)
+    .sort((a, b) => a.rank - b.rank || b.total - a.total);
+  return scored[0]?.r ?? null;
+}
+
+async function lookupSfAssessor(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "San Francisco Assessor-Recorder (open data closed roll)";
+  try {
+    // Prefer address; fall back to nearest open-data row by lat/lng when present
+    let row = await querySfAssessorByAddress(address);
+    if (!row && Number.isFinite(lat) && Number.isFinite(lng)) {
+      const url = new URL(SF_ASSESSOR_URL);
+      url.searchParams.set(
+        "$where",
+        `within_circle(the_geom,${lat},${lng},80)`,
+      );
+      url.searchParams.set("$order", "closed_roll_year DESC");
+      url.searchParams.set("$limit", "5");
+      const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+      if (res.ok) {
+        const rows = (await res.json()) as Array<Record<string, unknown>>;
+        row =
+          rows
+            .map((r) => ({
+              r,
+              total:
+                (num(r.assessed_land_value) ?? 0) +
+                (num(r.assessed_improvement_value) ?? 0),
+            }))
+            .filter((x) => x.total > 0)
+            .sort((a, b) => b.total - a.total)[0]?.r ?? null;
+      }
+    }
+    if (!row) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No San Francisco Assessor closed-roll row matched this address/point.",
+      };
+    }
+    const land = num(row.assessed_land_value);
+    const imp = num(row.assessed_improvement_value);
+    const fixtures = num(row.assessed_fixtures_value);
+    const pers = num(row.assessed_personal_property_value);
+    const sum =
+      (land != null && land > 0 ? land : 0) +
+      (imp != null && imp > 0 ? imp : 0) +
+      (fixtures != null && fixtures > 0 ? fixtures : 0) +
+      (pers != null && pers > 0 ? pers : 0);
+    const market = sum > 0 ? sum : null;
+    const parcel = row.parcel_number != null ? String(row.parcel_number).trim() : null;
+    const loc = row.property_location != null
+      ? String(row.property_location).replace(/\s+/g, " ").trim()
+      : null;
+    const year = num(row.closed_roll_year);
+    const yearBuilt = num(row.year_property_built);
+    const sqft = num(row.property_area);
+    const use =
+      row.use_definition != null
+        ? String(row.use_definition)
+        : row.property_class_code_definition != null
+          ? String(row.property_class_code_definition)
+          : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "San Francisco",
+        regionCode: "CA",
+        parcelId: parcel,
+        situsAddress: loc,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year && year > 1990 ? year : null,
+        history: [
+          {
+            year: year && year > 1990 ? year : null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || imp != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${imp?.toLocaleString() ?? "—"} (SF closed roll).`
+                : "SF Assessor closed-roll assessed total — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: use,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate:
+          row.current_sales_date != null
+            ? String(row.current_sales_date).slice(0, 10)
+            : null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: parcel
+          ? `https://sfplanninggis.org/pim/?search=${encodeURIComponent(parcel)}`
+          : "https://sfassessor.org/",
+        imapLabel: parcel
+          ? `SF Assessor parcel ${parcel}`
+          : "San Francisco Assessor-Recorder",
+        method:
+          "SF open data Assessor Historic Secured Property Tax Rolls (wv5m-vpq2) by property_location / within_circle.",
+        disclaimer:
+          "San Francisco closed-roll assessed values are for tax purposes — not a listing price or appraisal. Confirm with the Assessor-Recorder.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "SF Assessor request failed",
+    };
+  }
+}
+
+const MOBILE_AL_PARCELS_URL =
+  "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
+const MOBILE_AL_ADDRESS_URL =
+  "https://maps.cityofmobile.org/arcgis/rest/services/Address_Points_MS/MapServer/0/query";
+const MOBILE_AL_PARCEL_FIELDS =
+  "parcel,ptext,keyx,land_value,structs_value,feature_value,fmkt_value,improv_value,yr_built,sq_feet,landuse,mail_addr1,streetno,streetname";
+
+async function queryMobileAlByAddress(
+  address: string,
+): Promise<{ attrs: Record<string, unknown>; situs: string | null } | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const addrUrl = new URL(MOBILE_AL_ADDRESS_URL);
+  addrUrl.searchParams.set(
+    "where",
+    `hsn=${Number(parts.num)} AND UPPER(roadname) LIKE '%${stem}%'`,
+  );
+  addrUrl.searchParams.set("outFields", "address,hsn,roadname,keyx,zipcode,city");
+  addrUrl.searchParams.set("returnGeometry", "false");
+  addrUrl.searchParams.set("resultRecordCount", "5");
+  addrUrl.searchParams.set("f", "json");
+  const addrRes = await fetch(addrUrl.toString(), { next: { revalidate: 86400 } });
+  if (!addrRes.ok) return null;
+  const addrJson = (await addrRes.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const addrFeat = addrJson.features?.[0]?.attributes;
+  const keyx = addrFeat?.keyx != null ? String(addrFeat.keyx).trim() : "";
+  if (!keyx) return null;
+  const parcelUrl = new URL(MOBILE_AL_PARCELS_URL);
+  parcelUrl.searchParams.set("where", `keyx='${keyx.replace(/'/g, "''")}'`);
+  parcelUrl.searchParams.set("outFields", MOBILE_AL_PARCEL_FIELDS);
+  parcelUrl.searchParams.set("returnGeometry", "false");
+  parcelUrl.searchParams.set("resultRecordCount", "1");
+  parcelUrl.searchParams.set("f", "json");
+  const parcelRes = await fetch(parcelUrl.toString(), { next: { revalidate: 86400 } });
+  if (!parcelRes.ok) return null;
+  const parcelJson = (await parcelRes.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const attrs = parcelJson.features?.[0]?.attributes;
+  if (!attrs) return null;
+  const situs =
+    addrFeat?.address != null
+      ? `${String(addrFeat.address).trim()}, ${String(addrFeat.city ?? "Mobile")} AL ${String(addrFeat.zipcode ?? "").trim()}`.trim()
+      : null;
+  return { attrs, situs };
+}
+
+function mobileAlMarket(attrs: Record<string, unknown>): number | null {
+  const fmkt = num(readAttr(attrs, "fmkt_value"));
+  if (fmkt != null && fmkt > 0) return fmkt;
+  const sum =
+    (num(readAttr(attrs, "land_value")) ?? 0) +
+    (num(readAttr(attrs, "improv_value")) ?? 0) +
+    (num(readAttr(attrs, "structs_value")) ?? 0) +
+    (num(readAttr(attrs, "feature_value")) ?? 0);
+  return sum > 0 ? sum : null;
+}
+
+async function lookupMobileAl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "City of Mobile AL parcels (EG_Data_MS via address-point keyx)";
+  try {
+    const joined = await queryMobileAlByAddress(address);
+    const attrs =
+      joined?.attrs ||
+      (await queryArcGisPoint<Record<string, unknown>>(MOBILE_AL_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Mobile AL parcel matched this address/point.",
+      };
+    }
+    const market = mobileAlMarket(attrs);
+    const land = num(readAttr(attrs, "land_value"));
+    const improv = num(readAttr(attrs, "improv_value"));
+    const parcel = readAttr(attrs, "parcel") ?? readAttr(attrs, "ptext");
+    const idStr = parcel != null ? String(parcel).trim() : null;
+    const yearBuilt = num(readAttr(attrs, "yr_built"));
+    const sqft = num(readAttr(attrs, "sq_feet"));
+    const use = readAttr(attrs, "landuse");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Mobile",
+        regionCode: "AL",
+        parcelId: idStr,
+        situsAddress: joined?.situs ?? null,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || improv != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${improv?.toLocaleString() ?? "—"} (Mobile EG parcels).`
+                : "Mobile AL fair-market / land+improvement total — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: use != null ? String(use) : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 100 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://maps.cityofmobile.org/",
+        imapLabel: idStr ? `Mobile parcel ${idStr}` : "City of Mobile GIS",
+        method:
+          "Address_Points_MS (hsn+roadname→keyx) joined to EG_Data_MS Parcels; point fallback. Values: fmkt_value or land+improv.",
+        disclaimer:
+          "Mobile parcel values are county/city assessment sketches for tax purposes — not a listing price or appraisal.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Mobile AL parcel request failed",
+    };
+  }
+}
+
+const DC_OWNER_POLYGONS_URL =
+  "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land_WebMercator/MapServer/40/query";
+const DC_OWNER_OUT_FIELDS =
+  "SSL,PREMISEADD,NEWTOTAL,NEWLAND,NEWIMPR,ASSESSMENT,ANNUALTAX,LANDAREA,PROPTYPE,SALEPRICE,SALEDATE,LOWNUMBER,STREETNAME,QUADRANT";
+
+async function queryDcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const where = `UPPER(PREMISEADD) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(DC_OWNER_POLYGONS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", DC_OWNER_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "NEWTOTAL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? []).filter((f) => {
+    const v =
+      num(readAttr(f.attributes, "NEWTOTAL")) ??
+      num(readAttr(f.attributes, "ASSESSMENT"));
+    return v != null && v > 0;
+  });
+  if (feats.length === 0) return null;
+  const want = `${parts.num} `;
+  const ranked = [...feats].sort((a, b) => {
+    const sa = String(a.attributes.PREMISEADD ?? "").toUpperCase();
+    const sb = String(b.attributes.PREMISEADD ?? "").toUpperCase();
+    const score = (s: string) => (s.startsWith(want) && s.includes(stem) ? 0 : 1);
+    return score(sa) - score(sb);
+  });
+  return ranked[0]?.attributes ?? null;
+}
+
+async function lookupDcAssessor(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "DC OTR Owner Polygons (NEWTOTAL / ASSESSMENT via DCGIS)";
+  try {
+    const attrs =
+      (await queryDcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(DC_OWNER_POLYGONS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No DC Owner Polygon matched this address/point.",
+      };
+    }
+    const newTotal = num(readAttr(attrs, "NEWTOTAL"));
+    const assessment = num(readAttr(attrs, "ASSESSMENT"));
+    const market =
+      newTotal != null && newTotal > 0
+        ? newTotal
+        : assessment != null && assessment > 0
+          ? assessment
+          : null;
+    const land = num(readAttr(attrs, "NEWLAND"));
+    const impr = num(readAttr(attrs, "NEWIMPR"));
+    const tax = num(readAttr(attrs, "ANNUALTAX"));
+    const ssl = readAttr(attrs, "SSL");
+    const site = readAttr(attrs, "PREMISEADD");
+    const sale = num(readAttr(attrs, "SALEPRICE"));
+    const saleDate = readAttr(attrs, "SALEDATE");
+    const landArea = num(readAttr(attrs, "LANDAREA"));
+    const use = readAttr(attrs, "PROPTYPE");
+    const idStr = ssl != null ? String(ssl).replace(/\s+/g, " ").trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "District of Columbia",
+        regionCode: "DC",
+        parcelId: idStr,
+        situsAddress: site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: assessment != null && assessment > 0 ? assessment : market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: tax != null && tax > 0 ? tax : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessment != null && assessment > 0 ? assessment : market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: tax != null && tax > 0 ? tax : null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (DC OTR NEWTOTAL).`
+                : "DC OTR NEWTOTAL / ASSESSMENT — educational, not a listing price.",
+          },
+        ],
+        acres: landArea != null && landArea > 0 ? landArea / 43560 : null,
+        landUse: use != null ? String(use) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale && sale > 1000 ? sale : null,
+        lastSaleDate:
+          saleDate == null
+            ? null
+            : typeof saleDate === "number"
+              ? new Date(saleDate).toISOString().slice(0, 10)
+              : String(saleDate).slice(0, 10),
+        deedBook: null,
+        deedPage: null,
+        imapUrl: idStr
+          ? `https://www.taxpayerservicecenter.com/RP_Search.jsp?search_type=Assessment`
+          : "https://otr.cfo.dc.gov/",
+        imapLabel: idStr ? `DC OTR SSL ${idStr}` : "DC Office of Tax and Revenue",
+        method:
+          "Address (PREMISEADD) then point query on DCGIS Owner Polygons (NEWTOTAL / ASSESSMENT).",
+        disclaimer:
+          "DC OTR assessed values are for tax purposes — not a listing price or appraisal. Confirm on the Taxpayer Service Center.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "DC assessor request failed",
+    };
+  }
+}
+
 async function lookupManatee(
   lat: number,
   lng: number,
@@ -4217,6 +4795,92 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "MD") {
     return lookupMarylandImap(input.lat, input.lng, input.address);
+  }
+
+  // CA: San Francisco before Los Angeles (SF city is not LA County)
+  const sfHint =
+    input.regionCode === "CA" &&
+    (county.includes("SAN FRANCISCO") ||
+      county.includes("SF") ||
+      addr.includes("SAN FRANCISCO") ||
+      /\b9410[0-9]\b/.test(addr) ||
+      /\b9411[0-9]\b/.test(addr) ||
+      /\b9412[0-9]\b/.test(addr) ||
+      /\b9413[0-4]\b/.test(addr) ||
+      (input.lng >= -122.52 &&
+        input.lng <= -122.35 &&
+        input.lat >= 37.7 &&
+        input.lat <= 37.84));
+  if (sfHint) {
+    return lookupSfAssessor(input.lat, input.lng, input.address);
+  }
+
+  const laCountyHint =
+    input.regionCode === "CA" &&
+    (county.includes("LOS ANGELES") ||
+      county.includes("LA COUNTY") ||
+      addr.includes("LOS ANGELES") ||
+      addr.includes("LONG BEACH") ||
+      addr.includes("PASADENA") ||
+      addr.includes("GLENDALE") ||
+      addr.includes("SANTA MONICA") ||
+      addr.includes("BURBANK") ||
+      addr.includes("TORRANCE") ||
+      addr.includes("INGLEWOOD") ||
+      addr.includes("POMONA") ||
+      addr.includes("LANCASTER") ||
+      addr.includes("PALMDALE") ||
+      addr.includes("DOWNEY") ||
+      addr.includes("WEST HOLLYWOOD") ||
+      addr.includes("BEVERLY HILLS") ||
+      addr.includes("CULVER CITY") ||
+      addr.includes("MALIBU") ||
+      /\b900[0-9]{2}\b/.test(addr) ||
+      /\b901[0-9]{2}\b/.test(addr) ||
+      /\b902[0-9]{2}\b/.test(addr) ||
+      /\b903[0-9]{2}\b/.test(addr) ||
+      /\b904[0-9]{2}\b/.test(addr) ||
+      /\b905[0-9]{2}\b/.test(addr) ||
+      /\b906[0-9]{2}\b/.test(addr) ||
+      /\b907[0-9]{2}\b/.test(addr) ||
+      /\b908[0-9]{2}\b/.test(addr) ||
+      /\b910[0-9]{2}\b/.test(addr) ||
+      /\b911[0-9]{2}\b/.test(addr) ||
+      /\b912[0-9]{2}\b/.test(addr) ||
+      /\b913[0-9]{2}\b/.test(addr) ||
+      /\b914[0-9]{2}\b/.test(addr) ||
+      /\b915[0-9]{2}\b/.test(addr) ||
+      /\b916[0-9]{2}\b/.test(addr) ||
+      /\b917[0-9]{2}\b/.test(addr) ||
+      /\b918[0-9]{2}\b/.test(addr) ||
+      // LA County metro approx (excludes SF bay)
+      (input.lng >= -118.95 &&
+        input.lng <= -117.65 &&
+        input.lat >= 33.7 &&
+        input.lat <= 34.85));
+  if (laCountyHint) {
+    return lookupLaCounty(input.lat, input.lng, input.address);
+  }
+
+  const mobileAlHint =
+    input.regionCode === "AL" &&
+    (county.includes("MOBILE") ||
+      addr.includes("MOBILE") ||
+      addr.includes("PRICHARD") ||
+      addr.includes("CHICKASAW") ||
+      addr.includes("SARALAND") ||
+      /\b3660[0-9]\b/.test(addr) ||
+      /\b3661[0-9]\b/.test(addr) ||
+      (input.lng >= -88.35 &&
+        input.lng <= -87.85 &&
+        input.lat >= 30.45 &&
+        input.lat <= 30.85));
+  if (mobileAlHint) {
+    return lookupMobileAl(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "DC") {
+    return lookupDcAssessor(input.lat, input.lng, input.address);
   }
 
   const miamiDadeHint =
@@ -4581,6 +5245,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR).",
   };
 }

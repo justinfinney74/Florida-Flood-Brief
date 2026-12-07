@@ -40,6 +40,30 @@ Justin: bring **every** state and territory to the **same complete information l
 Smoke: `601 E Kennedy Blvd, Tampa, FL` → FOLIO `1935570000`, JUST ≈ $74.3M (listing promoted).  
 **PR:** `sigejp.pr.gov` CRIM connect-timeout; parcelas lack assessed fields — queued (step 96).
 
+## 2026-12-07 — CA full parity (LA + SF) · AL Mobile · DC OTR
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLaCounty` — `public.gis.lacounty.gov` LACounty_Parcel; `Roll_LandValue`+`Roll_ImpValue`; stem skips leading N/S/E/W |
+| `src/lib/data/parcel-tax.ts` | `lookupSfAssessor` — SF open data `wv5m-vpq2` closed roll; land+imp(+fixtures/pers) |
+| `src/lib/data/parcel-tax.ts` | `lookupMobileAl` — Address_Points_MS `hsn`+`roadname`→`keyx` join EG_Data_MS Parcels; `fmkt_value` or land+improv |
+| `src/lib/data/parcel-tax.ts` | `lookupDcAssessor` — DCGIS Owner Polygons layer 40; `NEWTOTAL` / `ASSESSMENT` via `PREMISEADD` |
+
+### Smokes
+
+- CA LA: `8321 Faust Ave` → AIN `2004001003`, roll ≈ $1.05M; `10866 Wilshire` → ≈ $84.6M  
+- CA SF: `100 Van Ness Ave` → parcel `0814020`, closed roll ≈ $242M  
+- AL Mobile: `205 Government St` → parcel `R022906400011117.`, ≈ $84.2M  
+- DC: `1815 Redwood Ter NW` → SSL `PAR 00790018`, NEWTOTAL $1.826M  
+
+### Parity delta
+
+- **CA:** assessor ✓ + local tsunami evac ✓ → **full parity**  
+- **AL:** Mobile assessor ✓ + coastal evac ✓ → **full parity**  
+- **DC:** assessor ✓ · local evac ✗ (still federal-only polygons)
+
 ## 2026-12-07 — Bexar County TX (BCAD TotVal) public assessor
 
 ### Original code / data-sourcing

@@ -134,13 +134,13 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 | 83 | done | Phase 24l: Mecklenburg County NC TaxParcel_camadata (totmarkval/totalvalue → Assessed Just Value); Cook still blocked; production still awaiting Vercel redeploy |
 | 84 | done | Phase 24m: Multnomah OR Metro RLIS Taxlots (TOTALVAL → Assessed Just Value; COUNTY='M'); Travis TCAD_public lacks value fields; Cook still blocked; production still awaiting Vercel redeploy |
 | 85 | done | Phase 24n: Bexar TX BCAD TotVal + **Hillsborough FL HC_Parcels JUST** live; PR CRIM parcelas connect-timeout from agent (cadastral IDs only / no assessed fields) — queued |
-| 90 | in_progress | **Full parity program:** every market needs assessor + local evac. After Hillsborough: systematically deepen remaining 32 states + DC + PR/GU/VI/AS/MP. Skip counsel/secrets/Vercel/Cook-timeout until endpoint recovers |
-| 91 | pending | Parity wave: CA flagship assessor (LA/SF public GIS) + verify CA already has local tsunami evac |
-| 92 | pending | Parity wave: SC + VA assessor deepen (local evac already live) |
-| 93 | pending | Parity wave: AL/MS/LA assessor deepen (local evac already live) |
+| 90 | in_progress | **Full parity program:** every market needs assessor + local evac. Systematic deepen of remaining markets after Hillsborough. Skip counsel/secrets/Vercel/Cook-timeout until endpoint recovers |
+| 91 | done | Parity wave: **CA full parity** — LA County roll (land+imp) + SF Assessor closed roll; CA tsunami evac already live |
+| 92 | pending | Parity wave: SC + VA assessor deepen (local evac already live; county GIS roots timed out from agent — retry) |
+| 93 | in_progress | Parity wave: **AL Mobile assessor live** (full parity with coastal evac); MS/LA assessors still pending |
 | 94 | pending | Parity wave: Northeast assessors (NY/NJ/MA/CT/…) + local EM/evac layers where public |
 | 95 | pending | Parity wave: remaining Midwest/Plains (IL Cook retry, IA/MO/KS/…) |
-| 96 | pending | Parity wave: territories PR (retry CRIM + value source) / GU / VI / AS / MP + DC assessor |
+| 96 | in_progress | Parity wave: **DC OTR NEWTOTAL assessor live** (evac still none); PR CRIM retry + GU/VI/AS/MP pending |
 | 88 | done | Four-county audit fixes (Galveston state-token + GIS centroid; MD iMAP explicit fields; Cuyahoga valued-neighbor; Davidson Public SQ) — local 26/26 pass |
 | 89 | done | Always-on plan runner: disk queue + tmux worker + resume hook (`scripts/plan-runner/*`) |
 | 86 | done | Local fix pass (no deploy): FEMA NFHL retry+curl HTTP/1.1; Clark aoext_v TOTVAL÷0.35; Multnomah/Meck harden — prod Mult/Meck still `adapter not enabled` until redeploy |
@@ -167,18 +167,18 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Repo:** https://github.com/justinfinney74/Parcel-Flood-Check  
 - **Production:** https://florida-flood-brief.vercel.app  
 - **Mandate:** full parity (assessor + local evac) for all **56** — federal-only is incomplete  
-- **Assessor live (19 states):** AZ, CO, FL (+Hillsborough), GA, IN, MD, MI, MN, NC, NV, OH, OK, OR, PA, TN, TX (+Bexar), WA, WI · **plus** DC/territories: none yet  
+- **Assessor live (21 states + DC):** AL (+Mobile), AZ, CA (+LA/SF), CO, FL (+Hillsborough), GA, IN, MD, MI, MN, NC, NV, OH, OK, OR, PA, TN, TX (+Bexar), WA, WI + **DC OTR**  
 - **Local evac polygons (13):** AL, CA, FL, GA, LA, MD, MS, NC, OR, SC, TX, VA, WA  
-- **Full parity so far:** markets that have **both** (approx): FL, GA, MD, NC, OR, TX, WA (assessor + local evac). Others have one side only or federal-only.  
-- **Next:** step 90–96 parity waves — CA assessor, SC/VA/AL/MS/LA assessors, Northeast, Midwest/Plains, territories+DC  
-- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM timeout; counsel 68; Vercel 54; secrets 27  
+- **Full parity (both):** AL, CA, FL, GA, MD, NC, OR, TX, WA (9). Still one-sided or federal-only for the rest.  
+- **Next:** step 92 SC/VA assessors; step 93 MS/LA; Northeast; Midwest; territories evac+values  
+- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM timeout; SC/VA county GIS timeout from agent; counsel 68; Vercel 54; secrets 27  
 - **Persistence:** plan-runner + `real-estate-plan-auto-advance`  
-- **Last updated:** 2026-12-07 ~16:55 America/Toronto · Full-parity mandate locked; Hillsborough JUST live  
+- **Last updated:** 2026-12-07 ~17:05 America/Toronto · CA + AL full parity; DC assessor live  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
 
-AL, AK, AR, CA, CT, DE, HI, ID, IL, IA, KS, KY, LA, ME, MA, MS, MO, MT, NE, NH, NJ, NM, NY, ND, RI, SC, SD, UT, VT, VA, WV, WY + **DC, PR, GU, VI, AS, MP**
+AK, AR, CT, DE, HI, ID, IL, IA, KS, KY, LA, ME, MA, MS, MO, MT, NE, NH, NJ, NM, NY, ND, RI, SC, SD, UT, VT, VA, WV, WY + **PR, GU, VI, AS, MP** (DC assessor done)
 
 ## Local-evac backlog (still `evac: none` or pending)
 
