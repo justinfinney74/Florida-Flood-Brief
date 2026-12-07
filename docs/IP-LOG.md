@@ -64,6 +64,17 @@ Smoke: `601 E Kennedy Blvd, Tampa, FL` → FOLIO `1935570000`, JUST ≈ $74.3M (
 - **AL:** Mobile assessor ✓ + coastal evac ✓ → **full parity**  
 - **DC:** assessor ✓ · local evac ✗ (still federal-only polygons)
 
+## 2026-12-07 — NYC PLUTO AssessTot (NY assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupNycPluto` — NYC Open Data PLUTO `64uk-42ks`; preserves WEST/EAST on numbered streets; borough preference from city/ZIP |
+
+Smoke: `200 Broadway` → BBL `1000790015`, AssessTot ≈ $34.5M (MN); `246 West 61 Street` → BBL `1011520058`, ≈ $46.8M.  
+**Parity:** NY assessor ✓ · local evac ✗ (queued with Northeast EM layers).
+
 ## 2026-12-07 — Bexar County TX (BCAD TotVal) public assessor
 
 ### Original code / data-sourcing

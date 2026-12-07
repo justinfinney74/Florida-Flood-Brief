@@ -4634,6 +4634,171 @@ async function lookupDcAssessor(
   }
 }
 
+const NYC_PLUTO_URL = "https://data.cityofnewyork.us/resource/64uk-42ks.json";
+
+function nycStreetQuery(address: string): { num: string; mid: string } | null {
+  // Keep WEST/EAST on numbered streets ("246 WEST 61 STREET") — do not collapse to "61"
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street) return null;
+  const m = street.match(/^(\d+)\s+(.+)$/);
+  if (!m) return null;
+  const mid = m[2]
+    .replace(/\bSTREET\b/g, "ST")
+    .replace(/\bAVENUE\b/g, "AVE")
+    .replace(/\bBOULEVARD\b/g, "BLVD")
+    .replace(/\bDRIVE\b/g, "DR")
+    .replace(/\bLANE\b/g, "LN")
+    .replace(/\bROAD\b/g, "RD")
+    .replace(/\bCOURT\b/g, "CT")
+    .replace(/\bPLACE\b/g, "PL")
+    .replace(/\b(ST|AVE|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)\b$/g, "")
+    .trim();
+  if (!mid) return null;
+  return { num: m[1], mid };
+}
+
+async function queryNycPlutoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = nycStreetQuery(address);
+  if (!parts) return null;
+  const mid = parts.mid.replace(/'/g, "''");
+  const where = `upper(address) like '${parts.num} ${mid}%'`;
+  const url = new URL(NYC_PLUTO_URL);
+  url.searchParams.set("$where", where);
+  url.searchParams.set(
+    "$select",
+    "address,borough,bbl,assesstot,assessland,yearbuilt,zonedist1,lotarea,bldgarea,ownername",
+  );
+  url.searchParams.set("$limit", "12");
+  url.searchParams.set("$order", "assesstot DESC");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const rows = (await res.json()) as Array<Record<string, unknown>>;
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  const want = `${parts.num} ${parts.mid}`.toUpperCase();
+  const addrUpper = address.toUpperCase();
+  const preferBoro =
+    /\bBROOKLYN\b|\bBK\b|\b112\d{2}\b/.test(addrUpper)
+      ? "BK"
+      : /\bQUEENS\b|\bQN\b|\b11[13-4]\d{2}\b/.test(addrUpper)
+        ? "QN"
+        : /\bBRONX\b|\bBX\b|\b104\d{2}\b/.test(addrUpper)
+          ? "BX"
+          : /\bSTATEN\b|\bSI\b|\b103\d{2}\b/.test(addrUpper)
+            ? "SI"
+            : /\bMANHATTAN\b|\bNEW YORK\b|\b100\d{2}\b|\b101\d{2}\b|\b102\d{2}\b/.test(
+                  addrUpper,
+                )
+              ? "MN"
+              : null;
+  const ranked = [...rows]
+    .map((r) => {
+      const addr = String(r.address ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      const boro = String(r.borough ?? "").toUpperCase();
+      const tot = num(r.assesstot) ?? 0;
+      const boroRank = preferBoro ? (boro === preferBoro ? 0 : 1) : 0;
+      const addrRank = addr.startsWith(want) ? 0 : 1;
+      return { r, tot, rank: boroRank * 10 + addrRank };
+    })
+    .filter((x) => x.tot > 0)
+    .sort((a, b) => a.rank - b.rank || b.tot - a.tot);
+  return ranked[0]?.r ?? null;
+}
+
+async function lookupNycPluto(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "NYC PLUTO / DOF assessed values (open data)";
+  try {
+    let row = await queryNycPlutoByAddress(address);
+    if (!row && Number.isFinite(lat) && Number.isFinite(lng)) {
+      // PLUTO SODA lacks reliable lat/lng filter on this view — skip empty
+      row = null;
+    }
+    if (!row) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No NYC PLUTO row matched this address.",
+      };
+    }
+    const assessed = num(row.assesstot);
+    const land = num(row.assessland);
+    const market = assessed != null && assessed > 0 ? assessed : null;
+    const bbl = row.bbl != null ? String(row.bbl).replace(/\.0+$/, "") : null;
+    const site = row.address != null ? String(row.address).replace(/\s+/g, " ").trim() : null;
+    const borough = row.borough != null ? String(row.borough) : null;
+    const yearBuilt = num(row.yearbuilt);
+    const lot = num(row.lotarea);
+    const bldg = num(row.bldgarea);
+    const zone = row.zonedist1 != null ? String(row.zonedist1) : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: borough ? `NYC (${borough})` : "New York City",
+        regionCode: "NY",
+        parcelId: bbl,
+        situsAddress: site
+          ? `${site}${borough ? `, ${borough}` : ""}, NY`
+          : null,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `DOF AssessTot $${assessed?.toLocaleString() ?? "—"} · land $${land.toLocaleString()} (fractional assessment — not full market).`
+                : "NYC DOF AssessTot from PLUTO — educational assessed value, not a listing price.",
+          },
+        ],
+        acres: lot != null && lot > 0 ? lot / 43560 : null,
+        landUse: zone,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: bldg && bldg > 0 ? bldg : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: bbl
+          ? `https://zola.planning.nyc.gov/l/lot/${encodeURIComponent(bbl)}`
+          : "https://www.nyc.gov/site/finance/taxes/property-taxes.page",
+        imapLabel: bbl ? `NYC ZoLa BBL ${bbl}` : "NYC DOF property",
+        method:
+          "NYC Open Data PLUTO (64uk-42ks) by address; AssessTot / AssessLand as educational assessed values.",
+        disclaimer:
+          "NYC DOF assessed totals are fractional assessments for tax purposes — not full market value or a listing price. Confirm on DOF / ZoLa.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "NYC PLUTO request failed",
+    };
+  }
+}
+
 async function lookupManatee(
   lat: number,
   lng: number,
@@ -4881,6 +5046,39 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "DC") {
     return lookupDcAssessor(input.lat, input.lng, input.address);
+  }
+
+  const nycHint =
+    input.regionCode === "NY" &&
+    (county.includes("NEW YORK") ||
+      county.includes("KINGS") ||
+      county.includes("QUEENS") ||
+      county.includes("BRONX") ||
+      county.includes("RICHMOND") ||
+      county.includes("BROOKLYN") ||
+      county.includes("MANHATTAN") ||
+      county.includes("STATEN") ||
+      addr.includes("NEW YORK") ||
+      addr.includes("BROOKLYN") ||
+      addr.includes("QUEENS") ||
+      addr.includes("BRONX") ||
+      addr.includes("STATEN ISLAND") ||
+      addr.includes("MANHATTAN") ||
+      /\b100[0-9]{2}\b/.test(addr) ||
+      /\b101[0-9]{2}\b/.test(addr) ||
+      /\b102[0-9]{2}\b/.test(addr) ||
+      /\b103[0-9]{2}\b/.test(addr) ||
+      /\b104[0-9]{2}\b/.test(addr) ||
+      /\b111[0-9]{2}\b/.test(addr) ||
+      /\b112[0-9]{2}\b/.test(addr) ||
+      /\b113[0-9]{2}\b/.test(addr) ||
+      /\b114[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -74.26 &&
+        input.lng <= -73.7 &&
+        input.lat >= 40.49 &&
+        input.lat <= 40.92));
+  if (nycHint) {
+    return lookupNycPluto(input.lat, input.lng, input.address);
   }
 
   const miamiDadeHint =
@@ -5245,6 +5443,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO).",
   };
 }
