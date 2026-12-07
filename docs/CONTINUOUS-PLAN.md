@@ -3,6 +3,15 @@
 **Owner agent:** Real estate app plan (`bc-01a24b9d-f65c-746b-b133-bf9bf958232d`)  
 **Rule:** Never wait for user input between steps. On every wake, read this file, pick the first non-`done` / non-`blocked` step, execute it, update status here, then either continue the next step in the same turn or re-arm the auto-advance timer before ending. Closing the Cursor app must not stop work — always leave `real-estate-plan-auto-advance` armed while any step remains pending/in_progress.
 
+### Standing rule — continuous nationwide upgrade mode
+
+Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing costs, utilities, tax/parcel, iMaps, property history) is the **baseline**, not the finish line. After those sections exist, remain in upgrade mode and expand **nationwide** without waiting for new asks:
+
+- Wave pattern (same as FL / Atlantic / planned West Coast): register `StateConfig` → wire adapters (evac polygons, fee schedules, utility sketches, assessor/iMap, sale history) → `enabled: true` → smoke address → IP-LOG → report the landed state/region.
+- National layers (FEMA NFHL, USGS EPQS, OpenFEMA) stay shared; state/county layers are config + adapters only.
+- When a state’s evacuation or assessor data is missing, ship federal/educational fallbacks with disclosure and queue the county adapter — do not stall the whole country queue.
+- Progress reports: update this plan’s pointer + note each newly enabled `regionCode` and which adapters went live.
+
 **Auto-advance wiring**
 - Long-running Cursor **Goal** tracks this continuous objective.
 - `cursor-subscriptions` timer name: `real-estate-plan-auto-advance`  
@@ -63,7 +72,7 @@
 | 42 | done | Phase 12: 1031 exchange step-by-step numerical walkthrough in unlocked brief |
 | 43 | pending | Phase 12b: optional second scenario (vacation-home / related-party failure cases) |
 | 44 | blocked | Phase 13a: AL coastal — ALMS A/B/C layers miss Mobile/Gulf Shores samples; need verified AL polygon service |
-| 45 | in_progress | Phase 13b: enable MS via ALMS multi-layer Zone A/B/C adapter + smoke |
+| 45 | done | Phase 13b: enable MS via ALMS multi-layer Zone A/B/C adapter + smoke (Gulfport → zone A) |
 | 46 | pending | Phase 13c: enable LA after parish/coastal polygon layer + smoke |
 | 47 | pending | Phase 13d: federal-only mode for remaining inland states (FEMA+USGS+claims; evac=none) |
 | 48 | pending | Phase 14: West Coast wave — CA / OR / WA (Seattle area) StateConfigs with evacuation polygons + state-code routing (same pattern as FL/GA/VA/MD) |
@@ -82,6 +91,8 @@
 | 61 | done | Phase 20: property history research (`docs/PROPERTY-HISTORY-RESEARCH.md`) — MLS vs deed vs PA sale fields; limitations |
 | 62 | done | Phase 20b: property history section from county last-sale fields (separate from tax roll); Sarasota pilot |
 | 63 | pending | Phase 20c: optional MapWise / MLS history adapters behind env keys; official-records deep-links |
+| 64 | done | Standing rule: continuous nationwide upgrade mode (AGENTS.md + this plan) — expand state-by-state after core brief |
+| 65 | pending | Phase 21: nationwide queue — after West Coast, continue remaining states with federal-only + fee/utility sketches; county adapters as data appears |
 
 
 ## Blockers log
@@ -104,10 +115,11 @@
 - **Phase 7:** **done** (steps 29–31)  
 - **Persistence:** re-arm timer when new pending steps are queued; survive app close during in-progress phases  
 - **Phase 8:** **done** (step 32) · step 27 still blocked
-- **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled; AL/MS stubs)
-- **Next geo:** Phase 13 inland Gulf (AL → MS → LA → federal-only), then **Phase 14 West Coast (CA / OR / WA Seattle)**
-- **Product:** unified lookup + closing costs + parcel tax/iMaps + **utilities (19)** + **property history (20)**
-- **Last updated:** 2026-12-07 ~12:53 America/Toronto
+- **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
+- **Landed markets:** FL, GA, VA, MD, NC, SC, TX coastal, **MS** (ALMS layered A/B/C; Gulfport smoke zone A)
+- **Next geo:** LA (13c) → federal-only inland (13d) → West Coast CA/OR/WA (14) → remaining US (65)
+- **Product:** core unified brief mapped → **continuous nationwide upgrade mode** (state-by-state)
+- **Last updated:** 2026-12-07 ~12:55 America/Toronto
 
 ## Mortgage rates (nationwide)
 

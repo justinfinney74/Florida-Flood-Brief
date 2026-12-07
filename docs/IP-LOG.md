@@ -236,3 +236,23 @@ CONTINUOUS-PLAN steps 55–58: research → Sarasota pilot adapter → unlocked 
 
 - Utilities: EIA-style 2024 state residential electric averages; gas/water/sewer/trash planning estimates; usage disclosure.
 - Property history: county PA last-sale fields first; multi-sale county layers / MapWise / MLS later; not a title plant.
+
+## 2026-12-07 — Standing rule: continuous nationwide upgrade
+
+### Decision
+
+After the initial unified brief feature set is mapped, PFC remains in continuous upgrade mode: expand coverage state-by-state nationwide (flood/evac, fees, utilities, assessor/iMaps, property history) using the FL → Atlantic → West Coast pattern, without idling for new feature requests. Documented in `AGENTS.md` and `docs/CONTINUOUS-PLAN.md` (steps 64–65).
+
+## 2026-12-07 — Market landed: Mississippi (MS)
+
+### Original / adapters
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/mississippi.ts` | `enabled: true`, `arcgis-layered` ALMS Zone A/B/C |
+| `src/lib/data/evacuation.ts` | Multi-layer query (A then B then C) |
+| `scripts/smoke-markets.mjs` | Gulfport MS sample |
+
+### Smoke
+
+Gulfport `1600 25th Ave` → region **MS**, evacuation **A**, unified sections (HOI/mortgage/closing/utilities/1031) populated.
