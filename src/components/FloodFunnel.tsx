@@ -454,6 +454,7 @@ function ReportPanel({
         <p className="mt-3 text-xs text-[#9bb0b8]">
           {justin.title} · {justin.market}
           {justin.email ? ` · ${justin.email}` : ""}
+          {justin.phone ? ` · ${justin.phone}` : ""}
         </p>
         <a
           href={justin.calendlyUrl}

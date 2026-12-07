@@ -64,5 +64,6 @@
 - **Production:** https://florida-flood-brief.vercel.app  
 - **Phase 5–6:** **done** (steps 23–26, 28); step 27 **blocked** (Cursor secrets bind)  
 - **Prototype (no approve gate):** https://florida-flood-brief.vercel.app · local http://127.0.0.1:3020/  
-- **Persistence:** timer stays armed; next wake queues Phase 7 only if new pending steps exist  
-- **Last updated:** 2026-12-06 ~19:35 America/Toronto
+- **Phase 7:** **done** (steps 29–31)  
+- **Persistence:** re-arm timer when new pending steps are queued; survive app close during in-progress phases  
+- **Last updated:** 2026-12-06 ~19:36 America/Toronto

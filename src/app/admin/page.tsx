@@ -91,7 +91,7 @@ export default function AdminPage() {
                 <tr>
                   <td className="px-3 py-4 text-[#9bb0b8]" colSpan={5}>
                     {storage === "memory-token"
-                      ? "No leads in this instance’s memory. Unlock a report on this same deployment, or attach Postgres for a durable inbox."
+                      ? "No leads in this instance’s memory. Unlock a report on this same deployment, or attach Postgres for a durable inbox (see docs/OPS-CHECKLIST.md)."
                       : "No searches yet."}
                   </td>
                 </tr>
