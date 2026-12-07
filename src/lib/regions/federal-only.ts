@@ -55,7 +55,7 @@ const SPECS: FederalSpec[] = [
   { code: "AZ", name: "Arizona", stateFips: "04", bbox: { minLng: -114.82, minLat: 31.33, maxLng: -109.04, maxLat: 37.0 }, note: "Phase 24 Wave C: heat/monsoon/wildfire; Maricopa Assessor public parcels live." },
   { code: "AR", name: "Arkansas", stateFips: "05", bbox: { minLng: -94.62, minLat: 33.0, maxLng: -89.64, maxLat: 36.5 }, note: "Phase 24 Wave B: severe wx + riverine; HOI/closing/utilities profiles; no local evac polygons." },
   // CA moved to california.ts (Tsunami Hazard Area adapter) — keep out of federal-only spread
-  { code: "CO", name: "Colorado", stateFips: "08", bbox: { minLng: -109.06, minLat: 36.99, maxLng: -102.04, maxLat: 41.0 }, note: "Phase 24 Wave C: hail/wildfire WUI; HOI/closing/utilities profiles; Denver assessor queued." },
+  { code: "CO", name: "Colorado", stateFips: "08", bbox: { minLng: -109.06, minLat: 36.99, maxLng: -102.04, maxLat: 41.0 }, note: "Phase 24 Wave C: hail/wildfire WUI; HOI/closing/utilities profiles; Denver ODC parcels live." },
   { code: "CT", name: "Connecticut", stateFips: "09", bbox: { minLng: -73.73, minLat: 40.99, maxLng: -71.79, maxLat: 42.05 } },
   { code: "DE", name: "Delaware", stateFips: "10", bbox: { minLng: -75.79, minLat: 38.45, maxLng: -74.98, maxLat: 39.84 } },
   { code: "DC", name: "District of Columbia", stateFips: "11", bbox: { minLng: -77.12, minLat: 38.79, maxLng: -76.91, maxLat: 38.99 } },
@@ -73,7 +73,7 @@ const SPECS: FederalSpec[] = [
   { code: "MO", name: "Missouri", stateFips: "29", bbox: { minLng: -95.77, minLat: 35.99, maxLng: -89.1, maxLat: 40.61 } },
   { code: "MT", name: "Montana", stateFips: "30", bbox: { minLng: -116.05, minLat: 44.36, maxLng: -104.04, maxLat: 49.0 }, note: "Phase 24 Wave C: wildfire WUI / winter; HOI/closing/utilities profiles." },
   { code: "NE", name: "Nebraska", stateFips: "31", bbox: { minLng: -104.05, minLat: 39.99, maxLng: -95.31, maxLat: 43.0 }, note: "Phase 24 Wave B: Plains hail/convective; HOI/closing/utilities profiles; no local evac polygons." },
-  { code: "NV", name: "Nevada", stateFips: "32", bbox: { minLng: -120.01, minLat: 35.0, maxLng: -114.04, maxLat: 42.0 }, note: "Phase 24 Wave C: desert heat/wildfire; HOI/closing/utilities profiles; Clark assessor queued." },
+  { code: "NV", name: "Nevada", stateFips: "32", bbox: { minLng: -120.01, minLat: 35.0, maxLng: -114.04, maxLat: 42.0 }, note: "Phase 24 Wave C: desert heat/wildfire; HOI/closing/utilities profiles; Clark GISMO APN/acres live." },
   { code: "NH", name: "New Hampshire", stateFips: "33", bbox: { minLng: -72.56, minLat: 42.7, maxLng: -70.7, maxLat: 45.31 } },
   { code: "NJ", name: "New Jersey", stateFips: "34", bbox: { minLng: -75.56, minLat: 38.93, maxLng: -73.89, maxLat: 41.36 } },
   { code: "NM", name: "New Mexico", stateFips: "35", bbox: { minLng: -109.05, minLat: 31.33, maxLng: -103.0, maxLat: 37.0 }, note: "Phase 24 Wave C: wildfire/hail/drought; HOI/closing/utilities profiles." },
