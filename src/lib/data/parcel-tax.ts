@@ -1497,14 +1497,104 @@ async function lookupDenver(
   }
 }
 
+const CLARK_NV_GISMO_URL =
+  "https://maps.clarkcountynv.gov/arcgis/rest/services/GISMO/AssessorMapv2/FeatureServer/1/query";
+const CLARK_NV_AOEXT_URL =
+  "https://maps.clarkcountynv.gov/arcgis/rest/services/OpenDoor/AORes_Comm/FeatureServer/2/query";
+
+/** NV assessed (TOTVAL) is 35% of taxable value per NRS 361.225 / AOExtract docs. */
+const CLARK_NV_ASSESSMENT_RATIO = 0.35;
+
+async function queryClarkAoextByApn(
+  apn: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = apn.replace(/'/g, "''");
+  const url = new URL(CLARK_NV_AOEXT_URL);
+  url.searchParams.set("where", `APN='${safe}'`);
+  url.searchParams.set(
+    "outFields",
+    "APN,TOTVAL,LANDVAL,IMPVAL,CEVAL,strno,strdir,strname,strtype,strunit,ASSDYR,TAXDIST",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) throw new Error(`Clark aoext_v HTTP ${res.status}`);
+  const json = (await res.json()) as {
+    error?: { message?: string };
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  if (json.error?.message) throw new Error(`Clark aoext_v: ${json.error.message}`);
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function queryClarkAoextByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street) return null;
+  const m = street.match(/^(\d+)\s+(?:([NSEW]|NE|NW|SE|SW)\s+)?(.+)$/);
+  if (!m) return null;
+  const house = m[1];
+  const dir = m[2] ?? "";
+  let name = m[3]
+    .replace(/\b(STREET|ST|AVENUE|AVE|BOULEVARD|BLVD|DRIVE|DR|ROAD|RD|LANE|LN|WAY|COURT|CT|PLACE|PL|CIRCLE|CIR|PARKWAY|PKWY|HIGHWAY|HWY)\b.*$/i, "")
+    .trim()
+    .replace(/\s+/g, " ");
+  // Strip trailing street type tokens already removed; also drop leading dir if duplicated
+  name = name.replace(/^(N|S|E|W|NE|NW|SE|SW)\s+/, "").trim();
+  if (!name || name.length < 2) return null;
+  const nameSafe = name.replace(/'/g, "''");
+  const dirClause = dir
+    ? ` AND UPPER(TRIM(strdir))='${dir.replace(/'/g, "''")}'`
+    : "";
+  const url = new URL(CLARK_NV_AOEXT_URL);
+  url.searchParams.set(
+    "where",
+    `strno=${house}${dirClause} AND UPPER(TRIM(strname)) LIKE '${nameSafe}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "APN,TOTVAL,LANDVAL,IMPVAL,CEVAL,strno,strdir,strname,strtype,strunit,ASSDYR,TAXDIST",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("orderByFields", "TOTVAL DESC");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+function formatClarkSitus(attrs: Record<string, unknown>): string | null {
+  const no = readAttr(attrs, "strno");
+  const dir = readAttr(attrs, "strdir");
+  const name = readAttr(attrs, "strname");
+  const typ = readAttr(attrs, "strtype");
+  const unit = readAttr(attrs, "strunit");
+  const parts = [no, dir, name, typ, unit != null ? `UNIT ${unit}` : null]
+    .filter((x) => x != null && String(x).trim())
+    .map((x) => String(x).trim());
+  return parts.length ? parts.join(" ") : null;
+}
+
 async function lookupClarkCountyNv(
   lat: number,
   lng: number,
+  address?: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Clark County NV GISMO AssessorMapv2 Parcels (public)";
+  const source = "Clark County NV GISMO + OpenDoor aoext_v (public)";
   try {
     const attrs = await queryArcGisPoint<Record<string, unknown>>(
-      "https://maps.clarkcountynv.gov/arcgis/rest/services/GISMO/AssessorMapv2/FeatureServer/1/query",
+      CLARK_NV_GISMO_URL,
       lat,
       lng,
     );
@@ -1516,8 +1606,44 @@ async function lookupClarkCountyNv(
       };
     }
     const apn = readAttr(attrs, "APN");
-    const acres = num(readAttr(attrs, "ASSR_ACRES")) ?? num(readAttr(attrs, "CALC_ACRES"));
+    const acres =
+      num(readAttr(attrs, "ASSR_ACRES")) ?? num(readAttr(attrs, "CALC_ACRES"));
     const apnStr = apn != null ? String(apn).trim() : null;
+
+    let aoext: Record<string, unknown> | null = null;
+    let valueJoin: "apn" | "address" | "none" = "none";
+    if (apnStr) {
+      aoext = await queryClarkAoextByApn(apnStr);
+      if (aoext) valueJoin = "apn";
+    }
+    if (!aoext && address) {
+      aoext = await queryClarkAoextByAddress(address);
+      if (aoext) valueJoin = "address";
+    }
+
+    const totval = aoext ? num(readAttr(aoext, "TOTVAL")) : null;
+    const assessed = totval != null && totval > 0 ? Math.round(totval) : null;
+    const taxable =
+      assessed != null
+        ? Math.round(assessed / CLARK_NV_ASSESSMENT_RATIO)
+        : null;
+    const year = aoext ? num(readAttr(aoext, "ASSDYR")) : null;
+    const situs = aoext ? formatClarkSitus(aoext) : null;
+    const taxDist =
+      readAttr(attrs, "TAX_DIST") ?? (aoext ? readAttr(aoext, "TAXDIST") : null);
+    const aoextApn = aoext ? readAttr(aoext, "APN") : null;
+    const valueApn =
+      aoextApn != null ? String(aoextApn).trim() : null;
+
+    const valuesNote =
+      assessed != null
+        ? valueJoin === "apn"
+          ? "OpenDoor aoext_v TOTVAL (assessed) joined by GISMO APN; taxable/just ≈ TOTVAL÷0.35 (NRS 361.225)."
+          : `OpenDoor aoext_v TOTVAL joined by situs address (aoext APN ${valueApn ?? "n/a"}; GISMO APN ${apnStr ?? "n/a"}). Taxable/just ≈ TOTVAL÷0.35.`
+        : apnStr
+          ? `GISMO APN ${apnStr} has no TOTVAL row in OpenDoor aoext_v — assessed values unavailable on public extract for this parcel.`
+          : "Public GISMO APN/acres only; OpenDoor aoext_v TOTVAL unavailable.";
+
     return {
       status: "ok",
       source,
@@ -1525,25 +1651,25 @@ async function lookupClarkCountyNv(
         county: "Clark",
         regionCode: "NV",
         parcelId: apnStr,
-        situsAddress: null,
-        assessedUsd: null,
-        taxableUsd: null,
-        marketOrJustUsd: null,
+        situsAddress: situs,
+        assessedUsd: assessed,
+        taxableUsd: taxable,
+        marketOrJustUsd: taxable,
         taxAmountUsd: null,
         taxAmountEstimated: false,
-        valuationYear: null,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
         history: [
           {
-            year: null,
-            assessedUsd: null,
-            taxableUsd: null,
-            marketOrJustUsd: null,
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: assessed,
+            taxableUsd: taxable,
+            marketOrJustUsd: taxable,
             taxAmountUsd: null,
-            note: "Public GISMO layer exposes APN/acres only — valuation via Assessor portal.",
+            note: valuesNote,
           },
         ],
         acres,
-        landUse: readAttr(attrs, "TAX_DIST") != null ? `Tax dist ${readAttr(attrs, "TAX_DIST")}` : null,
+        landUse: taxDist != null ? `Tax dist ${taxDist}` : null,
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -1555,9 +1681,13 @@ async function lookupClarkCountyNv(
           : "https://www.clarkcountynv.gov/government/assessor/property_search/real-property-records",
         imapLabel: "Clark County Assessor parcel detail",
         method:
-          "Point query on public Clark County AssessorMapv2 FeatureServer (APN geometry; values not on public layer).",
+          assessed != null
+            ? "GISMO AssessorMapv2 point → OpenDoor aoext_v TOTVAL (assessed); taxable/just = TOTVAL÷0.35."
+            : "Point query on GISMO AssessorMapv2; aoext_v had no TOTVAL for this APN/address.",
         disclaimer:
-          "Clark County public parcel ID/acres only — not a tax bill. Open Assessor portal for assessed values.",
+          assessed != null
+            ? "Clark TOTVAL is assessed value (35% of taxable). Taxable/just estimate = TOTVAL÷0.35 — educational, not a tax bill, listing price, or appraisal."
+            : "Clark County public GISMO exposes APN/acres; this parcel has no OpenDoor aoext_v TOTVAL. Open Assessor portal for values.",
       },
     };
   } catch (e) {
@@ -1885,9 +2015,7 @@ async function lookupKingWa(
 const MULTNOMAH_OR_TAXLOTS_URL =
   "https://services2.arcgis.com/McQ0OlIABe29rJJy/arcgis/rest/services/Taxlots_(Public)/FeatureServer/3/query";
 
-async function queryMultnomahOrByAddress(
-  address: string,
-): Promise<Record<string, unknown> | null> {
+function normalizeMultnomahStreet(address: string): string | null {
   const street = address
     .split(",")[0]
     ?.trim()
@@ -1895,30 +2023,86 @@ async function queryMultnomahOrByAddress(
     .replace(/\./g, "")
     .replace(/\s+/g, " ");
   if (!street || street.length < 5) return null;
+  return street
+    .replace(/\bAVENUE\b/g, "AVE")
+    .replace(/\bSTREET\b/g, "ST")
+    .replace(/\bBOULEVARD\b/g, "BLVD")
+    .replace(/\bDRIVE\b/g, "DR")
+    .replace(/\bROAD\b/g, "RD")
+    .replace(/\bLANE\b/g, "LN")
+    .replace(/\bCOURT\b/g, "CT")
+    .replace(/\bPLACE\b/g, "PL")
+    .replace(/\bCIRCLE\b/g, "CIR")
+    .replace(/\bPARKWAY\b/g, "PKWY");
+}
+
+async function queryMultnomahOrByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = normalizeMultnomahStreet(address);
+  if (!street) return null;
   const safe = street.replace(/'/g, "''");
   const outFields =
     "TLID,SITEADDR,SITECITY,SITEZIP,TOTALVAL,ASSESSVAL,LANDVAL,BLDGVAL,YEARBUILT,SALEPRICE,BLDGSQFT,A_T_ACRES,LANDUSE,SALEDATE,COUNTY";
 
   const tryWhere = async (where: string) => {
-    const url = new URL(MULTNOMAH_OR_TAXLOTS_URL);
-    url.searchParams.set("where", where);
-    url.searchParams.set("outFields", outFields);
-    url.searchParams.set("returnGeometry", "false");
-    url.searchParams.set("resultRecordCount", "1");
-    url.searchParams.set("f", "json");
-    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      features?: Array<{ attributes: Record<string, unknown> }>;
-    };
-    return json.features?.[0]?.attributes ?? null;
+    let lastErr: string | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const url = new URL(MULTNOMAH_OR_TAXLOTS_URL);
+        url.searchParams.set("where", where);
+        url.searchParams.set("outFields", outFields);
+        url.searchParams.set("returnGeometry", "false");
+        url.searchParams.set("resultRecordCount", "1");
+        url.searchParams.set("f", "json");
+        const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+        if (!res.ok) {
+          lastErr = `HTTP ${res.status}`;
+          continue;
+        }
+        const json = (await res.json()) as {
+          error?: { message?: string };
+          features?: Array<{ attributes: Record<string, unknown> }>;
+        };
+        if (json.error?.message) {
+          lastErr = json.error.message;
+          continue;
+        }
+        return json.features?.[0]?.attributes ?? null;
+      } catch (e) {
+        lastErr = e instanceof Error ? e.message : "request failed";
+      }
+    }
+    if (lastErr) throw new Error(`Multnomah taxlot query: ${lastErr}`);
+    return null;
   };
 
-  // COUNTY='M' = Multnomah in Metro RLIS taxlots
+  // COUNTY='M' = Multnomah in Metro RLIS taxlots (WKID 2913 — plain 4326 point misses without buffer)
   const prefix = await tryWhere(
     `COUNTY='M' AND UPPER(SITEADDR) LIKE '${safe}%'`,
   );
   if (prefix) return prefix;
+
+  const m = street.match(/^(\d+)\s+(.+)$/);
+  if (m) {
+    const numSafe = m[1].replace(/'/g, "''");
+    const restSafe = m[2].replace(/'/g, "''");
+    const structured = await tryWhere(
+      `COUNTY='M' AND UPPER(SITEADDR) LIKE '${numSafe} ${restSafe}%'`,
+    );
+    if (structured) return structured;
+    // Drop street type for fuzzy ("1234 NW 25TH" vs "1234 NW 25TH AVE")
+    const bareRest = restSafe
+      .replace(/\b(AVE|ST|BLVD|DR|RD|LN|CT|PL|CIR|PKWY|WAY|HWY)\b\s*$/g, "")
+      .trim();
+    if (bareRest && bareRest !== restSafe) {
+      const bare = await tryWhere(
+        `COUNTY='M' AND UPPER(SITEADDR) LIKE '${numSafe} ${bareRest}%'`,
+      );
+      if (bare) return bare;
+    }
+  }
+
   return tryWhere(`COUNTY='M' AND UPPER(SITEADDR) LIKE '%${safe}%'`);
 }
 
@@ -1931,6 +2115,7 @@ async function lookupMultnomahOr(
   try {
     let attrs = await queryMultnomahOrByAddress(address);
     if (!attrs) {
+      // Layer is Oregon State Plane (2913); queryArcGisPoint retries with meter buffers.
       const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
         MULTNOMAH_OR_TAXLOTS_URL,
         lat,
@@ -1945,7 +2130,8 @@ async function lookupMultnomahOr(
       return {
         status: "unavailable",
         source,
-        note: "No Multnomah County taxlot matched this address/point.",
+        note:
+          "No Multnomah County taxlot matched this address/point (Metro RLIS Taxlots_(Public) COUNTY='M'; WKID 2913 buffered point).",
       };
     }
     const tlid = readAttr(attrs, "TLID");
@@ -2754,18 +2940,36 @@ async function queryMeckNcByAddress(
     "parcelid,pid,nc_pin,totalvalue,totmarkval,totlandval,totalbldgval,saleprice,saledate,address,streetnumber,streetname,loccity,zipcode,yearid,yearbuilt,heatedarea,gisacres,landuse_description,deed_book,deed_page";
 
   const tryWhere = async (where: string) => {
-    const url = new URL(MECK_NC_PARCELS_URL);
-    url.searchParams.set("where", where);
-    url.searchParams.set("outFields", outFields);
-    url.searchParams.set("returnGeometry", "false");
-    url.searchParams.set("resultRecordCount", "1");
-    url.searchParams.set("f", "json");
-    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      features?: Array<{ attributes: Record<string, unknown> }>;
-    };
-    return json.features?.[0]?.attributes ?? null;
+    let lastErr: string | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const url = new URL(MECK_NC_PARCELS_URL);
+        url.searchParams.set("where", where);
+        url.searchParams.set("outFields", outFields);
+        url.searchParams.set("returnGeometry", "false");
+        url.searchParams.set("resultRecordCount", "1");
+        url.searchParams.set("f", "json");
+        const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+        if (!res.ok) {
+          lastErr = `HTTP ${res.status}`;
+          continue;
+        }
+        const json = (await res.json()) as {
+          error?: { message?: string };
+          features?: Array<{ attributes: Record<string, unknown> }>;
+        };
+        if (json.error?.message) {
+          lastErr = json.error.message;
+          continue;
+        }
+        return json.features?.[0]?.attributes ?? null;
+      } catch (e) {
+        // Host must be meckgis.mecklenburgcountync.gov (maps.mecknc.gov → ENOTFOUND)
+        lastErr = e instanceof Error ? e.message : "request failed";
+      }
+    }
+    if (lastErr) throw new Error(`Mecklenburg camadata query: ${lastErr}`);
+    return null;
   };
 
   // Prefer situs prefix match (avoids "%100 N TRYON%" false hits via point fallback only)
@@ -2823,7 +3027,8 @@ async function lookupMeckNc(
       return {
         status: "unavailable",
         source,
-        note: "No Mecklenburg County parcel matched this address/point.",
+        note:
+          "No Mecklenburg County parcel matched this address/point (meckgis TaxParcel_camadata).",
       };
     }
     const parcelId = readAttr(attrs, "parcelid") ?? readAttr(attrs, "pid");
@@ -3462,7 +3667,7 @@ export async function lookupParcelTax(input: {
         input.lat >= 35.9 &&
         input.lat <= 36.4));
   if (clarkHint) {
-    return lookupClarkCountyNv(input.lat, input.lng);
+    return lookupClarkCountyNv(input.lat, input.lng, input.address);
   }
 
   const alleghenyHint =

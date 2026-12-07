@@ -120,6 +120,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 83 | done | Phase 24l: Mecklenburg County NC TaxParcel_camadata (totmarkval/totalvalue → Assessed Just Value); Cook still blocked; production still awaiting Vercel redeploy |
 | 84 | done | Phase 24m: Multnomah OR Metro RLIS Taxlots (TOTALVAL → Assessed Just Value; COUNTY='M'); Travis TCAD_public lacks value fields; Cook still blocked; production still awaiting Vercel redeploy |
 | 85 | pending | Phase 24n: next public assessor deepen (Bexar TX / Hillsborough FL deepen / territory PR first-pass) or fix Hennepin/Milwaukee live errors after redeploy; skip counsel/secrets/Vercel/Cook |
+| 86 | done | Local fix pass (no deploy): FEMA NFHL retry+curl HTTP/1.1; Clark aoext_v TOTVAL÷0.35; Multnomah/Meck harden — prod Mult/Meck still `adapter not enabled` until redeploy |
 
 
 ## Blockers log
@@ -151,7 +152,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Contact branding:** PAP USA (Parcel and Property USA) on nav/report/privacy contact lines
 - **Production:** still shows **Listing price driver** / flood-brief About / no PAP USA (redeploy pending); live HTML+JS match `bb980bf` rebrand era, not tip Assessed Just Value UI (`423afcb`+ / tip `27f4218`+)
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~15:30 America/Toronto · Multnomah OR assessor; production still awaiting Vercel redeploy
+- **Last updated:** 2026-12-07 ~15:45 America/Toronto · FEMA/Clark/Mult/Meck local fix pass; production still awaiting Vercel redeploy (Mult/Meck still show adapter-not-enabled)
 - **Price display:** Assessed Just Value headlines every market when assessor returns just/market; county name in parentheses after every price amount
 
 ## Mortgage rates (nationwide)

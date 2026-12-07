@@ -7,6 +7,28 @@
 
 ---
 
+## 2026-12-07 — FEMA TLS + Clark aoext_v + Multnomah/Meck harden (local fix pass)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/fema.ts` | NFHL Node `fetch` ×3 with cause codes; curl `--http1.1` fallback when `ECONNRESET` / `UND_ERR_CONNECT_TIMEOUT` / bare `fetch failed` |
+| `src/lib/data/parcel-tax.ts` | Clark GISMO APN → OpenDoor `aoext_v` `TOTVAL` join (address fallback); NV taxable/just = `TOTVAL÷0.35` (NRS 361.225 / AOExtract); Multnomah street-type normalize + retries; Mecklenburg camadata retries (host `meckgis.mecklenburgcountync.gov`) |
+
+### Exact errors diagnosed (America/Toronto)
+
+| Market | Exact message | Root cause |
+|--------|---------------|------------|
+| Multnomah OR (prod) | `skipped` — `County assessor adapter not enabled for this market yet. … Denver, Clark NV, Allegheny).` | Production still on pre-Multnomah tip (list stops at Allegheny); tip adapter returns TOTALVAL locally |
+| Mecklenburg NC (prod) | Same `County assessor adapter not enabled…` | Same deploy lag; tip adapter returns totmarkval locally |
+| FEMA (local Node) | `fetch failed` with cause `ECONNRESET` / `UND_ERR_CONNECT_TIMEOUT` to `hazards.fema.gov` | Intermittent TLS to FEMA ArcGIS from Node; curl HTTP/1.1 recovers |
+| Clark NV Venetian APN `16216299004` | GISMO APN ok; `aoext_v` has **no** `TOTVAL` row | Public extract gap for that Strip APN — disclose, do not invent from neighboring situs |
+
+### Premium / scoring
+
+No formula change. NV Assessed Just Value headline uses taxable ≈ assessed÷0.35 when `TOTVAL` present.
+
 ## 2026-12-07 — Soft-preview price chrome vs Assessed Just Value
 
 ### Original design / UI
