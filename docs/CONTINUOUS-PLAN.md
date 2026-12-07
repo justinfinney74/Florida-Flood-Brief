@@ -62,6 +62,12 @@
 | 41 | pending | Phase 11c: optional soft-preview HOI teaser (keep full property-type table post-unlock) |
 | 42 | done | Phase 12: 1031 exchange step-by-step numerical walkthrough in unlocked brief |
 | 43 | pending | Phase 12b: optional second scenario (vacation-home / related-party failure cases) |
+| 44 | pending | Phase 13a: enable AL multi-layer Zone A/B/C evacuation adapter + smoke |
+| 45 | pending | Phase 13b: enable MS after verified coastal polygon service + smoke |
+| 46 | pending | Phase 13c: enable LA after parish/coastal polygon layer + smoke |
+| 47 | pending | Phase 13d: federal-only mode for remaining inland states (FEMA+USGS+claims; evac=none) |
+| 48 | pending | Phase 14: West Coast wave — CA / OR / WA (Seattle area) StateConfigs with evacuation polygons + state-code routing (same pattern as FL/GA/VA/MD) |
+| 49 | pending | Phase 14b: expand smoke-markets for CA/OR/WA coastal sample addresses |
 
 
 ## Blockers log
@@ -83,8 +89,9 @@
 - **Phase 7:** **done** (steps 29–31)  
 - **Persistence:** re-arm timer when new pending steps are queued; survive app close during in-progress phases  
 - **Phase 8:** **done** (step 32) · step 27 still blocked
-- **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled; AL/MS stubs)  
-- **Last updated:** 2026-12-07 ~12:40 America/Toronto
+- **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled; AL/MS stubs)
+- **Next geo:** Phase 13 inland Gulf (AL → MS → LA → federal-only), then **Phase 14 West Coast (CA / OR / WA Seattle)**
+- **Last updated:** 2026-12-07 ~12:45 America/Toronto
 
 ## Mortgage rates (nationwide)
 
@@ -133,3 +140,21 @@
 - QI requirement, eligibility (investment use), equal-or-up value/equity for full deferral
 
 **Joins:** Flood brief + HOI estimate + mortgage P&I + 1031 walkthrough for Justin deal conversations.
+
+## Geographic expansion roadmap
+
+Order of market expansion (do not skip ahead of data readiness):
+
+1. **Done — Atlantic/Gulf coastal wave:** FL (live), GA/VA/MD (live), NC/SC/TX coastal pilot (live); AL/MS/LA stubs until polygon adapters are ready.
+2. **Next — Inland Gulf completion (Phase 13):**
+   - **Alabama:** multi-layer Zone A/B/C ArcGIS adapter → enable + smoke
+   - **Mississippi:** verified coastal evacuation polygon → enable + smoke
+   - **Louisiana:** parish/coastal **polygon** layer (phases ≠ lettered zones today) → enable + smoke
+   - **Federal-only inland:** remaining states with FEMA NFHL + USGS EPQS + OpenFEMA claims; `evacuation.kind = none` with clear disclosure
+3. **Then — West Coast wave (Phase 14):**
+   - **California, Oregon, Washington (Seattle area)**
+   - Same pattern as FL/GA/VA/MD: `StateConfig` in `src/lib/regions/`, verified public evacuation (or tsunami/coastal) **polygons**, Census **state-code routing** preferred over bbox, national FEMA/USGS/claims unchanged
+   - Register → field-map ArcGIS (or equivalent) → `enabled: true` → `scripts/smoke-markets.mjs` samples → CI
+   - Expect different hazard framing (tsunami / coastal flood / wildfire adjacency notes may differ from Atlantic hurricane letter zones); keep educational disclosures
+
+**Architecture rule:** add states via config + adapters only — do not rewrite the report pipeline.

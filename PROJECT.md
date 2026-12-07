@@ -12,7 +12,8 @@ The brief pulls public risk context (FEMA flood zone, elevation, evacuation / su
 
 ## Markets
 
-- **Live intent:** Florida, Georgia, Virginia, Maryland, Carolinas; TX coastal pilot; more US states via region config  
+- **Live intent:** Florida, Georgia, Virginia, Maryland, Carolinas; TX coastal pilot; more US states via region config
+- **Roadmap next:** AL → MS → LA → federal-only inland, then **West Coast (CA / OR / WA Seattle)** with evacuation polygons + state-code routing
 - **Later:** additional US states via region config, not a pipeline rewrite
 
 ## Stack

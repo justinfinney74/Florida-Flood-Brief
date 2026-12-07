@@ -167,3 +167,9 @@ Homeowners heuristic is separate from NFIP/flood educational band and from natio
 ### Note
 
 Illustrative only — not tax advice. Anchors scenario to the researched address string for deal context.
+
+## 2026-12-07 — Roadmap: West Coast after inland Gulf
+
+### Plan decision
+
+After Alabama, Mississippi, Louisiana enablement and federal-only inland coverage, the next geography wave is **California, Oregon, and Washington (Seattle area)** using the same `StateConfig` + evacuation polygon + Census state-code routing pattern as FL/GA/VA/MD. Recorded in `docs/CONTINUOUS-PLAN.md` steps 44–49.
