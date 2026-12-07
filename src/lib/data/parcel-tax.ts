@@ -2213,6 +2213,183 @@ async function lookupMultnomahOr(
   }
 }
 
+/** Marion County OR (Salem) — not covered by Portland Metro RLIS Taxlots. */
+const MARION_OR_PARCELS_URL =
+  "https://services1.arcgis.com/sYGZnQPdJ0azuLyn/arcgis/rest/services/Parcels_OpenDataView/FeatureServer/0/query";
+
+async function queryMarionOrByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const m = street.match(/^(\d+)\s+(.+)$/);
+  if (!m) return null;
+  const house = Number(m[1]);
+  if (!Number.isFinite(house)) return null;
+  const rest = m[2]
+    .replace(/\bAVENUE\b/g, "AVE")
+    .replace(/\bSTREET\b/g, "ST")
+    .replace(/\bBOULEVARD\b/g, "BLVD")
+    .replace(/\bDRIVE\b/g, "DR")
+    .replace(/\bROAD\b/g, "RD")
+    .trim();
+  const restSafe = rest.replace(/'/g, "''");
+
+  const tryWhere = async (where: string) => {
+    const url = new URL(MARION_OR_PARCELS_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set(
+      "outFields",
+      "TAXLOT,TAXACCT,STREETNUM,SITUS,SITUSCSZ,CITY,RMVTOTAL,ASSDVAL,YEARBUILT,BLDGAREA,ACRES,PROPCLASS,REFLINK,MAPLINK",
+    );
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "1");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      error?: { message?: string };
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    if (json.error?.message) throw new Error(json.error.message);
+    return json.features?.[0]?.attributes ?? null;
+  };
+
+  // SITUS is full "555 LIBERTY ST SE" — STREETNUM is numeric house
+  const prefix = await tryWhere(
+    `STREETNUM=${house} AND UPPER(SITUS) LIKE '${house} ${restSafe}%'`,
+  );
+  if (prefix) return prefix;
+
+  const bare = restSafe
+    .replace(/\b(AVE|ST|BLVD|DR|RD|LN|CT|PL|CIR|PKWY|WAY|HWY)\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (bare) {
+    const byName = await tryWhere(
+      `STREETNUM=${house} AND UPPER(SITUS) LIKE '%${bare}%'`,
+    );
+    if (byName) return byName;
+  }
+  return null;
+}
+
+async function lookupMarionOr(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Marion County OR Parcels_OpenDataView (Assessor open data)";
+  try {
+    let attrs = await queryMarionOrByAddress(address);
+    if (!attrs) {
+      attrs = await queryArcGisPoint<Record<string, unknown>>(
+        MARION_OR_PARCELS_URL,
+        lat,
+        lng,
+      );
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Marion County OR parcel matched this address/point.",
+      };
+    }
+    const taxlot = readAttr(attrs, "TAXLOT");
+    const taxacct = readAttr(attrs, "TAXACCT");
+    const parcelIdStr =
+      taxlot != null
+        ? String(taxlot).trim()
+        : taxacct != null
+          ? String(taxacct).trim()
+          : null;
+    const situs = readAttr(attrs, "SITUS");
+    const situsCsz = readAttr(attrs, "SITUSCSZ");
+    const rmv = num(readAttr(attrs, "RMVTOTAL"));
+    const assessedRaw = num(readAttr(attrs, "ASSDVAL"));
+    // Exempt/public parcels may publish ASSDVAL=0 while RMV is populated
+    const market = rmv != null && rmv > 0 ? Math.round(rmv) : null;
+    const assessed =
+      assessedRaw != null && assessedRaw > 0 ? Math.round(assessedRaw) : null;
+    const yearBuilt = num(readAttr(attrs, "YEARBUILT"));
+    const sqft = num(readAttr(attrs, "BLDGAREA"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const propClass = readAttr(attrs, "PROPCLASS");
+    const reflink = readAttr(attrs, "REFLINK");
+    const situsFull = [situs, situsCsz]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(", ");
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Marion",
+        regionCode: "OR",
+        parcelId: parcelIdStr,
+        situsAddress: situsFull || null,
+        assessedUsd: assessed,
+        taxableUsd: assessed,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: assessed,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? assessed == null
+                  ? "Marion OR RMVTOTAL (real market) — ASSDVAL is 0/exempt on this feature; RMV used for Assessed Just Value headline."
+                  : "Marion OR RMVTOTAL (real market) / ASSDVAL — educational Assessed Just Value headline; not a listing price."
+                : "Marion OR parcel matched; RMVTOTAL unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: propClass != null ? `Prop class ${propClass}` : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          reflink != null
+            ? String(reflink)
+            : taxacct != null
+              ? `https://mcasr.co.marion.or.us/PropertySummary.aspx?pid=${encodeURIComponent(String(taxacct))}&da=true`
+              : "https://www.co.marion.or.us/AO/",
+        imapLabel: taxacct
+          ? `Marion County OR Assessor (acct ${taxacct})`
+          : "Marion County OR Assessor",
+        method:
+          "Address (STREETNUM+SITUS) then point query on Marion County OR Parcels_OpenDataView (RMVTOTAL → Assessed Just Value).",
+        disclaimer:
+          "Marion OR RMV/assessed figures are for tax assessment — not a listing price, appraisal quote, or insurance quote. Confirm with Marion County Assessment.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Marion County OR parcel request failed",
+    };
+  }
+}
+
 const FULTON_GA_PARCELS_URL =
   "https://gismaps.fultoncountyga.gov/arcgispub2/rest/services/Tax/Tax_ParcelCurrentDigest_GCS_WGS_1984/MapServer/0/query";
 
@@ -2676,14 +2853,28 @@ async function lookupMilwaukee(
     const taxkey = readAttr(attrs, "Taxkey");
     const parcelIdStr = taxkey != null ? String(taxkey).trim() : null;
     const situs = readAttr(attrs, "Parcel_Addr");
-    const fair = num(readAttr(attrs, "Fair_Mkt_Val"));
-    const assessed = num(readAttr(attrs, "AssessedValue"));
-    const just = fair && fair > 0 ? fair : assessed;
+    const fairRaw = num(readAttr(attrs, "Fair_Mkt_Val"));
+    const assessedRaw = num(readAttr(attrs, "AssessedValue"));
+    const landRaw = num(readAttr(attrs, "LandValue"));
+    const impRaw = num(readAttr(attrs, "ImpValue"));
+    // Tax-exempt / public parcels often publish literal 0 — treat as unavailable, not $0 just value.
+    const fair = fairRaw != null && fairRaw > 0 ? Math.round(fairRaw) : null;
+    const assessed =
+      assessedRaw != null && assessedRaw > 0 ? Math.round(assessedRaw) : null;
+    const landImp =
+      landRaw != null || impRaw != null
+        ? Math.round((landRaw ?? 0) + (impRaw ?? 0))
+        : null;
+    const landImpPositive = landImp != null && landImp > 0 ? landImp : null;
+    const just = fair ?? assessed ?? landImpPositive;
     const year = num(readAttr(attrs, "Tax_Yr"));
     const acres = num(readAttr(attrs, "Acres"));
-    const taxAmt = num(readAttr(attrs, "Net_Tax"));
+    const taxAmtRaw = num(readAttr(attrs, "Net_Tax"));
+    const taxAmt = taxAmtRaw != null && taxAmtRaw > 0 ? Math.round(taxAmtRaw) : null;
     const landUse = readAttr(attrs, "Zoning_Desc");
     const imap = readAttr(attrs, "Parcel_Info_Link");
+    const zeroPublished =
+      (fairRaw === 0 || assessedRaw === 0) && just == null;
 
     return {
       status: "ok",
@@ -2706,9 +2897,10 @@ async function lookupMilwaukee(
             taxableUsd: assessed,
             marketOrJustUsd: just,
             taxAmountUsd: taxAmt,
-            note:
-              just != null
-                ? "Milwaukee Fair_Mkt_Val (fallback AssessedValue) — educational Assessed Just Value headline; not a listing price."
+            note: zeroPublished
+              ? "Milwaukee LIO publishes Fair_Mkt_Val/AssessedValue = 0 (common for tax-exempt / public parcels) — Assessed Just Value withheld."
+              : just != null
+                ? "Milwaukee Fair_Mkt_Val (fallback AssessedValue / Land+Imp) — educational Assessed Just Value headline; not a listing price."
                 : "Milwaukee parcel matched; fair market / assessed value unavailable on this feature.",
           },
         ],
@@ -2728,7 +2920,7 @@ async function lookupMilwaukee(
               : "https://lio.milwaukeecountywi.gov/",
         imapLabel: "Milwaukee County / City assessment parcel card",
         method:
-          "Address then point query on Milwaukee County LIO Parcels_w_Officials FeatureServer (Fair_Mkt_Val / AssessedValue).",
+          "Address then point query on Milwaukee County LIO Parcels_w_Officials FeatureServer (Fair_Mkt_Val / AssessedValue; zeros treated as unavailable).",
         disclaimer:
           "Milwaukee fair market / assessed values are for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with Milwaukee County / City Assessor.",
       },
@@ -3624,6 +3816,22 @@ export async function lookupParcelTax(input: {
     return lookupKingWa(input.lat, input.lng, input.address);
   }
 
+  // Marion OR (Salem) — distinct from Marion IN (Indianapolis); Metro RLIS does not cover Salem
+  const marionOrHint =
+    input.regionCode === "OR" &&
+    (county.includes("MARION") ||
+      addr.includes("SALEM") ||
+      addr.includes("KEIZER") ||
+      addr.includes("WOODBURN") ||
+      addr.includes("SILVERTON") ||
+      (input.lng >= -123.3 &&
+        input.lng <= -122.55 &&
+        input.lat >= 44.7 &&
+        input.lat <= 45.15));
+  if (marionOrHint) {
+    return lookupMarionOr(input.lat, input.lng, input.address);
+  }
+
   const multnomahHint =
     input.regionCode === "OR" &&
     (county.includes("MULTNOMAH") ||
@@ -3804,6 +4012,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR).",
   };
 }

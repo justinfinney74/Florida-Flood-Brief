@@ -7,6 +7,30 @@
 
 ---
 
+## 2026-12-07 — Eight-county assessor triage + Marion OR + Milwaukee zeros + Avenue A geocode
+
+### Exact errors (America/Toronto)
+
+| County | What was wrong | Fix |
+|--------|----------------|-----|
+| Multnomah OR | Prod `skipped`: adapter not enabled (pre-tip deploy). Tip already OK | Tip harden already landed; **needs Justin Vercel redeploy** |
+| Marion OR | **No adapter** — Salem outside Metro RLIS; tip returned adapter-not-enabled | New `Parcels_OpenDataView` adapter (`RMVTOTAL` → just; `ASSDVAL` when >0) |
+| Mecklenburg NC | Prod adapter-not-enabled; tip OK | Redeploy |
+| Fulton GA | Prod adapter-not-enabled (+ intermittent FEMA `fetch failed`); tip OK | Redeploy; FEMA curl fallback already shipped |
+| King WA | Prod adapter-not-enabled; tip OK | Redeploy |
+| Franklin OH | Prod adapter-not-enabled; tip OK (`100 N High St`) | Redeploy |
+| Hennepin MN | Prod adapter-not-enabled; tip OK | Redeploy |
+| Milwaukee WI | Tip returned `$0` just value for tax-exempt City Hall (`Fair_Mkt_Val=0`) | Treat ≤0 as unavailable + disclose; residential Bartlett still ~$633.5k |
+| Avenue A Bradenton | `1234 Avenue A` is **not a real Manatee parcel**; Census correctly fails. `2413 Avenue A` works | Nominatim house-number-gated fallback + lettered-avenue candidates; do not invent 1234 |
+
+### Original code
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Marion OR OpenDataView; Milwaukee zero-value withhold |
+| `src/lib/data/geocode.ts` | Lettered-avenue Census candidates + Nominatim fallback (house # required) |
+| `src/lib/types.ts` | `GeocodeResult.provider` includes `nominatim` |
+
 ## 2026-12-07 — FEMA TLS + Clark aoext_v + Multnomah/Meck harden (local fix pass)
 
 ### Original code / data-sourcing

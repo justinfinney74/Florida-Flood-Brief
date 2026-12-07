@@ -50,7 +50,7 @@ export type GeocodeResult = {
   zip: string | null;
   city: string | null;
   state: string | null;
-  provider: "mapbox" | "census";
+  provider: "mapbox" | "census" | "nominatim";
 };
 
 export type HomeownersPropertyType =

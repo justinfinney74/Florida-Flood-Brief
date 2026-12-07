@@ -86,6 +86,13 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult | n
     const hit = await geocodeCensus(candidate);
     if (hit) return hit;
   }
+
+  // Census often misses lettered avenues ("Avenue A") and plaza-style situs;
+  // Nominatim is a last-resort public fallback — require house-number agreement.
+  const nominatim = await geocodeNominatim(withState);
+  if (nominatim && inEnabledMarket(nominatim.lat, nominatim.lng, nominatim.state)) {
+    return nominatim;
+  }
   return null;
 }
 
@@ -107,7 +114,92 @@ function censusAddressCandidates(address: string): string[] {
     expanded = expanded.replace(re, full);
   }
   if (expanded !== address) out.push(expanded);
-  return out;
+
+  // Lettered avenues: Census may index "AVE A" while users type "Avenue A" (or reverse).
+  const lettered = address.replace(
+    /\b(?:Avenue|Ave)\s+([A-Z])\b/gi,
+    (_m, letter: string) => `AVE ${letter.toUpperCase()}`,
+  );
+  if (lettered !== address) out.push(lettered);
+  const letteredFull = address.replace(
+    /\bAve\s+([A-Z])\b/gi,
+    (_m, letter: string) => `Avenue ${letter.toUpperCase()}`,
+  );
+  if (letteredFull !== address) out.push(letteredFull);
+
+  // Drop ZIP-less trailing state noise variants already covered; unique preserve order
+  return Array.from(new Set(out));
+}
+
+function extractHouseNumber(address: string): string | null {
+  const m = address.trim().match(/^(\d+)/);
+  return m?.[1] ?? null;
+}
+
+async function geocodeNominatim(address: string): Promise<GeocodeResult | null> {
+  const house = extractHouseNumber(address);
+  if (!house) return null;
+  try {
+    const url = new URL("https://nominatim.openstreetmap.org/search");
+    url.searchParams.set("format", "jsonv2");
+    url.searchParams.set("addressdetails", "1");
+    url.searchParams.set("limit", "3");
+    url.searchParams.set("countrycodes", "us");
+    url.searchParams.set("q", address);
+    const res = await fetch(url.toString(), {
+      headers: {
+        "User-Agent": "parcel-flood-check/0.1 (public GIS geocode fallback)",
+        Accept: "application/json",
+      },
+      next: { revalidate: 86400 },
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as Array<{
+      lat: string;
+      lon: string;
+      display_name: string;
+      type?: string;
+      class?: string;
+      address?: {
+        house_number?: string;
+        postcode?: string;
+        city?: string;
+        town?: string;
+        village?: string;
+        state?: string;
+      };
+    }>;
+    const hit = json.find((f) => {
+      const hn = f.address?.house_number;
+      if (!hn) return false;
+      // Exact house number — reject street-only matches (common for "Avenue A")
+      return hn === house || hn.startsWith(`${house} `) || hn.startsWith(`${house}-`);
+    });
+    if (!hit) return null;
+    const lat = Number(hit.lat);
+    const lng = Number(hit.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    const st = hit.address?.state;
+    const stateCode =
+      st && st.length === 2
+        ? st.toUpperCase()
+        : resolveStateForHint(address).code;
+    return {
+      address: hit.display_name,
+      lat,
+      lng,
+      zip: hit.address?.postcode ?? null,
+      city:
+        hit.address?.city ??
+        hit.address?.town ??
+        hit.address?.village ??
+        null,
+      state: stateCode,
+      provider: "nominatim",
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function geocodeCensus(address: string): Promise<GeocodeResult | null> {
