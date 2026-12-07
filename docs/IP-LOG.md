@@ -7,6 +7,29 @@
 
 ---
 
+## 2026-12-07 — Phase 24 Wave E Plains remainder
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/homeowners.ts` / `closing-costs.ts` / `utilities.ts` | ND, SD, WY educational profiles |
+| `scripts/smoke-markets.mjs` | Bismarck, Sioux Falls, Cheyenne |
+
+MT already covered in Wave C. Phase 24 inland profile deepen A–E complete.
+
+## 2026-12-07 — Phase 24 Wave D Mid-Atlantic inland
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/homeowners.ts` / `closing-costs.ts` / `utilities.ts` | PA, WV, NY inland educational profiles |
+| `src/lib/data/parcel-tax.ts` | Philadelphia OPA `opa_properties_public_pde` |
+| `scripts/smoke-markets.mjs` | Philly, Charleston WV, Buffalo |
+
+Public GIS: City of Philadelphia ArcGIS Online OPA properties.
+
 ## 2026-12-07 — Oklahoma County assessor via AGO (DNS bypass)
 
 ### Original / data-sourcing

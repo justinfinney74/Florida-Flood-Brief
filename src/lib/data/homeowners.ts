@@ -60,6 +60,14 @@ const REGION_BASE: Record<string, RegionBand> = {
   NM: { low: 1400, high: 3500, label: "New Mexico — wildfire / hail / drought" },
   ID: { low: 1300, high: 3200, label: "Idaho — wildfire WUI / winter / hail fringe" },
   MT: { low: 1300, high: 3100, label: "Montana — wildfire WUI / winter / hail fringe" },
+  // Inland Wave D — Mid-Atlantic / Northeast inland
+  PA: { low: 1400, high: 3400, label: "Pennsylvania — riverine / winter / urban convective" },
+  WV: { low: 1300, high: 3100, label: "West Virginia — Appalachian riverine / winter" },
+  NY: { low: 1600, high: 4000, label: "New York inland — winter / riverine (coastal LI separate)" },
+  // Inland Wave E — Plains / Rockies remainder (MT already Wave C)
+  ND: { low: 1200, high: 2900, label: "North Dakota — Plains winter / hail fringe" },
+  SD: { low: 1200, high: 3000, label: "South Dakota — Plains hail / winter" },
+  WY: { low: 1300, high: 3200, label: "Wyoming — high plains winter / wildfire fringe" },
 };
 
 const DEFAULT_REGION: RegionBand = {

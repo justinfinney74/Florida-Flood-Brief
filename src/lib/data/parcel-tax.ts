@@ -942,6 +942,121 @@ async function lookupDallasDcad(
   }
 }
 
+async function queryPhillyOpaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `house_number='${parts.num}' AND UPPER(street_name) LIKE '%${stem}%'`;
+  const url = new URL(
+    "https://services.arcgis.com/fLeGjb7u4uXqeF9q/ArcGIS/rest/services/opa_properties_public_pde/FeatureServer/0/query",
+  );
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "parcel_number,location,market_value,sale_price,sale_date,year_built,total_livable_area,taxable_building,taxable_land,zip_code,zoning",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupPhillyOpa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Philadelphia OPA Properties Public (ArcGIS)";
+  try {
+    const attrs =
+      (await queryPhillyOpaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        "https://services.arcgis.com/fLeGjb7u4uXqeF9q/ArcGIS/rest/services/opa_properties_public_pde/FeatureServer/0/query",
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Philadelphia OPA parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "market_value"));
+    const taxBldg = num(readAttr(attrs, "taxable_building"));
+    const taxLand = num(readAttr(attrs, "taxable_land"));
+    const taxable =
+      taxBldg != null || taxLand != null
+        ? (taxBldg ?? 0) + (taxLand ?? 0)
+        : null;
+    const parcel = readAttr(attrs, "parcel_number");
+    const site = readAttr(attrs, "location");
+    const sale = num(readAttr(attrs, "sale_price"));
+    const saleMs = num(readAttr(attrs, "sale_date"));
+    const yearBuilt = num(readAttr(attrs, "year_built"));
+    const sqft = num(readAttr(attrs, "total_livable_area"));
+    const parcelStr = parcel != null ? String(parcel).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Philadelphia",
+        regionCode: "PA",
+        parcelId: parcelStr,
+        situsAddress: site != null ? String(site).trim() || null : null,
+        assessedUsd: market,
+        taxableUsd: taxable && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: taxable && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note: "Philadelphia OPA market_value + taxable building/land.",
+          },
+        ],
+        acres: null,
+        landUse: readAttr(attrs, "zoning") != null ? String(readAttr(attrs, "zoning")) : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: sale && sale > 1 ? sale : null,
+        lastSaleDate:
+          saleMs != null && saleMs > 0
+            ? new Date(saleMs).toISOString().slice(0, 10)
+            : null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: parcelStr
+          ? `https://property.phila.gov/?p=${encodeURIComponent(parcelStr)}`
+          : "https://property.phila.gov/",
+        imapLabel: "Philadelphia property search",
+        method:
+          "Address then point query on public Philadelphia opa_properties_public_pde FeatureServer.",
+        disclaimer:
+          "OPA assessment sketch — not a tax bill. Confirm with the City of Philadelphia for billing.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Philadelphia OPA request failed",
+    };
+  }
+}
+
 async function queryOklahomaCountyByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -1414,10 +1529,23 @@ export async function lookupParcelTax(input: {
     return lookupOklahomaCounty(input.lat, input.lng, input.address);
   }
 
+  const phillyHint =
+    input.regionCode === "PA" &&
+    (county.includes("PHILADELPHIA") ||
+      addr.includes("PHILADELPHIA") ||
+      addr.includes("PHILA") ||
+      (input.lng >= -75.28 &&
+        input.lng <= -74.95 &&
+        input.lat >= 39.86 &&
+        input.lat <= 40.15));
+  if (phillyHint) {
+    return lookupPhillyOpa(input.lat, input.lng, input.address);
+  }
+
   return {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA).",
   };
 }

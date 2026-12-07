@@ -110,7 +110,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 76 | done | Phase 25: Coastal deepen — Atlantic/Gulf smoke green; handed off to West Coast (public GIS only) |
 | 73 | done | Phase 24c Wave C Mountain/Southwest: CO/AZ/NV/UT/NM/ID/MT profiles + smokes; Maricopa Assessor live |
 | 74 | done | Phase 24d flagships: Maricopa + Oklahoma County AGO TaxParcelsPublics_view live; Cook/Denver/Clark still queued |
-| 75 | pending | Phase 24e: Waves D–E remainder profiles; refresh federal-only coverage notes to inland narratives |
+| 75 | done | Phase 24e: Wave D PA/WV/NY + Philly OPA; Wave E ND/SD/WY profiles/smokes (MT already Wave C) |
 
 
 ## Blockers log
@@ -138,9 +138,9 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA**/**AL**; West Coast **CA/OR/WA** tsunami adapters; federal-only for remaining of 56.
-- **Next geo:** Phase 24 Waves A–C **done** (MT included); OK County AGO assessor resolved → Wave D/E next
+- **Next geo:** Phase 24 Waves A–E **done** for educational profiles/smokes; remaining assessor queue Cook/Denver/Clark/Allegheny
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~13:55 America/Toronto · Wave C+MT; Maricopa + OK County AGO assessors; OK DNS blocker resolved
+- **Last updated:** 2026-12-07 ~14:05 America/Toronto · Wave D+E complete; Philly OPA live; 44-market smoke target
 
 ## Mortgage rates (nationwide)
 
