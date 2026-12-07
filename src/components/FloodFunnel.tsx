@@ -30,6 +30,11 @@ type Preview = {
   unifiedSections?: UnifiedSection[];
   listingPriceUsd?: number | null;
   listingPriceSource?: string | null;
+  comparisonPriceUsd?: number | null;
+  comparisonPriceSource?: string | null;
+  lastSalePriceUsd?: number | null;
+  lastSaleDate?: string | null;
+  county?: string | null;
   hazardComposite?: {
     rating: string | null;
     score: number | null;
@@ -263,17 +268,72 @@ export function FloodFunnel() {
                   value={preview.hazardComposite?.rating ?? "—"}
                 />
               </div>
-              {preview.listingPriceUsd != null && (
-                <p className="pt-2 text-sm text-[#9bb0b8]">
-                  Listing price driver:{" "}
+              <div className="space-y-1 pt-2 text-sm text-[#9bb0b8]">
+                <p>
                   <span className="text-[#e8dcc8]">
-                    ${preview.listingPriceUsd.toLocaleString()}
+                    {priceLine(
+                      "Assessed Just Value",
+                      preview.listingPriceSource === "assessed_just_value"
+                        ? preview.listingPriceUsd
+                        : null,
+                      preview.county,
+                    )}
                   </span>
-                  {preview.listingPriceSource
-                    ? ` · ${preview.listingPriceSource.replace(/_/g, " ")}`
-                    : ""}
                 </p>
-              )}
+                {(() => {
+                  const hasJust =
+                    preview.listingPriceSource === "assessed_just_value";
+                  const secondaryUsd = hasJust
+                    ? preview.comparisonPriceUsd
+                    : preview.listingPriceUsd;
+                  const secondarySource = hasJust
+                    ? preview.comparisonPriceSource
+                    : preview.listingPriceSource;
+                  if (
+                    secondaryUsd == null ||
+                    secondarySource === "assessed_just_value" ||
+                    !secondarySource
+                  ) {
+                    return null;
+                  }
+                  const secondaryLabel =
+                    secondarySource === "mls"
+                      ? "MLS / listing"
+                      : secondarySource === "address_parse"
+                        ? "Pasted listing price"
+                        : "Educational median";
+                  return (
+                    <p>
+                      <span className="text-[#e8dcc8]">
+                        {priceLine(secondaryLabel, secondaryUsd, preview.county)}
+                      </span>
+                      <span className="text-[#9bb0b8]/80">
+                        {" "}
+                        · secondary data point only
+                      </span>
+                    </p>
+                  );
+                })()}
+                {preview.lastSalePriceUsd != null &&
+                  preview.lastSalePriceUsd >= 50_000 &&
+                  preview.lastSalePriceUsd !== preview.listingPriceUsd && (
+                    <p>
+                      <span className="text-[#e8dcc8]">
+                        {priceLine(
+                          preview.lastSaleDate
+                            ? `Assessor last sale ${preview.lastSaleDate}`
+                            : "Assessor last sale",
+                          preview.lastSalePriceUsd,
+                          preview.county,
+                        )}
+                      </span>
+                      <span className="text-[#9bb0b8]/80">
+                        {" "}
+                        · secondary data point only
+                      </span>
+                    </p>
+                  )}
+              </div>
               {preview.mortgageTeaser?.fixed30 != null && (
                 <p className="pt-1 text-sm text-[#9bb0b8]">
                   Mortgage teaser:{" "}
@@ -472,6 +532,7 @@ function ReportPanel({
   report: RiskReport;
   emailNotify: { sent: boolean; reason?: string } | null;
 }) {
+  const county = resolveReportCounty(report);
   return (
     <div className="glass space-y-4 rounded-2xl p-5 sm:p-6">
       <div>
@@ -560,13 +621,24 @@ function ReportPanel({
       </Section>
       {report.homeowners && <HomeownersSection homeowners={report.homeowners} />}
       {report.mortgage && <MortgageSection mortgage={report.mortgage} />}
-      {report.closingCosts && <ClosingCostsSection closingCosts={report.closingCosts} />}
+      {report.listing && (
+        <HomePriceSection
+          listing={report.listing}
+          parcelTax={report.parcelTax}
+          county={county}
+        />
+      )}
+      {report.closingCosts && (
+        <ClosingCostsSection closingCosts={report.closingCosts} county={county} />
+      )}
       {report.utilities && <UtilitiesSection utilities={report.utilities} />}
       {report.parcelTax && <ParcelTaxSection parcelTax={report.parcelTax} />}
       {report.propertyHistory && (
-        <PropertyHistorySection propertyHistory={report.propertyHistory} />
+        <PropertyHistorySection propertyHistory={report.propertyHistory} county={county} />
       )}
-      {report.exchange1031 && <Exchange1031Section exchange1031={report.exchange1031} />}
+      {report.exchange1031 && (
+        <Exchange1031Section exchange1031={report.exchange1031} county={county} />
+      )}
       <Section title="NFIP claims sample" status={report.claims.status}>
         {report.claims.data ? (
           <p>
@@ -817,6 +889,47 @@ function money(n: number | undefined): string | null {
   return `$${n.toLocaleString()}`;
 }
 
+/** Normalize assessor/NRI county strings to a display label with "County" when needed. */
+function countyDisplayName(county: string | null | undefined): string | null {
+  if (!county?.trim()) return null;
+  const c = county.trim();
+  if (/county/i.test(c) || /\(.*\)/.test(c)) return c;
+  return `${c} County`;
+}
+
+/** `$2,140,456 (Manatee County)` — amount first, county in parentheses after. */
+function moneyWithCounty(
+  n: number | null | undefined,
+  county: string | null | undefined,
+): string | null {
+  if (n == null || !Number.isFinite(n)) return null;
+  const amt = `$${Math.round(n).toLocaleString()}`;
+  const c = countyDisplayName(county);
+  return c ? `${amt} (${c})` : amt;
+}
+
+/** `Assessed Just Value: $2,140,456 (Manatee County)` */
+function priceLine(
+  label: string,
+  n: number | null | undefined,
+  county: string | null | undefined,
+  fallback = "Unavailable",
+): string {
+  const formatted = moneyWithCounty(n, county);
+  if (formatted) return `${label}: ${formatted}`;
+  const c = countyDisplayName(county);
+  return c ? `${label}: ${fallback} (${c})` : `${label}: ${fallback}`;
+}
+
+function resolveReportCounty(report: RiskReport): string | null {
+  return (
+    report.parcelTax?.data?.county ??
+    report.propertyHistory?.data?.county ??
+    report.hazards?.data?.county ??
+    null
+  );
+}
+
 function UtilitiesSection({
   utilities,
 }: {
@@ -868,8 +981,10 @@ function UtilitiesSection({
 
 function PropertyHistorySection({
   propertyHistory,
+  county,
 }: {
   propertyHistory: RiskReport["propertyHistory"];
+  county: string | null;
 }) {
   const data = propertyHistory.data;
   if (!data) {
@@ -880,11 +995,12 @@ function PropertyHistorySection({
       </Section>
     );
   }
+  const countyName = county ?? data.county;
   return (
     <Section title="Property history (sales & transfers)" status={propertyHistory.status}>
       <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
         Separate from tax/assessed-value section
-        {data.county ? ` · ${data.county}` : ""}
+        {countyDisplayName(countyName) ? ` · ${countyDisplayName(countyName)}` : ""}
         {data.parcelId ? ` · parcel ${data.parcelId}` : ""}
       </p>
       {data.events.length === 0 ? (
@@ -903,7 +1019,13 @@ function PropertyHistorySection({
                 {ev.dateLabel ? ` · ${ev.dateLabel}` : ""}
               </p>
               <p className="mt-1 text-[#e8dcc8]">
-                {ev.priceUsd != null ? `$${ev.priceUsd.toLocaleString()}` : "Price not published"}
+                {ev.priceUsd != null
+                  ? priceLine(
+                      ev.kind === "sale" ? "Sale price" : "Price",
+                      ev.priceUsd,
+                      countyName,
+                    )
+                  : priceLine("Price", null, countyName, "Price not published")}
                 {ev.deedRef ? ` · ${ev.deedRef}` : ""}
               </p>
               <p className="mt-1 text-xs text-[#9bb0b8]">{ev.detail}</p>
@@ -950,26 +1072,46 @@ function ParcelTaxSection({
     );
   }
 
+  const county = data.county;
+  const countyLabel = countyDisplayName(county);
+
   return (
     <Section title="Parcel tax & iMap" status={parcelTax.status}>
       <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
-        {data.county} County · {data.regionCode}
+        {countyLabel ?? data.county} · {data.regionCode}
         {data.parcelId ? ` · parcel ${data.parcelId}` : ""}
       </p>
       {data.situsAddress && (
         <p className="mt-1 text-sm text-[#9bb0b8]">Assessor situs: {data.situsAddress}</p>
       )}
-      <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-        <Stat label="Assessed" value={money(data.assessedUsd ?? undefined) || "—"} />
-        <Stat label="Taxable" value={money(data.taxableUsd ?? undefined) || "—"} />
-        <Stat label="Just / market" value={money(data.marketOrJustUsd ?? undefined) || "—"} />
-        <Stat
-          label="Tax amount"
-          value={
-            money(data.taxAmountUsd ?? undefined) ||
-            (data.taxAmountEstimated ? "est. n/a" : "Not on GIS layer")
-          }
-        />
+      <div className="mt-3 space-y-2 text-sm text-[#9bb0b8]">
+        <p>
+          <span className="text-[#e8dcc8]">
+            {priceLine("Assessed", data.assessedUsd, county, "—")}
+          </span>
+        </p>
+        <p>
+          <span className="text-[#e8dcc8]">
+            {priceLine("Taxable", data.taxableUsd, county, "—")}
+          </span>
+        </p>
+        <p>
+          <span className="text-[#e8dcc8]">
+            {priceLine("Assessed Just Value", data.marketOrJustUsd, county, "—")}
+          </span>
+        </p>
+        <p>
+          <span className="text-[#e8dcc8]">
+            {data.taxAmountUsd != null
+              ? priceLine("Tax amount", data.taxAmountUsd, county)
+              : priceLine(
+                  "Tax amount",
+                  null,
+                  county,
+                  data.taxAmountEstimated ? "est. n/a" : "Not on GIS layer",
+                )}
+          </span>
+        </p>
       </div>
       {data.imapUrl && (
         <p className="mt-3 text-sm">
@@ -990,10 +1132,97 @@ function ParcelTaxSection({
   );
 }
 
+function HomePriceSection({
+  listing,
+  parcelTax,
+  county,
+}: {
+  listing: RiskReport["listing"];
+  parcelTax: RiskReport["parcelTax"];
+  county: string | null;
+}) {
+  const data = listing.data;
+  const countyName = county ?? parcelTax?.data?.county ?? null;
+  const justUsd =
+    data?.priceSource === "assessed_just_value"
+      ? data.priceUsd
+      : (parcelTax?.data?.marketOrJustUsd ?? null);
+  const hasJust =
+    typeof justUsd === "number" && Number.isFinite(justUsd) && justUsd > 0;
+  const secondaryUsd =
+    data?.priceSource === "assessed_just_value"
+      ? data.comparisonPriceUsd
+      : data?.priceUsd ?? null;
+  const secondarySource =
+    data?.priceSource === "assessed_just_value"
+      ? (data.comparisonPriceSource ?? null)
+      : data?.priceSource ?? null;
+  const lastSale = parcelTax?.data?.lastSalePriceUsd ?? null;
+  const lastSaleDate = parcelTax?.data?.lastSaleDate ?? null;
+  const secondaryLabel =
+    secondarySource === "mls"
+      ? "MLS / listing"
+      : secondarySource === "address_parse"
+        ? "Pasted listing price"
+        : secondarySource === "regional_median"
+          ? "Educational median"
+          : "Comparison";
+
+  return (
+    <Section title="Home price" status={listing.status}>
+      <p className="text-lg tabular-nums text-[#e8dcc8]">
+        {priceLine(
+          "Assessed Just Value",
+          hasJust ? justUsd : null,
+          countyName,
+        )}
+      </p>
+      <p className="mt-1 text-sm text-[#9bb0b8]">
+        County assessor just / market value — educational headline for every market.
+        Not an appraisal, MLS ask, or insurance quote.
+      </p>
+      {secondaryUsd != null &&
+        secondarySource != null &&
+        Math.round(secondaryUsd) !== Math.round(justUsd ?? 0) && (
+          <p className="mt-3 text-sm text-[#9bb0b8]">
+            <span className="text-[#e8dcc8]">
+              {priceLine(secondaryLabel, secondaryUsd, countyName)}
+            </span>
+            <span className="text-[#9bb0b8]/80"> · secondary data point only</span>
+          </p>
+        )}
+      {lastSale != null &&
+        lastSale >= 50_000 &&
+        (!hasJust || Math.round(lastSale) !== Math.round(justUsd)) && (
+          <p className="mt-1 text-sm text-[#9bb0b8]">
+            <span className="text-[#e8dcc8]">
+              {priceLine(
+                lastSaleDate ? `Assessor last sale ${lastSaleDate}` : "Assessor last sale",
+                lastSale,
+                countyName,
+              )}
+            </span>
+            <span className="text-[#9bb0b8]/80"> · secondary data point only</span>
+          </p>
+        )}
+      {data?.notes?.length ? (
+        <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-[#9bb0b8]">
+          {data.notes.slice(0, 4).map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      ) : null}
+      <SourceLine source={listing.source} />
+    </Section>
+  );
+}
+
 function ClosingCostsSection({
   closingCosts,
+  county,
 }: {
   closingCosts: RiskReport["closingCosts"];
+  county: string | null;
 }) {
   const data = closingCosts.data;
   if (!data) {
@@ -1005,24 +1234,31 @@ function ClosingCostsSection({
     );
   }
 
+  const priceBasisLabel =
+    data.priceSource === "assessed_just_value"
+      ? "Assessed Just Value"
+      : `Educational price basis (${data.priceSource.replace(/_/g, " ")})`;
+
   return (
     <Section title="Closing costs estimate (educational)" status={closingCosts.status}>
-      <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
-        {data.regionCode} · {data.propertyTypeLabel} · price $
-        {data.priceUsd.toLocaleString()} ({data.priceSource.replace(/_/g, " ")})
+      <p className="text-sm text-[#9bb0b8]">
+        {data.regionCode} · {data.propertyTypeLabel}
+      </p>
+      <p className="mt-1 text-sm tabular-nums text-[#e8dcc8]">
+        {priceLine(priceBasisLabel, data.priceUsd, county)}
       </p>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <div className="rounded-lg border border-[#e8dcc8]/10 bg-[#0b1c24]/50 p-3">
           <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">Buyer-side total</p>
           <p className="mt-1 text-lg tabular-nums text-[#e8dcc8]">
-            ${data.buyerTotalUsd.toLocaleString()}
+            {moneyWithCounty(data.buyerTotalUsd, county) ?? "—"}
           </p>
           <ul className="mt-2 space-y-1 text-xs text-[#9bb0b8]">
             {data.buyerLines.map((line) => (
               <li key={line.id} className="flex justify-between gap-2">
                 <span>{line.label}</span>
                 <span className="shrink-0 tabular-nums text-[#e8dcc8]">
-                  ${line.amountUsd.toLocaleString()}
+                  {moneyWithCounty(line.amountUsd, county)}
                 </span>
               </li>
             ))}
@@ -1031,14 +1267,14 @@ function ClosingCostsSection({
         <div className="rounded-lg border border-[#e8dcc8]/10 bg-[#0b1c24]/50 p-3">
           <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">Seller-side total</p>
           <p className="mt-1 text-lg tabular-nums text-[#e8dcc8]">
-            ${data.sellerTotalUsd.toLocaleString()}
+            {moneyWithCounty(data.sellerTotalUsd, county) ?? "—"}
           </p>
           <ul className="mt-2 space-y-1 text-xs text-[#9bb0b8]">
             {data.sellerLines.map((line) => (
               <li key={line.id} className="flex justify-between gap-2">
                 <span>{line.label}</span>
                 <span className="shrink-0 tabular-nums text-[#e8dcc8]">
-                  ${line.amountUsd.toLocaleString()}
+                  {moneyWithCounty(line.amountUsd, county)}
                 </span>
               </li>
             ))}
@@ -1059,8 +1295,10 @@ function ClosingCostsSection({
 
 function Exchange1031Section({
   exchange1031,
+  county,
 }: {
   exchange1031: RiskReport["exchange1031"];
+  county: string | null;
 }) {
   const data = exchange1031.data;
   if (!data) {
@@ -1092,48 +1330,48 @@ function Exchange1031Section({
             {s.dollars && (
               <ul className="mt-2 grid gap-1 text-xs tabular-nums text-[#e8dcc8] sm:grid-cols-2">
                 {money(s.dollars.salePriceUsd) && (
-                  <li>Sale price: {money(s.dollars.salePriceUsd)}</li>
+                  <li>{priceLine("Sale price", s.dollars.salePriceUsd, county)}</li>
                 )}
                 {money(s.dollars.sellingCostsUsd) && (
-                  <li>Selling costs: {money(s.dollars.sellingCostsUsd)}</li>
+                  <li>{priceLine("Selling costs", s.dollars.sellingCostsUsd, county)}</li>
                 )}
                 {money(s.dollars.mortgagePayoffUsd) && (
-                  <li>Loan payoff: {money(s.dollars.mortgagePayoffUsd)}</li>
+                  <li>{priceLine("Loan payoff", s.dollars.mortgagePayoffUsd, county)}</li>
                 )}
                 {money(s.dollars.netCashToQiUsd) && (
-                  <li>Cash to QI: {money(s.dollars.netCashToQiUsd)}</li>
+                  <li>{priceLine("Cash to QI", s.dollars.netCashToQiUsd, county)}</li>
                 )}
                 {money(s.dollars.illustratedAdjustedBasisUsd) && (
-                  <li>Illustrated basis: {money(s.dollars.illustratedAdjustedBasisUsd)}</li>
+                  <li>{priceLine("Illustrated basis", s.dollars.illustratedAdjustedBasisUsd, county)}</li>
                 )}
                 {money(s.dollars.illustratedRealizedGainUsd) && (
-                  <li>Illustrated gain: {money(s.dollars.illustratedRealizedGainUsd)}</li>
+                  <li>{priceLine("Illustrated gain", s.dollars.illustratedRealizedGainUsd, county)}</li>
                 )}
                 {money(s.dollars.replacementPriceUsd) && (
-                  <li>Replacement price: {money(s.dollars.replacementPriceUsd)}</li>
+                  <li>{priceLine("Replacement price", s.dollars.replacementPriceUsd, county)}</li>
                 )}
                 {money(s.dollars.cashFromQiUsd) && (
-                  <li>QI cash applied: {money(s.dollars.cashFromQiUsd)}</li>
+                  <li>{priceLine("QI cash applied", s.dollars.cashFromQiUsd, county)}</li>
                 )}
                 {money(s.dollars.newMortgageUsd) && (
-                  <li>New loan: {money(s.dollars.newMortgageUsd)}</li>
+                  <li>{priceLine("New loan", s.dollars.newMortgageUsd, county)}</li>
                 )}
                 {money(s.dollars.deferredGainIfCompleteUsd) && (
-                  <li>Gain deferred: {money(s.dollars.deferredGainIfCompleteUsd)}</li>
+                  <li>{priceLine("Gain deferred", s.dollars.deferredGainIfCompleteUsd, county)}</li>
                 )}
                 {money(s.dollars.taxIfTaxableSaleSketchUsd) && (
-                  <li>Taxable-sale sketch (20%): {money(s.dollars.taxIfTaxableSaleSketchUsd)}</li>
+                  <li>{priceLine("Taxable-sale sketch (20%)", s.dollars.taxIfTaxableSaleSketchUsd, county)}</li>
                 )}
                 {money(s.dollars.bootCashKeptUsd) && (
-                  <li>Cash boot: {money(s.dollars.bootCashKeptUsd)}</li>
+                  <li>{priceLine("Cash boot", s.dollars.bootCashKeptUsd, county)}</li>
                 )}
                 {money(s.dollars.gainRecognizedUsd) != null &&
                   s.dollars.gainRecognizedUsd !== undefined && (
-                    <li>Gain recognized: {money(s.dollars.gainRecognizedUsd)}</li>
+                    <li>{priceLine("Gain recognized", s.dollars.gainRecognizedUsd, county)}</li>
                   )}
                 {s.dollars.identifiedProperties?.map((p) => (
                   <li key={p.label}>
-                    ID: {p.label} — {money(p.priceUsd)}
+                    ID: {p.label} — {moneyWithCounty(p.priceUsd, county)}
                   </li>
                 ))}
               </ul>
@@ -1162,19 +1400,19 @@ function Exchange1031Section({
               {fc.dollars && (
                 <ul className="mt-2 grid gap-1 text-xs tabular-nums text-[#e8dcc8] sm:grid-cols-2">
                   {money(fc.dollars.salePriceUsd) && (
-                    <li>Sale price: {money(fc.dollars.salePriceUsd)}</li>
+                    <li>{priceLine("Sale price", fc.dollars.salePriceUsd, county)}</li>
                   )}
                   {money(fc.dollars.illustratedRealizedGainUsd) && (
-                    <li>Illustrated gain: {money(fc.dollars.illustratedRealizedGainUsd)}</li>
+                    <li>{priceLine("Illustrated gain", fc.dollars.illustratedRealizedGainUsd, county)}</li>
                   )}
                   {money(fc.dollars.gainRecognizedUsd) && (
-                    <li>Gain recognized: {money(fc.dollars.gainRecognizedUsd)}</li>
+                    <li>{priceLine("Gain recognized", fc.dollars.gainRecognizedUsd, county)}</li>
                   )}
                   {money(fc.dollars.taxIfTaxableSaleSketchUsd) && (
-                    <li>Tax sketch (20%): {money(fc.dollars.taxIfTaxableSaleSketchUsd)}</li>
+                    <li>{priceLine("Tax sketch (20%)", fc.dollars.taxIfTaxableSaleSketchUsd, county)}</li>
                   )}
                   {money(fc.dollars.replacementPriceUsd) && (
-                    <li>Replacement: {money(fc.dollars.replacementPriceUsd)}</li>
+                    <li>{priceLine("Replacement", fc.dollars.replacementPriceUsd, county)}</li>
                   )}
                 </ul>
               )}

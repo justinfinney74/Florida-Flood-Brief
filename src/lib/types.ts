@@ -161,11 +161,17 @@ export type ClosingCostLine = {
   side: "buyer" | "seller" | "shared";
 };
 
+export type ListingPriceSource =
+  | "mls"
+  | "address_parse"
+  | "regional_median"
+  | "assessed_just_value";
+
 export type ClosingCostsEstimate = {
   regionCode: string;
   priceUsd: number;
   propertyTypeLabel: string;
-  priceSource: "mls" | "address_parse" | "regional_median" | "assessed_just_value";
+  priceSource: ListingPriceSource;
   buyerTotalUsd: number;
   sellerTotalUsd: number;
   buyerLines: ClosingCostLine[];
@@ -178,13 +184,20 @@ export type ClosingCostsEstimate = {
 export type ListingDetails = {
   address: string;
   regionCode: string;
+  /** Headline home price — assessed just value when available. */
   priceUsd: number;
   propertyType: HomeownersPropertyType;
   beds: number | null;
   baths: number | null;
   livingAreaSqft: number | null;
   mlsId: string | null;
-  priceSource: "mls" | "address_parse" | "regional_median" | "assessed_just_value";
+  priceSource: ListingPriceSource;
+  /**
+   * Secondary comparison (MLS / pasted / educational median) when the
+   * headline is assessed just value. Null when no separate comparison exists.
+   */
+  comparisonPriceUsd: number | null;
+  comparisonPriceSource: Exclude<ListingPriceSource, "assessed_just_value"> | null;
   propertyTypeLabel: string;
   notes: string[];
 };

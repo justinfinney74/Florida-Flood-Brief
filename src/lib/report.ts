@@ -16,7 +16,120 @@ import { lookupStormSurge } from "./data/surge";
 import { estimateUtilities } from "./data/utilities";
 import { lookupElevation } from "./data/usgs";
 import { resolveStateForPoint } from "./regions";
-import type { RiskReport } from "./types";
+import type {
+  ListingDetails,
+  ListingPriceSource,
+  ParcelTaxRecord,
+  RiskReport,
+  SourceResult,
+} from "./types";
+
+const MIN_JUST_USD = 50_000;
+
+function comparisonSourceLabel(
+  source: Exclude<ListingPriceSource, "assessed_just_value">,
+): string {
+  switch (source) {
+    case "mls":
+      return "MLS / listing price";
+    case "address_parse":
+      return "pasted address price";
+    case "regional_median":
+      return "educational regional median";
+    default:
+      return source;
+  }
+}
+
+/**
+ * Nationwide rule: assessed just / market value is the headline home price
+ * whenever any county assessor adapter returns it. MLS, pasted, or educational
+ * median prices become a secondary comparison figure and never replace it.
+ */
+function promoteAssessedJustValuePrimary(
+  listing: SourceResult<ListingDetails>,
+  parcelTax: SourceResult<ParcelTaxRecord>,
+): SourceResult<ListingDetails> {
+  if (!listing.data) return listing;
+
+  const justUsd = parcelTax.data?.marketOrJustUsd;
+  const hasJust =
+    typeof justUsd === "number" &&
+    Number.isFinite(justUsd) &&
+    justUsd >= MIN_JUST_USD;
+
+  if (!hasJust) {
+    return {
+      ...listing,
+      data: {
+        ...listing.data,
+        comparisonPriceUsd: listing.data.comparisonPriceUsd ?? null,
+        comparisonPriceSource: listing.data.comparisonPriceSource ?? null,
+        notes: [
+          ...listing.data.notes,
+          "Assessed just value unavailable for this address — headline uses listing or educational median until a county assessor adapter returns market/just value.",
+        ],
+      },
+    };
+  }
+
+  const roundedJust = Math.round(justUsd);
+  const sourceLabel = parcelTax.source ?? "County assessor";
+  const prior = listing.data;
+  const priorSource = prior.priceSource;
+  const priorPrice = Math.round(prior.priceUsd);
+
+  const keepComparison =
+    priorSource !== "assessed_just_value" &&
+    Number.isFinite(priorPrice) &&
+    priorPrice >= MIN_JUST_USD &&
+    priorPrice !== roundedJust;
+
+  const comparisonPriceUsd = keepComparison
+    ? priorPrice
+    : (prior.comparisonPriceUsd ?? null);
+  const comparisonPriceSource = keepComparison
+    ? (priorSource as Exclude<ListingPriceSource, "assessed_just_value">)
+    : (prior.comparisonPriceSource ?? null);
+
+  const notes = [
+    `Headline home price: assessed just value $${roundedJust.toLocaleString()} from ${sourceLabel} (educational; county assessor figure — not an appraisal, MLS ask, or insurance quote).`,
+    ...(comparisonPriceUsd != null && comparisonPriceSource
+      ? [
+          `Comparison figure: ${comparisonSourceLabel(comparisonPriceSource)} $${comparisonPriceUsd.toLocaleString()} (secondary — does not replace assessed just value).`,
+        ]
+      : []),
+    ...(parcelTax.data?.parcelId
+      ? [
+          `Assessor parcel ${parcelTax.data.parcelId}${
+            parcelTax.data.situsAddress
+              ? ` · ${parcelTax.data.situsAddress}`
+              : ""
+          }.`,
+        ]
+      : []),
+    ...prior.notes.filter(
+      (n) =>
+        !n.startsWith("Headline home price:") &&
+        !n.startsWith("Comparison figure:") &&
+        !n.startsWith("No MLS list price — using county assessed just value") &&
+        !n.startsWith("Assessed just value unavailable"),
+    ),
+  ];
+
+  return {
+    status: listing.status === "ok" ? "ok" : "estimated",
+    source: `${sourceLabel} (assessed just value)`,
+    data: {
+      ...prior,
+      priceUsd: roundedJust,
+      priceSource: "assessed_just_value",
+      comparisonPriceUsd,
+      comparisonPriceSource,
+      notes,
+    },
+  };
+}
 
 export async function buildRiskReport(address: string): Promise<RiskReport> {
   const geocode = await geocodeAddress(address);
@@ -83,43 +196,16 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     address: geocode.address,
     regionCode,
   });
-  // When no MLS / address-embedded price exists, backstop educational regional
-  // medians with county assessed just value (clearly labeled — not market ask).
-  const justUsd = parcelTax.data?.marketOrJustUsd;
-  if (
-    listing.data &&
-    listing.data.priceSource === "regional_median" &&
-    typeof justUsd === "number" &&
-    Number.isFinite(justUsd) &&
-    justUsd >= 50_000
-  ) {
-    listing = {
-      status: "estimated",
-      source: `${parcelTax.source ?? "County assessor"} (assessed just value backstop)`,
-      data: {
-        ...listing.data,
-        priceUsd: Math.round(justUsd),
-        priceSource: "assessed_just_value",
-        notes: [
-          `No MLS list price — using county assessed just value $${Math.round(justUsd).toLocaleString()} (not a market listing price or appraisal).`,
-          ...(parcelTax.data?.parcelId
-            ? [`Assessor parcel ${parcelTax.data.parcelId}${
-                parcelTax.data.situsAddress
-                  ? ` · ${parcelTax.data.situsAddress}`
-                  : ""
-              }.`]
-            : []),
-          ...listing.data.notes,
-        ],
-      },
-    };
-  }
+  // Nationwide rule: county assessed just / market value is the headline home
+  // price whenever an assessor adapter returns it. MLS, pasted, or educational
+  // median figures become secondary comparison only — never the headline.
+  listing = promoteAssessedJustValuePrimary(listing, parcelTax);
   const closingCosts = listing.data
     ? estimateClosingCosts(listing.data)
     : {
         status: "unavailable" as const,
         source: "Closing costs",
-        note: "Listing price unavailable — closing costs not calculated.",
+        note: "Price basis unavailable — closing costs not calculated.",
       };
   const utilities = estimateUtilities({
     regionCode,

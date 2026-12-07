@@ -184,6 +184,8 @@ async function fetchMlsListing(
           : null,
     mlsId: json.mlsId ?? json.id ?? null,
     priceSource: "mls",
+    comparisonPriceUsd: null,
+    comparisonPriceSource: null,
     propertyTypeLabel: propertyTypeLabel(propertyType),
     notes: [stubNote],
   };
@@ -229,6 +231,8 @@ export async function lookupListingDetails(input: {
         livingAreaSqft: null,
         mlsId: null,
         priceSource: parsed ? "address_parse" : "regional_median",
+        comparisonPriceUsd: null,
+        comparisonPriceSource: null,
         propertyTypeLabel: propertyTypeLabel(propertyType),
         notes: [
           `MLS lookup failed (${note}).`,
@@ -257,6 +261,8 @@ export async function lookupListingDetails(input: {
         livingAreaSqft: null,
         mlsId: null,
         priceSource: "address_parse",
+        comparisonPriceUsd: null,
+        comparisonPriceSource: null,
         propertyTypeLabel: propertyTypeLabel(propertyType),
         notes: [
           "No MLS API configured — used dollar amount found in the address input.",
@@ -281,6 +287,8 @@ export async function lookupListingDetails(input: {
       livingAreaSqft: null,
       mlsId: null,
       priceSource: "regional_median",
+      comparisonPriceUsd: null,
+      comparisonPriceSource: null,
       propertyTypeLabel: propertyTypeLabel(propertyType),
       notes: [
         `No MLS feed configured — illustrating closing costs on an educational ${regionCode} median of $${priceUsd.toLocaleString()}.`,

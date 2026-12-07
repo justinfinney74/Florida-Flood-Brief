@@ -882,9 +882,17 @@ export function estimateClosingCosts(
   const buyerTotalUsd = buyerLines.reduce((s, l) => s + l.amountUsd, 0);
   const sellerTotalUsd = sellerLines.reduce((s, l) => s + l.amountUsd, 0);
 
+  const priceBasisLabel =
+    listing.priceSource === "assessed_just_value"
+      ? "Assessed Just Value (county assessor)"
+      : listing.priceSource.replace(/_/g, " ");
+
   return {
     status: "estimated",
-    source: "Educational closing-cost heuristic by state + listing price",
+    source:
+      listing.priceSource === "assessed_just_value"
+        ? "Educational closing-cost heuristic by state + Assessed Just Value"
+        : "Educational closing-cost heuristic by state + educational price basis",
     data: {
       regionCode: listing.regionCode,
       priceUsd: price,
@@ -895,13 +903,18 @@ export function estimateClosingCosts(
       buyerLines,
       sellerLines,
       assumptions: [
-        `Purchase price $${price.toLocaleString()} (${listing.priceSource.replace(/_/g, " ")}).`,
+        `Price basis $${price.toLocaleString()} (${priceBasisLabel}).`,
+        ...(listing.comparisonPriceUsd != null && listing.comparisonPriceSource
+          ? [
+              `Secondary comparison $${listing.comparisonPriceUsd.toLocaleString()} (${listing.comparisonPriceSource.replace(/_/g, " ")}) — not used as the closing-cost driver when Assessed Just Value is present.`,
+            ]
+          : []),
         `Assumes ${Math.round(LOAN_TO_PRICE * 100)}% LTV financing for buyer lender-tied fees.`,
         ...profile.notes,
         ...listing.notes,
       ],
       method:
-        "State transfer/recording/title/escrow profiles + typical % fees (commission, origination) applied to listing-driven price and property type.",
+        "State transfer/recording/title/escrow profiles + typical % fees (commission, origination) applied to Assessed Just Value when available (else educational price basis) and property type.",
       disclaimer:
         "Educational estimate only — not a Closing Disclosure, ALTA settlement statement, or title quote. Local customs, city transfer taxes, credits, lender fees, and negotiated commission change totals. Confirm with a closing attorney / title company and lender.",
     },

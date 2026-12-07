@@ -140,7 +140,8 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA**/**AL**; West Coast **CA/OR/WA** tsunami adapters; federal-only for remaining of 56.
 - **Next geo:** Cook County assessor still timeout-blocked; counsel (22b) + Vercel (17) + secrets bind (27) deferred; next unblocked: more public assessors or territory deepen
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~14:40 America/Toronto · Manatee County PA JUSTVAL adapter + assessed-just listing backstop
+- **Last updated:** 2026-12-07 ~15:10 America/Toronto · Assessed Just Value is nationwide headline; prices format as `Label: $amount (County)`; MLS/pasted/median secondary only
+- **Price display:** Assessed Just Value headlines every market when assessor returns just/market; county name in parentheses after every price amount
 
 ## Mortgage rates (nationwide)
 

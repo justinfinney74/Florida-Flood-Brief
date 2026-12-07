@@ -7,6 +7,25 @@
 
 ---
 
+## 2026-12-07 — Assessed Just Value headline + county-tagged prices
+
+### Premium estimation & scoring / price display (v2026-12-07-just-primary)
+
+- **Headline rule (nationwide):** Whenever any county assessor adapter returns `marketOrJustUsd` (≥ $50k), `listing.priceUsd` / `priceSource` become that assessed just value. MLS, pasted address prices, and educational medians move to `comparisonPriceUsd` / `comparisonPriceSource` and never replace the headline.
+- **Closing costs** use Assessed Just Value as the educational price basis when present.
+- **Display format:** `Label: $amount (County Name)` — e.g. `Assessed Just Value: $2,140,456 (Manatee County)` — applied to just value, secondary listing/sale, parcel tax figures, closing-cost bases/totals, property-history sale prices, and 1031 dollar sketches.
+
+### Original code
+
+| Path | Role |
+|------|------|
+| `src/lib/report.ts` | `promoteAssessedJustValuePrimary` — just value always headlines when available |
+| `src/lib/types.ts` | `comparisonPriceUsd` / `comparisonPriceSource` on `ListingDetails` |
+| `src/lib/data/listing.ts` | Initialize comparison fields on all listing paths |
+| `src/lib/data/closing-costs.ts` | Just-value price basis labeling; secondary comparison note |
+| `src/components/FloodFunnel.tsx` | Home price section; `priceLine` / `moneyWithCounty`; removed “listing price driver” |
+| `src/app/api/report/route.ts` | Preview exposes comparison + county + last sale |
+
 ## 2026-12-07 — Rebrand to Parcel and Property USA (UI only)
 
 ### Original design / UI

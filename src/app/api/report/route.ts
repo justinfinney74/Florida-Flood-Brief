@@ -106,6 +106,15 @@ export async function POST(req: Request) {
         unifiedSections,
         listingPriceUsd: report.listing?.data?.priceUsd ?? null,
         listingPriceSource: report.listing?.data?.priceSource ?? null,
+        comparisonPriceUsd: report.listing?.data?.comparisonPriceUsd ?? null,
+        comparisonPriceSource: report.listing?.data?.comparisonPriceSource ?? null,
+        lastSalePriceUsd: report.parcelTax?.data?.lastSalePriceUsd ?? null,
+        lastSaleDate: report.parcelTax?.data?.lastSaleDate ?? null,
+        county:
+          report.parcelTax?.data?.county ??
+          report.propertyHistory?.data?.county ??
+          report.hazards?.data?.county ??
+          null,
         hazardComposite: report.hazards?.data
           ? {
               rating: report.hazards.data.compositeRating,
