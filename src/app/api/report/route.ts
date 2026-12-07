@@ -30,6 +30,7 @@ export async function POST(req: Request) {
         : null,
     ].filter((n): n is string => Boolean(n));
 
+    const hazardBands = report.hazards?.data?.bands ?? [];
     /** Soft-preview strip: everything the unified lookup already prepared. */
     const unifiedSections = [
       {
@@ -43,6 +44,11 @@ export async function POST(req: Request) {
         ready:
           report.evacuation.status === "ok" || report.evacuation.status === "estimated",
       },
+      ...hazardBands.map((b) => ({
+        id: `hazard-${b.id}`,
+        label: b.label,
+        ready: b.status === "ok" || b.status === "estimated",
+      })),
       {
         id: "hoi",
         label: "Homeowners insurance",
@@ -100,6 +106,13 @@ export async function POST(req: Request) {
         unifiedSections,
         listingPriceUsd: report.listing?.data?.priceUsd ?? null,
         listingPriceSource: report.listing?.data?.priceSource ?? null,
+        hazardComposite: report.hazards?.data
+          ? {
+              rating: report.hazards.data.compositeRating,
+              score: report.hazards.data.compositeScore,
+              bandCount: report.hazards.data.bands.length,
+            }
+          : null,
         mortgageTeaser: report.mortgage?.data
           ? {
               asOfLabel: report.mortgage.data.asOfLabel,

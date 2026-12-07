@@ -7,6 +7,28 @@
 
 ---
 
+## 2026-12-07 — Multi-hazard risk assessment (Phase 23)
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/hazards.ts` | FEMA NRI census-tract query → per-hazard bands; regional fallbacks; hurricane/flood overlays |
+| `src/lib/types.ts` | `HazardBand`, `MultiHazardAssessment`, `hazards` on `RiskReport` |
+| `src/lib/report.ts` | Builds hazards after flood/evac/surge |
+| `src/app/api/report/route.ts` | Soft-preview chips per hazard band + NRI composite teaser |
+| `src/components/FloodFunnel.tsx` | Flood band stays; each hazard rendered as its own section |
+| `src/lib/legal.ts` | Liability + section labels include multi-hazard |
+
+**Sources:** FEMA National Risk Index Census Tracts FeatureServer (public, no key) — ratings, scores, annualized frequencies, event counts for hurricane, tornado, wildfire, earthquake, hail, heat, coastal/riverine flood, strong wind, lightning, drought, tsunami, landslide, avalanche, volcano, ice storm, winter weather, cold wave. Hurricane band enriched with existing evacuation/surge adapters; flood companions link parcel NFHL. Territories/NRI misses → educational regional profiles (`estimated`).
+
+### Design / UI
+
+- Soft preview: NRI composite stat beside FEMA flood; unified strip lists each hazard band.
+- Unlocked brief: composite header + one educational band section per hazard (same disclaimer footer as other sections).
+
+---
+
 ## 2026-12-07 — Alabama coastal evacuation adapter (Phase 13a)
 
 ### Original / data-sourcing

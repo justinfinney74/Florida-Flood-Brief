@@ -30,6 +30,11 @@ type Preview = {
   unifiedSections?: UnifiedSection[];
   listingPriceUsd?: number | null;
   listingPriceSource?: string | null;
+  hazardComposite?: {
+    rating: string | null;
+    score: number | null;
+    bandCount: number;
+  } | null;
   mortgageTeaser?: {
     asOfLabel: string;
     fixed30?: number;
@@ -239,12 +244,16 @@ export function FloodFunnel() {
                 {preview.regionCode} · unified lookup · soft preview
               </p>
               <h2 className="font-display text-2xl text-[#f4f7f5]">{preview.address}</h2>
-              <div className="grid grid-cols-3 gap-3 pt-2 text-sm">
-                <Stat label="FEMA zone" value={preview.floodZoneLabel} />
+              <div className="grid grid-cols-2 gap-3 pt-2 text-sm sm:grid-cols-4">
+                <Stat label="FEMA flood" value={preview.floodZoneLabel} />
                 <Stat label="Elevation" value={elevLabel} />
                 <Stat
                   label="SFHA"
                   value={preview.sfha == null ? "—" : preview.sfha ? "Yes" : "No"}
+                />
+                <Stat
+                  label="NRI composite"
+                  value={preview.hazardComposite?.rating ?? "—"}
                 />
               </div>
               {preview.listingPriceUsd != null && (
@@ -519,6 +528,7 @@ function ReportPanel({
         <p>{report.surge.data?.summary ?? report.surge.note}</p>
         <SourceLine source={report.surge.source} />
       </Section>
+      {report.hazards && <MultiHazardSection hazards={report.hazards} />}
       <Section title="Educational insurance band (not a quote)" status={report.premium.status}>
         {report.premium.data ? (
           <>
@@ -592,6 +602,70 @@ function ReportPanel({
         </a>
       </div>
     </div>
+  );
+}
+
+function MultiHazardSection({
+  hazards,
+}: {
+  hazards: RiskReport["hazards"];
+}) {
+  const data = hazards.data;
+  if (!data) {
+    return (
+      <Section title="Multi-hazard risk assessment (educational)" status={hazards.status}>
+        <p>{hazards.note ?? "Hazard bands unavailable for this address."}</p>
+        <SourceLine source={hazards.source} />
+      </Section>
+    );
+  }
+  return (
+    <>
+      <Section title="Multi-hazard risk assessment (educational)" status={hazards.status}>
+        <p className="text-lg text-[#e8dcc8]">
+          {data.compositeRating ?? "Composite rating unavailable"}
+          {data.compositeScore != null ? ` · score ${data.compositeScore.toFixed(1)}` : ""}
+        </p>
+        <p className="mt-1 text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+          {data.regionCode}
+          {data.county ? ` · ${data.county}` : ""}
+          {data.tractFips ? ` · tract ${data.tractFips}` : ""} · {data.bands.length} hazard
+          bands
+        </p>
+        <p className="mt-2 text-sm text-[#9bb0b8]">{data.method}</p>
+        <p className="text-sm text-[#9bb0b8]">{data.disclaimer}</p>
+        <SourceLine source={hazards.source} />
+      </Section>
+      {data.bands.map((band) => (
+        <Section key={band.id} title={band.label} status={band.status}>
+          <p>
+            Rating: <strong>{band.rating ?? "—"}</strong>
+            {band.score != null ? ` · NRI score ${band.score.toFixed(1)}` : ""}
+            {band.severity !== "unknown" && band.severity !== "none"
+              ? ` · severity ${band.severity.replace("_", " ")}`
+              : ""}
+          </p>
+          {(band.annualFrequency != null || band.eventCount != null) && (
+            <p className="text-sm text-[#9bb0b8]">
+              {band.annualFrequency != null && band.annualFrequency > 0
+                ? band.annualFrequency >= 1
+                  ? `Annualized frequency ~${band.annualFrequency.toFixed(2)} / yr`
+                  : `Annualized frequency ~${(band.annualFrequency * 100).toFixed(2)}%`
+                : null}
+              {band.eventCount != null && band.eventCount > 0
+                ? `${band.annualFrequency ? " · " : ""}${Math.round(band.eventCount)} NRI historical events`
+                : null}
+            </p>
+          )}
+          <p>{band.summary}</p>
+          {band.localOverlay && (
+            <p className="text-sm text-[#e8dcc8]">Local overlay: {band.localOverlay}</p>
+          )}
+          {band.note && <p className="text-sm text-[#9bb0b8]">{band.note}</p>}
+          <SourceLine source={band.source} />
+        </Section>
+      ))}
+    </>
   );
 }
 

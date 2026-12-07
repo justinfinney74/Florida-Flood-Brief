@@ -102,6 +102,8 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 66 | done | Standing rule update: end goal all 56 markets (50 states + DC + five territories PR, GU, VI, AS, MP); full section suite per market |
 | 67 | done | Phase 22: legal framework — proprietary IP + liability disclaimers + Terms/Privacy (`docs/LEGAL-FRAMEWORK.md`, `/terms`, `/privacy`, section footers) |
 | 68 | pending | Phase 22b: counsel review of Terms/Privacy before sale or broad launch; optional copyright/trademark filing |
+| 69 | done | Phase 23: multi-hazard risk assessment — FEMA NRI tract bands (hurricane, tornado, wildfire, earthquake, hail, heat, flood companions, wind, + applicable others) for all 56 markets; hurricane enriched with local evac/surge; each hazard its own unlocked band + soft-preview chips beside flood |
+| 70 | pending | Phase 23b: deepen hazard overlays — USGS NSHM PGA point, NOAA/SPC storm-event counts, WHP wildfire rasters where public point APIs stay keyless |
 
 
 ## Blockers log
@@ -127,9 +129,9 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA** (R6 HES)/**AL** (Mobile Zone 1–4 + Baldwin study-area); federal-only for remaining of 56.
-- **Next geo:** West Coast evac/tsunami deepen (14) · HCAD assessors (18d) · Baldwin Zone 1–5 if a public FeatureServer appears
-- **End goal:** 56 markets with full section suite each
-- **Last updated:** 2026-12-07 ~13:05 America/Toronto · **LA landed** (R6 HES Southeast LA on NOLA smoke)
+- **Next geo:** West Coast evac/tsunami deepen (14) · HCAD assessors (18d) · hazard deepen (23b) · Baldwin Zone 1–5 if a public FeatureServer appears
+- **End goal:** 56 markets with full section suite each (including multi-hazard bands)
+- **Last updated:** 2026-12-07 ~13:15 America/Toronto · **Multi-hazard (Phase 23) landed** — NRI bands beside flood in unified lookup
 
 ## Mortgage rates (nationwide)
 

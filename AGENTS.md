@@ -22,7 +22,8 @@ Always append to `docs/IP-LOG.md` at meaningful milestones.
 - Label insurance numbers as educational estimates, not quotes.
 - Disclose unavailable data sources.
 - **Legal posture (every section):** proprietary IP notices (Justin) + liability disclaimers (educational / public records / not advice / not a guarantee / no personal liability for Justin or assignees). Keep `/terms` + `/privacy` linked. See `docs/LEGAL-FRAMEWORK.md` and `src/lib/legal.ts`.
-- **Unified address lookup:** one address → flood/evac, HOI, mortgage, closing costs, utilities, parcel tax/iMaps, property history, 1031 — no separate tool tabs.
+- **Unified address lookup:** one address → flood/evac, multi-hazard bands (hurricane, tornado, wildfire, earthquake, hail, heat, + NRI-mapped others), HOI, mortgage, closing costs, utilities, parcel tax/iMaps, property history, 1031 — no separate tool tabs.
+- **Multi-hazard:** FEMA NRI tract ratings for all 56 markets; hurricane enriched with local evac/surge polygons; each hazard is its own educational band beside flood.
 
 ## Standing rule: continuous nationwide upgrade mode
 

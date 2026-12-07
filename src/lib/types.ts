@@ -253,6 +253,61 @@ export type PropertyHistory = {
   limitations: string[];
 };
 
+export type HazardKind =
+  | "hurricane"
+  | "tornado"
+  | "wildfire"
+  | "earthquake"
+  | "hail"
+  | "heat"
+  | "coastal_flood"
+  | "riverine_flood"
+  | "strong_wind"
+  | "lightning"
+  | "drought"
+  | "tsunami"
+  | "landslide"
+  | "avalanche"
+  | "volcano"
+  | "ice_storm"
+  | "winter_weather"
+  | "cold_wave";
+
+export type HazardSeverity =
+  | "none"
+  | "low"
+  | "moderate"
+  | "elevated"
+  | "high"
+  | "very_high"
+  | "unknown";
+
+export type HazardBand = {
+  id: HazardKind;
+  label: string;
+  rating: string | null;
+  score: number | null;
+  annualFrequency: number | null;
+  eventCount: number | null;
+  severity: HazardSeverity;
+  summary: string;
+  localOverlay: string | null;
+  source: string;
+  status: DataStatus;
+  note?: string;
+};
+
+export type MultiHazardAssessment = {
+  regionCode: string;
+  tractFips: string | null;
+  county: string | null;
+  compositeRating: string | null;
+  compositeScore: number | null;
+  bands: HazardBand[];
+  method: string;
+  disclaimer: string;
+};
+
 export type RiskReport = {
   geocode: GeocodeResult;
   floodZone: SourceResult<FloodZoneData>;
@@ -262,6 +317,7 @@ export type RiskReport = {
   homeowners: SourceResult<HomeownersEstimate>;
   claims: SourceResult<ClaimsSummary>;
   surge: SourceResult<{ summary: string; categoryHint: string | null }>;
+  hazards: SourceResult<MultiHazardAssessment>;
   resale: SourceResult<{ impactSummary: string; severity: "low" | "moderate" | "elevated" | "high" }>;
   mortgage: SourceResult<MortgageContext>;
   exchange1031: SourceResult<Exchange1031Walkthrough>;

@@ -11,6 +11,7 @@ import { buildMortgageContext } from "./data/mortgage";
 import { lookupParcelTax } from "./data/parcel-tax";
 import { buildPropertyHistory } from "./data/property-history";
 import { estimatePremium } from "./data/premium";
+import { buildMultiHazardAssessment } from "./data/hazards";
 import { lookupStormSurge } from "./data/surge";
 import { estimateUtilities } from "./data/utilities";
 import { lookupElevation } from "./data/usgs";
@@ -49,6 +50,14 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     geocode.state,
   );
   const regionCode = state?.code ?? "FL";
+  const hazards = await buildMultiHazardAssessment({
+    lat: geocode.lat,
+    lng: geocode.lng,
+    regionCode,
+    flood: floodZone,
+    evacuation,
+    surge,
+  });
   const premium = estimatePremium(floodZone.data, elevation.data);
   const homeowners = estimateHomeownersInsurance({
     regionCode,
@@ -96,6 +105,7 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     homeowners,
     claims,
     surge,
+    hazards,
     resale,
     mortgage,
     exchange1031,
