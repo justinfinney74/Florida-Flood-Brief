@@ -125,9 +125,9 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed markets:** FL, GA, VA, MD, NC, SC, TX coastal, **MS** (ALMS layered A/B/C; Gulfport smoke zone A)
 - **Next geo:** LA (13c) → federal-only inland (13d) → West Coast CA/OR/WA (14) → remaining of **56** (65)
-- **End goal:** 50 states + DC + **PR, GU, VI, AS, MP** — flood/evac/fees/utilities/assessor/history/insurance bands each
+- **End goal:** 50 states + DC + **PR, GU, VI, AS, MP** (five territories, no exceptions) — full brief suite each
 - **Product:** core unified brief mapped → **continuous nationwide upgrade mode**
-- **Last updated:** 2026-12-07 ~12:56 America/Toronto
+- **Last updated:** 2026-12-07 ~12:57 America/Toronto
 
 ## Mortgage rates (nationwide)
 
