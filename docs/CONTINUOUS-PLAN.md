@@ -3,14 +3,20 @@
 **Owner agent:** Real estate app plan (`bc-01a24b9d-f65c-746b-b133-bf9bf958232d`)  
 **Rule:** Never wait for user input between steps. On every wake, read this file, pick the first non-`done` / non-`blocked` step, execute it, update status here, then either continue the next step in the same turn or re-arm the auto-advance timer before ending. Closing the Cursor app must not stop work — always leave `real-estate-plan-auto-advance` armed while any step remains pending/in_progress.
 
-### Standing rule — continuous nationwide upgrade mode
+### Standing rule — continuous nationwide upgrade mode (all 56)
 
-Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing costs, utilities, tax/parcel, iMaps, property history) is the **baseline**, not the finish line. After those sections exist, remain in upgrade mode and expand **nationwide** without waiting for new asks:
+Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing costs, utilities, tax/parcel, iMaps, property history) is the **baseline**, not the finish line. After those sections exist, remain in upgrade mode and expand without waiting for new asks until **all 56 markets** are covered:
 
-- Wave pattern (same as FL / Atlantic / planned West Coast): register `StateConfig` → wire adapters (evac polygons, fee schedules, utility sketches, assessor/iMap, sale history) → `enabled: true` → smoke address → IP-LOG → report the landed state/region.
-- National layers (FEMA NFHL, USGS EPQS, OpenFEMA) stay shared; state/county layers are config + adapters only.
-- When a state’s evacuation or assessor data is missing, ship federal/educational fallbacks with disclosure and queue the county adapter — do not stall the whole country queue.
-- Progress reports: update this plan’s pointer + note each newly enabled `regionCode` and which adapters went live.
+- **50 US states**
+- **District of Columbia (DC)**
+- **All five territories (explicit, no exceptions):** Puerto Rico (**PR**), Guam (**GU**), US Virgin Islands (**VI**), American Samoa (**AS**), Northern Mariana Islands (**MP**)
+
+- **No skips:** every state **and** every territory eventually gets flood polygons (where applicable), evacuation zones (or documented none), fee schedules, utility rates, assessor/tax sources, property history records, and insurance bands — adapted to local conditions.
+- **Prioritize** by population density and flood/coastal/typhoon risk; still keep lower-priority markets on the queue (federal-only / territory first-pass is fine).
+- Wave pattern (same as FL / Atlantic / planned West Coast): register `StateConfig` → wire adapters → `enabled: true` → smoke → IP-LOG → report the landed `regionCode`.
+- National layers (FEMA NFHL, USGS EPQS, OpenFEMA) stay shared where they apply; state/county/territory layers are config + adapters only.
+- Missing local evac/assessor data → educational/federal fallbacks + disclosure; queue the real adapter — do not stall the **56-market** backlog.
+- Progress reports: update this plan’s pointer + note each newly enabled market and adapters that went live.
 
 **Auto-advance wiring**
 - Long-running Cursor **Goal** tracks this continuous objective.
@@ -92,7 +98,8 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 62 | done | Phase 20b: property history section from county last-sale fields (separate from tax roll); Sarasota pilot |
 | 63 | pending | Phase 20c: optional MapWise / MLS history adapters behind env keys; official-records deep-links |
 | 64 | done | Standing rule: continuous nationwide upgrade mode (AGENTS.md + this plan) — expand state-by-state after core brief |
-| 65 | pending | Phase 21: nationwide queue — after West Coast, continue remaining states with federal-only + fee/utility sketches; county adapters as data appears |
+| 65 | pending | Phase 21: nationwide queue — after West Coast, continue until **all 56** (50 states + DC + PR/GU/VI/AS/MP) have federal-only or full adapters; prioritize density/risk; no permanent skips |
+| 66 | done | Standing rule update: end goal all 56 markets (50 states + DC + five territories PR, GU, VI, AS, MP); full section suite per market |
 
 
 ## Blockers log
@@ -117,9 +124,10 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed markets:** FL, GA, VA, MD, NC, SC, TX coastal, **MS** (ALMS layered A/B/C; Gulfport smoke zone A)
-- **Next geo:** LA (13c) → federal-only inland (13d) → West Coast CA/OR/WA (14) → remaining US (65)
-- **Product:** core unified brief mapped → **continuous nationwide upgrade mode** (state-by-state)
-- **Last updated:** 2026-12-07 ~12:55 America/Toronto
+- **Next geo:** LA (13c) → federal-only inland (13d) → West Coast CA/OR/WA (14) → remaining of **56** (65)
+- **End goal:** 50 states + DC + **PR, GU, VI, AS, MP** — flood/evac/fees/utilities/assessor/history/insurance bands each
+- **Product:** core unified brief mapped → **continuous nationwide upgrade mode**
+- **Last updated:** 2026-12-07 ~12:56 America/Toronto
 
 ## Mortgage rates (nationwide)
 

@@ -28,7 +28,9 @@ Always append to `docs/IP-LOG.md` at meaningful milestones.
 After the initial feature set is mapped (unified lookup with mortgage, flood, insurance, 1031, closing costs, utilities, tax/parcel, iMaps, property history), the project stays in **continuous upgrade mode**:
 
 1. Do **not** idle waiting for new feature requests once the core brief sections exist.
-2. Expand coverage **state by state (then county by county)** across the entire US using the same pattern as FL → Atlantic (GA/VA/MD/NC/SC) → Gulf → West Coast (CA/OR/WA): `StateConfig` + verified public polygons/adapters + Census state-code routing + smoke sample + IP-LOG entry.
-3. For each new market, land what the public data supports: flood (national FEMA), evacuation/surge polygons, closing-cost fee schedules, utility rate sketches, assessor/iMap adapters, property-history sale fields — disclose gaps; never block the whole brief on one missing layer.
-4. Keep `docs/CONTINUOUS-PLAN.md` as the queue; re-arm `real-estate-plan-auto-advance` while geo/product steps remain.
-5. **Report progress** when each new state or region lands (plan status + brief spoken/chat note with market code and what adapters went live).
+2. **End goal — all 52 markets:** the 50 US states **plus DC and Puerto Rico**. No market is permanently skipped.
+3. Expand **state/territory by state (then county/parish/municipio)** using the same wave pattern as FL → Atlantic (GA/VA/MD/NC/SC) → Gulf → West Coast (CA/OR/WA): `StateConfig` + verified public polygons/adapters + Census state-code routing + smoke sample + IP-LOG entry.
+4. **Prioritize by market density and flood/coastal risk**, but keep a backlog that eventually covers every code (including inland federal-only first passes).
+5. For each market, land what public data supports: flood polygons (national FEMA NFHL), evacuation/surge zones, closing-cost fee schedules, utility rates, assessor/tax + iMap sources, property-history records, and insurance bands — disclose gaps; never block the whole brief on one missing layer.
+6. Keep `docs/CONTINUOUS-PLAN.md` as the queue; re-arm `real-estate-plan-auto-advance` while any of the 52 remain incomplete.
+7. **Report progress** when each new state/territory lands (plan status + brief note with market code and adapters that went live).

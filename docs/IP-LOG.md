@@ -243,6 +243,12 @@ CONTINUOUS-PLAN steps 55–58: research → Sarasota pilot adapter → unlocked 
 
 After the initial unified brief feature set is mapped, PFC remains in continuous upgrade mode: expand coverage state-by-state nationwide (flood/evac, fees, utilities, assessor/iMaps, property history) using the FL → Atlantic → West Coast pattern, without idling for new feature requests. Documented in `AGENTS.md` and `docs/CONTINUOUS-PLAN.md` (steps 64–65).
 
+## 2026-12-07 — Standing rule: all 56 markets (50 + DC + five territories)
+
+### Decision
+
+Continuous upgrade end state is **full coverage of 56 markets**: 50 US states, District of Columbia, and **all five territories with no exceptions** — **Puerto Rico (PR), Guam (GU), US Virgin Islands (VI), American Samoa (AS), Northern Mariana Islands (MP)**. Each gets flood polygons where applicable, evacuation zones, fee schedules, utility rates, assessor/tax sources, property history, and insurance bands (locally adapted). Prioritize density and risk; do not permanently skip any code. Updated in `AGENTS.md` + `docs/CONTINUOUS-PLAN.md` (steps 65–66).
+
 ## 2026-12-07 — Market landed: Mississippi (MS)
 
 ### Original / adapters
