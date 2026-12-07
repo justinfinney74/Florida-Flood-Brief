@@ -2586,6 +2586,172 @@ function formatWakeSaleDate(v: unknown): string | null {
   return null;
 }
 
+const MECK_NC_PARCELS_URL =
+  "https://meckgis.mecklenburgcountync.gov/server/rest/services/TaxParcel_camadata/FeatureServer/0/query";
+
+async function queryMeckNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const outFields =
+    "parcelid,pid,nc_pin,totalvalue,totmarkval,totlandval,totalbldgval,saleprice,saledate,address,streetnumber,streetname,loccity,zipcode,yearid,yearbuilt,heatedarea,gisacres,landuse_description,deed_book,deed_page";
+
+  const tryWhere = async (where: string) => {
+    const url = new URL(MECK_NC_PARCELS_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", outFields);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "1");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    return json.features?.[0]?.attributes ?? null;
+  };
+
+  // Prefer situs prefix match (avoids "%100 N TRYON%" false hits via point fallback only)
+  const prefix = await tryWhere(`UPPER(address) LIKE '${safe}%'`);
+  if (prefix) return prefix;
+
+  const m = street.match(/^(\d+)\s+(.+)$/);
+  if (m) {
+    const numSafe = m[1].replace(/'/g, "''");
+    const nameSafe = m[2].replace(/'/g, "''");
+    const structured = await tryWhere(
+      `streetnumber='${numSafe}' AND UPPER(streetname) LIKE '${nameSafe}%'`,
+    );
+    if (structured) return structured;
+    // Directional streetnames are stored without leading N/S/E/W (e.g. TRYON ST)
+    const bare = nameSafe.replace(/^(N|S|E|W|NE|NW|SE|SW)\s+/, "");
+    if (bare !== nameSafe) {
+      const bareHit = await tryWhere(
+        `streetnumber='${numSafe}' AND UPPER(streetname) LIKE '${bare}%'`,
+      );
+      if (bareHit) return bareHit;
+    }
+  }
+  return null;
+}
+
+function formatMeckSaleDate(raw: unknown): string | null {
+  const n = num(raw);
+  if (n == null || n <= 0) return null;
+  // Mecklenburg CAMA often publishes epoch milliseconds
+  const ms = n > 1e12 ? n : n > 1e9 ? n * 1000 : null;
+  if (ms == null) return String(raw);
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return null;
+  const y = d.getUTCFullYear();
+  if (y < 1900 || y > 2100) return null;
+  return d.toISOString().slice(0, 10);
+}
+
+async function lookupMeckNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Mecklenburg County NC TaxParcel_camadata (Assessor open data)";
+  try {
+    const attrs =
+      (await queryMeckNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MECK_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Mecklenburg County parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "parcelid") ?? readAttr(attrs, "pid");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const pin = readAttr(attrs, "nc_pin");
+    const situs = readAttr(attrs, "address");
+    const market =
+      num(readAttr(attrs, "totmarkval")) ?? num(readAttr(attrs, "totalvalue"));
+    const assessed = num(readAttr(attrs, "totalvalue"));
+    const year = num(readAttr(attrs, "yearid"));
+    const yearBuilt = num(readAttr(attrs, "yearbuilt"));
+    const heated = num(readAttr(attrs, "heatedarea"));
+    const acres = num(readAttr(attrs, "gisacres"));
+    const landUse = readAttr(attrs, "landuse_description");
+    const sale = num(readAttr(attrs, "saleprice"));
+    const saleDate = formatMeckSaleDate(attrs.saledate);
+    const deedBook = readAttr(attrs, "deed_book");
+    const deedPage = readAttr(attrs, "deed_page");
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Mecklenburg",
+        regionCode: "NC",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs) : null,
+        assessedUsd: assessed && assessed > 0 ? Math.round(assessed) : null,
+        taxableUsd: assessed && assessed > 0 ? Math.round(assessed) : null,
+        marketOrJustUsd: market && market > 0 ? Math.round(market) : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null ? Math.round(year) : null,
+            assessedUsd: assessed && assessed > 0 ? Math.round(assessed) : null,
+            taxableUsd: assessed && assessed > 0 ? Math.round(assessed) : null,
+            marketOrJustUsd: market && market > 0 ? Math.round(market) : null,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "Mecklenburg totmarkval/totalvalue (CAMA) — educational Assessed Just Value headline; not a listing price."
+                : "Mecklenburg parcel matched; assessed values unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: heated != null && heated > 0 ? Math.round(heated) : null,
+        lastSalePriceUsd: sale != null && sale > 100 ? Math.round(sale) : null,
+        lastSaleDate: saleDate,
+        deedBook: deedBook != null ? String(deedBook) : null,
+        deedPage: deedPage != null ? String(deedPage) : null,
+        imapUrl: pin
+          ? `https://property.spatialest.com/nc/mecklenburg/#/property/${encodeURIComponent(String(pin))}`
+          : parcelIdStr
+            ? `https://property.spatialest.com/nc/mecklenburg/#/property/${encodeURIComponent(parcelIdStr)}`
+            : "https://www.mecknc.gov/AssessorsOffice",
+        imapLabel: pin
+          ? `Mecklenburg Spatialest (PIN ${pin})`
+          : "Mecklenburg County Assessor",
+        method:
+          "Address then point query on Mecklenburg TaxParcel_camadata FeatureServer (totmarkval/totalvalue → Assessed Just Value).",
+        disclaimer:
+          "Mecklenburg CAMA total/market values are for tax assessment — not a listing price, appraisal quote, or insurance quote. Confirm with the Mecklenburg County Assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Mecklenburg County parcel request failed",
+    };
+  }
+}
+
 async function lookupWake(
   lat: number,
   lng: number,
@@ -3227,6 +3393,25 @@ export async function lookupParcelTax(input: {
     return lookupMarionIndy(input.lat, input.lng, input.address);
   }
 
+  // Charlotte / Mecklenburg before Wake — both NC
+  const meckHint =
+    input.regionCode === "NC" &&
+    (county.includes("MECKLENBURG") ||
+      addr.includes("CHARLOTTE") ||
+      addr.includes("MATTHEWS") ||
+      addr.includes("HUNTERSVILLE") ||
+      addr.includes("CORNELIUS") ||
+      addr.includes("DAVIDSON") ||
+      addr.includes("PINEVILLE") ||
+      addr.includes("MINT HILL") ||
+      (input.lng >= -81.1 &&
+        input.lng <= -80.55 &&
+        input.lat >= 35.0 &&
+        input.lat <= 35.5));
+  if (meckHint) {
+    return lookupMeckNc(input.lat, input.lng, input.address);
+  }
+
   const wakeHint =
     input.regionCode === "NC" &&
     (county.includes("WAKE") ||
@@ -3248,6 +3433,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA).",
   };
 }

@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-07 — Mecklenburg County NC (Charlotte) public assessor
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Mecklenburg `TaxParcel_camadata` — `totmarkval`/`totalvalue` → Assessed Just Value; address prefix + streetnumber/streetname (bare N/S/E/W) match; Spatialest iMap by nc_pin |
+
+Atlantic deepen (Charlotte flagship). Routed before Wake within NC. Smoke: 100 N Tryon St → parcel `08001203`, just ≈ $307.5M (commercial). Cook still blocked.
+
 ## 2026-12-07 — Fulton County GA (Atlanta) public assessor
 
 ### Original / data-sourcing
