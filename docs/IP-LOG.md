@@ -7,6 +7,14 @@
 
 ---
 
+## 2026-12-07 — Franklin County OH (Columbus) public assessor
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Franklin Auditor `Parcel_Features_WebMercator` — `TOTVALUEBASE` → Assessed Just Value; routed before Cuyahoga within OH |
+
 ## 2026-12-07 — Hennepin MN + Milwaukee WI public assessors
 
 ### Original / data-sourcing

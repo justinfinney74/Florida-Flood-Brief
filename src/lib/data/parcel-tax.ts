@@ -1748,6 +1748,139 @@ async function queryManateeByAddress(
 
 
 
+
+const FRANKLIN_OH_PARCELS_URL =
+  "https://gis.franklincountyohio.gov/hosting/rest/services/ParcelFeatures/Parcel_Features_WebMercator/FeatureServer/0/query";
+
+async function queryFranklinOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(FRANKLIN_OH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADDRESS) LIKE '${safe}%' OR UPPER(SITEADDRESS) LIKE '%${safe}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "PARCELID,SITEADDRESS,ZIPCD,TOTVALUEBASE,CNTTXBLVAL,SALEPRICE,SALEDATE,ACRES,RESFLRAREA,RESYRBLT,CLASSDSCRP",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupFranklinOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Franklin County OH Auditor Parcel_Features (WebMercator)";
+  try {
+    const attrs =
+      (await queryFranklinOhByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(FRANKLIN_OH_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Franklin County (Columbus) parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PARCELID");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const situs = readAttr(attrs, "SITEADDRESS");
+    const zip = readAttr(attrs, "ZIPCD");
+    const market = num(readAttr(attrs, "TOTVALUEBASE"));
+    const taxable = num(readAttr(attrs, "CNTTXBLVAL"));
+    const sale = num(readAttr(attrs, "SALEPRICE"));
+    const saleDateRaw = attrs.SALEDATE;
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && Number.isFinite(saleDateRaw) && saleDateRaw > 0) {
+      try {
+        saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+      } catch {
+        saleDate = null;
+      }
+    }
+    const acres = num(readAttr(attrs, "ACRES"));
+    const sqft = num(readAttr(attrs, "RESFLRAREA"));
+    const yearBuilt = num(readAttr(attrs, "RESYRBLT"));
+    const landUse = readAttr(attrs, "CLASSDSCRP");
+    const situsFull =
+      situs != null
+        ? `${String(situs)}${zip != null ? `, ${String(zip)}` : ""}`
+        : null;
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Franklin",
+        regionCode: "OH",
+        parcelId: parcelIdStr,
+        situsAddress: situsFull,
+        assessedUsd: market,
+        taxableUsd: taxable,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: taxable,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "Franklin TOTVALUEBASE (auditor base total / market value) — educational Assessed Just Value headline; not a listing price."
+                : "Franklin parcel matched; TOTVALUEBASE unavailable on this feature.",
+          },
+        ],
+        acres,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: yearBuilt != null ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft,
+        lastSalePriceUsd: sale && sale > 100 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: parcelIdStr
+          ? `https://property.franklincountyauditor.com/_web/search/commonsearch.aspx?mode=parid`
+          : "https://www.franklincountyauditor.com/",
+        imapLabel: parcelIdStr
+          ? `Franklin County Auditor (parcel ${parcelIdStr})`
+          : "Franklin County Auditor",
+        method:
+          "Address then point query on Franklin Auditor Parcel_Features_WebMercator FeatureServer (SITEADDRESS / TOTVALUEBASE).",
+        disclaimer:
+          "Franklin TOTVALUEBASE is auditor market/base total for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with the Franklin County Auditor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Franklin County parcel request failed",
+    };
+  }
+}
+
 const HENNEPIN_PARCELS_URL =
   "https://arcgis.metc.state.mn.us/data1/rest/services/parcels/Parcels_2025/FeatureServer/3/query";
 
@@ -2725,6 +2858,23 @@ export async function lookupParcelTax(input: {
     return lookupAllegheny(input.lat, input.lng);
   }
 
+  // Columbus / Franklin before Cuyahoga — both OH
+  const franklinHint =
+    input.regionCode === "OH" &&
+    (county.includes("FRANKLIN") ||
+      county.includes("COLUMBUS") ||
+      addr.includes("COLUMBUS") ||
+      addr.includes("DUBLIN") ||
+      addr.includes("WESTERVILLE") ||
+      addr.includes("GROVE CITY") ||
+      (input.lng >= -83.25 &&
+        input.lng <= -82.75 &&
+        input.lat >= 39.75 &&
+        input.lat <= 40.2));
+  if (franklinHint) {
+    return lookupFranklinOh(input.lat, input.lng, input.address);
+  }
+
   // Wave A Midwest flagship — Cuyahoga (Cleveland) public Fiscal Officer fabric
   const cuyahogaHint =
     input.regionCode === "OH" &&
@@ -2811,6 +2961,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Hennepin MN, Milwaukee WI).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Hennepin MN, Milwaukee WI, Franklin OH).",
   };
 }
