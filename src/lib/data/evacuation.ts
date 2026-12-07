@@ -7,8 +7,9 @@ function pickAdapter(
   lat: number,
   lng: number,
   countyHint: string | null,
+  preferredState?: string | null,
 ): { adapter: EvacuationAdapterConfig; stateCode: string } | null {
-  const state = resolveStateForPoint(lat, lng);
+  const state = resolveStateForPoint(lat, lng, preferredState);
   if (!state) return null;
 
   if (state.countyEvacuationOverrides && countyHint) {
@@ -26,9 +27,10 @@ function pickAdapter(
 export async function lookupEvacuationZone(
   lat: number,
   lng: number,
-  opts?: { countyHint?: string | null },
+  opts?: { countyHint?: string | null; preferredState?: string | null },
 ): Promise<SourceResult<EvacuationData>> {
-  const picked = pickAdapter(lat, lng, opts?.countyHint ?? null);
+  const preferred = opts?.preferredState ?? null;
+  const picked = pickAdapter(lat, lng, opts?.countyHint ?? null, preferred);
   if (!picked) {
     return {
       status: "skipped",
@@ -49,7 +51,7 @@ export async function lookupEvacuationZone(
     if (attrs && !opts?.countyHint) {
       const countyFromLayer = readAttr(attrs, adapter.fields.countyName);
       if (typeof countyFromLayer === "string") {
-        const upgraded = pickAdapter(lat, lng, countyFromLayer);
+        const upgraded = pickAdapter(lat, lng, countyFromLayer, preferred);
         if (
           upgraded &&
           upgraded.adapter.kind === "arcgis-point" &&
@@ -75,7 +77,7 @@ export async function lookupEvacuationZone(
       return {
         status: "unavailable",
         source: adapter.label,
-        note: "No evacuation polygon at this point (common for inland Florida).",
+        note: "No evacuation polygon at this point (common for inland addresses).",
       };
     }
     return mapEvac(adapter, attrs);

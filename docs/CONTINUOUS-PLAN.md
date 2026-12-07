@@ -51,6 +51,9 @@
 | 30 | done | Phase 7: README troubleshooting for CI multi-market smoke job |
 | 31 | done | Phase 7: admin empty-state links to OPS-CHECKLIST for durable inbox |
 | 32 | done | Phase 8: hide soft-preview sourceNotes after unlock (avoid duplicate claims note) |
+| 33 | done | Phase 9: add GA/VA/MD coastal StateConfigs with verified ArcGIS evacuation polygons |
+| 34 | done | Phase 9: route markets by Census state code (prefer over bbox) to avoid FL/GA collisions |
+| 35 | done | Phase 9: register AL/MS disabled stubs; expand smoke-markets for GA/VA/MD |
 
 ## Blockers log
 
@@ -71,4 +74,5 @@
 - **Phase 7:** **done** (steps 29–31)  
 - **Persistence:** re-arm timer when new pending steps are queued; survive app close during in-progress phases  
 - **Phase 8:** **done** (step 32) · step 27 still blocked
-- **Last updated:** 2026-12-06 ~19:38 America/Toronto
+- **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled; AL/MS stubs)  
+- **Last updated:** 2026-12-07 ~12:40 America/Toronto

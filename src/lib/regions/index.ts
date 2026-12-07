@@ -1,25 +1,34 @@
+import { alabama } from "./alabama";
 import { florida } from "./florida";
+import { georgia } from "./georgia";
 import { louisiana } from "./louisiana";
+import { maryland } from "./maryland";
+import { mississippi } from "./mississippi";
 import { northCarolina } from "./north-carolina";
 import { southCarolina } from "./south-carolina";
 import { texas } from "./texas";
+import { virginia } from "./virginia";
 import type { NationalConfig, StateConfig } from "./types";
 
 export type { BBox, StateConfig } from "./types";
 
 /**
  * Registry of markets. Only `enabled: true` states enter geocode/report routing.
- * LA remains disabled until a parish/coastal evacuation polygon layer is wired.
- * TX/NC/SC are enabled with public ArcGIS adapters — do not fork the report pipeline.
+ * Add a state via StateConfig — do not fork the FEMA/USGS/premium pipeline.
  */
 export const nationalConfig: NationalConfig = {
   defaultStateCode: "FL",
   states: {
     FL: florida,
+    GA: georgia,
+    VA: virginia,
+    MD: maryland,
     TX: texas,
-    LA: louisiana,
     NC: northCarolina,
     SC: southCarolina,
+    LA: louisiana,
+    AL: alabama,
+    MS: mississippi,
   },
 };
 
@@ -31,19 +40,40 @@ export function getStateByCode(code: string): StateConfig | undefined {
   return nationalConfig.states[code.toUpperCase()];
 }
 
-export function resolveStateForPoint(lat: number, lng: number): StateConfig | null {
-  for (const state of getEnabledStates()) {
-    const { bbox } = state;
-    if (
-      lng >= bbox.minLng &&
-      lng <= bbox.maxLng &&
-      lat >= bbox.minLat &&
-      lat <= bbox.maxLat
-    ) {
-      return state;
-    }
+function bboxArea(s: StateConfig): number {
+  return (s.bbox.maxLng - s.bbox.minLng) * (s.bbox.maxLat - s.bbox.minLat);
+}
+
+function pointInBbox(lat: number, lng: number, state: StateConfig): boolean {
+  const { bbox } = state;
+  return (
+    lng >= bbox.minLng &&
+    lng <= bbox.maxLng &&
+    lat >= bbox.minLat &&
+    lat <= bbox.maxLat
+  );
+}
+
+/**
+ * Resolve market for a lat/lng. When Census/Mapbox provides a state code, prefer
+ * that enabled config (avoids FL/GA bbox collisions). Otherwise pick the smallest
+ * enabled bbox containing the point.
+ */
+export function resolveStateForPoint(
+  lat: number,
+  lng: number,
+  preferredCode?: string | null,
+): StateConfig | null {
+  const preferred = preferredCode?.trim().toUpperCase() || null;
+  if (preferred) {
+    const byCode = getStateByCode(preferred);
+    if (byCode?.enabled) return byCode;
   }
-  return null;
+
+  const hits = getEnabledStates().filter((s) => pointInBbox(lat, lng, s));
+  if (hits.length === 0) return null;
+  if (hits.length === 1) return hits[0];
+  return [...hits].sort((a, b) => bboxArea(a) - bboxArea(b))[0] ?? null;
 }
 
 export function resolveStateForHint(address: string): StateConfig {
@@ -55,6 +85,16 @@ export function resolveStateForHint(address: string): StateConfig {
       upper.includes(state.name.toUpperCase())
     ) {
       return state;
+    }
+  }
+  // Also match disabled-but-registered names so users get a clear market error later
+  for (const state of Object.values(nationalConfig.states)) {
+    if (
+      upper.includes(`, ${state.code}`) ||
+      upper.endsWith(` ${state.code}`) ||
+      upper.includes(state.name.toUpperCase())
+    ) {
+      return state.enabled ? state : nationalConfig.states[nationalConfig.defaultStateCode];
     }
   }
   return nationalConfig.states[nationalConfig.defaultStateCode];

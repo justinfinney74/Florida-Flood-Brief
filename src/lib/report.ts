@@ -16,24 +16,30 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
       `Could not geocode that address. Try a fuller street address in ${marketLabel()}.`,
     );
   }
-  if (!inEnabledMarket(geocode.lat, geocode.lng)) {
+  if (!inEnabledMarket(geocode.lat, geocode.lng, geocode.state)) {
     throw new Error(
       `This brief covers ${marketLabel()}. Other areas can be added via region config.`,
     );
   }
 
-  const state = resolveStateForPoint(geocode.lat, geocode.lng);
+  const state = resolveStateForPoint(geocode.lat, geocode.lng, geocode.state);
 
   const [floodZone, elevation, evacuation, claims] = await Promise.all([
     lookupFloodZone(geocode.lat, geocode.lng),
     lookupElevation(geocode.lat, geocode.lng),
     lookupEvacuationZone(geocode.lat, geocode.lng, {
       countyHint: geocode.city,
+      preferredState: geocode.state,
     }),
     lookupNfipClaims(geocode.zip, geocode.lat, geocode.lng),
   ]);
 
-  const surge = await lookupStormSurge(geocode.lat, geocode.lng, evacuation);
+  const surge = await lookupStormSurge(
+    geocode.lat,
+    geocode.lng,
+    evacuation,
+    geocode.state,
+  );
   const premium = estimatePremium(floodZone.data, elevation.data);
   const resale = buildResaleInsight(floodZone, evacuation);
 

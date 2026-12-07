@@ -6,8 +6,9 @@ export async function lookupStormSurge(
   lat: number,
   lng: number,
   evacuation: SourceResult<EvacuationData>,
+  preferredState?: string | null,
 ): Promise<SourceResult<{ summary: string; categoryHint: string | null }>> {
-  const state = resolveStateForPoint(lat, lng);
+  const state = resolveStateForPoint(lat, lng, preferredState);
   if (!state) {
     return {
       status: "skipped",

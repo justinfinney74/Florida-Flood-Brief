@@ -6,8 +6,12 @@ import {
 } from "../regions";
 import type { GeocodeResult } from "../types";
 
-export function inEnabledMarket(lat: number, lng: number): boolean {
-  return resolveStateForPoint(lat, lng) != null;
+export function inEnabledMarket(
+  lat: number,
+  lng: number,
+  preferredState?: string | null,
+): boolean {
+  return resolveStateForPoint(lat, lng, preferredState) != null;
 }
 
 export async function suggestAddresses(query: string): Promise<GeocodeResult[]> {
@@ -50,7 +54,7 @@ export async function suggestAddresses(query: string): Promise<GeocodeResult[]> 
           provider: "mapbox" as const,
         };
       })
-      .filter((g) => inEnabledMarket(g.lat, g.lng));
+      .filter((g) => inEnabledMarket(g.lat, g.lng, g.state));
   }
 
   return censusFallbackSuggest(q, state.code);
@@ -62,7 +66,7 @@ async function censusFallbackSuggest(q: string, stateCode: string): Promise<Geoc
       ? q
       : `${q}, ${stateCode}`;
   const match = await geocodeCensus(withState);
-  return match && inEnabledMarket(match.lat, match.lng) ? [match] : [];
+  return match && inEnabledMarket(match.lat, match.lng, match.state) ? [match] : [];
 }
 
 export async function geocodeAddress(address: string): Promise<GeocodeResult | null> {

@@ -109,3 +109,21 @@ Cursor `bind-app-secrets` blocked on this run (`repoUrl` null) — Vercel env re
 | Path | Role |
 |------|------|
 | `src/components/FloodFunnel.tsx` | Soft-preview `sourceNotes` only while `step === "preview"`; unlocked brief keeps claims/evac sections |
+
+## 2026-12-07 — Phase 9 Gulf/Atlantic coastal configs
+
+### Original / adapters
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/georgia.ts` | GEMA Hurricane Evacuation Zones (FeatureServer/11), Zone + County |
+| `src/lib/regions/virginia.ts` | VDEM 2020 Know Your Zone polygons, Zone + Locality |
+| `src/lib/regions/maryland.ts` | MDEM Evacuation_Zones_2019_ServiceHidden, Zone_1 + COUNTY |
+| `src/lib/regions/alabama.ts` | Disabled stub — Zone A/B/C split layers need multi-layer adapter |
+| `src/lib/regions/mississippi.ts` | Disabled stub — verified polygon service still pending |
+| `src/lib/regions/index.ts` | Registry + `resolveStateForPoint(lat,lng,preferredCode)` |
+
+### Data-sourcing
+
+- Point-in-polygon ArcGIS queries; national FEMA NFHL / USGS EPQS / OpenFEMA unchanged.
+- Market routing prefers Census/Mapbox state abbreviation over overlapping bboxes.

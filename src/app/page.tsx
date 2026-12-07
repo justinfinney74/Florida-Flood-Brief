@@ -51,7 +51,9 @@ export default function HomePage() {
           <li className="glass rounded-2xl p-4">
             <p className="font-display text-2xl text-[#e8dcc8]">01</p>
             <p className="mt-2 font-medium text-[#f4f7f5]">Enter the address</p>
-            <p className="mt-1 text-sm text-[#9bb0b8]">Florida statewide; TX coastal, NC, and SC where adapters exist.</p>
+            <p className="mt-1 text-sm text-[#9bb0b8]">
+              FL, GA, VA, MD, Carolinas, and TX coastal where adapters exist.
+            </p>
           </li>
           <li className="glass rounded-2xl p-4">
             <p className="font-display text-2xl text-[#e8dcc8]">02</p>

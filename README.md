@@ -19,8 +19,8 @@ Admin: `/admin` (default password `justin-flood-admin` unless `ADMIN_PASSWORD` i
 
 ## Markets
 
-- **Enabled:** Florida statewide; coastal Texas; North Carolina; South Carolina  
-- **Disabled:** Louisiana (needs parish/coastal polygon evacuation layer — see ops checklist)
+- **Enabled:** Florida, Georgia, Virginia, Maryland, North Carolina, South Carolina; Texas coastal pilot  
+- **Disabled stubs:** Louisiana, Alabama, Mississippi (see ops checklist / region configs)
 
 ## No-key demo path
 

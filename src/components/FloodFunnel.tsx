@@ -130,9 +130,9 @@ export function FloodFunnel() {
           Parcel Flood Check
         </h1>
         <p className="max-w-2xl text-lg text-[#9bb0b8]">
-          Type an address in Florida, the Carolinas, or Houston/Galveston coastal Texas. PFC pulls
-          FEMA flood zone, elevation, evacuation context, and an educational insurance band — then
-          we can talk through what it means for your deal.
+          Type an address in Florida, Georgia, Virginia, Maryland, the Carolinas, or Houston/Galveston
+          coastal Texas. PFC pulls FEMA flood zone, elevation, evacuation context, and an educational
+          insurance band — then we can talk through what it means for your deal.
         </p>
         {storageMode === "memory-token" && (
           <p className="max-w-2xl text-xs leading-relaxed text-[#9bb0b8]/90">

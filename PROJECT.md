@@ -12,7 +12,7 @@ The brief pulls public risk context (FEMA flood zone, elevation, evacuation / su
 
 ## Markets
 
-- **Live intent:** Florida statewide, plus coastal TX / NC / SC where adapters exist  
+- **Live intent:** Florida, Georgia, Virginia, Maryland, Carolinas; TX coastal pilot; more US states via region config  
 - **Later:** additional US states via region config, not a pipeline rewrite
 
 ## Stack
@@ -39,4 +39,4 @@ Prior prototype lived under `Florida-Flood-Brief` / temporary Vercel slug `flori
 
 ## Status
 
-**Phase 1–3 complete.** Funnel live at https://florida-flood-brief.vercel.app. Multi-market smoke OK (FL/TX/NC/SC). Unlocked brief includes Justin’s personal note + Calendly. Continuous plan steps 1–19 done. Optional Phase 4: Postgres/Mapbox/Resend/real Calendly/LA.
+**Phases 1–9 in progress/complete on main track.** Live: https://florida-flood-brief.vercel.app. Coastal wave adds GA/VA/MD; AL/MS/LA stubs disabled. Optional ops: Postgres/Mapbox/Resend/real Calendly.
