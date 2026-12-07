@@ -127,3 +127,30 @@ Cursor `bind-app-secrets` blocked on this run (`repoUrl` null) — Vercel env re
 
 - Point-in-polygon ArcGIS queries; national FEMA NFHL / USGS EPQS / OpenFEMA unchanged.
 - Market routing prefers Census/Mapbox state abbreviation over overlapping bboxes.
+
+## 2026-12-07 — Phase 10 nationwide mortgage context
+
+### Original
+
+| Path | Role |
+|------|------|
+| `src/lib/data/mortgage.ts` | National educational rates + P&I examples (15/30 fixed, ARM, FHA, VA, jumbo) |
+| `src/components/FloodFunnel.tsx` | Unlocked brief mortgage table |
+| `docs/CONTINUOUS-PLAN.md` | Mortgage rates plan section + steps 36–38 |
+
+### Premium / scoring note
+
+Mortgage figures are educational P&I illustrations only; not Loan Estimates. Flood insurance band remains a separate educational heuristic.
+
+## 2026-12-07 — Phase 11 location-aware homeowners insurance estimates
+
+### Original
+
+| Path | Role |
+|------|------|
+| `src/lib/data/homeowners.ts` | Regional HOI bands + SFHA/evac adjustments + property-type table |
+| `src/components/FloodFunnel.tsx` | Unlocked brief homeowners section |
+
+### Scoring note
+
+Homeowners heuristic is separate from NFIP/flood educational band and from nationwide mortgage P&I illustrations. All three remain labeled educational estimates.

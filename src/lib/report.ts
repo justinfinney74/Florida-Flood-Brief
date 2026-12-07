@@ -2,7 +2,9 @@ import { lookupNfipClaims } from "./data/claims";
 import { lookupEvacuationZone } from "./data/evacuation";
 import { lookupFloodZone } from "./data/fema";
 import { geocodeAddress, inEnabledMarket, marketLabel } from "./data/geocode";
+import { estimateHomeownersInsurance } from "./data/homeowners";
 import { buildResaleInsight } from "./data/insights";
+import { buildMortgageContext } from "./data/mortgage";
 import { estimatePremium } from "./data/premium";
 import { lookupStormSurge } from "./data/surge";
 import { lookupElevation } from "./data/usgs";
@@ -40,8 +42,15 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     evacuation,
     geocode.state,
   );
+  const regionCode = state?.code ?? "FL";
   const premium = estimatePremium(floodZone.data, elevation.data);
+  const homeowners = estimateHomeownersInsurance({
+    regionCode,
+    flood: floodZone.data,
+    evacuation: evacuation.data,
+  });
   const resale = buildResaleInsight(floodZone, evacuation);
+  const mortgage = buildMortgageContext();
 
   return {
     geocode,
@@ -49,16 +58,18 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     elevation,
     evacuation,
     premium,
+    homeowners,
     claims,
     surge,
     resale,
+    mortgage,
     generatedAt: new Date().toISOString(),
     preview: {
       floodZoneLabel: floodZone.data?.fldZone ?? "—",
       elevationFt: elevation.data?.elevationFt ?? null,
       sfha: floodZone.data?.sfha ?? null,
     },
-    regionCode: state?.code ?? "FL",
+    regionCode,
     coverageNotes: state?.coverageNotes ?? [],
   };
 }

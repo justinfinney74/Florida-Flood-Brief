@@ -54,6 +54,13 @@
 | 33 | done | Phase 9: add GA/VA/MD coastal StateConfigs with verified ArcGIS evacuation polygons |
 | 34 | done | Phase 9: route markets by Census state code (prefer over bbox) to avoid FL/GA collisions |
 | 35 | done | Phase 9: register AL/MS disabled stubs; expand smoke-markets for GA/VA/MD |
+| 36 | done | Phase 10: plan + ship nationwide educational mortgage section (15/30 fixed, ARM, FHA, VA, jumbo + example P&I) |
+| 37 | pending | Phase 10b: refresh rates from Freddie Mac PMMS (or lender feed) on a schedule; drop static snapshot defaults |
+| 38 | pending | Phase 10c: optional soft-preview teaser line for mortgage context (post-unlock remains full table) |
+| 39 | done | Phase 11: location-aware educational homeowners insurance bands by region + risk proxies + property types |
+| 40 | pending | Phase 11b: calibrate HOI bands with public state DOI / NAIC averages where available |
+| 41 | pending | Phase 11c: optional soft-preview HOI teaser (keep full property-type table post-unlock) |
+
 
 ## Blockers log
 
@@ -76,3 +83,39 @@
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled; AL/MS stubs)  
 - **Last updated:** 2026-12-07 ~12:40 America/Toronto
+
+## Mortgage rates (nationwide)
+
+**Goal:** Add educational nationwide mortgage cost context to the unlocked brief (and later soft preview), covering common loan types with example P&I payments by loan amount. Label clearly as educational — not a Loan Estimate or lender quote.
+
+**Products in scope**
+- 30-year fixed, 15-year fixed
+- 5/1 ARM (illustrative start rate only)
+- FHA 30-year and VA 30-year (rate/P&I illustration; MIP/funding fee called out as excluded)
+- Jumbo 30-year fixed
+
+**Example principals:** $250k · $400k · $600k (P&I only; taxes/insurance/HOA excluded)
+
+**Data approach**
+1. **Now (shipped in code):** `src/lib/data/mortgage.ts` educational snapshot + `MORTGAGE_RATE_*` / `MORTGAGE_RATES_AS_OF` env overrides.
+2. **Next:** Pull weekly Freddie Mac Primary Mortgage Market Survey (PMMS) for 30yr/15yr; map ARM/FHA/VA/jumbo from documented spreads or a licensed feed.
+3. **Not in scope yet:** borrower credit pricing, discount points, state taxes, escrow, DTI eligibility.
+
+**UI:** Unlocked `ReportPanel` section “Nationwide mortgage context (educational)” with rate list + payment table.
+
+## Homeowners insurance (by address)
+
+**Goal:** For every researched address, show educational **homeowners** (non-flood) insurance cost estimates tailored to the market and local risk signals, alongside the existing flood insurance band and nationwide mortgage context.
+
+**What ships in the unlocked brief**
+- Baseline annual band for the address’s region (FL, GA, VA, MD, NC, SC, TX coastal, …)
+- Adjustments from FEMA SFHA / VE and evacuation zone letter (wind/coastal proxies)
+- Property-type table: single-family, condo, townhome, manufactured
+- Clear disclosure: not a binder; **flood coverage not included** (separate flood band remains)
+
+**Data approach**
+1. **Now:** heuristic in `src/lib/data/homeowners.ts` driven by `regionCode` + flood + evac.
+2. **Next:** calibrate with state DOI / NAIC average premium publications; optional carrier-feed later.
+3. **Out of scope for v1:** live carrier rating, roof-age APIs, claims history, credit scoring.
+
+**Joins:** Flood brief + mortgage P&I table + HOI estimate = deal cost context for Justin’s walkthrough.

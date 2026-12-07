@@ -53,15 +53,68 @@ export type GeocodeResult = {
   provider: "mapbox" | "census";
 };
 
+export type HomeownersPropertyType =
+  | "single_family"
+  | "condo"
+  | "townhome"
+  | "manufactured";
+
+export type HomeownersPropertyBand = {
+  propertyType: HomeownersPropertyType;
+  label: string;
+  annualLowUsd: number;
+  annualHighUsd: number;
+  note: string;
+};
+
+export type HomeownersEstimate = {
+  regionCode: string;
+  annualLowUsd: number;
+  annualHighUsd: number;
+  baselinePropertyType: HomeownersPropertyType;
+  factors: string[];
+  byPropertyType: HomeownersPropertyBand[];
+  method: string;
+  disclaimer: string;
+};
+
+export type MortgageProduct = {
+  id: string;
+  label: string;
+  rateAprPct: number;
+  termYears: number;
+  note: string;
+};
+
+export type MortgagePaymentExample = {
+  loanAmountUsd: number;
+  productId: string;
+  productLabel: string;
+  rateAprPct: number;
+  termYears: number;
+  monthlyPiUsd: number;
+};
+
+export type MortgageContext = {
+  asOfLabel: string;
+  scope: "nationwide";
+  disclaimer: string;
+  products: MortgageProduct[];
+  exampleLoanAmountsUsd: number[];
+  examples: MortgagePaymentExample[];
+};
+
 export type RiskReport = {
   geocode: GeocodeResult;
   floodZone: SourceResult<FloodZoneData>;
   elevation: SourceResult<ElevationData>;
   evacuation: SourceResult<EvacuationData>;
   premium: SourceResult<PremiumEstimate>;
+  homeowners: SourceResult<HomeownersEstimate>;
   claims: SourceResult<ClaimsSummary>;
   surge: SourceResult<{ summary: string; categoryHint: string | null }>;
   resale: SourceResult<{ impactSummary: string; severity: "low" | "moderate" | "elevated" | "high" }>;
+  mortgage: SourceResult<MortgageContext>;
   generatedAt: string;
   preview: {
     floodZoneLabel: string;

@@ -422,6 +422,8 @@ function ReportPanel({
         )}
         <SourceLine source={report.premium.source} />
       </Section>
+      <HomeownersSection homeowners={report.homeowners} />
+      <MortgageSection mortgage={report.mortgage} />
       <Section title="NFIP claims sample" status={report.claims.status}>
         {report.claims.data ? (
           <p>
@@ -468,6 +470,128 @@ function ReportPanel({
         </a>
       </div>
     </div>
+  );
+}
+
+function HomeownersSection({
+  homeowners,
+}: {
+  homeowners: RiskReport["homeowners"];
+}) {
+  const data = homeowners.data;
+  if (!data) {
+    return (
+      <Section title="Homeowners insurance estimate (educational)" status={homeowners.status}>
+        <p>{homeowners.note}</p>
+        <SourceLine source={homeowners.source} />
+      </Section>
+    );
+  }
+  return (
+    <Section title="Homeowners insurance estimate (educational)" status={homeowners.status}>
+      <p className="text-lg text-[#e8dcc8]">
+        ${data.annualLowUsd.toLocaleString()} – ${data.annualHighUsd.toLocaleString()} / year
+      </p>
+      <p className="mt-1 text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+        {data.regionCode} area · single-family baseline · flood policy not included
+      </p>
+      <ul className="mt-2 list-disc space-y-1 pl-4 text-sm text-[#9bb0b8]">
+        {data.factors.map((f) => (
+          <li key={f}>{f}</li>
+        ))}
+      </ul>
+      <div className="mt-3 overflow-x-auto">
+        <table className="min-w-full text-left text-xs text-[#f4f7f5]/90">
+          <thead className="text-[#9bb0b8]">
+            <tr>
+              <th className="py-1 pr-3 font-medium">Property type</th>
+              <th className="py-1 pr-3 font-medium">Est. annual</th>
+              <th className="py-1 font-medium">Note</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.byPropertyType.map((row) => (
+              <tr key={row.propertyType} className="border-t border-[#e8dcc8]/10">
+                <td className="py-1.5 pr-3">{row.label}</td>
+                <td className="py-1.5 pr-3 tabular-nums text-[#e8dcc8]">
+                  ${row.annualLowUsd.toLocaleString()} – ${row.annualHighUsd.toLocaleString()}
+                </td>
+                <td className="py-1.5 text-[#9bb0b8]">{row.note}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-sm text-[#9bb0b8]">{data.method}</p>
+      <p className="text-sm text-[#9bb0b8]">{data.disclaimer}</p>
+      <SourceLine source={homeowners.source} />
+    </Section>
+  );
+}
+
+function MortgageSection({
+  mortgage,
+}: {
+  mortgage: RiskReport["mortgage"];
+}) {
+  const data = mortgage.data;
+  if (!data) {
+    return (
+      <Section title="Nationwide mortgage context (educational)" status={mortgage.status}>
+        <p>{mortgage.note}</p>
+        <SourceLine source={mortgage.source} />
+      </Section>
+    );
+  }
+
+  const amounts = data.exampleLoanAmountsUsd;
+  return (
+    <Section title="Nationwide mortgage context (educational)" status={mortgage.status}>
+      <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+        P&amp;I only · {data.scope} · {data.asOfLabel}
+      </p>
+      <ul className="mt-2 space-y-1 text-sm text-[#9bb0b8]">
+        {data.products.map((p) => (
+          <li key={p.id}>
+            <span className="text-[#f4f7f5]">{p.label}</span> · {p.rateAprPct.toFixed(2)}% ·{" "}
+            {p.termYears} yr — {p.note}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 overflow-x-auto">
+        <table className="min-w-full text-left text-xs text-[#f4f7f5]/90">
+          <thead className="text-[#9bb0b8]">
+            <tr>
+              <th className="py-1 pr-3 font-medium">Product</th>
+              {amounts.map((a) => (
+                <th key={a} className="py-1 pr-3 font-medium">
+                  ${a.toLocaleString()} loan
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {data.products.map((p) => (
+              <tr key={p.id} className="border-t border-[#e8dcc8]/10">
+                <td className="py-1.5 pr-3">{p.label}</td>
+                {amounts.map((a) => {
+                  const ex = data.examples.find(
+                    (e) => e.productId === p.id && e.loanAmountUsd === a,
+                  );
+                  return (
+                    <td key={a} className="py-1.5 pr-3 tabular-nums text-[#e8dcc8]">
+                      {ex ? `$${ex.monthlyPiUsd.toLocaleString()}/mo` : "—"}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-sm text-[#9bb0b8]">{data.disclaimer}</p>
+      <SourceLine source={mortgage.source} />
+    </Section>
   );
 }
 

@@ -27,6 +27,8 @@ Next.js (App Router) + TypeScript. Runs without Postgres (memory + HMAC report t
 4. **Multi-state** — FL core; TX coastal / NC / SC via `src/lib/regions` configs  
 5. **Polish** — Justin branding, Calendly CTA, source disclosures, educational premium labeling  
 6. **Ops** — durable DB for leads, optional Mapbox/email secrets, CI
+7. **Mortgage context** — nationwide educational rates + example P&I by loan type/amount
+8. **Homeowners insurance** — location-aware educational HOI bands by region/risk/property type (flood separate)
 
 ## Related
 

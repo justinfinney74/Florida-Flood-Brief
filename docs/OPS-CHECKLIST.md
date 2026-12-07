@@ -22,3 +22,16 @@ No secrets required for the demo path (memory-token + Census + OSM). Optional up
 ## Vercel slug
 
 Production currently: https://florida-flood-brief.vercel.app (project slug `florida-flood-brief`). Renaming to `parcel-flood-check` is optional and requires Vercel dashboard access.
+
+## Mortgage rate overrides (educational)
+
+| Env var | Purpose |
+|---------|---------|
+| `MORTGAGE_RATE_FIXED_30` | 30-year fixed APR % |
+| `MORTGAGE_RATE_FIXED_15` | 15-year fixed APR % |
+| `MORTGAGE_RATE_ARM_51` | 5/1 ARM start rate % |
+| `MORTGAGE_RATE_FHA_30` | FHA 30-year rate % |
+| `MORTGAGE_RATE_VA_30` | VA 30-year rate % |
+| `MORTGAGE_RATE_JUMBO_30` | Jumbo 30-year rate % |
+| `MORTGAGE_RATES_AS_OF` | Label shown in UI (e.g. week ending date) |
+| `MORTGAGE_RATES_SOURCE` | Attribution string |
