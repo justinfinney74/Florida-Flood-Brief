@@ -27,10 +27,37 @@ const REGION_BASE: Record<string, RegionBand> = {
   MD: { low: 1500, high: 3600, label: "Maryland — Bay/ocean wind exposure varies" },
   NC: { low: 2000, high: 4800, label: "North Carolina — Outer Banks / coastal wind" },
   SC: { low: 2100, high: 5000, label: "South Carolina — coastal wind & named-storm deductibles" },
-  TX: { low: 2400, high: 6500, label: "Texas coastal pilot — hurricane / hail pressure" },
-  LA: { low: 2600, high: 7000, label: "Louisiana (when enabled) — high coastal wind/flood adjacency" },
-  AL: { low: 2200, high: 5600, label: "Alabama coastal (when enabled)" },
-  MS: { low: 2200, high: 5600, label: "Mississippi coastal (when enabled)" },
+  TX: { low: 2400, high: 6500, label: "Texas Gulf coast — hurricane / hail pressure" },
+  TX_INLAND: {
+    low: 1800,
+    high: 4500,
+    label: "Texas inland (DFW/Austin) — hail / tornado / convective (not coastal wind)",
+  },
+  LA: { low: 2600, high: 7000, label: "Louisiana — high coastal wind/flood adjacency" },
+  AL: { low: 2200, high: 5600, label: "Alabama coastal — wind & named-storm pressure" },
+  MS: { low: 2200, high: 5600, label: "Mississippi coastal — wind & named-storm pressure" },
+  // Inland Wave A — Midwest riverine metros (Phase 24)
+  IL: { low: 1600, high: 3800, label: "Illinois — Midwest riverine / urban Convective risk" },
+  OH: { low: 1400, high: 3400, label: "Ohio — Great Lakes / Ohio River corridor" },
+  IN: { low: 1400, high: 3400, label: "Indiana — Midwest severe-weather & riverine mix" },
+  MI: { low: 1400, high: 3300, label: "Michigan — Great Lakes wind/winter + inland severe wx" },
+  WI: { low: 1300, high: 3200, label: "Wisconsin — Upper Midwest winter / convective" },
+  MN: { low: 1400, high: 3400, label: "Minnesota — cold-climate / hail & winter losses" },
+  IA: { low: 1500, high: 3600, label: "Iowa — Midwest hail / tornado corridor" },
+  MO: { low: 1600, high: 3900, label: "Missouri — riverine flood + Tornado Alley fringe" },
+  // Inland Wave B sketch (ahead of full Wave B step)
+  OK: { low: 2200, high: 5200, label: "Oklahoma — Tornado Alley / hail pressure" },
+  KS: { low: 2000, high: 4800, label: "Kansas — hail & tornado underwriting pressure" },
+  NE: { low: 1700, high: 4000, label: "Nebraska — Plains hail / convective" },
+  AR: { low: 1700, high: 4200, label: "Arkansas — severe wx + riverine" },
+  TN: { low: 1500, high: 3800, label: "Tennessee — Dixie Alley tornado / riverine" },
+  KY: { low: 1400, high: 3500, label: "Kentucky — Ohio River / severe wx" },
+  // Inland Wave C sketch
+  CO: { low: 1800, high: 4200, label: "Colorado — hail / wildfire WUI / Front Range" },
+  AZ: { low: 1400, high: 3600, label: "Arizona — heat / monsoon / wildfire fringe" },
+  NV: { low: 1300, high: 3400, label: "Nevada — desert heat / wildfire fringe" },
+  UT: { low: 1300, high: 3300, label: "Utah — Wasatch seismic / wildfire fringe" },
+  NM: { low: 1400, high: 3500, label: "New Mexico — wildfire / hail / drought" },
 };
 
 const DEFAULT_REGION: RegionBand = {
@@ -77,12 +104,24 @@ function clampBand(low: number, high: number): { low: number; high: number } {
   return { low: l, high: h };
 }
 
+/** Gulf coastal corridor matching the Harris/Galveston hurricane-evac pilot. */
+export function isTexasGulfCoast(lat?: number | null, lng?: number | null): boolean {
+  if (lat == null || lng == null) return false;
+  return lng >= -96.05 && lng <= -94.35 && lat >= 28.85 && lat <= 30.15;
+}
+
 export function estimateHomeownersInsurance(input: {
   regionCode: string;
   flood?: FloodZoneData;
   evacuation?: EvacuationData;
+  lat?: number | null;
+  lng?: number | null;
 }): SourceResult<HomeownersEstimate> {
-  const base = REGION_BASE[input.regionCode] ?? DEFAULT_REGION;
+  const regionKey =
+    input.regionCode === "TX" && !isTexasGulfCoast(input.lat, input.lng)
+      ? "TX_INLAND"
+      : input.regionCode;
+  const base = REGION_BASE[regionKey] ?? DEFAULT_REGION;
   let low = base.low;
   let high = base.high;
   const factors: string[] = [base.label];

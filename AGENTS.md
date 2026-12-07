@@ -14,6 +14,7 @@ Always append to `docs/IP-LOG.md` at meaningful milestones.
 - Without `DATABASE_URL`: memory + HMAC `reportToken`.
 - Without Mapbox: Census geocode + OSM.
 - Do not enable PGlite on Vercel.
+- **Public GIS only** for flood, NRI/hazards, wildfire, and parcel/assessor layers. Paid parcel APIs (ATTOM, CoreLogic, Regrid, LightBox, etc.) are **deferred indefinitely** until Justin reopens them.
 
 ## Product rules
 

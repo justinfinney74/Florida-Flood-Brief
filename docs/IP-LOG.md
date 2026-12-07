@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-07 — Public GIS only (no paid parcel APIs)
+
+### Original design / planning
+
+Justin decision: flood, NRI/multi-hazard, wildfire, and parcel/assessor data use **public GIS only**. Paid parcel APIs (ATTOM, CoreLogic/Cotality, Regrid, LightBox, BatchData, etc.) **deferred indefinitely**. Phase 24 + `PARCEL-TAX-IMAP-RESEARCH.md` + plan standing rule updated; assessor open question removed.
+
 ## 2026-12-07 — Inland states strategy (Phase 24)
 
 ### Original design / planning

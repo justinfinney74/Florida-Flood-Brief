@@ -26,13 +26,16 @@
 | **NC** | [NC1Map_Parcels](https://services.gis.nc.gov/secure/rest/services/NC1Map_Parcels/FeatureServer) | Statewide polys/pts with ownership, acreage, **assessed value** core attrs | “Secure” REST path — egress/auth may block serverless; tax bill ≠ assessed |
 | **SC / MS / AL / LA** | County PA / open data Hub (varies) | Spotty | Expect per-parish/county adapters; many HTML-only collectors |
 
-## Commercial / paid (optional later)
+## Commercial / paid (**deferred indefinitely** — Justin 2026-12-07)
+
+PFC uses **public GIS only**. Do not wire paid parcel vendors unless Justin reopens spend:
 
 - **LightBox** Historical Assessed Value API — multi-year assessed land/impr/total nationwide (key required).
 - **PropertyLayer** — valuations[] history + taxes bills[] (key required).
 - **TexasTaxAPI** — TX lookup by address/parcel with units, rates, estimated tax (paid).
+- **ATTOM / CoreLogic (Cotality) / Regrid / BatchData / RentCast property records / MapWise** — nationwide parcel/ownership/AVM stacks (paid).
 
-Prefer public ArcGIS county/state layers first to keep “deploy without keys.”
+Prefer public ArcGIS county/state layers only — “deploy without keys” is the standing rule, not a temporary preference.
 
 ## iMaps / GIS mapping UX
 

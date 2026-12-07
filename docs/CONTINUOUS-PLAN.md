@@ -15,7 +15,8 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Prioritize** by population density and flood/coastal/typhoon risk; still keep lower-priority markets on the queue (federal-only / territory first-pass is fine).
 - Wave pattern (same as FL / Atlantic / planned West Coast): register `StateConfig` → wire adapters → `enabled: true` → smoke → IP-LOG → report the landed `regionCode`.
 - National layers (FEMA NFHL, USGS EPQS, OpenFEMA) stay shared where they apply; state/county/territory layers are config + adapters only.
-- Missing local evac/assessor data → educational/federal fallbacks + disclosure; queue the real adapter — do not stall the **56-market** backlog.
+- Missing local evac/assessor data → educational/federal fallbacks + disclosure; queue the real **public GIS** adapter — do not stall the **56-market** backlog.
+- **Data sourcing (Justin 2026-12-07):** **Public GIS only** for flood, NRI/multi-hazard, wildfire, and parcel/assessor layers. **Paid parcel APIs deferred indefinitely** (ATTOM, CoreLogic/Cotality, Regrid, LightBox, BatchData, RentCast property records, MapWise, TexasTaxAPI, etc.). No keyed commercial parcel spend in Phase 24 or the standing upgrade queue until Justin reopens it.
 - Progress reports: update this plan’s pointer + note each newly enabled market and adapters that went live.
 
 **Auto-advance wiring**
@@ -96,7 +97,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 60 | done | Phase 19b: soft-preview teaser for utilities in unified section strip |
 | 61 | done | Phase 20: property history research (`docs/PROPERTY-HISTORY-RESEARCH.md`) — MLS vs deed vs PA sale fields; limitations |
 | 62 | done | Phase 20b: property history section from county last-sale fields (separate from tax roll); Sarasota pilot |
-| 63 | pending | Phase 20c: optional MapWise / MLS history adapters behind env keys; official-records deep-links |
+| 63 | deferred | Phase 20c: MapWise / paid history APIs — **deferred indefinitely** (public GIS only); official-records deep-links still OK when free |
 | 64 | done | Standing rule: continuous nationwide upgrade mode (AGENTS.md + this plan) — expand state-by-state after core brief |
 | 65 | done | Phase 21: federal-only registration for remaining of **56** (50+DC+PR/GU/VI/AS/MP); deepen local adapters ongoing (AL/LA coastal enabled) |
 | 66 | done | Standing rule update: end goal all 56 markets (50 states + DC + five territories PR, GU, VI, AS, MP); full section suite per market |
@@ -104,7 +105,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 68 | pending | Phase 22b: counsel review of Terms/Privacy before sale or broad launch; optional copyright/trademark filing |
 | 69 | done | Phase 23: multi-hazard risk assessment — FEMA NRI tract bands (hurricane, tornado, wildfire, earthquake, hail, heat, flood companions, wind, + applicable others) for all 56 markets; hurricane enriched with local evac/surge; each hazard its own unlocked band + soft-preview chips beside flood |
 | 70 | pending | Phase 23b: deepen hazard overlays — USGS NSHM PGA point, NOAA/SPC storm-event counts, WHP wildfire rasters where public point APIs stay keyless |
-| 71 | in_progress | Phase 24: inland states strategy locked (Waves A–E); implement Wave A Midwest profiles + smoke metros |
+| 71 | in_progress | Phase 24: strategy locked (Waves A–E, DFW inland TX, public GIS only); Wave A Midwest profiles + smokes shipping |
 | 72 | pending | Phase 24b: inland Wave B Tornado/hail belt profiles + smoke |
 | 73 | pending | Phase 24c: inland Wave C Mountain/Southwest profiles + smoke |
 | 74 | pending | Phase 24d: flagship inland assessors (Cook, Maricopa, Oklahoma County, Denver) when public GIS allows |
@@ -136,7 +137,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA** (R6 HES)/**AL** (Mobile Zone 1–4 + Baldwin study-area); federal-only for remaining of 56.
 - **Next geo:** **Inland Phase 24 Wave A (Midwest)** · then B/C · West Coast polygons (14) · hazard deepen (23b) · Baldwin Zone 1–5 if public
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~13:14 America/Toronto · Inland strategy written (Phase 24); HCAD/Galveston assessors landed
+- **Last updated:** 2026-12-07 ~13:18 America/Toronto · Public GIS only (paid parcel APIs deferred); DFW = inland TX; Phase 24 Waves A–E
 
 ## Mortgage rates (nationwide)
 
@@ -208,12 +209,12 @@ Order of market expansion (do not skip ahead of data readiness):
 | Wave | Markets (state codes) | Why first | App focus |
 |------|------------------------|-----------|-----------|
 | **A — Midwest riverine metros** | IL, OH, IN, MI, WI, MN, IA, MO | Largest inland deal volume; Mississippi/Ohio/Great Lakes floodplains | NFHL + NRI riverine/ice/winter; Cook / Cuyahoga / Wayne assessor pilots; HOI/closing/utility profiles |
-| **B — Tornado / hail belt** | OK, KS, NE, AR, TN, KY, plus inland TX beyond Harris | Severe convective risk dominates diligence vs hurricane | NRI tornado/hail/wind; Oklahoma County / Davidson / Shelby assessors; HOI uplift for hail/tornado |
+| **B — Tornado / hail belt** | OK, KS, NE, AR, TN, KY, **inland TX (DFW, Austin, and non-coastal TX)** | Severe convective risk dominates diligence vs hurricane; **DFW is inland Texas (Justin confirmed) — not coastal** | NRI tornado/hail/wind; no Harris hurricane-evac overlay inland; Oklahoma County / Davidson / Shelby / Dallas CAD assessors; inland-TX HOI (not coastal wind band) |
 | **C — Mountain / Southwest** | CO, AZ, NV, UT, NM, ID | Wildfire, drought, heat, seismic fringe | NRI wildfire/heat/drought/quake; Maricopa / Denver / Clark assessors; water/utility framing |
 | **D — Interior Mid-Atlantic & Northeast inland** | PA, WV, inland NY, inland VA/MD already partly coastal-configured | Population + riverine/winter | NFHL + NRI winter/landslide where rated; Philly / Allegheny assessors |
 | **E — Plains / Rockies remainder** | ND, SD, MT, WY, plus leftover inland counties | Complete the 50 without skips | Keep federal+NRI; light profiles; queue assessors |
 
-**Already coastal-configured (do not re-do as inland):** FL, GA, SC, NC, VA, MD, AL, MS, LA, TX coastal pilot. **West Coast (CA/OR/WA) and territories** stay on their own waves.
+**Already coastal-configured (do not re-do as inland):** FL, GA, SC, NC, VA, MD, AL, MS, LA, and **TX Gulf coast only** (Harris / Galveston Bay pilot polygons). **Inland Texas (DFW, Austin, etc.) is Wave B — not coastal.** West Coast (CA/OR/WA) and territories stay on their own waves.
 
 ### What “covered” means for an inland state
 
@@ -222,9 +223,9 @@ Minimum (already true for federal-only): Census state routing · FEMA NFHL · US
 Deepen checklist (Phase 24 work items):
 1. **State educational profiles** — HOI base, closing transfer/title customs, EIA-style utilities (not national default).
 2. **Smoke metros** — at least one address per Wave A/B/C state in `smoke-markets.mjs`.
-3. **Assessor / iMap adapters** — one flagship county per wave (Cook IL, Maricopa AZ, Oklahoma County OK, Denver CO, …) when public ArcGIS exists.
-4. **Hazard framing** — rely on NRI + NFHL; only add local polygons when a verified public layer beats NRI (e.g. county floodways, levee districts). Do **not** invent inland “evac zones.”
-5. **Coverage notes** on `StateConfig` — inland narrative (riverine/tornado/wildfire) instead of generic federal-only blurbs.
+3. **Assessor / iMap adapters** — one flagship county per wave (Cook IL, Maricopa AZ, Oklahoma County OK, Denver CO, Dallas CAD, …) **only when a free public ArcGIS/MapServer exists**. If none → skip with disclosure; do **not** fill gaps with paid parcel APIs.
+4. **Hazard framing** — public layers only: FEMA NFHL, FEMA NRI, USGS, NOAA/state GIS where free. Do **not** invent inland “evac zones.” **Inland TX:** no Harris hurricane-evac / surge overlays or coastal HOI wind bands for DFW/Austin — hurricane band = NRI only + disclosure that local surge polygons are Gulf-coast-only.
+5. **Coverage notes** on `StateConfig` — inland narrative (riverine/tornado/wildfire) instead of generic federal-only blurbs; TX notes must split coastal pilot vs inland DFW.
 
 ### Fit in overall plan
 
@@ -240,13 +241,16 @@ Territory local adapters · remaining county assessors · counsel (68) · Vercel
 
 Continuous nationwide rule still applies: no permanent skips; federal+NRI first-pass already satisfies “on the map”; Phase 24 is **quality deepen**, not first enablement.
 
+### Resolved
+
+- **DFW / inland TX (2026-12-07):** Justin confirmed **Dallas–Fort Worth counts as inland Texas**, not coastal. Phase 24 Wave B owns DFW/Austin/non-coastal TX. Gulf hurricane-evac polygons and coastal HOI wind bands apply only in the Harris/Galveston coastal corridor.
+- **Public GIS only (2026-12-07):** Justin chose **public GIS layers as the sole data source** for flood, NRI/hazards, wildfire, and parcel/assessor work. **Paid parcel APIs deferred indefinitely** — not optional-later in Phase 24; reopen only on explicit ask.
+
 ### Open questions (do not block Wave A)
 
-1. **Justin lead geography** — which inland metros should Justin’s soft-preview / Calendly framing emphasize first (Chicago, Dallas–Fort Worth inland, Phoenix, Denver, Nashville)?
+1. **Justin lead geography** — besides DFW (inland TX), which inland metros should soft-preview / Calendly framing emphasize first (Chicago, Phoenix, Denver, Nashville)?
 2. **West Coast timing** — keep West Coast polygon work queued behind Inland Wave A, or interleave CA wildfire/tsunami with Midwest assessors?
-3. **Assessor spend** — stay public-GIS-only for inland, or allow keyed commercial parcel APIs later for Cook/Maricopa gaps?
-4. **Inland “storm” UX** — keep hurricane band visible (often NRI Not Applicable) for consistency, or soft-hide non-applicable hazards inland to reduce noise?
-5. **DFW / Austin** — treat as inland TX deepen under Wave B, or extend the existing TX coastal pilot statewide?
+3. **Inland “storm” UX** — keep hurricane band visible (often NRI Not Applicable / low inland) for consistency, or soft-hide non-applicable hazards inland to reduce noise?
 
 ## Closing costs (buyer + seller)
 
@@ -274,7 +278,7 @@ After production deploy of the full-section brief, run `node scripts/notify-goli
 
 **Goal:** Unified address lookup also pulls **county assessor** assessed/taxable value, tax history when published, tax amount when available, and **parcel GIS / iMap** context (polygon + viewer deep-link), shown with closing costs, insurance, flood, 1031, and mortgage.
 
-**Research:** `docs/PARCEL-TAX-IMAP-RESEARCH.md` — public ArcGIS PA layers preferred (Sarasota ParcelHosted, Miami-Dade PaParcel, MD iMAP, HCAD, NC1Map); VA statewide parcels lack tax attrs; annual tax bills often on collector sites; commercial LightBox/PropertyLayer/TexasTaxAPI optional later.
+**Research:** `docs/PARCEL-TAX-IMAP-RESEARCH.md` — **public ArcGIS PA layers only** (Sarasota, Miami-Dade, MD iMAP, HCAD, Galveston city GIS, NC1Map, …). Gaps stay disclosed skips. **Paid** LightBox / PropertyLayer / TexasTaxAPI / ATTOM / Regrid / etc. **deferred indefinitely** (Justin 2026-12-07).
 
 **Implementation rule:** county adapters + normalize into `RiskReport.parcelTax` / map overlay — do not add a second search UI.
 

@@ -41,9 +41,10 @@ function federalOnly(spec: FederalSpec): StateConfig {
       stateFips: spec.stateFips,
     },
     coverageNotes: [
-      `Federal-only first pass for ${spec.code}: FEMA NFHL + USGS EPQS + OpenFEMA FIPS ${spec.stateFips}.`,
-      "Evacuation/surge adapters queued under continuous nationwide upgrade (56-market end goal).",
-      "Closing costs, utilities, HOI use educational state/default profiles until calibrated.",
+      `Federal + NRI multi-hazard for ${spec.code}: FEMA NFHL + USGS EPQS + OpenFEMA FIPS ${spec.stateFips} + census-tract hazard bands.`,
+      spec.note ||
+        "Local evacuation/surge polygons not wired — inland markets emphasize riverine flood, tornado, hail, heat, wildfire, and winter via NRI + NFHL.",
+      "Closing costs, utilities, and HOI use state educational profiles where configured (Phase 24 inland deepen); else national defaults.",
     ],
   };
 }
