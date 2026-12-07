@@ -101,3 +101,11 @@ LA remains `enabled: false` pending polygon evacuation/surge layer.
 ### Blocked
 
 Cursor `bind-app-secrets` blocked on this run (`repoUrl` null) — Vercel env remains the secret path.
+
+## 2026-12-06 — Phase 8 preview note de-dupe
+
+### Original UI
+
+| Path | Role |
+|------|------|
+| `src/components/FloodFunnel.tsx` | Soft-preview `sourceNotes` only while `step === "preview"`; unlocked brief keeps claims/evac sections |

@@ -50,6 +50,7 @@
 | 29 | done | Phase 7: surface Justin phone on unlocked brief contact strip |
 | 30 | done | Phase 7: README troubleshooting for CI multi-market smoke job |
 | 31 | done | Phase 7: admin empty-state links to OPS-CHECKLIST for durable inbox |
+| 32 | done | Phase 8: hide soft-preview sourceNotes after unlock (avoid duplicate claims note) |
 
 ## Blockers log
 
@@ -69,4 +70,5 @@
 - **Prototype (no approve gate):** https://florida-flood-brief.vercel.app · local http://127.0.0.1:3020/  
 - **Phase 7:** **done** (steps 29–31)  
 - **Persistence:** re-arm timer when new pending steps are queued; survive app close during in-progress phases  
-- **Last updated:** 2026-12-06 ~19:36 America/Toronto
+- **Phase 8:** **done** (step 32) · step 27 still blocked
+- **Last updated:** 2026-12-06 ~19:38 America/Toronto

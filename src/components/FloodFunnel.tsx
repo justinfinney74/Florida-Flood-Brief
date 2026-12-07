@@ -220,7 +220,9 @@ export function FloodFunnel() {
                   value={preview.sfha == null ? "—" : preview.sfha ? "Yes" : "No"}
                 />
               </div>
-              {preview.sourceNotes && preview.sourceNotes.length > 0 && (
+              {step === "preview" &&
+                preview.sourceNotes &&
+                preview.sourceNotes.length > 0 && (
                 <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-[#9bb0b8]">
                   {preview.sourceNotes.map((note) => (
                     <li key={note}>{note}</li>
