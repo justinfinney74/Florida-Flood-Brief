@@ -6728,6 +6728,462 @@ async function lookupBooneKy(
   }
 }
 
+const FARGO_ND_PARCELS_URL =
+  "https://gis.cityoffargo.com/arcgis/rest/services/Basemap/FargoParcels/FeatureServer/0/query";
+
+async function queryFargoNdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(AVE|AVENUE|ST|STREET|RD|ROAD|BLVD|DR|DRIVE|LN|LANE|HWY|WAY|CT|PL|PLACE|CIR|ND|NORTH|DAKOTA|FARGO|N|S|E|W)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const url = new URL(FARGO_ND_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(LandAddr) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "TotalValue"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupFargoNd(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "City of Fargo parcels (TotalValue / LandValue+BldgValue)";
+  try {
+    const attrs =
+      (await queryFargoNdByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(FARGO_ND_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Fargo parcel matched this address/point.",
+      };
+    }
+    const total = num(readAttr(attrs, "TotalValue"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const bldg = num(readAttr(attrs, "BldgValue"));
+    const market =
+      total != null && total > 0
+        ? total
+        : land != null || bldg != null
+          ? (land ?? 0) + (bldg ?? 0)
+          : null;
+    const pid = readAttr(attrs, "ParcelNo") ?? readAttr(attrs, "GISPIN");
+    const site = readAttr(attrs, "LandAddr");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cass",
+        regionCode: "ND",
+        parcelId: idStr,
+        situsAddress: site != null ? `${String(site).replace(/\s+/g, " ").trim()}, Fargo, ND` : null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Fargo TotalValue (LandValue+BldgValue) — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "ACRES")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://gis.cityoffargo.com/",
+        imapLabel: idStr ? `Fargo parcel ${idStr}` : "Fargo parcels",
+        method:
+          "LandAddr then point query on City of Fargo Basemap/FargoParcels FeatureServer (TotalValue).",
+        disclaimer:
+          "Fargo/Cass assessor values are for property tax — not a listing price or appraisal. Confirm with the City Assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Fargo parcel request failed",
+    };
+  }
+}
+
+const ME_PARCELS_POLY_URL =
+  "https://services1.arcgis.com/RbMX0mRVOFNTdLzd/arcgis/rest/services/Maine_Parcels_Organized_Towns/FeatureServer/10/query";
+const ME_PARCELS_ADB_URL =
+  "https://services1.arcgis.com/RbMX0mRVOFNTdLzd/arcgis/rest/services/Maine_Parcels_Organized_Towns/FeatureServer/9/query";
+
+async function queryMeAdbByKeys(
+  geocode: string,
+  mapBkLot: string,
+): Promise<Record<string, unknown> | null> {
+  const g = geocode.replace(/'/g, "''");
+  const m = mapBkLot.replace(/'/g, "''");
+  const url = new URL(ME_PARCELS_ADB_URL);
+  url.searchParams.set("where", `GEOCODE='${g}' AND MAP_BK_LOT='${m}'`);
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "4");
+  url.searchParams.set("orderByFields", "BLDG_VAL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  const valued = feats.find((f) => {
+    const land = num(readAttr(f.attributes, "LAND_VAL")) ?? 0;
+    const bldg = num(readAttr(f.attributes, "BLDG_VAL")) ?? 0;
+    return land > 0 || bldg > 0;
+  });
+  return valued?.attributes ?? feats[0]?.attributes ?? null;
+}
+
+async function queryMeParcelPolyByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(AVE|AVENUE|ST|STREET|RD|ROAD|BLVD|DR|DRIVE|LN|LANE|HWY|WAY|CT|PL|PLACE|CIR|ME|MAINE|PORTLAND)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  // PROP_LOC often zero-pads house numbers (e.g. 00396 CONGRESS ST)
+  const url = new URL(ME_PARCELS_POLY_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PROP_LOC) LIKE '%${parts.num} %${stem}%' OR UPPER(PROP_LOC) LIKE '%${parts.num.padStart(5, "0")} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  const want = parts.num;
+  const ranked = [...feats].sort((a, b) => {
+    const sa = String(a.attributes.PROP_LOC ?? "").toUpperCase();
+    const sb = String(b.attributes.PROP_LOC ?? "").toUpperCase();
+    const score = (s: string) => {
+      const m = s.match(/^0*(\d+)/);
+      return m && m[1] === want && s.includes(stem) ? 0 : 1;
+    };
+    return score(sa) - score(sb);
+  });
+  return ranked[0]?.attributes ?? null;
+}
+
+async function lookupMaineOrganizedTowns(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Maine GeoLibrary Organized Towns ADB (LAND_VAL+BLDG_VAL)";
+  try {
+    let poly =
+      (await queryMeParcelPolyByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(ME_PARCELS_POLY_URL, lat, lng));
+    if (!poly) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Maine organized-town parcel matched this address/point.",
+      };
+    }
+    const geocode = readAttr(poly, "GEOCODE");
+    const mapBkLot = readAttr(poly, "MAP_BK_LOT");
+    const stateId = readAttr(poly, "STATE_ID");
+    const town = readAttr(poly, "TOWN");
+    const county = readAttr(poly, "COUNTY");
+    const site = readAttr(poly, "PROP_LOC");
+    if (geocode == null || mapBkLot == null) {
+      return {
+        status: "unavailable",
+        source,
+        note: "Maine parcel keys missing for ADB value join.",
+      };
+    }
+    const adb = await queryMeAdbByKeys(String(geocode), String(mapBkLot));
+    if (!adb) {
+      return {
+        status: "unavailable",
+        source,
+        note: "Maine parcel found but assessor ADB values unavailable for this town.",
+      };
+    }
+    const land = num(readAttr(adb, "LAND_VAL"));
+    const bldg = num(readAttr(adb, "BLDG_VAL"));
+    const market =
+      land != null || bldg != null ? (land ?? 0) + (bldg ?? 0) : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    const idStr =
+      stateId != null
+        ? String(stateId).trim()
+        : `${String(geocode)}_${String(mapBkLot)}`.trim();
+    const sale = num(readAttr(adb, "LS_PRICE"));
+    const acresRaw = num(readAttr(adb, "LOT_SIZE"));
+    const lotUnits = readAttr(adb, "LOT_UNITS");
+    const acres =
+      acresRaw != null && acresRaw > 0
+        ? String(lotUnits ?? "").toUpperCase().includes("SF") ||
+          String(lotUnits ?? "") === "0"
+          ? acresRaw / 43560
+          : acresRaw
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: county != null ? String(county) : "Maine",
+        regionCode: "ME",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}${town != null ? `, ${String(town)}` : ""}, ME`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Maine GeoLibrary ADB LAND_VAL+BLDG_VAL (voluntary town submissions) — educational.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: readAttr(adb, "LAND_USE_D") != null ? String(readAttr(adb, "LAND_USE_D")) : null,
+        yearBuilt: null,
+        livingAreaSqft: num(readAttr(adb, "BLDG_SIZE")),
+        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+        lastSaleDate: null,
+        deedBook: readAttr(adb, "LS_BOOK") != null ? String(readAttr(adb, "LS_BOOK")) : null,
+        deedPage: readAttr(adb, "LS_PAGE") != null ? String(readAttr(adb, "LS_PAGE")) : null,
+        imapUrl: "https://www.maine.gov/megis/",
+        imapLabel: idStr ? `ME ${idStr}` : "Maine GeoLibrary parcels",
+        method:
+          "PROP_LOC/point on Organized Towns polygons (layer 10) → ADB table (layer 9) join on GEOCODE+MAP_BK_LOT for LAND_VAL+BLDG_VAL.",
+        disclaimer:
+          "Maine organized-town assessor values are voluntary municipal submissions — not a listing price. Confirm with the local assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Maine parcel request failed",
+    };
+  }
+}
+
+const MANCHESTER_NH_PARCELS_URL =
+  "https://ags.manchesternh.gov/agsgis7/rest/services/BaseMaps/BaseMapB_WM/MapServer/3/query";
+
+async function queryManchesterNhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(AVE|AVENUE|ST|STREET|RD|ROAD|BLVD|DR|DRIVE|LN|LANE|HWY|WAY|CT|PL|PLACE|CIR|NH|NEW|HAMPSHIRE|MANCHESTER)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const url = new URL(MANCHESTER_NH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `StreetNumberN=${parts.num} AND UPPER(StreetNameOnly) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValuation DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  let feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "TotalValuation"));
+    return v != null && v > 0;
+  });
+  if (feats.length === 0) {
+    const url2 = new URL(MANCHESTER_NH_PARCELS_URL);
+    url2.searchParams.set(
+      "where",
+      `UPPER(StreetAddress) LIKE '${parts.num} %${stem}%'`,
+    );
+    url2.searchParams.set("outFields", "*");
+    url2.searchParams.set("returnGeometry", "false");
+    url2.searchParams.set("resultRecordCount", "8");
+    url2.searchParams.set("orderByFields", "TotalValuation DESC");
+    url2.searchParams.set("f", "json");
+    const res2 = await fetch(url2.toString(), { next: { revalidate: 86400 } });
+    if (!res2.ok) return null;
+    const json2 = (await res2.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    feats = (json2.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TotalValuation"));
+      return v != null && v > 0;
+    });
+  }
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupManchesterNh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "City of Manchester NH parcels (TotalValuation)";
+  try {
+    const attrs =
+      (await queryManchesterNhByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(MANCHESTER_NH_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Manchester NH parcel matched this address/point.",
+      };
+    }
+    const total = num(readAttr(attrs, "TotalValuation"));
+    const land = num(readAttr(attrs, "LandValuation"));
+    const bldg = num(readAttr(attrs, "BuildingsImprovementsValuation"));
+    const market =
+      total != null && total > 0
+        ? total
+        : land != null || bldg != null
+          ? (land ?? 0) + (bldg ?? 0)
+          : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    const pid = readAttr(attrs, "ParcelID") ?? readAttr(attrs, "ParcelSearchID");
+    const site = readAttr(attrs, "StreetAddress");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleDate = readAttr(attrs, "SaleDate");
+    const living = num(readAttr(attrs, "TotalLivingAreaSqFt"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const landSqft = num(readAttr(attrs, "TotalLandAreaSqFt"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hillsborough",
+        regionCode: "NH",
+        parcelId: idStr,
+        situsAddress:
+          site != null ? `${String(site).replace(/\s+/g, " ").trim()}, Manchester, NH` : null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Manchester TotalValuation (land + buildings/improvements) — educational, not a listing price.",
+          },
+        ],
+        acres: landSqft != null && landSqft > 0 ? landSqft / 43560 : null,
+        landUse: readAttr(attrs, "LandUse") != null ? String(readAttr(attrs, "LandUse")) : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 0 ? Math.trunc(yearBuilt) : null,
+        livingAreaSqft: living != null && living > 0 ? living : null,
+        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+        lastSaleDate: saleDate != null ? String(saleDate) : null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.manchesternh.gov/",
+        imapLabel: idStr ? `Manchester ParcelID ${idStr}` : "Manchester parcels",
+        method:
+          "StreetNumberN/StreetNameOnly (or StreetAddress) then point query on Manchester BaseMapB_WM parcels (TotalValuation).",
+        disclaimer:
+          "Manchester NH assessed valuations are for property tax — not a listing price or appraisal. Confirm with the Assessing Department.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Manchester NH parcel request failed",
+    };
+  }
+}
+
 async function lookupWyomingParcels(
   lat: number,
   lng: number,
@@ -8606,6 +9062,18 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "KY") {
     return lookupBooneKy(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "ND") {
+    return lookupFargoNd(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "ME") {
+    return lookupMaineOrganizedTowns(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "NH") {
+    return lookupManchesterNh(input.lat, input.lng, input.address);
   }
 
   const kentDeHint =

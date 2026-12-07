@@ -7,6 +7,32 @@
 
 ---
 
+## 2026-12-07 — NH Manchester TotalValuation (assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupManchesterNh` — Manchester `BaseMapB_WM` parcels `TotalValuation` via `StreetNumberN`/`StreetNameOnly` |
+
+Smoke: `955 Auburn St, Manchester` → ParcelID `0380-0006A`, TotalValuation ≈ $122.6M.  
+**Parity:** NH assessor ✓ · local evac ✗.  
+**Note:** Prior GRANIT/token blocker superseded by public City of Manchester MapServer values.
+
+## 2026-12-07 — ND Fargo TotalValue + ME GeoLibrary ADB (assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFargoNd` — City of Fargo `FargoParcels` `TotalValue` via `LandAddr` |
+| `src/lib/data/parcel-tax.ts` | `lookupMaineOrganizedTowns` — GeoLibrary polygons (layer 10) → ADB (layer 9) `LAND_VAL`+`BLDG_VAL` join on `GEOCODE`+`MAP_BK_LOT` |
+
+Smoke: `633 1 Ave N, Fargo` → ParcelNo `01-2381-00410-000`, TotalValue ≈ $2.24M.  
+Smoke: `396 Congress St, Portland ME` → STATE_ID `05170_032  G001`, LAND+BLDG ≈ $9.18M.  
+**Parity:** ND assessor ✓ · local evac ✗; ME assessor ✓ · local evac ✗.  
+**Note:** Cass County open Tax Parcels remain value-less; Fargo city FeatureServer is the ND flagship. Prior ME “situs-only” note superseded by ADB table join.
+
 ## 2026-12-07 — WV Kanawha Total_Appraised + KY Boone ASSESSVALU (assessor deepen)
 
 ### Original code / data-sourcing
