@@ -11,13 +11,20 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **District of Columbia (DC)**
 - **All five territories (explicit, no exceptions):** Puerto Rico (**PR**), Guam (**GU**), US Virgin Islands (**VI**), American Samoa (**AS**), Northern Mariana Islands (**MP**)
 
-- **No skips:** every state **and** every territory eventually gets flood polygons (where applicable), evacuation zones (or documented none), fee schedules, utility rates, assessor/tax sources, property history records, and insurance bands — adapted to local conditions.
-- **Prioritize** by population density and flood/coastal/typhoon risk; still keep lower-priority markets on the queue (federal-only / territory first-pass is fine).
-- Wave pattern (same as FL / Atlantic / planned West Coast): register `StateConfig` → wire adapters → `enabled: true` → smoke → IP-LOG → report the landed `regionCode`.
-- National layers (FEMA NFHL, USGS EPQS, OpenFEMA) stay shared where they apply; state/county/territory layers are config + adapters only.
-- Missing local evac/assessor data → educational/federal fallbacks + disclosure; queue the real **public GIS** adapter — do not stall the **56-market** backlog.
-- **Data sourcing (Justin 2026-12-07):** **Public GIS only** for flood, NRI/multi-hazard, wildfire, and parcel/assessor layers. **Paid parcel APIs deferred indefinitely** (ATTOM, CoreLogic/Cotality, Regrid, LightBox, BatchData, RentCast property records, MapWise, TexasTaxAPI, etc.). No keyed commercial parcel spend in Phase 24 or the standing upgrade queue until Justin reopens it.
-- Progress reports: update this plan’s pointer + note each newly enabled market and adapters that went live.
+### Mandate (2026-12-07) — full information parity for every market
+
+Federal-only first-pass is **not** complete. Every one of the **56** markets must reach the **same information level**:
+
+1. **Live county/territory assessor adapter** — public GIS returning market/just (or assessed) value for at least one flagship county/municipio; smoke + IP-LOG.
+2. **Local evacuation polygons** — public ArcGIS/MapServer (or equivalent) wired in `StateConfig`; coastal/typhoon where applicable; inland/riverine/EM zones when a free public layer exists. Documented `evac: none` only after a searched public layer is confirmed absent — still queued for revisit, never permanent skip.
+
+- **No skips:** flood polygons (where applicable), fee schedules, utilities, property history, insurance bands — plus the two parity requirements above.
+- **Prioritize** by population density and flood/coastal/typhoon risk, but keep marching the full backlog (do not stop at 18 assessor / 13 local-evac markets).
+- Wave pattern: register `StateConfig` → wire adapters → `enabled: true` → smoke → IP-LOG → report the landed `regionCode` **and parity delta** (assessor ✓/✗, local evac ✓/✗).
+- National layers (FEMA NFHL, USGS EPQS, OpenFEMA) stay shared; state/county/territory layers are config + adapters only.
+- Missing local data → temporary educational/federal fallback + disclosure; **immediately queue** the real public GIS adapter.
+- **Data sourcing (Justin 2026-12-07):** **Public GIS only**. Paid parcel APIs deferred indefinitely.
+- Progress reports: update this plan’s pointer + note each market that reaches full parity (or each adapter that landed).
 
 **Auto-advance wiring**
 - Long-running Cursor **Goal** tracks this continuous objective.
@@ -126,7 +133,14 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 82 | done | Phase 24k: Fulton County GA Tax_ParcelCurrentDigest (TotAppr → Assessed Just Value); Shelby TN Cloudflare-blocked; Cook still blocked; production still awaiting Vercel redeploy |
 | 83 | done | Phase 24l: Mecklenburg County NC TaxParcel_camadata (totmarkval/totalvalue → Assessed Just Value); Cook still blocked; production still awaiting Vercel redeploy |
 | 84 | done | Phase 24m: Multnomah OR Metro RLIS Taxlots (TOTALVAL → Assessed Just Value; COUNTY='M'); Travis TCAD_public lacks value fields; Cook still blocked; production still awaiting Vercel redeploy |
-| 85 | in_progress | Phase 24n: **Bexar TX BCAD TotVal live** (111 Soledad ≈ $45.5M); next Hillsborough FL deepen / PR first-pass; skip counsel/secrets/Vercel/Cook |
+| 85 | done | Phase 24n: Bexar TX BCAD TotVal + **Hillsborough FL HC_Parcels JUST** live; PR CRIM parcelas connect-timeout from agent (cadastral IDs only / no assessed fields) — queued |
+| 90 | in_progress | **Full parity program:** every market needs assessor + local evac. After Hillsborough: systematically deepen remaining 32 states + DC + PR/GU/VI/AS/MP. Skip counsel/secrets/Vercel/Cook-timeout until endpoint recovers |
+| 91 | pending | Parity wave: CA flagship assessor (LA/SF public GIS) + verify CA already has local tsunami evac |
+| 92 | pending | Parity wave: SC + VA assessor deepen (local evac already live) |
+| 93 | pending | Parity wave: AL/MS/LA assessor deepen (local evac already live) |
+| 94 | pending | Parity wave: Northeast assessors (NY/NJ/MA/CT/…) + local EM/evac layers where public |
+| 95 | pending | Parity wave: remaining Midwest/Plains (IL Cook retry, IA/MO/KS/…) |
+| 96 | pending | Parity wave: territories PR (retry CRIM + value source) / GU / VI / AS / MP + DC assessor |
 | 88 | done | Four-county audit fixes (Galveston state-token + GIS centroid; MD iMAP explicit fields; Cuyahoga valued-neighbor; Davidson Public SQ) — local 26/26 pass |
 | 89 | done | Always-on plan runner: disk queue + tmux worker + resume hook (`scripts/plan-runner/*`) |
 | 86 | done | Local fix pass (no deploy): FEMA NFHL retry+curl HTTP/1.1; Clark aoext_v TOTVAL÷0.35; Multnomah/Meck harden — prod Mult/Meck still `adapter not enabled` until redeploy |
@@ -145,25 +159,30 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 2026-12-07 | LA Phase I–III zones | No verified public FeatureServer for timed Phase I/II/III letter polygons (GOHSEP PDF/Hub; LADOTD routes are lines). **Mitigated:** LA enabled on FEMA R6 HES parish study-area polygons with disclosure. |
 | 2026-12-07 | AL Baldwin Zone 1–5 | Official Baldwin letter polygons are county JPG/map only; no public FeatureServer. **Mitigated:** AEMA Baldwin county footprint as disclosed study-area fallback (FEMA R4 has no public R4_HES_Boundaries twin of R6). Mobile Zone 1–4 live via AL GSA CMP. |
 | 2026-12-07 | Cook County IL assessor GIS | `gis.cookcountyil.gov` times out / HTTP 500 from this agent — no verified public FeatureServer for Cook parcels yet. **Mitigated:** Midwest Wave A uses federal NFHL+NRI + educational profiles; Detroit/Wayne public parcels wired as MI flagship; Cook queued when public endpoint is stable. |
+| 2026-12-07 | Puerto Rico CRIM parcels | `sigejp.pr.gov` CRIM MapServer connect-timeout from this agent; public parcelas layers lack assessed/just value fields (NUM_CATASTRO only). **Mitigated:** PR stays federal-only first-pass; assessor deepen queued. |
 | 2026-12-07 | Oklahoma County assessor GIS | `gis.oklahomacounty.org` / `maps.oklahomacounty.org` DNS NXDOMAIN. **Resolved:** public AGO `TaxParcelsPublics_view` FeatureServer (`services8.arcgis.com/.../euhkr1dAJeQBIjV0`) + `okassessor.oklahomacounty.org` Property_Information MapServer/3 also reachable; adapter uses AGO view. |
 
 ## Current pointer
 
 - **Repo:** https://github.com/justinfinney74/Parcel-Flood-Check  
 - **Production:** https://florida-flood-brief.vercel.app  
-- **Phase 5–6:** **done** (steps 23–26, 28); step 27 **blocked** (Cursor secrets bind)  
-- **Prototype (no approve gate):** https://florida-flood-brief.vercel.app · local http://127.0.0.1:3020/  
-- **Phase 7:** **done** (steps 29–31)  
-- **Persistence:** re-arm timer when new pending steps are queued; survive app close during in-progress phases  
-- **Phase 8:** **done** (step 32) · step 27 still blocked
-- **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
-- **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA**/**AL**; West Coast **CA/OR/WA** tsunami adapters; federal-only for remaining of 56.
-- **Next geo:** Cook County assessor still timeout/403-blocked; **Cuyahoga OH**, **Franklin OH**, **Marion IN**, **Wake NC**, **Mecklenburg NC**, **Hennepin MN**, **Milwaukee WI**, **King WA**, **Fulton GA**, **Multnomah OR** assessors live; Shelby TN Cloudflare-blocked; Travis TCAD_public lacks assessed fields; counsel (22b) + Vercel (17) + secrets bind (27) deferred; next unblocked: Bexar TX / territory PR or post-redeploy Hennepin/Milwaukee triage
-- **Contact branding:** PAP USA (Parcel and Property USA) on nav/report/privacy contact lines
-- **Production:** still shows **Listing price driver** / flood-brief About / no PAP USA (redeploy pending); live HTML+JS match `bb980bf` rebrand era, not tip Assessed Just Value UI (`423afcb`+ / tip `27f4218`+)
-- **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~16:45 America/Toronto · Four-county audit 26/26 + Bexar TX BCAD live; next Hillsborough/PR; production still awaiting Vercel redeploy
-- **Price display:** Assessed Just Value headlines every market when assessor returns just/market; county name in parentheses after every price amount
+- **Mandate:** full parity (assessor + local evac) for all **56** — federal-only is incomplete  
+- **Assessor live (19 states):** AZ, CO, FL (+Hillsborough), GA, IN, MD, MI, MN, NC, NV, OH, OK, OR, PA, TN, TX (+Bexar), WA, WI · **plus** DC/territories: none yet  
+- **Local evac polygons (13):** AL, CA, FL, GA, LA, MD, MS, NC, OR, SC, TX, VA, WA  
+- **Full parity so far:** markets that have **both** (approx): FL, GA, MD, NC, OR, TX, WA (assessor + local evac). Others have one side only or federal-only.  
+- **Next:** step 90–96 parity waves — CA assessor, SC/VA/AL/MS/LA assessors, Northeast, Midwest/Plains, territories+DC  
+- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM timeout; counsel 68; Vercel 54; secrets 27  
+- **Persistence:** plan-runner + `real-estate-plan-auto-advance`  
+- **Last updated:** 2026-12-07 ~16:55 America/Toronto · Full-parity mandate locked; Hillsborough JUST live  
+- **Price display:** Assessed Just Value headlines when assessor returns just/market
+
+## Full-parity backlog (assessor still needed)
+
+AL, AK, AR, CA, CT, DE, HI, ID, IL, IA, KS, KY, LA, ME, MA, MS, MO, MT, NE, NH, NJ, NM, NY, ND, RI, SC, SD, UT, VT, VA, WV, WY + **DC, PR, GU, VI, AS, MP**
+
+## Local-evac backlog (still `evac: none` or pending)
+
+AK, AR, AS, AZ, CO, CT, DC, DE, GU, HI, IA, ID, IL, IN, KS, KY, MA, ME, MI, MN, MO, MP, MT, ND, NE, NH, NJ, NM, NV, NY, OH, OK, PA, PR, RI, SD, TN, UT, VI, VT, WI, WV, WY (+ revisit documented-none markets)
 
 ## Mortgage rates (nationwide)
 

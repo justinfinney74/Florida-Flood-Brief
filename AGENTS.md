@@ -31,20 +31,11 @@ Always append to `docs/IP-LOG.md` at meaningful milestones.
 After the initial feature set is mapped (unified lookup with mortgage, flood, insurance, 1031, closing costs, utilities, tax/parcel, iMaps, property history), the project stays in **continuous upgrade mode**:
 
 1. Do **not** idle waiting for new feature requests once the core brief sections exist.
-2. **End goal — all 56 markets:** the **50 US states**, **DC**, and **all five territories** with **no exceptions**:
-   - **Puerto Rico (PR)**
-   - **Guam (GU)**
-   - **US Virgin Islands (VI)**
-   - **American Samoa (AS)**
-   - **Northern Mariana Islands (MP)**
-   No state or territory is permanently skipped.
-3. Expand **state/territory by market (then county/parish/municipio)** using the same wave pattern as FL → Atlantic (GA/VA/MD/NC/SC) → Gulf → West Coast (CA/OR/WA): `StateConfig` + verified public polygons/adapters + Census/FIPS routing + smoke sample + IP-LOG entry. Adapt fee, utility, assessor, and hazard framing to local conditions (e.g. hurricane vs typhoon, territorial tax systems).
-4. **Prioritize by market density and flood/coastal risk**, but keep a backlog that eventually covers every code (including inland federal-only or territory-first-pass stubs).
-5. For each market — **including each of the five territories** — land: flood polygons where applicable (FEMA NFHL / equivalent), evacuation zones, closing-cost fee schedules, utility rates, assessor/tax + iMap sources, property-history records, and insurance bands — disclose gaps; never block the whole brief on one missing layer.
-6. Keep `docs/CONTINUOUS-PLAN.md` as the queue; re-arm `real-estate-plan-auto-advance` while any of the **56** remain incomplete.
-7. **Report progress** when each new state or territory lands (plan status + brief note with market code and adapters that went live).
-8. **Always-on plan runner (survives client logout within this Cloud Agent store):**
-   - Disk queue + heartbeat: `/cursor/stores/self/plan-runner/`
-   - Detached worker: `npm run plan:worker:start` (tmux `pfc-plan-runner`)
-   - On every agent wake / reconnect: `npm run plan:resume` then continue from `wake.json` / `docs/PLAN-RUNNER-STATUS.md`
-   - Also re-arm Cursor timer `real-estate-plan-auto-advance` (platform wake). The disk worker keeps smokes/matrix jobs moving between turns.
+2. **End goal — all 56 markets at full information parity:** the **50 US states**, **DC**, and **all five territories** (**PR, GU, VI, AS, MP**) with **no exceptions**.
+3. **Parity bar (Justin 2026-12-07):** every market must have (a) a **live public-GIS county/territory assessor adapter** returning market/just or assessed value, and (b) **local evacuation polygons** wired in region config (or a researched public-layer absence queued for revisit — never a permanent skip). Federal-only first-pass is incomplete.
+4. Expand **state/territory by market (then county/parish/municipio)** using the FL → Atlantic → Gulf → West Coast pattern: `StateConfig` + verified public polygons/adapters + Census/FIPS routing + smoke + IP-LOG. Adapt fees/utilities/assessor/hazard framing locally.
+5. **Prioritize by density and flood/coastal risk**, but keep marching the full backlog until all 56 hit the parity bar.
+6. For each market land: flood (where applicable), local evac, closing fees, utilities, assessor/iMap, property history, insurance bands — disclose gaps; never block the brief on one missing layer.
+7. Keep `docs/CONTINUOUS-PLAN.md` as the queue; re-arm `real-estate-plan-auto-advance` while any of the **56** lack full parity.
+8. **Report progress** when each market reaches full parity (or each adapter that lands).
+9. **Always-on plan runner:** `/cursor/stores/self/plan-runner/` + `npm run plan:worker:start` + `npm run plan:resume` on wake; re-arm Cursor timer `real-estate-plan-auto-advance`.

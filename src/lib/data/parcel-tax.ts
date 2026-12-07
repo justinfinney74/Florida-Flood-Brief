@@ -3936,6 +3936,126 @@ async function lookupCuyahoga(
   }
 }
 
+const HILLSBOROUGH_PARCELS_URL =
+  "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
+const HILLSBOROUGH_OUT_FIELDS =
+  "FOLIO,PIN,JUST,LAND,BLDG,ASD_VAL,TAX_VAL,HEAT_AR,ACREAGE,str,str_num,S_AMT,ACT,SITE_ADDR,TYPE";
+
+async function queryHillsboroughByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  // Layer stores house# in str_num and street name in str (e.g. KENNEDY)
+  const where = `str_num='${parts.num}' AND UPPER(str) LIKE '%${stem}%'`;
+  const url = new URL(HILLSBOROUGH_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", HILLSBOROUGH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "JUST DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "JUST")) ?? num(readAttr(f.attributes, "ASD_VAL"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupHillsborough(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Hillsborough County HC_Parcels (Property Appraiser JUST)";
+  try {
+    const attrs =
+      (await queryHillsboroughByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(HILLSBOROUGH_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hillsborough County parcel matched this address/point.",
+      };
+    }
+    const just = num(readAttr(attrs, "JUST"));
+    const assessed = num(readAttr(attrs, "ASD_VAL"));
+    const taxable = num(readAttr(attrs, "TAX_VAL"));
+    const land = num(readAttr(attrs, "LAND"));
+    const bldg = num(readAttr(attrs, "BLDG"));
+    const market = just != null && just > 0 ? just : assessed != null && assessed > 0 ? assessed : null;
+    const folio = readAttr(attrs, "FOLIO");
+    const site =
+      readAttr(attrs, "SITE_ADDR") ??
+      [readAttr(attrs, "str_num"), readAttr(attrs, "str")].filter(Boolean).join(" ");
+    const yearBuilt = num(readAttr(attrs, "ACT"));
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const sqft = num(readAttr(attrs, "HEAT_AR"));
+    const sale = num(readAttr(attrs, "S_AMT"));
+    const folioStr = folio != null ? String(folio).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hillsborough",
+        regionCode: "FL",
+        parcelId: folioStr,
+        situsAddress: site != null ? String(site).trim() || null : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Hillsborough JUST / ASD_VAL).`
+                : "Hillsborough JUST (market/just) — educational Assessed Just Value headline.",
+          },
+        ],
+        acres,
+        landUse: readAttr(attrs, "TYPE") != null ? String(readAttr(attrs, "TYPE")) : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: sale && sale > 1000 ? sale : null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: folioStr
+          ? `https://gis.hcpafl.org/`
+          : "https://www.hcpafl.org/",
+        imapLabel: folioStr
+          ? `Hillsborough Property Appraiser (folio ${folioStr})`
+          : "Hillsborough County Property Appraiser",
+        method:
+          "Address (str_num + str) then point query on maps.hillsboroughcounty.org InfoLayers/HC_Parcels (JUST / ASD_VAL).",
+        disclaimer:
+          "Hillsborough JUST is the county Property Appraiser market/just value — not a listing price or tax bill. Confirm on HCPA for certified values.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Hillsborough parcel request failed",
+    };
+  }
+}
+
 async function lookupManatee(
   lat: number,
   lng: number,
@@ -4053,6 +4173,24 @@ export async function lookupParcelTax(input: {
         input.lat <= 27.65));
   if (manateeHint) {
     return lookupManatee(input.lat, input.lng, input.address);
+  }
+
+  const hillsboroughHint =
+    input.regionCode === "FL" &&
+    (county.includes("HILLSBOROUGH") ||
+      county.includes("TAMPA") ||
+      addr.includes("HILLSBOROUGH") ||
+      addr.includes("TAMPA") ||
+      addr.includes("TEMPLE TERRACE") ||
+      addr.includes("PLANT CITY") ||
+      /\b336[0-9]{2}\b/.test(addr) ||
+      // Hillsborough / Tampa Bay metro approx
+      (input.lng >= -82.9 &&
+        input.lng <= -82.05 &&
+        input.lat >= 27.7 &&
+        input.lat <= 28.2));
+  if (hillsboroughHint) {
+    return lookupHillsborough(input.lat, input.lng, input.address);
   }
 
   const sarasotaHint =
@@ -4443,6 +4581,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR).",
   };
 }

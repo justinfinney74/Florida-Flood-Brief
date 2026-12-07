@@ -23,6 +23,23 @@
 
 Survives client logout while the Cloud Agent store/VM remains; not a substitute for Cursor platform automations if the VM is destroyed.
 
+## 2026-12-07 — Full-parity mandate (56 markets) + Hillsborough FL JUST
+
+### Product / plan decision
+
+Justin: bring **every** state and territory to the **same complete information level** — live county assessor adapter **and** local evacuation polygons for all **56** markets. Federal-only first-pass is incomplete. Codified in `docs/CONTINUOUS-PLAN.md` + `AGENTS.md`; steps 90–96 are the systematic backlog.
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHillsborough` — `maps.hillsboroughcounty.org/…/HC_Parcels` via `str_num`+`str`; `JUST` → Assessed Just Value |
+| `docs/CONTINUOUS-PLAN.md` | Parity mandate + backlog lists |
+| `AGENTS.md` | Parity bar standing rule |
+
+Smoke: `601 E Kennedy Blvd, Tampa, FL` → FOLIO `1935570000`, JUST ≈ $74.3M (listing promoted).  
+**PR:** `sigejp.pr.gov` CRIM connect-timeout; parcelas lack assessed fields — queued (step 96).
+
 ## 2026-12-07 — Bexar County TX (BCAD TotVal) public assessor
 
 ### Original code / data-sourcing
