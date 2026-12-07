@@ -68,6 +68,17 @@ Smoke: `601 E Kennedy Blvd, Tampa, FL` → FOLIO `1935570000`, JUST ≈ $74.3M (
 
 Justin: report **every single state/territory completion individually** as it finishes (assessor or local-evac). No batching multiple markets in one update.
 
+## 2026-12-07 — RI Providence 2026 Property Tax Roll (assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupProvidenceRi` — Providence open-data `p9dd-mw2m`; `total_assmt` via `formated_address` |
+
+Smoke: `25 Dorrance St, Providence, RI` → p_id `6133`, total_assmt ≈ $30.4M.  
+**Parity:** RI assessor ✓ · local evac ✗ (queued).
+
 ## 2026-12-07 — DE Kent TOTALASSESSMENT (assessor deepen)
 
 ### Original code / data-sourcing

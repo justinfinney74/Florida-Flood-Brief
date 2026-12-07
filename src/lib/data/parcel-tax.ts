@@ -5677,6 +5677,124 @@ async function lookupKentDe(
   }
 }
 
+const PROVIDENCE_RI_TAXROLL_URL =
+  "https://data.providenceri.gov/resource/p9dd-mw2m.json";
+
+async function queryProvidenceRiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const where = `upper(formated_address) like '${parts.num} %${stem}%'`;
+  const url = new URL(PROVIDENCE_RI_TAXROLL_URL);
+  url.searchParams.set("$where", where);
+  url.searchParams.set("$order", "total_assmt DESC");
+  url.searchParams.set("$limit", "8");
+  url.searchParams.set(
+    "$select",
+    "p_id,tax_map,plat,lot,civic,street,suffix,formated_address,land_value,bldg_value,total_assmt,total_taxes,class_descrip",
+  );
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const rows = (await res.json()) as Array<Record<string, unknown>>;
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  const want = `${parts.num} `;
+  const ranked = [...rows]
+    .map((r) => {
+      const site = String(r.formated_address ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      const tot = num(r.total_assmt) ?? 0;
+      const exact = site.startsWith(want) && site.includes(stem);
+      return { r, tot, exact };
+    })
+    .filter((x) => x.tot > 0 && x.exact)
+    .sort((a, b) => b.tot - a.tot);
+  return ranked[0]?.r ?? null;
+}
+
+async function lookupProvidenceRi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "City of Providence RI 2026 Property Tax Roll (total_assmt)";
+  try {
+    // Open data tax roll is address-keyed; no reliable spatial filter on this view
+    const row = await queryProvidenceRiByAddress(address);
+    if (!row) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Providence RI tax-roll row matched this address.",
+      };
+    }
+    const tot = num(row.total_assmt);
+    const land = num(row.land_value);
+    const bldg = num(row.bldg_value);
+    const tax = num(row.total_taxes);
+    const market = tot != null && tot > 0 ? tot : null;
+    const pid = row.p_id ?? row.tax_map;
+    const site = row.formated_address;
+    const use = row.class_descrip;
+    const idStr = pid != null ? String(pid).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Providence",
+        regionCode: "RI",
+        parcelId: idStr,
+        situsAddress:
+          site != null ? `${String(site).trim()}, Providence RI` : null,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: tax != null && tax > 0 ? tax : null,
+        taxAmountEstimated: false,
+        valuationYear: 2026,
+        history: [
+          {
+            year: 2026,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: tax != null && tax > 0 ? tax : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Providence total_assmt).`
+                : "Providence 2026 tax-roll total assessment — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: use != null ? String(use) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://data.providenceri.gov/Finance/2026-Property-Tax-Roll/p9dd-mw2m",
+        imapLabel: idStr ? `Providence tax roll ${idStr}` : "Providence Property Tax Roll",
+        method:
+          "City of Providence open-data 2026 Property Tax Roll (p9dd-mw2m) by formated_address → total_assmt.",
+        disclaimer:
+          "Providence assessed values are for tax purposes — not a listing price or appraisal. Confirm with the City Tax Assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Providence RI tax-roll request failed",
+    };
+  }
+}
+
 async function lookupManatee(
   lat: number,
   lng: number,
@@ -6051,6 +6169,19 @@ export async function lookupParcelTax(input: {
     return lookupKentDe(input.lat, input.lng, input.address);
   }
 
+  const providenceRiHint =
+    input.regionCode === "RI" &&
+    (county.includes("PROVIDENCE") ||
+      addr.includes("PROVIDENCE") ||
+      /\b0290[0-9]\b/.test(addr) ||
+      (input.lng >= -71.48 &&
+        input.lng <= -71.35 &&
+        input.lat >= 41.78 &&
+        input.lat <= 41.87));
+  if (providenceRiHint || input.regionCode === "RI") {
+    return lookupProvidenceRi(input.lat, input.lng, input.address);
+  }
+
   const miamiDadeHint =
     input.regionCode === "FL" &&
     (county.includes("MIAMI") ||
@@ -6413,6 +6544,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO, Alexandria VA, East Baton Rouge LA, Hinds MS, Boston MA, NJ MOD-IV, CT CAMA, Kent DE).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO, Alexandria VA, East Baton Rouge LA, Hinds MS, Boston MA, NJ MOD-IV, CT CAMA, Kent DE, Providence RI).",
   };
 }
