@@ -57,7 +57,7 @@ const SPECS: FederalSpec[] = [
   // CA moved to california.ts (Tsunami Hazard Area adapter) — keep out of federal-only spread
   { code: "CO", name: "Colorado", stateFips: "08", bbox: { minLng: -109.06, minLat: 36.99, maxLng: -102.04, maxLat: 41.0 }, note: "Phase 24 Wave C: hail/wildfire WUI; HOI/closing/utilities profiles; Denver ODC parcels live." },
   // CT moved to connecticut.ts (DEMHS/DEEP hurricane evacuation 2014) — keep out of federal-only spread
-  { code: "DE", name: "Delaware", stateFips: "10", bbox: { minLng: -75.79, minLat: 38.45, maxLng: -74.98, maxLat: 39.84 } },
+  // DE moved to delaware.ts (Know Your Zone evacuation) — keep out of federal-only spread
   { code: "DC", name: "District of Columbia", stateFips: "11", bbox: { minLng: -77.12, minLat: 38.79, maxLng: -76.91, maxLat: 38.99 } },
   { code: "HI", name: "Hawaii", stateFips: "15", bbox: { minLng: -178.33, minLat: 18.91, maxLng: -154.81, maxLat: 28.4 }, note: "Tsunami/coastal adapters queued; federal flood layers apply where mapped." },
   { code: "ID", name: "Idaho", stateFips: "16", bbox: { minLng: -117.24, minLat: 41.99, maxLng: -111.04, maxLat: 49.0 }, note: "Phase 24 Wave C: wildfire WUI / winter; HOI/closing/utilities profiles." },
@@ -83,7 +83,7 @@ const SPECS: FederalSpec[] = [
   { code: "OK", name: "Oklahoma", stateFips: "40", bbox: { minLng: -103.0, minLat: 33.62, maxLng: -94.43, maxLat: 37.0 }, note: "Phase 24 Wave B: Tornado Alley; Oklahoma County TaxParcelsPublics_view (AGO) live — gis/maps.oklahomacounty.org DNS dead." },
   // OR moved to oregon.ts (DOGAMI tsunami evacuation) — keep out of federal-only spread
   { code: "PA", name: "Pennsylvania", stateFips: "42", bbox: { minLng: -80.52, minLat: 39.72, maxLng: -74.69, maxLat: 42.27 }, note: "Phase 24 Wave D: riverine/winter; Philadelphia OPA public parcels live." },
-  { code: "RI", name: "Rhode Island", stateFips: "44", bbox: { minLng: -71.86, minLat: 41.15, maxLng: -71.12, maxLat: 42.02 } },
+  // RI moved to rhode-island.ts (RIEMA hurricane evacuation) — keep out of federal-only spread
   { code: "SD", name: "South Dakota", stateFips: "46", bbox: { minLng: -104.06, minLat: 42.48, maxLng: -96.44, maxLat: 45.95 }, note: "Phase 24 Wave E: Plains hail/winter; HOI/closing/utilities profiles." },
   { code: "TN", name: "Tennessee", stateFips: "47", bbox: { minLng: -90.31, minLat: 34.98, maxLng: -81.65, maxLat: 36.68 }, note: "Phase 24 Wave B: Dixie Alley; Metro Nashville/Davidson public parcel adapter live." },
   { code: "UT", name: "Utah", stateFips: "49", bbox: { minLng: -114.05, minLat: 36.99, maxLng: -109.04, maxLat: 42.0 }, note: "Phase 24 Wave C: Wasatch seismic/wildfire; HOI/closing/utilities profiles." },

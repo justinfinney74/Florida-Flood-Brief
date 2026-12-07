@@ -1,6 +1,7 @@
 import { alabama } from "./alabama";
 import { california } from "./california";
 import { connecticut } from "./connecticut";
+import { delaware } from "./delaware";
 import { federalOnlyStates } from "./federal-only";
 import { florida } from "./florida";
 import { georgia } from "./georgia";
@@ -12,6 +13,7 @@ import { newJersey } from "./new-jersey";
 import { newYork } from "./new-york";
 import { northCarolina } from "./north-carolina";
 import { oregon } from "./oregon";
+import { rhodeIsland } from "./rhode-island";
 import { southCarolina } from "./south-carolina";
 import { texas } from "./texas";
 import { virginia } from "./virginia";
@@ -47,6 +49,8 @@ export const nationalConfig: NationalConfig = {
     NJ: newJersey,
     CT: connecticut,
     NY: newYork,
+    RI: rhodeIsland,
+    DE: delaware,
   },
 };
 

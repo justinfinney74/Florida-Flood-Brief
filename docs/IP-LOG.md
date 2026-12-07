@@ -7,6 +7,30 @@
 
 ---
 
+## 2026-12-07 — RI RIEMA hurricane evacuation (full parity)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/rhode-island.ts` | Layered RIEMA `HurrEvacZones` MapServer layers 0–4; field `EVAC` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | RI promoted from federal-only |
+
+Smoke: Providence → **B**; Newport harbor → zone hit; Narragansett → **B**.  
+**Parity:** RI assessor ✓ (Providence tax roll) + local evac ✓ → **full parity**.
+
+## 2026-12-07 — DE Know Your Zone evacuation (full parity)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/delaware.ts` | `DE_EvacuationZone` FeatureServer; `Zone` A–D + `County_Zon` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | DE promoted from federal-only |
+
+Smoke: Lewes / Rehoboth → Zone **A**; Dover → Zone **C**.  
+**Parity:** DE assessor ✓ (Kent TOTALASSESSMENT) + local evac ✓ → **full parity**.
+
 ## 2026-12-07 — NY coastal hurricane evacuation (full parity)
 
 ### Original code / data-sourcing
