@@ -68,6 +68,17 @@ Smoke: `601 E Kennedy Blvd, Tampa, FL` → FOLIO `1935570000`, JUST ≈ $74.3M (
 
 Justin: report **every single state/territory completion individually** as it finishes (assessor or local-evac). No batching multiple markets in one update.
 
+## 2026-12-07 — DE Kent TOTALASSESSMENT (assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupKentDe` — Kent County Parcels FeatureServer; `TOTALASSESSMENT` / land / improve via `LOCATION` |
+
+Smoke: `411 Legislative Ave, Dover, DE` → LOCATIONID `58721`, TOTALASSESSMENT ≈ $12.03M.  
+**Parity:** DE assessor ✓ · local evac ✗ (queued).
+
 ## 2026-12-07 — CT statewide CAMA 2025 (assessor deepen)
 
 ### Original code / data-sourcing

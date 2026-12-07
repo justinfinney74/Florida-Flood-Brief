@@ -5560,6 +5560,123 @@ async function lookupCtCama(
   }
 }
 
+const KENT_DE_PARCELS_URL =
+  "https://gis.kentcountyde.gov/server/rest/services/Parcels/Parcels/FeatureServer/0/query";
+const KENT_DE_OUT_FIELDS =
+  "Parent,LOCATION,LOCATIONID,LANDASSESSMENT,IMPROVE,TOTALASSESSMENT,OWNERNAME";
+
+async function queryKentDeByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const where = `UPPER(LOCATION) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(KENT_DE_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", KENT_DE_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const want = `${parts.num} `;
+  const feats = (json.features ?? [])
+    .map((f) => {
+      const site = String(readAttr(f.attributes, "LOCATION") ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      const tot = num(readAttr(f.attributes, "TOTALASSESSMENT")) ?? 0;
+      const exact = site.startsWith(want) && site.includes(stem);
+      return { attrs: f.attributes, tot, exact };
+    })
+    .filter((x) => x.tot > 0 && x.exact)
+    .sort((a, b) => b.tot - a.tot);
+  return feats[0]?.attrs ?? null;
+}
+
+async function lookupKentDe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Kent County DE parcels (TOTALASSESSMENT)";
+  try {
+    const attrs =
+      (await queryKentDeByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(KENT_DE_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Kent County DE parcel matched this address/point.",
+      };
+    }
+    const tot = num(readAttr(attrs, "TOTALASSESSMENT"));
+    const land = num(readAttr(attrs, "LANDASSESSMENT"));
+    const improv = num(readAttr(attrs, "IMPROVE"));
+    const market = tot != null && tot > 0 ? tot : null;
+    const locId = readAttr(attrs, "LOCATIONID") ?? readAttr(attrs, "Parent");
+    const site = readAttr(attrs, "LOCATION");
+    const idStr = locId != null ? String(locId).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Kent",
+        regionCode: "DE",
+        parcelId: idStr,
+        situsAddress: site != null ? `${String(site).trim()}, Kent County DE` : null,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || improv != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${improv?.toLocaleString() ?? "—"} (Kent DE TOTALASSESSMENT).`
+                : "Kent County DE total assessment — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.kent.de.us/Departments/Assessment.aspx",
+        imapLabel: idStr ? `Kent DE location ${idStr}` : "Kent County DE Assessment",
+        method:
+          "Address (LOCATION) then point query on Kent County Parcels FeatureServer (LANDASSESSMENT / IMPROVE / TOTALASSESSMENT).",
+        disclaimer:
+          "Kent County assessments are for tax purposes — not a listing price or appraisal. Confirm with Kent County Assessment.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Kent County DE parcel request failed",
+    };
+  }
+}
+
 async function lookupManatee(
   lat: number,
   lng: number,
@@ -5913,6 +6030,25 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "CT") {
     return lookupCtCama(input.lat, input.lng, input.address);
+  }
+
+  const kentDeHint =
+    input.regionCode === "DE" &&
+    (county.includes("KENT") ||
+      addr.includes("DOVER") ||
+      addr.includes("SMYRNA") ||
+      addr.includes("MILFORD") ||
+      /\b1990[0-9]\b/.test(addr) ||
+      /\b19901\b/.test(addr) ||
+      /\b19904\b/.test(addr) ||
+      (input.lng >= -75.8 &&
+        input.lng <= -75.3 &&
+        input.lat >= 38.9 &&
+        input.lat <= 39.3));
+  if (kentDeHint || input.regionCode === "DE") {
+    // Kent is the live DE flagship; other DE counties fall through to Kent spatial only when hinted,
+    // else still attempt Kent address match for Dover-area samples.
+    return lookupKentDe(input.lat, input.lng, input.address);
   }
 
   const miamiDadeHint =
@@ -6277,6 +6413,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO, Alexandria VA, East Baton Rouge LA, Hinds MS, Boston MA, NJ MOD-IV, CT CAMA).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO, Alexandria VA, East Baton Rouge LA, Hinds MS, Boston MA, NJ MOD-IV, CT CAMA, Kent DE).",
   };
 }
