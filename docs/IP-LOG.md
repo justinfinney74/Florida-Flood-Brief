@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-07 — Fulton County GA (Atlanta) public assessor
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Fulton `Tax_ParcelCurrentDigest_GCS_WGS_1984` — `TotAppr` → Assessed Just Value; `TotAssess` → assessed/taxable; qPublic iMap by ParcelID |
+
+Atlantic/coastal deepen (GA flagship Atlanta). Smoke: 100 Peachtree St NW → Parcel `14 007800120723`, TotAppr ≈ $46.0M (digest year may lag). Shelby TN Cloudflare-blocked. Cook still blocked.
+
 ## 2026-12-07 — King County WA (Seattle) public assessor
 
 ### Original / data-sourcing

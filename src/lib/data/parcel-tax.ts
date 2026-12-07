@@ -1881,6 +1881,128 @@ async function lookupKingWa(
   }
 }
 
+const FULTON_GA_PARCELS_URL =
+  "https://gismaps.fultoncountyga.gov/arcgispub2/rest/services/Tax/Tax_ParcelCurrentDigest_GCS_WGS_1984/MapServer/0/query";
+
+async function queryFultonGaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(FULTON_GA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Address) LIKE '${safe}%' OR UPPER(Address) LIKE '%${safe}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "ParcelID,TaxYear,Address,TotAssess,LandAssess,ImprAssess,TotAppr,LandAppr,ImprAppr,LUCode,LandAcres,LivUnits",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupFultonGa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Fulton County GA Tax_ParcelCurrentDigest (Assessor open data)";
+  try {
+    const attrs =
+      (await queryFultonGaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        FULTON_GA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Fulton County parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "ParcelID");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const situs = readAttr(attrs, "Address");
+    const assessed = num(readAttr(attrs, "TotAssess"));
+    const market = num(readAttr(attrs, "TotAppr"));
+    const year = num(readAttr(attrs, "TaxYear"));
+    const acres = num(readAttr(attrs, "LandAcres"));
+    const landUse = readAttr(attrs, "LUCode");
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Fulton",
+        regionCode: "GA",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs) : null,
+        assessedUsd: assessed && assessed > 0 ? Math.round(assessed) : null,
+        taxableUsd: assessed && assessed > 0 ? Math.round(assessed) : null,
+        marketOrJustUsd: market && market > 0 ? Math.round(market) : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null ? Math.round(year) : null,
+            assessedUsd: assessed && assessed > 0 ? Math.round(assessed) : null,
+            taxableUsd: assessed && assessed > 0 ? Math.round(assessed) : null,
+            marketOrJustUsd:
+              market && market > 0 ? Math.round(market) : null,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "Fulton TotAppr (appraised fair market) — educational Assessed Just Value headline; TotAssess is ~40% assessed. Digest year may lag."
+                : "Fulton parcel matched; appraised values unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: parcelIdStr
+          ? `https://qpublic.schneidercorp.com/Application.aspx?AppID=961&LayerID=18811&PageTypeID=4&PageID=8331&KeyValue=${encodeURIComponent(parcelIdStr)}`
+          : "https://www.fultonassessor.org/",
+        imapLabel: parcelIdStr
+          ? `Fulton Assessor / qPublic (Parcel ${parcelIdStr})`
+          : "Fulton County Assessor",
+        method:
+          "Address then point query on Fulton Tax_ParcelCurrentDigest MapServer (TotAppr → Assessed Just Value; TotAssess → assessed).",
+        disclaimer:
+          "Fulton appraised (TotAppr) and assessed (TotAssess) values are for tax assessment — not a listing price, appraisal quote, or insurance quote. Confirm with the Fulton County Board of Assessors; published digest year may lag.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Fulton County parcel request failed",
+    };
+  }
+}
+
 const FRANKLIN_OH_PARCELS_URL =
   "https://gis.franklincountyohio.gov/hosting/rest/services/ParcelFeatures/Parcel_Features_WebMercator/FeatureServer/0/query";
 
@@ -2979,6 +3101,22 @@ export async function lookupParcelTax(input: {
         input.lat <= 47.8));
   if (kingHint) {
     return lookupKingWa(input.lat, input.lng, input.address);
+  }
+
+  const fultonHint =
+    input.regionCode === "GA" &&
+    (county.includes("FULTON") ||
+      addr.includes("ATLANTA") ||
+      addr.includes("SANDY SPRINGS") ||
+      addr.includes("ROSWELL") ||
+      addr.includes("ALPHARETTA") ||
+      addr.includes("JOHNS CREEK") ||
+      (input.lng >= -84.9 &&
+        input.lng <= -84.1 &&
+        input.lat >= 33.5 &&
+        input.lat <= 34.2));
+  if (fultonHint) {
+    return lookupFultonGa(input.lat, input.lng, input.address);
   }
 
   const clarkHint =
