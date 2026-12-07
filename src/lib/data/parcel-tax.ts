@@ -3745,7 +3745,7 @@ async function queryCuyahogaByAddress(
     if (picked && cuyahogaHasValues(picked)) return picked;
     if (picked) {
       // Exact tax-exempt hit — keep trying other candidate forms, then nearby
-      const nearby = await queryCuyahogaValuedNearPoint(null, null, picked);
+      const nearby = await queryCuyahogaValuedNearPoint(null, null);
       if (nearby) return nearby;
       // Fall through to point / nearby after loop
       if (candidate === candidates[candidates.length - 1]) return picked;
@@ -3758,7 +3758,6 @@ async function queryCuyahogaByAddress(
 async function queryCuyahogaValuedNearPoint(
   lat: number | null,
   lng: number | null,
-  _seed?: Record<string, unknown> | null,
 ): Promise<Record<string, unknown> | null> {
   if (lat == null || lng == null) return null;
   for (const distance of ["75", "200", "500"]) {
@@ -3813,12 +3812,12 @@ async function queryCuyahogaByPoint(
     const picked = pickCuyahogaAttrs(json.features ?? []);
     if (picked && cuyahogaHasValues(picked)) return picked;
     if (picked) {
-      const nearby = await queryCuyahogaValuedNearPoint(lat, lng, picked);
+      const nearby = await queryCuyahogaValuedNearPoint(lat, lng);
       if (nearby) return nearby;
       return picked;
     }
   }
-  return queryCuyahogaValuedNearPoint(lat, lng, null);
+  return queryCuyahogaValuedNearPoint(lat, lng);
 }
 
 function formatCuyahogaSaleDate(v: unknown): string | null {
@@ -3845,7 +3844,7 @@ async function lookupCuyahoga(
       (await queryCuyahogaByPoint(lat, lng));
     // City hall / ROW often $0 — prefer nearest valued neighbor for Assessed Just Value
     if (attrs && !cuyahogaHasValues(attrs)) {
-      attrs = (await queryCuyahogaValuedNearPoint(lat, lng, attrs)) || attrs;
+      attrs = (await queryCuyahogaValuedNearPoint(lat, lng)) || attrs;
     }
 
     if (!attrs) {
@@ -5000,8 +4999,8 @@ async function lookupEbrLa(
             marketOrJustUsd: market,
             taxAmountUsd: null,
             note:
-              land != null
-                ? `Land $${land.toLocaleString()} · assessed $${assessed?.toLocaleString() ?? "—"} (EBR Tax Parcels 2026).`
+              land != null || improv != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${improv?.toLocaleString() ?? "—"} (EBR Tax Parcels 2026).`
                 : "East Baton Rouge assessed / fair-market totals — educational, not a listing price.",
           },
         ],
