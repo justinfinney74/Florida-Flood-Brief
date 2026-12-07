@@ -7,6 +7,23 @@
 
 ---
 
+## 2026-12-07 — AK Anchorage assessor + KPB tsunami (full parity)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAnchorageAk` — PropertyInformation_Hosted `Appraised_Total_Value` |
+| `src/lib/regions/alaska.ts` | KPB Tsunami Evacuation Zones (`Area` = Homer/Seward/…) |
+| `src/lib/regions/index.ts` / `federal-only.ts` | AK promoted from federal-only |
+
+Smoke: `632 W 6th Ave, Anchorage` → Parcel `00211398000`, appraised ≈ $22.43M; Homer/Seward → tsunami Area hit; Anchorage inland → none.  
+**Parity:** AK assessor ✓ + local coastal tsunami evac ✓ → **full parity**.
+
+### HI assessor blocker (same turn)
+
+Honolulu/Oahu public parcels expose TMK/`taxpin`/`qpub_link` only — **no assessed/market value fields** on FeatureServers. Remains assessor-queued; tsunami evac already live.
+
 ## 2026-12-07 — HI State GIS tsunami evacuation (evac deepen)
 
 ### Original code / data-sourcing

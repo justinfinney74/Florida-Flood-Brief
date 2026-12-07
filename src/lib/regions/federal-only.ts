@@ -51,7 +51,7 @@ function federalOnly(spec: FederalSpec): StateConfig {
 
 /** Approximate bboxes — routing prefers Census state/territory code over bbox. */
 const SPECS: FederalSpec[] = [
-  { code: "AK", name: "Alaska", stateFips: "02", bbox: { minLng: -179.15, minLat: 51.21, maxLng: -129.98, maxLat: 71.39 } },
+  // AK moved to alaska.ts (KPB tsunami evac + Anchorage assessor) — keep out of federal-only spread
   { code: "AZ", name: "Arizona", stateFips: "04", bbox: { minLng: -114.82, minLat: 31.33, maxLng: -109.04, maxLat: 37.0 }, note: "Phase 24 Wave C: heat/monsoon/wildfire; Maricopa Assessor public parcels live." },
   { code: "AR", name: "Arkansas", stateFips: "05", bbox: { minLng: -94.62, minLat: 33.0, maxLng: -89.64, maxLat: 36.5 }, note: "Phase 24 Wave B: severe wx + riverine; HOI/closing/utilities profiles; no local evac polygons." },
   // CA moved to california.ts (Tsunami Hazard Area adapter) — keep out of federal-only spread

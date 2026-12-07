@@ -4908,6 +4908,121 @@ async function lookupAlexandriaVa(
   }
 }
 
+const ANCHORAGE_AK_PARCELS_URL =
+  "https://services2.arcgis.com/Ce3DhLRthdwbHlfF/ArcGIS/rest/services/PropertyInformation_Hosted/FeatureServer/0/query";
+
+async function queryAnchorageAkByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(ANCHORAGE_AK_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Parcel_Address) LIKE '${safe}%' OR UPPER(Parcel_Address) LIKE '%${safe}%'`,
+  );
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "Appraised_Total_Value DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  const valued = feats.find((f) => {
+    const v = num(readAttr(f.attributes, "Appraised_Total_Value"));
+    return v != null && v > 0;
+  });
+  return valued?.attributes ?? feats[0]?.attributes ?? null;
+}
+
+async function lookupAnchorageAk(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Municipality of Anchorage PropertyInformation (Appraised_Total_Value)";
+  try {
+    const attrs =
+      (await queryAnchorageAkByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(ANCHORAGE_AK_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Anchorage parcel matched this address/point.",
+      };
+    }
+    const tot = num(readAttr(attrs, "Appraised_Total_Value"));
+    const land = num(readAttr(attrs, "Appraised_Land_Value"));
+    const bldg = num(readAttr(attrs, "Appraised_Building_Value"));
+    const taxable = num(readAttr(attrs, "Taxable_Value"));
+    const market = tot != null && tot > 0 ? tot : null;
+    const pid = readAttr(attrs, "Parcel_ID");
+    const site = readAttr(attrs, "Parcel_Address");
+    const year = num(readAttr(attrs, "Appraisal_Year"));
+    const idStr = pid != null ? String(pid).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Anchorage Municipality",
+        regionCode: "AK",
+        parcelId: idStr,
+        situsAddress: site != null ? `${String(site).trim()}, Anchorage AK` : null,
+        assessedUsd: market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null ? Math.trunc(year) : null,
+        history: [
+          {
+            year: year != null ? Math.trunc(year) : null,
+            assessedUsd: market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Anchorage appraised).`
+                : "Anchorage appraised total — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: readAttr(attrs, "Land_Use") != null ? String(readAttr(attrs, "Land_Use")) : null,
+        yearBuilt: num(readAttr(attrs, "YearBuilt")),
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.muni.org/Departments/OCPD/Planning/GIS/Pages/default.aspx",
+        imapLabel: idStr ? `Anchorage parcel ${idStr}` : "Anchorage Property Appraisal",
+        method:
+          "Address (Parcel_Address) then point query on PropertyInformation_Hosted (Appraised_Land/Building/Total_Value).",
+        disclaimer:
+          "Anchorage Appraised_Total_Value is for tax assessment — not a listing price or appraisal quote. Confirm with MOA Property Appraisal.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Anchorage parcel request failed",
+    };
+  }
+}
+
 const CHARLESTON_SC_PARCELS_URL =
   "https://gisccapps.charlestoncounty.org/arcgis/rest/services/ENERGOV/energov_css/MapServer/4/query";
 
@@ -6412,6 +6527,10 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "SC") {
     return lookupCharlestonSc(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "AK") {
+    return lookupAnchorageAk(input.lat, input.lng, input.address);
   }
 
   const kentDeHint =

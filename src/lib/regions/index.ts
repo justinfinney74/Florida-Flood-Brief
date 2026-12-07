@@ -1,4 +1,5 @@
 import { alabama } from "./alabama";
+import { alaska } from "./alaska";
 import { california } from "./california";
 import { connecticut } from "./connecticut";
 import { delaware } from "./delaware";
@@ -53,6 +54,7 @@ export const nationalConfig: NationalConfig = {
     RI: rhodeIsland,
     DE: delaware,
     HI: hawaii,
+    AK: alaska,
   },
 };
 
