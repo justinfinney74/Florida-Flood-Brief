@@ -5431,6 +5431,135 @@ async function lookupNjModiv(
   }
 }
 
+const CT_CAMA_PARCELS_URL =
+  "https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/arcgis/rest/services/Connecticut_CAMA_and_Parcel_Layer_2025/FeatureServer/0/query";
+const CT_CAMA_OUT_FIELDS =
+  "Parcel_ID,Full_Address,Town_Name,Property_City,Assessed_Total,Assessed_Land,Assessed_Building,Appraised_Land,Valuation_Year,Land_Acres";
+
+async function queryCtCamaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const addrUpper = address.toUpperCase().replace(/\./g, "");
+  const cityMatch =
+    addrUpper.match(/,\s*([A-Z ]+?)\s*,\s*CT\b/) ||
+    addrUpper.match(/,\s*([A-Z ]+?)\s+CT\b/);
+  const cityHint = cityMatch?.[1]?.trim().replace(/\s+/g, " ") || null;
+  let where = `UPPER(Full_Address) LIKE '${parts.num} %${stem}%'`;
+  if (cityHint) {
+    const cityStem = cityHint.split(" ")[0].replace(/'/g, "''");
+    where = `(${where}) AND (UPPER(Town_Name) LIKE '%${cityStem}%' OR UPPER(Property_City) LIKE '%${cityStem}%')`;
+  }
+  const url = new URL(CT_CAMA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CT_CAMA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const want = `${parts.num} `;
+  const feats = (json.features ?? [])
+    .map((f) => {
+      const site = String(readAttr(f.attributes, "Full_Address") ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      const assessed = num(readAttr(f.attributes, "Assessed_Total")) ?? 0;
+      const exact = site.startsWith(want) && site.includes(stem);
+      return { attrs: f.attributes, assessed, exact };
+    })
+    .filter((x) => x.assessed > 0 && x.exact)
+    .sort((a, b) => b.assessed - a.assessed);
+  return feats[0]?.attrs ?? null;
+}
+
+async function lookupCtCama(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Connecticut statewide CAMA parcel layer 2025 (Assessed_Total)";
+  try {
+    const attrs =
+      (await queryCtCamaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(CT_CAMA_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Connecticut CAMA parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "Assessed_Total"));
+    const land = num(readAttr(attrs, "Assessed_Land"));
+    const bldg = num(readAttr(attrs, "Assessed_Building"));
+    const market = assessed != null && assessed > 0 ? assessed : null;
+    const pid = readAttr(attrs, "Parcel_ID");
+    const site = readAttr(attrs, "Full_Address");
+    const town = readAttr(attrs, "Town_Name") ?? readAttr(attrs, "Property_City");
+    const year = num(readAttr(attrs, "Valuation_Year"));
+    const acres = num(readAttr(attrs, "Land_Acres"));
+    const idStr = pid != null ? String(pid).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: town != null ? String(town) : "Connecticut",
+        regionCode: "CT",
+        parcelId: idStr,
+        situsAddress: site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year && year > 1990 ? year : null,
+        history: [
+          {
+            year: year && year > 1990 ? year : null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (CT CAMA Assessed_Total).`
+                : "Connecticut CAMA assessed total — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://portal.ct.gov/opm/igpp/services/parcel-and-cama-data",
+        imapLabel: idStr ? `CT CAMA parcel ${idStr}` : "Connecticut CAMA / parcel data",
+        method:
+          "Address (Full_Address + Town_Name) then point query on Connecticut_CAMA_and_Parcel_Layer_2025 (Assessed_Total).",
+        disclaimer:
+          "Connecticut CAMA assessed values are for tax purposes — not a listing price or appraisal. Confirm with the local assessor.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Connecticut CAMA request failed",
+    };
+  }
+}
+
 async function lookupManatee(
   lat: number,
   lng: number,
@@ -5780,6 +5909,10 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "NJ") {
     return lookupNjModiv(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "CT") {
+    return lookupCtCama(input.lat, input.lng, input.address);
   }
 
   const miamiDadeHint =
@@ -6144,6 +6277,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO, Alexandria VA, East Baton Rouge LA, Hinds MS, Boston MA, NJ MOD-IV).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO, Alexandria VA, East Baton Rouge LA, Hinds MS, Boston MA, NJ MOD-IV, CT CAMA).",
   };
 }

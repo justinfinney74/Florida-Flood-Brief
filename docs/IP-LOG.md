@@ -68,6 +68,17 @@ Smoke: `601 E Kennedy Blvd, Tampa, FL` → FOLIO `1935570000`, JUST ≈ $74.3M (
 
 Justin: report **every single state/territory completion individually** as it finishes (assessor or local-evac). No batching multiple markets in one update.
 
+## 2026-12-07 — CT statewide CAMA 2025 (assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCtCama` — `Connecticut_CAMA_and_Parcel_Layer_2025`; `Assessed_Total` via town-scoped `Full_Address` |
+
+Smoke: `453 Fairfield Ave, Hartford, CT` → Parcel_ID `190714104`, Assessed_Total ≈ $2.80M.  
+**Parity:** CT assessor ✓ · local evac ✗ (queued).
+
 ## 2026-12-07 — NJ MOD-IV statewide composite (assessor deepen)
 
 ### Original code / data-sourcing
