@@ -21,9 +21,9 @@ Next.js (App Router) + TypeScript. Runs without Postgres (memory + HMAC report t
 
 ## Milestones
 
-1. **Scaffold** — repo layout, manifest, this project brief *(current)*  
-2. **Funnel v1** — address search → preview → unlock → full report + admin inbox  
-3. **No-key deploy** — memory-token path + OSM fallback; production host on Vercel  
+1. **Scaffold** — repo layout, manifest, this project brief *(done)*  
+2. **Funnel v1** — address search → preview → unlock → full report + admin inbox *(done on main)*  
+3. **No-key deploy** — memory-token path + OSM fallback; production host on Vercel *(done)*  
 4. **Multi-state** — FL core; TX coastal / NC / SC via `src/lib/regions` configs  
 5. **Polish** — Justin branding, Calendly CTA, source disclosures, educational premium labeling  
 6. **Ops** — durable DB for leads, optional Mapbox/email secrets, CI
@@ -36,3 +36,7 @@ Prior prototype lived under `Florida-Flood-Brief` / temporary Vercel slug `flori
 
 - Vercel project currently linked as `florida-flood-brief` (slug/URL: https://florida-flood-brief.vercel.app).
 - The empty `hello` commit (README-only) failed Vercel Next.js build — fixed by the PFC scaffold on `main`.
+
+## Status
+
+Funnel restored on `main` under PFC branding (ported from `cursor/florida-flood-phase1-232d`). Live host: https://florida-flood-brief.vercel.app

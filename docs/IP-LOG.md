@@ -37,3 +37,15 @@ Scaffold only — report pipeline, lead gate, and region adapters not yet ported
 - Brand-first hero: **PFC** as primary signal, Parcel Flood Check as headline.
 - Single-page section nav (Home, About the flood check, How it works, Contact).
 - Full-bleed coastal hero plane; no card stack in the first viewport.
+
+---
+
+## 2026-12-06 — Funnel port to main (PFC)
+
+### Original / restored paths
+
+Report pipeline, lead gate, admin, region adapters, and memory-token store restored onto `main` and rebranded **PFC / Parcel Flood Check**. Landing nav retained around the interactive funnel.
+
+### Note
+
+Histories were unrelated (`hello` reset vs prior app branch); port was a tree restore + brand reconcile, not a git merge.
