@@ -7,6 +7,18 @@
 
 ---
 
+## 2026-12-07 — MA MassGIS / MEMA hurricane evacuation (full parity)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/massachusetts.ts` | MassGIS `Hurricane_Evacuation_Zones` FeatureServer; `ZONE` + `TOWN` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | MA promoted from federal-only to coastal adapter |
+
+Smoke: Boston Seaport → Zone **A**; Boston City Hall → Zone **B**; Worcester inland → no polygon (expected).  
+**Parity:** MA assessor ✓ (Boston Assessing FY26) + local evac ✓ → **full parity**.
+
 ## 2026-12-07 — Always-on plan runner (disk queue + detached worker)
 
 ### Original code / design
