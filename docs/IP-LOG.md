@@ -68,6 +68,18 @@ Smoke: `601 E Kennedy Blvd, Tampa, FL` → FOLIO `1935570000`, JUST ≈ $74.3M (
 
 Justin: report **every single state/territory completion individually** as it finishes (assessor or local-evac). No batching multiple markets in one update.
 
+## 2026-12-07 — VT VCGI standardized parcels (assessor deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupVtParcels` — VCGI statewide standardized parcels; `HSITEVAL` or `LAND_LV`+`IMPRV_LV` via town-scoped `E911ADDR` |
+
+Smoke: `29 River View Dr, Burlington, VT` → HSITEVAL $280,200.  
+**Parity:** VT assessor ✓ · local evac ✗ (queued).  
+**Note:** ME/NH skipped this pass — no reachable public assessed-value GIS.
+
 ## 2026-12-07 — RI Providence 2026 Property Tax Roll (assessor deepen)
 
 ### Original code / data-sourcing

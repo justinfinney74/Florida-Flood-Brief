@@ -5795,6 +5795,148 @@ async function lookupProvidenceRi(
   }
 }
 
+const VT_PARCELS_URL =
+  "https://services1.arcgis.com/BkFxaEFNwHqX3tAw/arcgis/rest/services/FS_VCGI_OPENDATA_Cadastral_VTPARCELS_poly_standardized_parcels_SP_v1/FeatureServer/0/query";
+const VT_OUT_FIELDS =
+  "TOWN,E911ADDR,LOCAPROP,LAND_LV,IMPRV_LV,HSITEVAL,GLVAL_HS,GLVAL_NR,OWNER1";
+
+function vtMarket(attrs: Record<string, unknown>): number | null {
+  const site = num(readAttr(attrs, "HSITEVAL"));
+  if (site != null && site > 0) return site;
+  const sum =
+    (num(readAttr(attrs, "LAND_LV")) ?? 0) +
+    (num(readAttr(attrs, "IMPRV_LV")) ?? 0);
+  return sum > 0 ? sum : null;
+}
+
+async function queryVtByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  const addrUpper = address.toUpperCase().replace(/\./g, "");
+  const cityMatch =
+    addrUpper.match(/,\s*([A-Z ]+?)\s*,\s*VT\b/) ||
+    addrUpper.match(/,\s*([A-Z ]+?)\s+VT\b/);
+  const cityHint = cityMatch?.[1]?.trim().replace(/\s+/g, " ") || null;
+  let where = `UPPER(E911ADDR) LIKE '${parts.num} %${stem}%'`;
+  if (cityHint) {
+    const town = cityHint.split(" ")[0].replace(/'/g, "''");
+    where = `(${where}) AND UPPER(TOWN) LIKE '%${town}%'`;
+  }
+  const url = new URL(VT_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", VT_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const want = `${parts.num} `;
+  const feats = (json.features ?? [])
+    .map((f) => {
+      const site = String(readAttr(f.attributes, "E911ADDR") ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      const market = vtMarket(f.attributes) ?? 0;
+      const exact = site.startsWith(want) && site.includes(stem);
+      return { attrs: f.attributes, market, exact };
+    })
+    .filter((x) => x.market > 0 && x.exact)
+    .sort((a, b) => b.market - a.market);
+  return feats[0]?.attrs ?? null;
+}
+
+async function lookupVtParcels(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Vermont VCGI standardized parcels (HSITEVAL / LAND_LV+IMPRV_LV)";
+  try {
+    const attrs =
+      (await queryVtByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(VT_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Vermont standardized parcel matched this address/point.",
+      };
+    }
+    const market = vtMarket(attrs);
+    const land = num(readAttr(attrs, "LAND_LV"));
+    const impr = num(readAttr(attrs, "IMPRV_LV"));
+    const town = readAttr(attrs, "TOWN");
+    const site = readAttr(attrs, "E911ADDR") ?? readAttr(attrs, "LOCAPROP");
+    const idStr =
+      site != null && town != null
+        ? `${String(town).trim()}:${String(site).trim()}`
+        : site != null
+          ? String(site).trim()
+          : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: town != null ? String(town) : "Vermont",
+        regionCode: "VT",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).trim()}${town != null ? `, ${String(town).trim()}` : ""}, VT`
+            : null,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (VT HSITEVAL).`
+                : "Vermont standardized parcel listed value — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://geodata.vermont.gov/datasets/VCGI::vt-data-statewide-standardized-parcel-data-parcel-polygons/",
+        imapLabel: idStr ? `VT parcel ${idStr}` : "Vermont VCGI parcels",
+        method:
+          "Address (E911ADDR + TOWN) then point query on VCGI standardized parcels (HSITEVAL or LAND_LV+IMPRV_LV).",
+        disclaimer:
+          "Vermont listed values are for tax/equalization context — not a listing price or appraisal. Confirm with the local listers.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Vermont parcel request failed",
+    };
+  }
+}
+
 async function lookupManatee(
   lat: number,
   lng: number,
@@ -6182,6 +6324,10 @@ export async function lookupParcelTax(input: {
     return lookupProvidenceRi(input.lat, input.lng, input.address);
   }
 
+  if (input.regionCode === "VT") {
+    return lookupVtParcels(input.lat, input.lng, input.address);
+  }
+
   const miamiDadeHint =
     input.regionCode === "FL" &&
     (county.includes("MIAMI") ||
@@ -6544,6 +6690,6 @@ export async function lookupParcelTax(input: {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO, Alexandria VA, East Baton Rouge LA, Hinds MS, Boston MA, NJ MOD-IV, CT CAMA, Kent DE, Providence RI).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO, Alexandria VA, East Baton Rouge LA, Hinds MS, Boston MA, NJ MOD-IV, CT CAMA, Kent DE, Providence RI, Vermont VCGI).",
   };
 }

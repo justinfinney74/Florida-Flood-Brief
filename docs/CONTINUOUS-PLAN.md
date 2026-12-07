@@ -138,7 +138,7 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 | 91 | done | Parity wave: **CA full parity** — LA County roll (land+imp) + SF Assessor closed roll; CA tsunami evac already live |
 | 92 | in_progress | Parity wave: **VA Alexandria TOT_CYR assessor live** (full parity with VDEM evac); SC assessor still pending (county GIS timeout/no values) |
 | 93 | done | Parity wave: **AL Mobile**, **MS Hinds**, **LA East Baton Rouge** assessors live — all three full parity with coastal/local evac |
-| 94 | in_progress | Parity wave: NYC/MA/NJ/CT/DE/**RI Providence tax roll** assessors live (evac still none); SC still blocked; next ME/NH one-at-a-time |
+| 94 | in_progress | Parity wave: NYC/MA/NJ/CT/DE/RI/**VT VCGI HSITEVAL** assessors live (evac still none); ME/NH/SC blocked pending public value GIS; next WV/KY/etc one-at-a-time |
 | 95 | pending | Parity wave: remaining Midwest/Plains (IL Cook retry, IA/MO/KS/…) |
 | 96 | in_progress | Parity wave: **DC OTR NEWTOTAL assessor live** (evac still none); PR CRIM retry + GU/VI/AS/MP pending |
 | 88 | done | Four-county audit fixes (Galveston state-token + GIS centroid; MD iMAP explicit fields; Cuyahoga valued-neighbor; Davidson Public SQ) — local 26/26 pass |
@@ -160,6 +160,8 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 | 2026-12-07 | AL Baldwin Zone 1–5 | Official Baldwin letter polygons are county JPG/map only; no public FeatureServer. **Mitigated:** AEMA Baldwin county footprint as disclosed study-area fallback (FEMA R4 has no public R4_HES_Boundaries twin of R6). Mobile Zone 1–4 live via AL GSA CMP. |
 | 2026-12-07 | Cook County IL assessor GIS | `gis.cookcountyil.gov` times out / HTTP 500 from this agent — no verified public FeatureServer for Cook parcels yet. **Mitigated:** Midwest Wave A uses federal NFHL+NRI + educational profiles; Detroit/Wayne public parcels wired as MI flagship; Cook queued when public endpoint is stable. |
 | 2026-12-07 | Puerto Rico CRIM parcels | `sigejp.pr.gov` CRIM MapServer connect-timeout from this agent; public parcelas layers lack assessed/just value fields (NUM_CATASTRO only). **Mitigated:** PR stays federal-only first-pass; assessor deepen queued. |
+| 2026-12-07 | Maine assessor values | Statewide organized-town parcels expose situs only (no LAND/BLDG values); Portland/Bangor/Lewiston public GIS endpoints 404/unreachable. **Mitigated:** skip ME this pass; queued for Vision/town CAMA when public. |
+| 2026-12-07 | New Hampshire assessor values | GRANIT CAD folder token-required; Manchester/Nashua value FeatureServers not found. **Mitigated:** skip NH this pass; queued. |
 | 2026-12-07 | Oklahoma County assessor GIS | `gis.oklahomacounty.org` / `maps.oklahomacounty.org` DNS NXDOMAIN. **Resolved:** public AGO `TaxParcelsPublics_view` FeatureServer (`services8.arcgis.com/.../euhkr1dAJeQBIjV0`) + `okassessor.oklahomacounty.org` Property_Information MapServer/3 also reachable; adapter uses AGO view. |
 
 ## Current pointer
@@ -167,18 +169,18 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Repo:** https://github.com/justinfinney74/Parcel-Flood-Check  
 - **Production:** https://florida-flood-brief.vercel.app  
 - **Mandate:** full parity (assessor + local evac) for all **56** — federal-only is incomplete  
-- **Assessor live (30 states + DC):** AL, AZ, CA, CO, CT, DE, FL, GA, IN, LA, MA, MD, MI, MN, MS, NC, NJ, NV, NY, OH, OK, OR, PA, **RI (+Providence)**, TN, TX, VA, WA, WI + **DC OTR**  
+- **Assessor live (31 states + DC):** AL, AZ, CA, CO, CT, DE, FL, GA, IN, LA, MA, MD, MI, MN, MS, NC, NJ, NV, NY, OH, OK, OR, PA, RI, TN, TX, VA, **VT (+VCGI)**, WA, WI + **DC OTR**  
 - **Local evac polygons (13):** AL, CA, FL, GA, LA, MD, MS, NC, OR, SC, TX, VA, WA  
 - **Full parity (both):** AL, CA, FL, GA, LA, MD, MS, NC, OR, TX, VA, WA (12).  
-- **Next (one market at a time):** ME assessor; report each individually  
-- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM service-not-started; SC value layer still missing; counsel 68; Vercel 54; secrets 27  
+- **Next (one market at a time):** WV or KY assessor; report each individually  
+- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM service-not-started; SC/ME/NH value layers missing or token-gated; counsel 68; Vercel 54; secrets 27  
 - **Persistence:** plan-runner + `real-estate-plan-auto-advance`  
-- **Last updated:** 2026-12-07 ~17:18 America/Toronto · RI Providence tax roll live (individual report)  
+- **Last updated:** 2026-12-07 ~17:20 America/Toronto · VT VCGI assessor live (individual report); ME/NH skipped this pass  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
 
-AK, AR, HI, ID, IL, IA, KS, KY, ME, MO, MT, NE, NH, NM, ND, SC, SD, UT, VT, WV, WY + **PR, GU, VI, AS, MP** (DC, NY, VA, MS, LA, MA, NJ, CT, DE, RI assessors done)
+AK, AR, HI, ID, IL, IA, KS, KY, ME, MO, MT, NE, NH, NM, ND, SC, SD, UT, WV, WY + **PR, GU, VI, AS, MP** (DC, NY, VA, MS, LA, MA, NJ, CT, DE, RI, VT assessors done)
 
 ## Local-evac backlog (still `evac: none` or pending)
 
