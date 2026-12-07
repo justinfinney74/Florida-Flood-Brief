@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-07 — prefer-const lint fix (assessor street parsers)
+
+### Original code
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `let name` → `const name` in HCAD `parseStreetParts`, Hennepin `queryHennepinByAddress`, Marion `queryMarionIndyByAddress` (ESLint `prefer-const`; blocked Vercel/CI on `d8da630`) |
+
+Build breaker was Hennepin's never-reassigned `let name` in the same file as Fulton — not a Fulton runtime/data error. Fulton/King/Wake/Ohio/Milwaukee/Mecklenburg/Multnomah had no matching violation.
+
 ## 2026-12-07 — Multnomah County OR (Portland) public assessor
 
 ### Original / data-sourcing

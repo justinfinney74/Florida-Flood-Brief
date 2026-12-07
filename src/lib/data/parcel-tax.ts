@@ -297,7 +297,8 @@ function parseStreetParts(address: string): { num: string; name: string } | null
   if (!street) return null;
   const m = street.match(/^(\d+)\s+(.+)$/);
   if (!m) return null;
-  let name = m[2]
+  // Drop trailing suffix token for LIKE stem (HCAD stores suffix separately)
+  const name = m[2]
     .replace(/\bSTREET\b/g, "ST")
     .replace(/\bAVENUE\b/g, "AVE")
     .replace(/\bBOULEVARD\b/g, "BLVD")
@@ -309,9 +310,9 @@ function parseStreetParts(address: string): { num: string; name: string } | null
     .replace(/\bNORTH\b/g, "N")
     .replace(/\bSOUTH\b/g, "S")
     .replace(/\bEAST\b/g, "E")
-    .replace(/\bWEST\b/g, "W");
-  // Drop trailing suffix token for LIKE stem (HCAD stores suffix separately)
-  name = name.replace(/\b(ST|AVE|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)\b$/g, "").trim();
+    .replace(/\bWEST\b/g, "W")
+    .replace(/\b(ST|AVE|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)\b$/g, "")
+    .trim();
   if (!name) return null;
   return { num: m[1], name };
 }
@@ -2297,7 +2298,7 @@ async function queryHennepinByAddress(
   if (!m) return null;
   const num = Number(m[1]);
   if (!Number.isFinite(num)) return null;
-  let name = (m[3] ?? "")
+  const name = (m[3] ?? "")
     .toUpperCase()
     .replace(/\s+(STREET|ST|AVENUE|AVE|BOULEVARD|BLVD|ROAD|RD|DRIVE|DR|LANE|LN|COURT|CT|WAY|PLACE|PL|PARKWAY|PKWY)$/i, "")
     .trim();
@@ -2572,9 +2573,13 @@ async function queryMarionIndyByAddress(
   if (!m) return null;
   const num = m[1];
   const pre = m[2]?.toUpperCase() ?? "";
-  let name = (m[3] ?? "").toUpperCase().replace(/\s+/g, " ").trim();
   // Drop trailing suffix words if still present
-  name = name.replace(/\s+(STREET|ST|AVENUE|AVE|BOULEVARD|BLVD|ROAD|RD|DRIVE|DR|LANE|LN|COURT|CT|WAY|PLACE|PL)$/i, "").trim();
+  const name = (m[3] ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\s+(STREET|ST|AVENUE|AVE|BOULEVARD|BLVD|ROAD|RD|DRIVE|DR|LANE|LN|COURT|CT|WAY|PLACE|PL)$/i, "")
+    .trim();
   if (!name) return null;
   const safeName = name.replace(/'/g, "''");
   const whereParts = [`STNUMBER='${num}'`, `UPPER(STREET_NAME) LIKE '%${safeName}%'`];
