@@ -40,6 +40,11 @@ type Preview = {
     fixed30?: number;
     fixed15?: number;
   } | null;
+  homeownersTeaser?: {
+    annualLowUsd: number;
+    annualHighUsd: number;
+    calibrationLabel?: string | null;
+  } | null;
 };
 
 type Step = "search" | "preview" | "report";
@@ -279,6 +284,18 @@ export function FloodFunnel() {
                   {preview.mortgageTeaser.asOfLabel
                     ? ` · ${preview.mortgageTeaser.asOfLabel}`
                     : ""}
+                </p>
+              )}
+              {preview.homeownersTeaser?.annualLowUsd != null && (
+                <p className="pt-1 text-sm text-[#9bb0b8]">
+                  Homeowners teaser:{" "}
+                  <span className="text-[#e8dcc8]">
+                    ${preview.homeownersTeaser.annualLowUsd.toLocaleString()}–
+                    ${preview.homeownersTeaser.annualHighUsd.toLocaleString()}/yr
+                  </span>
+                  {preview.homeownersTeaser.calibrationLabel
+                    ? ` · ${preview.homeownersTeaser.calibrationLabel}`
+                    : " · educational band"}
                 </p>
               )}
               {preview.unifiedSections && preview.unifiedSections.length > 0 && (
@@ -1125,6 +1142,42 @@ function Exchange1031Section({
           <li key={r}>{r}</li>
         ))}
       </ul>
+      {data.failureCases && data.failureCases.length > 0 && (
+        <div className="mt-4 space-y-3">
+          <p className="text-xs uppercase tracking-[0.14em] text-[#c45c26]">
+            Failure contrasts (Phase 12b)
+          </p>
+          {data.failureCases.map((fc) => (
+            <div
+              key={fc.id}
+              className="rounded-lg border border-[#c45c26]/25 bg-[#0b1c24]/50 p-3"
+            >
+              <p className="font-medium text-[#f4f7f5]">{fc.title}</p>
+              <p className="mt-1 text-xs text-[#c45c26]">{fc.outcome}</p>
+              <p className="mt-1 text-sm text-[#9bb0b8]">{fc.detail}</p>
+              {fc.dollars && (
+                <ul className="mt-2 grid gap-1 text-xs tabular-nums text-[#e8dcc8] sm:grid-cols-2">
+                  {money(fc.dollars.salePriceUsd) && (
+                    <li>Sale price: {money(fc.dollars.salePriceUsd)}</li>
+                  )}
+                  {money(fc.dollars.illustratedRealizedGainUsd) && (
+                    <li>Illustrated gain: {money(fc.dollars.illustratedRealizedGainUsd)}</li>
+                  )}
+                  {money(fc.dollars.gainRecognizedUsd) && (
+                    <li>Gain recognized: {money(fc.dollars.gainRecognizedUsd)}</li>
+                  )}
+                  {money(fc.dollars.taxIfTaxableSaleSketchUsd) && (
+                    <li>Tax sketch (20%): {money(fc.dollars.taxIfTaxableSaleSketchUsd)}</li>
+                  )}
+                  {money(fc.dollars.replacementPriceUsd) && (
+                    <li>Replacement: {money(fc.dollars.replacementPriceUsd)}</li>
+                  )}
+                </ul>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
       <p className="mt-2 text-sm text-[#9bb0b8]">{data.disclaimer}</p>
       <SourceLine source={exchange1031.source} />
     </Section>

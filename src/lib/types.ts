@@ -74,6 +74,10 @@ export type HomeownersEstimate = {
   baselinePropertyType: HomeownersPropertyType;
   factors: string[];
   byPropertyType: HomeownersPropertyBand[];
+  /** Soft-preview teaser fields (Phase 11c) */
+  teaserLowUsd?: number;
+  teaserHighUsd?: number;
+  calibrationLabel?: string | null;
   method: string;
   disclaimer: string;
 };
@@ -129,6 +133,14 @@ export type Exchange1031Step = {
   detail: string;
 };
 
+export type Exchange1031FailureCase = {
+  id: string;
+  title: string;
+  outcome: string;
+  dollars: Exchange1031StepDollars | null;
+  detail: string;
+};
+
 export type Exchange1031Walkthrough = {
   title: string;
   scenarioSummary: string;
@@ -136,6 +148,8 @@ export type Exchange1031Walkthrough = {
   regionCode: string;
   rulesOfThumb: string[];
   steps: Exchange1031Step[];
+  /** Phase 12b — vacation-home / related-party failure contrasts */
+  failureCases?: Exchange1031FailureCase[];
   disclaimer: string;
 };
 

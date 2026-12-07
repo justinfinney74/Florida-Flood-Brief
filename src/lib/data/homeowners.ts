@@ -76,6 +76,48 @@ const DEFAULT_REGION: RegionBand = {
   label: "National baseline educational band",
 };
 
+/**
+ * Phase 11b — educational calibration anchors toward publicly discussed
+ * statewide average HO ranges (DOI/NAIC summary literature + industry
+ * roundups). Not a live NAIC scrape and not a carrier quote. Anchors pull
+ * heuristic bands toward published averages without replacing risk proxies.
+ */
+const PUBLIC_AVG_ANCHOR: Record<string, { midUsd: number; label: string }> = {
+  FL: { midUsd: 6000, label: "FL DOI/industry coastal avg sketch ~$6k" },
+  LA: { midUsd: 5200, label: "LA high-coastal avg sketch" },
+  TX: { midUsd: 3800, label: "TX statewide avg sketch (Gulf higher)" },
+  TX_INLAND: { midUsd: 2800, label: "TX inland hail/tornado avg sketch" },
+  CA: { midUsd: 2200, label: "CA wildfire/EQ pressure avg sketch" },
+  OK: { midUsd: 3200, label: "OK Tornado Alley avg sketch" },
+  KS: { midUsd: 3000, label: "KS hail corridor avg sketch" },
+  CO: { midUsd: 2800, label: "CO Front Range hail/WUI avg sketch" },
+  NY: { midUsd: 2100, label: "NY inland/upstate avg sketch (NYC higher)" },
+  PA: { midUsd: 1600, label: "PA statewide avg sketch" },
+  IL: { midUsd: 1800, label: "IL Midwest avg sketch" },
+  AZ: { midUsd: 2000, label: "AZ heat/monsoon avg sketch" },
+};
+
+function applyPublicAvgCalibration(
+  low: number,
+  high: number,
+  regionKey: string,
+  factors: string[],
+): { low: number; high: number; calibrationLabel: string | null } {
+  const anchor = PUBLIC_AVG_ANCHOR[regionKey];
+  if (!anchor) return { low, high, calibrationLabel: null };
+  const mid = (low + high) / 2;
+  // Blend 35% toward public average mid while preserving band width
+  const blend = 0.35;
+  const targetMid = mid * (1 - blend) + anchor.midUsd * blend;
+  const half = (high - low) / 2;
+  factors.push(`Calibrated toward ${anchor.label} (educational DOI/NAIC-style anchor)`);
+  return {
+    low: targetMid - half,
+    high: targetMid + half,
+    calibrationLabel: anchor.label,
+  };
+}
+
 const PROPERTY_TYPES: Array<{
   id: HomeownersPropertyType;
   label: string;
@@ -177,6 +219,10 @@ export function estimateHomeownersInsurance(input: {
     factors.push(`Evacuation / coastal study context (${evacRaw || evac})`);
   }
 
+  const calibrated = applyPublicAvgCalibration(low, high, regionKey, factors);
+  low = calibrated.low;
+  high = calibrated.high;
+
   const band = clampBand(low, high);
   const byPropertyType = PROPERTY_TYPES.map((p) => {
     const scaled = clampBand(band.low * p.multiplier, band.high * p.multiplier);
@@ -191,18 +237,22 @@ export function estimateHomeownersInsurance(input: {
 
   return {
     status: "estimated",
-    source: "Educational homeowners heuristic by region + flood/evac risk proxies",
+    source:
+      "Educational homeowners heuristic by region + flood/evac proxies + DOI/NAIC-style public average anchors",
     data: {
       regionCode: input.regionCode,
       annualLowUsd: band.low,
       annualHighUsd: band.high,
+      teaserLowUsd: band.low,
+      teaserHighUsd: band.high,
+      calibrationLabel: calibrated.calibrationLabel,
       baselinePropertyType: "single_family",
       factors,
       byPropertyType,
       method:
-        "Banded from regional homeowners base, adjusted with FEMA zone and evacuation letter as wind/coastal proxies. Flood coverage is NOT included.",
+        "Banded from regional homeowners base, adjusted with FEMA zone and evacuation letter as wind/coastal proxies, then lightly calibrated toward public statewide average anchors (Phase 11b). Flood coverage is NOT included.",
       disclaimer:
-        "Educational only — not a binder, declaration page, or carrier quote. Actual premiums depend on replacement cost, year built, roof age, claims history, credit where allowed, deductibles (including hurricane), and carrier appetite. Flood insurance is separate.",
+        "Educational only — not a binder, declaration page, or carrier quote. Calibration anchors are illustrative public averages, not live NAIC extracts. Actual premiums depend on replacement cost, year built, roof age, claims history, credit where allowed, deductibles (including hurricane), and carrier appetite. Flood insurance is separate.",
     },
   };
 }

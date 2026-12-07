@@ -148,6 +148,34 @@ export function buildExchange1031Walkthrough(input?: {
     },
   ];
 
+  const failureCases = [
+    {
+      id: "vacation_home",
+      title: "Vacation-home / personal-use failure",
+      outcome: "Exchange generally fails — gain recognized",
+      dollars: {
+        salePriceUsd: relinquishedSalePrice,
+        illustratedRealizedGainUsd: realizedGain,
+        gainRecognizedUsd: realizedGain,
+        taxIfTaxableSaleSketchUsd: illustrativeTaxIfSoldOutright,
+      },
+      detail:
+        `If the relinquished property was primarily a vacation / personal-use home (not held for investment or productive business use), §1031 typically does not apply. Illustrated: same $${relinquishedSalePrice.toLocaleString()} sale → ≈$${realizedGain.toLocaleString()} gain recognized; 20% LTCG sketch ≈$${illustrativeTaxIfSoldOutright.toLocaleString()}. Dwelling safe-harbor tests (Rev. Proc. 2008-16) are fact-specific — CPA required.`,
+    },
+    {
+      id: "related_party",
+      title: "Related-party buyback failure",
+      outcome: "Deferral unwinds if related party disposes within 2 years",
+      dollars: {
+        replacementPriceUsd: replacement1Price,
+        illustratedRealizedGainUsd: realizedGain,
+        gainRecognizedUsd: realizedGain,
+      },
+      detail:
+        `Buying the replacement from (or selling to) a related party under §1031(f) can unwind deferral if either party disposes of the property within 2 years (exceptions exist). Illustrated unwind: deferred ≈$${realizedGain.toLocaleString()} becomes recognized. Related-party definitions and exceptions need counsel — this is a failure contrast only.`,
+    },
+  ];
+
   return {
     status: "estimated",
     source: "Educational IRC §1031 walkthrough (illustrative numbers)",
@@ -161,8 +189,10 @@ export function buildExchange1031Walkthrough(input?: {
         "QI must control proceeds — never receive sale cash personally.",
         "45 days to identify; 180 days to close replacement (both from relinquished closing).",
         "Trade equal-or-up in value and equity to aim for full deferral; boot is taxable.",
+        "Vacation / personal-use dwellings and related-party flips are common failure modes (see contrast cases).",
       ],
       steps,
+      failureCases,
       disclaimer:
         "Educational illustration only — not tax, legal, or accounting advice. IRC §1031 has strict rules (related parties, vacation homes, vacation-home safe harbors, drop-and-swap, state conformity). Use a Qualified Intermediary and a CPA/tax attorney on your facts.",
     },

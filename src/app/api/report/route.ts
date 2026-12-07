@@ -122,6 +122,14 @@ export async function POST(req: Request) {
                 ?.rateAprPct,
             }
           : null,
+        homeownersTeaser: report.homeowners?.data
+          ? {
+              annualLowUsd: report.homeowners.data.teaserLowUsd ?? report.homeowners.data.annualLowUsd,
+              annualHighUsd:
+                report.homeowners.data.teaserHighUsd ?? report.homeowners.data.annualHighUsd,
+              calibrationLabel: report.homeowners.data.calibrationLabel ?? null,
+            }
+          : null,
       },
       storage: process.env.DATABASE_URL?.trim() ? "postgres" : "memory-token",
     });

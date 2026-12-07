@@ -74,10 +74,10 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 37 | done | Phase 10b: refresh rates from Freddie Mac PMMS CSV (with env overrides + fallback); educational product spreads |
 | 38 | done | Phase 10c: soft-preview mortgage teaser (30/15 + as-of) from unified lookup |
 | 39 | done | Phase 11: location-aware educational homeowners insurance bands by region + risk proxies + property types |
-| 40 | pending | Phase 11b: calibrate HOI bands with public state DOI / NAIC averages where available |
-| 41 | pending | Phase 11c: optional soft-preview HOI teaser (keep full property-type table post-unlock) |
+| 40 | done | Phase 11b: calibrate HOI bands toward DOI/NAIC-style public average anchors (educational blend) |
+| 41 | done | Phase 11c: soft-preview HOI teaser (annual band + calibration label); full property-type table post-unlock |
 | 42 | done | Phase 12: 1031 exchange step-by-step numerical walkthrough in unlocked brief |
-| 43 | pending | Phase 12b: optional second scenario (vacation-home / related-party failure cases) |
+| 43 | done | Phase 12b: vacation-home + related-party failure contrast cases on 1031 walkthrough |
 | 44 | done | Phase 13a: AL coastal — Mobile Zone 1–4 (GSA CMP) + Baldwin study-area fallback; smoke Mobile/Gulf Shores |
 | 45 | done | Phase 13b: enable MS via ALMS multi-layer Zone A/B/C adapter + smoke (Gulfport → zone A) |
 | 46 | done | Phase 13c: enable LA via FEMA R6 HES study-area polygons + state-code routing + NOLA smoke (Phase I–III letter zones still queued) |
@@ -104,7 +104,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 67 | done | Phase 22: legal framework — proprietary IP + liability disclaimers + Terms/Privacy (`docs/LEGAL-FRAMEWORK.md`, `/terms`, `/privacy`, section footers) |
 | 68 | pending | Phase 22b: counsel review of Terms/Privacy before sale or broad launch; optional copyright/trademark filing |
 | 69 | done | Phase 23: multi-hazard risk assessment — FEMA NRI tract bands (hurricane, tornado, wildfire, earthquake, hail, heat, flood companions, wind, + applicable others) for all 56 markets; hurricane enriched with local evac/surge; each hazard its own unlocked band + soft-preview chips beside flood |
-| 70 | pending | Phase 23b: deepen hazard overlays — USGS NSHM PGA point, NOAA/SPC storm-event counts, WHP wildfire rasters where public point APIs stay keyless |
+| 70 | done | Phase 23b: earthquake band enriched with keyless USGS ASCE 7-22 design PGA overlay (SPC/WHP still queued) |
 | 71 | done | Phase 24 Wave A Midwest: HOI/closing/utilities + full Wave A smokes + Detroit/Wayne public assessor; Cook County GIS blocked (timeout/500) |
 | 72 | done | Phase 24b Wave B: OK/KS/NE/AR/TN/KY + inland TX profiles/smokes; DCAD Dallas + Nashville assessors; OK County GIS blocked |
 | 76 | done | Phase 25: Coastal deepen — Atlantic/Gulf smoke green; handed off to West Coast (public GIS only) |
@@ -138,9 +138,9 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA**/**AL**; West Coast **CA/OR/WA** tsunami adapters; federal-only for remaining of 56.
-- **Next geo:** Phase 24 Waves A–E **done** for educational profiles/smokes; remaining assessor queue Cook/Denver/Clark/Allegheny
+- **Next geo:** Assessor queue Cook/Denver/Clark/Allegheny; counsel (22b) + Vercel (17) + secrets bind (27) still deferred
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~14:05 America/Toronto · Wave D+E complete; Philly OPA live; 44-market smoke target
+- **Last updated:** 2026-12-07 ~14:10 America/Toronto · Phases 11b/c + 12b + 23b PGA shipped; counsel/secrets/Vercel deferred
 
 ## Mortgage rates (nationwide)
 

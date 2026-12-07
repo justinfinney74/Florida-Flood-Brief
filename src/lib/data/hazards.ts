@@ -382,13 +382,14 @@ export async function buildMultiHazardAssessment(input: {
     const attrs = await queryNriTract(input.lat, input.lng);
 
     if (!attrs) {
-      const bands = enrichFloodCompanions(
+      let bands = enrichFloodCompanions(
         enrichHurricaneList(fallbackBands(input.regionCode), input.evacuation, input.surge),
         input.flood,
       );
+      bands = await enrichEarthquakeUsgsPga(bands, input.lat, input.lng);
       return {
         status: "estimated",
-        source: "Multi-hazard (regional fallback)",
+        source: "Multi-hazard (regional fallback) + USGS PGA when available",
         data: {
           regionCode: input.regionCode,
           tractFips: null,
@@ -397,7 +398,7 @@ export async function buildMultiHazardAssessment(input: {
           compositeScore: null,
           bands,
           method:
-            "FEMA NRI tract miss — educational regional profiles + local flood/evac overlays where available.",
+            "FEMA NRI tract miss — educational regional profiles + local flood/evac overlays + USGS ASCE7-22 PGA when available.",
           disclaimer,
         },
       };
@@ -408,6 +409,7 @@ export async function buildMultiHazardAssessment(input: {
     );
     bands = enrichHurricaneList(bands, input.evacuation, input.surge);
     bands = enrichFloodCompanions(bands, input.flood);
+    bands = await enrichEarthquakeUsgsPga(bands, input.lat, input.lng);
 
     const tract = readAttr(attrs, "TRACTFIPS");
     const county = readAttr(attrs, "COUNTY");
@@ -416,7 +418,7 @@ export async function buildMultiHazardAssessment(input: {
 
     return {
       status: "ok",
-      source: "FEMA National Risk Index + local flood/evac overlays",
+      source: "FEMA National Risk Index + local flood/evac overlays + USGS ASCE7-22 PGA",
       data: {
         regionCode: input.regionCode,
         tractFips: tract != null ? String(tract) : null,
@@ -425,15 +427,16 @@ export async function buildMultiHazardAssessment(input: {
         compositeScore,
         bands,
         method:
-          "FEMA NRI census-tract risk scores/ratings + annualized frequencies; hurricane enriched with local evacuation/surge polygons; flood companions linked to parcel NFHL.",
+          "FEMA NRI census-tract risk scores/ratings + annualized frequencies; hurricane enriched with local evacuation/surge polygons; flood companions linked to parcel NFHL; earthquake enriched with USGS ASCE 7-22 design PGA (Phase 23b).",
         disclaimer,
       },
     };
   } catch (e) {
-    const bands = enrichFloodCompanions(
+    let bands = enrichFloodCompanions(
       enrichHurricaneList(fallbackBands(input.regionCode), input.evacuation, input.surge),
       input.flood,
     );
+    bands = await enrichEarthquakeUsgsPga(bands, input.lat, input.lng);
     return {
       status: "estimated",
       source: "Multi-hazard (fallback after NRI error)",
@@ -458,6 +461,46 @@ function enrichHurricaneList(
   surge: SourceResult<{ summary: string; categoryHint: string | null }> | undefined,
 ): HazardBand[] {
   return bands.map((b) => (b.id === "hurricane" ? enrichHurricane(b, evacuation, surge) : b));
+}
+
+/** Phase 23b — keyless USGS ASCE 7-22 design PGA overlay on earthquake band. */
+async function enrichEarthquakeUsgsPga(
+  bands: HazardBand[],
+  lat: number,
+  lng: number,
+): Promise<HazardBand[]> {
+  try {
+    const url = new URL("https://earthquake.usgs.gov/ws/building-codes/asce7-22/calculate");
+    url.searchParams.set("latitude", String(lat));
+    url.searchParams.set("longitude", String(lng));
+    url.searchParams.set("siteClass", "Default");
+    url.searchParams.set("riskCategory", "II");
+    url.searchParams.set("title", "PFC");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) return bands;
+    const json = (await res.json()) as {
+      request?: { status?: string };
+      response?: { data?: { pgam?: number; sds?: number; sd1?: number } };
+    };
+    if (json.request?.status !== "success") return bands;
+    const pgam = json.response?.data?.pgam;
+    const sds = json.response?.data?.sds;
+    if (pgam == null || !Number.isFinite(pgam)) return bands;
+    const overlay = `USGS ASCE 7-22 design PGA (site Default, RC II): ${pgam.toFixed(3)} g${
+      sds != null && Number.isFinite(sds) ? ` · SDS ${sds.toFixed(3)} g` : ""
+    }`;
+    return bands.map((b) => {
+      if (b.id !== "earthquake") return b;
+      return {
+        ...b,
+        localOverlay: overlay,
+        summary: `${b.summary} Overlay: ${overlay}.`,
+        source: `${b.source}; USGS ASCE7-22 calculate (keyless)`,
+      };
+    });
+  } catch {
+    return bands;
+  }
 }
 
 async function queryNriTract(

@@ -7,6 +7,19 @@
 
 ---
 
+## 2026-12-07 — Phases 11b/c + 12b + 23b (narrowed open-phase pass)
+
+### Original / data-sourcing / scoring
+
+| Path | Role |
+|------|------|
+| `src/lib/data/homeowners.ts` | DOI/NAIC-style public average calibration blend (v11b); teaser fields |
+| `src/app/api/report/route.ts` / `FloodFunnel.tsx` | Soft-preview HOI teaser (11c) |
+| `src/lib/data/exchange1031.ts` | Vacation-home + related-party failure contrast cases (12b) |
+| `src/lib/data/hazards.ts` | USGS ASCE 7-22 keyless design PGA overlay on earthquake band (23b) |
+
+Counsel packet (22b), Phase 6 secrets bind, and Vercel go-live explicitly deferred this pass.
+
 ## 2026-12-07 — Phase 24 Wave E Plains remainder
 
 ### Original / data-sourcing
