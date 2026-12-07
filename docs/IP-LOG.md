@@ -7,6 +7,29 @@
 
 ---
 
+## 2026-12-07 — Oklahoma County assessor via AGO (DNS bypass)
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOklahomaCounty` on `TaxParcelsPublics_view` FeatureServer |
+
+Dead DNS: `gis.oklahomacounty.org`, `maps.oklahomacounty.org`. Working: ArcGIS Online org Ok-Co `https://services8.arcgis.com/euhkr1dAJeQBIjV0/arcgis/rest/services/TaxParcelsPublics_view/FeatureServer/0` (currentassessed/market/taxable). Alternate: `okassessor.oklahomacounty.org` Property_Information/MapServer/3.
+
+## 2026-12-07 — Phase 24 Wave C Mountain/Southwest deepen
+
+### Original / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/homeowners.ts` | Wave C HOI (CO/AZ/NV/UT/NM/ID/MT) |
+| `src/lib/data/closing-costs.ts` / `utilities.ts` | NV/UT/NM/ID/MT educational profiles |
+| `src/lib/data/parcel-tax.ts` | Maricopa County Assessor Parcels (FCV_CUR) |
+| `scripts/smoke-markets.mjs` | Las Vegas, Salt Lake, Albuquerque, Boise, Billings |
+
+Public GIS: `gis.mcassessor.maricopa.gov` Parcels MapServer.
+
 ## 2026-12-07 — Phase 24 Wave B tornado/hail deepen
 
 ### Original / data-sourcing

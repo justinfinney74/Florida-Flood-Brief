@@ -942,6 +942,236 @@ async function lookupDallasDcad(
   }
 }
 
+async function queryOklahomaCountyByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(location) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(
+    "https://services8.arcgis.com/euhkr1dAJeQBIjV0/arcgis/rest/services/TaxParcelsPublics_view/FeatureServer/0/query",
+  );
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "accountno,pin,PARCELNB_1,location,locationcity,currentassessed,currentmarket,currenttaxable,netassessed,landvalue,acres,SalePrice,saledate",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (feats.length === 0) return null;
+  const want = `${parts.num} ${stem}`;
+  const ranked = [...feats].sort((a, b) => {
+    const sa = String(a.attributes.location ?? "").toUpperCase();
+    const sb = String(b.attributes.location ?? "").toUpperCase();
+    return (sa.startsWith(want) ? 0 : 1) - (sb.startsWith(want) ? 0 : 1);
+  });
+  return ranked[0]?.attributes ?? null;
+}
+
+async function lookupOklahomaCounty(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Oklahoma County Tax Parcels Public (ArcGIS Online Assessor view)";
+  try {
+    const attrs =
+      (await queryOklahomaCountyByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        "https://services8.arcgis.com/euhkr1dAJeQBIjV0/arcgis/rest/services/TaxParcelsPublics_view/FeatureServer/0/query",
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Oklahoma County parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "currentassessed"));
+    const market = num(readAttr(attrs, "currentmarket"));
+    const taxable = num(readAttr(attrs, "currenttaxable")) ?? num(readAttr(attrs, "netassessed"));
+    const land = num(readAttr(attrs, "landvalue"));
+    const acct = readAttr(attrs, "accountno");
+    const pin = readAttr(attrs, "pin") ?? readAttr(attrs, "PARCELNB_1");
+    const site = readAttr(attrs, "location");
+    const acres = num(readAttr(attrs, "acres"));
+    const sale = num(readAttr(attrs, "SalePrice")) ?? num(readAttr(attrs, "saleprice"));
+    const acctStr = acct != null ? String(acct).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Oklahoma",
+        regionCode: "OK",
+        parcelId: acctStr ?? (pin != null ? String(pin) : null),
+        situsAddress: site != null ? String(site).trim() || null : null,
+        assessedUsd: assessed && assessed > 0 ? assessed : market,
+        taxableUsd: taxable && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed && assessed > 0 ? assessed : market,
+            taxableUsd: taxable && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land $${land.toLocaleString()} · market $${market?.toLocaleString() ?? "—"} · assessed $${assessed?.toLocaleString() ?? "—"} (OK County public view).`
+                : "Oklahoma County Assessor public tax parcel view.",
+          },
+        ],
+        acres,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale && sale > 0 ? sale : null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: acctStr
+          ? `https://okassessor.oklahomacounty.org/?account=${encodeURIComponent(acctStr)}`
+          : "https://okassessor.oklahomacounty.org/",
+        imapLabel: "Oklahoma County Assessor",
+        method:
+          "Address then point query on public Oklahoma County TaxParcelsPublics_view FeatureServer (ArcGIS Online org Ok-Co). Replaces dead gis.oklahomacounty.org / maps.oklahomacounty.org DNS hosts.",
+        disclaimer:
+          "Oklahoma County appraisal sketch — not a tax bill. Confirm with the County Assessor / Treasurer for billing.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Oklahoma County parcel request failed",
+    };
+  }
+}
+
+async function queryMaricopaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `PHYSICAL_STREET_NUM='${parts.num}' AND UPPER(PHYSICAL_STREET_NAME) LIKE '%${stem}%'`;
+  const url = new URL(
+    "https://gis.mcassessor.maricopa.gov/arcgis/rest/services/Parcels/MapServer/0/query",
+  );
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "APN,APN_DASH,PHYSICAL_ADDRESS,FCV_CUR,FCV_PREV,SALE_PRICE,SALE_DATE,LAND_SIZE,CONST_YEAR,DEED_NUMBER",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupMaricopa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Maricopa County Assessor Parcels (public GIS)";
+  try {
+    const attrs =
+      (await queryMaricopaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        "https://gis.mcassessor.maricopa.gov/arcgis/rest/services/Parcels/MapServer/0/query",
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Maricopa parcel matched this address/point.",
+      };
+    }
+    const fcv = num(readAttr(attrs, "FCV_CUR"));
+    const fcvPrev = num(readAttr(attrs, "FCV_PREV"));
+    const apn = readAttr(attrs, "APN_DASH") ?? readAttr(attrs, "APN");
+    const site = readAttr(attrs, "PHYSICAL_ADDRESS");
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const saleDate = readAttr(attrs, "SALE_DATE");
+    const yearBuilt = num(readAttr(attrs, "CONST_YEAR"));
+    const landSize = num(readAttr(attrs, "LAND_SIZE"));
+    const apnStr = apn != null ? String(apn).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Maricopa",
+        regionCode: "AZ",
+        parcelId: apnStr,
+        situsAddress: site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: fcv,
+        taxableUsd: null,
+        marketOrJustUsd: fcv,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: fcv,
+            taxableUsd: null,
+            marketOrJustUsd: fcv,
+            taxAmountUsd: null,
+            note:
+              fcvPrev != null
+                ? `Full cash value current $${fcv?.toLocaleString() ?? "—"} · prior $${fcvPrev.toLocaleString()} (Maricopa FCV_CUR).`
+                : "Maricopa Assessor FCV_CUR full cash value.",
+          },
+        ],
+        acres: landSize && landSize > 0 ? landSize : null,
+        landUse: null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale && sale > 0 ? sale : null,
+        lastSaleDate: saleDate != null ? String(saleDate).slice(0, 10) : null,
+        deedBook: readAttr(attrs, "DEED_NUMBER") != null ? String(readAttr(attrs, "DEED_NUMBER")) : null,
+        deedPage: null,
+        imapUrl: apnStr
+          ? `https://mcassessor.maricopa.gov/mcs/?q=${encodeURIComponent(apnStr)}`
+          : "https://mcassessor.maricopa.gov/",
+        imapLabel: "Maricopa County Assessor parcel search",
+        method:
+          "Address then point query on public Maricopa Assessor Parcels MapServer (gis.mcassessor.maricopa.gov).",
+        disclaimer:
+          "Maricopa full cash value sketch — not a tax bill. Confirm with the Assessor / Treasurer for billing.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Maricopa parcel request failed",
+    };
+  }
+}
+
 async function lookupNashvilleDavidson(
   lat: number,
   lng: number,
@@ -1140,6 +1370,22 @@ export async function lookupParcelTax(input: {
     return lookupNashvilleDavidson(input.lat, input.lng);
   }
 
+  const maricopaHint =
+    input.regionCode === "AZ" &&
+    (county.includes("MARICOPA") ||
+      addr.includes("PHOENIX") ||
+      addr.includes("SCOTTSDALE") ||
+      addr.includes("MESA") ||
+      addr.includes("TEMPE") ||
+      addr.includes("CHANDLER") ||
+      (input.lng >= -113.4 &&
+        input.lng <= -111.4 &&
+        input.lat >= 33.1 &&
+        input.lat <= 34.0));
+  if (maricopaHint) {
+    return lookupMaricopa(input.lat, input.lng, input.address);
+  }
+
   const detroitHint =
     input.regionCode === "MI" &&
     (county.includes("WAYNE") ||
@@ -1153,10 +1399,25 @@ export async function lookupParcelTax(input: {
     return lookupDetroit(input.lat, input.lng, input.address);
   }
 
+  const oklahomaCountyHint =
+    input.regionCode === "OK" &&
+    (county.includes("OKLAHOMA") ||
+      addr.includes("OKLAHOMA CITY") ||
+      addr.includes("EDMOND") ||
+      addr.includes("MIDWEST CITY") ||
+      // Oklahoma County approx bbox
+      (input.lng >= -97.8 &&
+        input.lng <= -97.1 &&
+        input.lat >= 35.3 &&
+        input.lat <= 35.75));
+  if (oklahomaCountyHint) {
+    return lookupOklahomaCounty(input.lat, input.lng, input.address);
+  }
+
   return {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson).",
+      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, MD iMAP, Miami-Dade, HCAD, Galveston, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO).",
   };
 }

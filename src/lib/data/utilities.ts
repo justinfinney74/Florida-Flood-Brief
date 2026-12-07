@@ -261,6 +261,46 @@ const STATE_UTILS: Record<string, StateUtilityProfile> = {
     trashBaseUsd: 28,
     notes: ["AZ summer electric / AC peaks; low gas."],
   },
+  NV: {
+    electricBaseUsd: 145,
+    gasBaseUsd: 40,
+    waterBaseUsd: 48,
+    sewerBaseUsd: 42,
+    trashBaseUsd: 30,
+    notes: ["NV desert / Las Vegas Valley utility sketch (Wave C)."],
+  },
+  UT: {
+    electricBaseUsd: 118,
+    gasBaseUsd: 55,
+    waterBaseUsd: 42,
+    sewerBaseUsd: 40,
+    trashBaseUsd: 28,
+    notes: ["UT Wasatch Front utility sketch (Wave C)."],
+  },
+  NM: {
+    electricBaseUsd: 130,
+    gasBaseUsd: 48,
+    waterBaseUsd: 42,
+    sewerBaseUsd: 40,
+    trashBaseUsd: 28,
+    notes: ["NM high-desert utility sketch (Wave C)."],
+  },
+  ID: {
+    electricBaseUsd: 110,
+    gasBaseUsd: 55,
+    waterBaseUsd: 38,
+    sewerBaseUsd: 40,
+    trashBaseUsd: 26,
+    notes: ["ID Intermountain utility sketch (Wave C)."],
+  },
+  MT: {
+    electricBaseUsd: 112,
+    gasBaseUsd: 58,
+    waterBaseUsd: 38,
+    sewerBaseUsd: 40,
+    trashBaseUsd: 26,
+    notes: ["MT Intermountain utility sketch (Wave C)."],
+  },
 };
 
 const DEFAULT_UTILS: StateUtilityProfile = {

@@ -58,6 +58,8 @@ const REGION_BASE: Record<string, RegionBand> = {
   NV: { low: 1300, high: 3400, label: "Nevada — desert heat / wildfire fringe" },
   UT: { low: 1300, high: 3300, label: "Utah — Wasatch seismic / wildfire fringe" },
   NM: { low: 1400, high: 3500, label: "New Mexico — wildfire / hail / drought" },
+  ID: { low: 1300, high: 3200, label: "Idaho — wildfire WUI / winter / hail fringe" },
+  MT: { low: 1300, high: 3100, label: "Montana — wildfire WUI / winter / hail fringe" },
 };
 
 const DEFAULT_REGION: RegionBand = {

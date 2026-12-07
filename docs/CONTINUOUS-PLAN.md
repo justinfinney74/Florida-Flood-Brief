@@ -108,8 +108,8 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 71 | done | Phase 24 Wave A Midwest: HOI/closing/utilities + full Wave A smokes + Detroit/Wayne public assessor; Cook County GIS blocked (timeout/500) |
 | 72 | done | Phase 24b Wave B: OK/KS/NE/AR/TN/KY + inland TX profiles/smokes; DCAD Dallas + Nashville assessors; OK County GIS blocked |
 | 76 | done | Phase 25: Coastal deepen — Atlantic/Gulf smoke green; handed off to West Coast (public GIS only) |
-| 73 | pending | Phase 24c: inland Wave C Mountain/Southwest profiles + smoke |
-| 74 | pending | Phase 24d: flagship inland assessors (Cook, Maricopa, Oklahoma County, Denver) when public GIS allows |
+| 73 | done | Phase 24c Wave C Mountain/Southwest: CO/AZ/NV/UT/NM/ID/MT profiles + smokes; Maricopa Assessor live |
+| 74 | done | Phase 24d flagships: Maricopa + Oklahoma County AGO TaxParcelsPublics_view live; Cook/Denver/Clark still queued |
 | 75 | pending | Phase 24e: Waves D–E remainder profiles; refresh federal-only coverage notes to inland narratives |
 
 
@@ -125,7 +125,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 2026-12-07 | LA Phase I–III zones | No verified public FeatureServer for timed Phase I/II/III letter polygons (GOHSEP PDF/Hub; LADOTD routes are lines). **Mitigated:** LA enabled on FEMA R6 HES parish study-area polygons with disclosure. |
 | 2026-12-07 | AL Baldwin Zone 1–5 | Official Baldwin letter polygons are county JPG/map only; no public FeatureServer. **Mitigated:** AEMA Baldwin county footprint as disclosed study-area fallback (FEMA R4 has no public R4_HES_Boundaries twin of R6). Mobile Zone 1–4 live via AL GSA CMP. |
 | 2026-12-07 | Cook County IL assessor GIS | `gis.cookcountyil.gov` times out / HTTP 500 from this agent — no verified public FeatureServer for Cook parcels yet. **Mitigated:** Midwest Wave A uses federal NFHL+NRI + educational profiles; Detroit/Wayne public parcels wired as MI flagship; Cook queued when public endpoint is stable. |
-| 2026-12-07 | Oklahoma County assessor GIS | Hostnames for Oklahoma County parcel MapServers do not resolve from this agent (DNS). **Mitigated:** Wave B uses federal+NRI + educational profiles; DCAD Dallas + Metro Nashville public parcels as Wave B flagships; OK County queued when DNS/public endpoint is reachable. |
+| 2026-12-07 | Oklahoma County assessor GIS | `gis.oklahomacounty.org` / `maps.oklahomacounty.org` DNS NXDOMAIN. **Resolved:** public AGO `TaxParcelsPublics_view` FeatureServer (`services8.arcgis.com/.../euhkr1dAJeQBIjV0`) + `okassessor.oklahomacounty.org` Property_Information MapServer/3 also reachable; adapter uses AGO view. |
 
 ## Current pointer
 
@@ -138,9 +138,9 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA**/**AL**; West Coast **CA/OR/WA** tsunami adapters; federal-only for remaining of 56.
-- **Next geo:** Phase 24 Wave B **done** → next Wave C Mountain/Southwest (CO/AZ/NV/UT/NM/ID)
+- **Next geo:** Phase 24 Waves A–C **done** (MT included); OK County AGO assessor resolved → Wave D/E next
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~13:45 America/Toronto · Wave B done; DCAD+Nashville assessors; 33-market smoke; OK County GIS blocker logged
+- **Last updated:** 2026-12-07 ~13:55 America/Toronto · Wave C+MT; Maricopa + OK County AGO assessors; OK DNS blocker resolved
 
 ## Mortgage rates (nationwide)
 
