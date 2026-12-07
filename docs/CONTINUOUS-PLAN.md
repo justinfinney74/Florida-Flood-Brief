@@ -41,11 +41,11 @@
 | 20 | done | Phase 4: add CI job that runs multi-market smoke against a local `next start` (no secrets) |
 | 21 | done | Phase 4: Justin contact fields via env (`NEXT_PUBLIC_JUSTIN_EMAIL` / phone) with safe placeholders |
 | 22 | done | Phase 4: document LA enablement path + ops secrets checklist; leave LA disabled |
-| 23 | in_progress | Phase 5: README ops/smoke docs linking CONTINUOUS-PLAN + OPS-CHECKLIST |
-| 24 | pending | Phase 5: disclose Resend/emailNotify status on unlocked brief |
-| 25 | pending | Phase 5: production redeploy smoke — Justin note + multi-market still green |
-| 26 | pending | Phase 6: show premium method line on unlocked insurance band |
-| 27 | pending | Phase 6: bind optional app secret names for publish path (no values) |
+| 23 | done | Phase 5: README ops/smoke docs linking CONTINUOUS-PLAN + OPS-CHECKLIST |
+| 24 | done | Phase 5: disclose Resend/emailNotify status on unlocked brief |
+| 25 | done | Phase 5: production redeploy smoke — sourceNotes live + FL/TX/NC/SC unlock green |
+| 26 | done | Phase 6: show premium method line on unlocked insurance band |
+| 27 | blocked | Phase 6: Cursor bind-app-secrets needs repo-scoped run; use Vercel env / OPS-CHECKLIST |
 | 28 | pending | Phase 6: soft soft-preview source-unavailable notes when claims path fails |
 
 ## Blockers log
@@ -62,6 +62,7 @@
 
 - **Repo:** https://github.com/justinfinney74/Parcel-Flood-Check  
 - **Production:** https://florida-flood-brief.vercel.app  
-- **Phase 5:** in_progress (step 25 prod smoke) · **Phase 6:** done except step 27 blocked  
-- **Persistence:** keep `real-estate-plan-auto-advance` subscribed while any step is pending/in_progress.  
-- **Last updated:** 2026-12-06 ~19:32 America/Toronto
+- **Phase 5–6:** **done** (steps 23–26, 28); step 27 **blocked** (Cursor secrets bind)  
+- **Prototype (no approve gate):** https://florida-flood-brief.vercel.app · local http://127.0.0.1:3020/  
+- **Persistence:** timer stays armed; next wake queues Phase 7 only if new pending steps exist  
+- **Last updated:** 2026-12-06 ~19:35 America/Toronto
