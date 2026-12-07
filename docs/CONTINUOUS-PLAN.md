@@ -85,7 +85,7 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 | 48 | done | Phase 14: West Coast LAST — CA CGS tsunami + OR DOGAMI OTGC-1 + WA WGS tsunami live (33-market smoke); REET polish still queued in WA notes |
 | 49 | done | Phase 14b: smoke-markets for CA SF/Santa Cruz + OR Seaside + WA Ocean Shores |
 | 50 | done | Phase 15: closing costs calculator (buyer+seller) driven by listing/MLS price + state fee profiles; unlocked brief section |
-| 51 | pending | Phase 15b: optional live MLS_LISTING_API_URL wiring; keep educational median / address-price fallback |
+| 51 | done | Phase 15b: MLS_LISTING_API_URL live wiring + `/api/listing-stub` keyless exercise; 56-market educational medians + address-price fallback |
 | 52 | done | Phase 16: unified address lookup UX — one search populates flood/evac, HOI, mortgage, closing costs, 1031, listing details (no separate tabs) |
 | 53 | done | Phase 16b: soft-preview teaser strip listing every section that the unified lookup already computed |
 | 54 | blocked | Phase 17: go-live — local full sections verified; `docs/DEPLOY-STATUS.md` written; production redeploy needs Vercel token / dashboard |
@@ -138,9 +138,9 @@ Initial feature set (unified lookup: mortgage, flood, insurance, 1031, closing c
 - **Phase 8:** **done** (step 32) · step 27 still blocked
 - **Phase 9 (coastal wave):** **done** (GA/VA/MD enabled)
 - **Landed:** Coastal FL/GA/VA/MD/NC/SC/TX/MS/**LA**/**AL**; West Coast **CA/OR/WA** tsunami adapters; federal-only for remaining of 56.
-- **Next geo:** Cook County assessor still timeout-blocked; counsel (22b) + Vercel (17) + secrets bind (27) deferred; next unblocked: Phase 15b MLS stub or more public assessors
+- **Next geo:** Cook County assessor still timeout-blocked; counsel (22b) + Vercel (17) + secrets bind (27) deferred; next unblocked: more public assessors or territory deepen
 - **End goal:** 56 markets with full section suite each (including multi-hazard bands)
-- **Last updated:** 2026-12-07 ~14:20 America/Toronto · Phase 23b SPC tornado + USDA WHP overlays shipped
+- **Last updated:** 2026-12-07 ~14:25 America/Toronto · Phase 15b MLS stub + 56-market medians shipped
 
 ## Mortgage rates (nationwide)
 

@@ -37,8 +37,8 @@ Production currently: https://florida-flood-brief.vercel.app (project slug `flor
 | `MORTGAGE_RATES_SOURCE` | Attribution string |
 | `MORTGAGE_PMMS_CSV_URL` | Override Freddie Mac PMMS history CSV URL | Optional |
 | `MORTGAGE_PMMS_DISABLE` | Set `1` to skip live PMMS fetch (use env/fallback only) | Optional |
-| `MLS_LISTING_API_URL` | Optional listing/MLS HTTP endpoint (`?address=&state=`) for live list price | Optional |
-| `MLS_LISTING_API_KEY` | Bearer token for MLS listing API | Optional |
+| `MLS_LISTING_API_URL` | Optional listing/MLS HTTP endpoint (`?address=&state=`) for live list price. For a keyless educational exercise, point at the app’s `/api/listing-stub` (e.g. `http://127.0.0.1:3001/api/listing-stub`). | Optional |
+| `MLS_LISTING_API_KEY` | Bearer token for MLS listing API (optional even when URL is set; stub ignores it) | Optional |
 | `JUSTIN_NOTIFY_EMAIL` | Go-live + lead notify destination (falls back to `NEXT_PUBLIC_JUSTIN_EMAIL`) | Recommended |
 
 ## Go-live Justin alert

@@ -5,12 +5,14 @@ import type { HomeownersPropertyType, ListingDetails, SourceResult } from "../ty
  *
  * Priority:
  * 1. Optional live MLS (or listing) HTTP API when `MLS_LISTING_API_URL` is set
+ *    (Phase 15b: point at `/api/listing-stub` for a keyless educational exercise)
  * 2. Price embedded in the address string (e.g. "... $425000")
  * 3. Educational regional median purchase price (disclosed as non-MLS)
  */
 
 export type { ListingDetails };
 
+/** Educational purchase-price medians for all 56 markets (planning figures only). */
 const REGION_MEDIAN_PRICE_USD: Record<string, number> = {
   FL: 425_000,
   GA: 380_000,
@@ -25,6 +27,49 @@ const REGION_MEDIAN_PRICE_USD: Record<string, number> = {
   CA: 750_000,
   OR: 520_000,
   WA: 650_000,
+  IL: 320_000,
+  OH: 250_000,
+  IN: 240_000,
+  MI: 255_000,
+  WI: 290_000,
+  MN: 350_000,
+  IA: 230_000,
+  MO: 245_000,
+  OK: 220_000,
+  KS: 235_000,
+  NE: 255_000,
+  AR: 210_000,
+  TN: 320_000,
+  KY: 230_000,
+  CO: 550_000,
+  AZ: 430_000,
+  NV: 420_000,
+  UT: 480_000,
+  NM: 310_000,
+  ID: 420_000,
+  MT: 400_000,
+  PA: 280_000,
+  WV: 180_000,
+  NY: 450_000,
+  ND: 270_000,
+  SD: 275_000,
+  WY: 320_000,
+  DC: 650_000,
+  HI: 850_000,
+  AK: 370_000,
+  DE: 360_000,
+  CT: 420_000,
+  MA: 580_000,
+  RI: 430_000,
+  NH: 430_000,
+  VT: 340_000,
+  ME: 360_000,
+  NJ: 480_000,
+  PR: 180_000,
+  GU: 320_000,
+  VI: 400_000,
+  AS: 220_000,
+  MP: 280_000,
 };
 
 const DEFAULT_MEDIAN = 400_000;
@@ -67,7 +112,21 @@ type MlsApiPayload = {
   sqft?: number;
   mlsId?: string;
   id?: string;
+  note?: string;
+  source?: string;
 };
+
+function unwrapMlsPayload(json: unknown): MlsApiPayload {
+  if (!json || typeof json !== "object") return {};
+  const root = json as Record<string, unknown>;
+  if (root.listing && typeof root.listing === "object") {
+    return root.listing as MlsApiPayload;
+  }
+  if (root.data && typeof root.data === "object") {
+    return root.data as MlsApiPayload;
+  }
+  return root as MlsApiPayload;
+}
 
 function mapPropertyType(raw: string | undefined): HomeownersPropertyType {
   if (!raw) return "single_family";
@@ -98,12 +157,18 @@ async function fetchMlsListing(
     next: { revalidate: 3600 },
   });
   if (!res.ok) return null;
-  const json = (await res.json()) as MlsApiPayload;
+  const json = unwrapMlsPayload(await res.json());
   const priceUsd = json.priceUsd ?? json.listPrice;
   if (typeof priceUsd !== "number" || !Number.isFinite(priceUsd) || priceUsd < 50_000) {
     return null;
   }
   const propertyType = mapPropertyType(json.propertyType);
+  const stubNote =
+    typeof json.note === "string" && json.note.trim()
+      ? json.note.trim()
+      : json.source === "educational_listing_stub"
+        ? "List price from educational /api/listing-stub (not a live MLS)."
+        : "List price and attributes from configured MLS / listing API.";
   return {
     address,
     regionCode,
@@ -120,7 +185,7 @@ async function fetchMlsListing(
     mlsId: json.mlsId ?? json.id ?? null,
     priceSource: "mls",
     propertyTypeLabel: propertyTypeLabel(propertyType),
-    notes: ["List price and attributes from configured MLS / listing API."],
+    notes: [stubNote],
   };
 }
 
@@ -170,7 +235,7 @@ export async function lookupListingDetails(input: {
           parsed
             ? "Used price parsed from the address string."
             : `Used educational ${regionCode} median purchase price $${priceUsd.toLocaleString()}.`,
-          "Configure MLS_LISTING_API_URL (+ optional MLS_LISTING_API_KEY) for live list prices.",
+          "Configure MLS_LISTING_API_URL (+ optional MLS_LISTING_API_KEY) for live list prices, or point at /api/listing-stub for a keyless educational exercise.",
         ],
       },
     };
@@ -195,7 +260,7 @@ export async function lookupListingDetails(input: {
         propertyTypeLabel: propertyTypeLabel(propertyType),
         notes: [
           "No MLS API configured — used dollar amount found in the address input.",
-          "Set MLS_LISTING_API_URL for live MLS list prices.",
+          "Set MLS_LISTING_API_URL for live MLS list prices (or /api/listing-stub for an educational stub).",
         ],
       },
     };

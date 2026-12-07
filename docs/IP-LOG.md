@@ -7,6 +7,18 @@
 
 ---
 
+## 2026-12-07 — Phase 15b MLS listing stub + 56-market medians
+
+### Original code / design
+
+| Path | Role |
+|------|------|
+| `src/app/api/listing-stub/route.ts` | Keyless educational MLS stub (`?address=&state=`) matching listing adapter payload |
+| `src/lib/data/listing.ts` | Expanded educational medians for all 56 markets; unwrap `{listing}`/`{data}` API shapes; stub-aware notes |
+| `docs/OPS-CHECKLIST.md` | Document `MLS_LISTING_API_URL` → `/api/listing-stub` exercise path |
+
+Paid MLS feeds remain optional; deploy-without-keys keeps address-parse + regional median fallbacks.
+
 ## 2026-12-07 — Phase 23b remainder: SPC tornado tracks + USDA WHP
 
 ### Original / data-sourcing
