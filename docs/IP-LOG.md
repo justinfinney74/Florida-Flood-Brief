@@ -7,6 +7,23 @@
 
 ---
 
+## 2026-12-07 — HI State GIS tsunami evacuation (evac deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/hawaii.ts` | Hazards MapServer/2 Tsunami Evacuation Zones; `zone_type` + `island` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | HI promoted from federal-only |
+
+Smoke: Waikiki → **Tsunami Evacuation Zone**.  
+**Parity:** HI assessor ✗ · local evac ✓ (assessor still queued).  
+
+### VT / DC local-evac search (same turn)
+
+- **VT:** No public statewide evacuation-zone FeatureServer found (VEM search empty). Remains `evac: none`, queued.  
+- **DC:** DCGIS publishes regional evacuation **routes** (polylines) only — not zone polygons. Remains `evac: none`, queued.
+
 ## 2026-12-07 — SC Charleston ENERGOV APPRAISAL (full parity)
 
 ### Original code / data-sourcing

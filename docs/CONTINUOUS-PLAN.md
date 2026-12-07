@@ -163,6 +163,8 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 | 2026-12-07 | Maine assessor values | Statewide organized-town parcels expose situs only (no LAND/BLDG values); Portland/Bangor/Lewiston public GIS endpoints 404/unreachable. **Mitigated:** skip ME this pass; queued for Vision/town CAMA when public. |
 | 2026-12-07 | New Hampshire assessor values | GRANIT CAD folder token-required; Manchester/Nashua value FeatureServers not found. **Mitigated:** skip NH this pass; queued. |
 | 2026-12-07 | Oklahoma County assessor GIS | `gis.oklahomacounty.org` / `maps.oklahomacounty.org` DNS NXDOMAIN. **Resolved:** public AGO `TaxParcelsPublics_view` FeatureServer (`services8.arcgis.com/.../euhkr1dAJeQBIjV0`) + `okassessor.oklahomacounty.org` Property_Information MapServer/3 also reachable; adapter uses AGO view. |
+| 2026-12-07 | VT local evac polygons | No public statewide VEM / ArcGIS evacuation-zone FeatureServer found this pass. **Mitigated:** keep `evac: none` + NRI/NFHL; queued for revisit. |
+| 2026-12-07 | DC local evac polygons | DCGIS Public Safety layers expose regional evacuation **routes** (lines), not zone polygons. **Mitigated:** keep `evac: none`; queued if HSEMA publishes polygons. |
 
 ## Current pointer
 
@@ -170,12 +172,12 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Production:** https://florida-flood-brief.vercel.app  
 - **Mandate:** full parity (assessor + local evac) for all **56** — federal-only is incomplete  
 - **Assessor live (32 states + DC):** AL, AZ, CA, CO, CT, DE, FL, GA, IN, LA, MA, MD, MI, MN, MS, NC, NJ, NV, NY, OH, OK, OR, PA, RI, **SC**, TN, TX, VA, **VT (+VCGI)**, WA, WI + **DC OTR**  
-- **Local evac polygons (19):** AL, CA, CT, DE, FL, GA, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, WA  
-- **Full parity (both):** AL, CA, CT, DE, FL, GA, LA, MA, MD, MS, NJ, NY, NC, OR, RI, **SC**, TX, VA, WA (19).  
-- **Next (one market at a time):** VT/DC local-evac search; then remaining assessor-only (AZ, CO, …)  
-- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM service-not-started; ME/NH value layers missing or token-gated; counsel 68; Vercel 54; secrets 27  
+- **Local evac polygons (20):** AL, CA, CT, DE, FL, GA, **HI**, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, WA  
+- **Full parity (both):** AL, CA, CT, DE, FL, GA, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, WA (19).  
+- **Next (one market at a time):** HI assessor; remaining assessor-only local-evac (AZ/CO/…); territories  
+- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM service-not-started; ME/NH value layers missing or token-gated; VT/DC no public evac polygons found; counsel 68; Vercel 54; secrets 27  
 - **Persistence:** plan-runner + `real-estate-plan-auto-advance`  
-- **Last updated:** 2026-12-07 ~18:35 America/Toronto · **SC full parity** (Charleston APPRAISAL) individual report  
+- **Last updated:** 2026-12-07 ~18:40 America/Toronto · **HI tsunami evac** landed (assessor still queued); VT/DC blockers logged  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
@@ -184,7 +186,7 @@ AK, AR, HI, ID, IL, IA, KS, KY, ME, MO, MT, NE, NH, NM, ND, SD, UT, WV, WY + **P
 
 ## Local-evac backlog (still `evac: none` or pending)
 
-AK, AR, AS, AZ, CO, DC, GU, HI, IA, ID, IL, IN, KS, KY, ME, MI, MN, MO, MP, MT, ND, NE, NH, NM, NV, OH, OK, PA, PR, SD, TN, UT, VI, VT, WI, WV, WY (+ revisit documented-none markets)
+AK, AR, AS, AZ, CO, DC, GU, IA, ID, IL, IN, KS, KY, ME, MI, MN, MO, MP, MT, ND, NE, NH, NM, NV, OH, OK, PA, PR, SD, TN, UT, VI, VT, WI, WV, WY (+ revisit documented-none markets)
 
 ## Mortgage rates (nationwide)
 

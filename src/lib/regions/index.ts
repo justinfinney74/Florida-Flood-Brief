@@ -5,6 +5,7 @@ import { delaware } from "./delaware";
 import { federalOnlyStates } from "./federal-only";
 import { florida } from "./florida";
 import { georgia } from "./georgia";
+import { hawaii } from "./hawaii";
 import { louisiana } from "./louisiana";
 import { maryland } from "./maryland";
 import { massachusetts } from "./massachusetts";
@@ -51,6 +52,7 @@ export const nationalConfig: NationalConfig = {
     NY: newYork,
     RI: rhodeIsland,
     DE: delaware,
+    HI: hawaii,
   },
 };
 
