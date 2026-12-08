@@ -123,7 +123,11 @@ const CASES: Case[] = [
   { market: "WA", kind: "residential", address: "2336 11th Ave E, Seattle, WA 98102" },
   { market: "OR", kind: "commercial", address: "1220 SW 5th Ave, Portland, OR 97204" },
   { market: "OR", kind: "residential", address: "2343 NW Lovejoy St, Portland, OR 97210" },
-  { market: "CA", kind: "commercial", address: "1 Market St, San Francisco, CA 94105" },
+  {
+    market: "CA",
+    kind: "commercial",
+    address: "415 Mission St, San Francisco, CA 94105", // SF Assessor use_definition=Commercial Office
+  },
   { market: "CA", kind: "residential", address: "2200 Sacramento St, San Francisco, CA 94115" },
   { market: "HI", kind: "commercial", address: "2255 Kalakaua Ave, Honolulu, HI 96815" },
   { market: "HI", kind: "residential", address: "1330 Wilder Ave, Honolulu, HI 96822" },
