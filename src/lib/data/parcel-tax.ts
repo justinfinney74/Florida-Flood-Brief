@@ -121,7 +121,12 @@ async function lookupSarasota(
         valuationYear: null,
         history,
         acres,
-        landUse: null,
+        landUse: (() => {
+          const zoning = readAttr(attrs, "ZONING");
+          return zoning != null && String(zoning).trim()
+            ? String(zoning).trim()
+            : null;
+        })(),
         yearBuilt: yrbl && yrbl > 1800 ? yrbl : null,
         livingAreaSqft: living && living > 0 ? living : null,
         lastSalePriceUsd: saleAmt && saleAmt > 0 ? saleAmt : null,
@@ -1285,7 +1290,7 @@ async function queryOklahomaCountyByAddress(
   url.searchParams.set("where", where);
   url.searchParams.set(
     "outFields",
-    "accountno,pin,PARCELNB_1,location,locationcity,currentassessed,currentmarket,currenttaxable,netassessed,landvalue,acres,SalePrice,saledate",
+    "accountno,pin,PARCELNB_1,location,locationcity,currentassessed,currentmarket,currenttaxable,netassessed,landvalue,acres,SalePrice,saledate,accttype",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "5");
@@ -1366,7 +1371,12 @@ async function lookupOklahomaCounty(
           },
         ],
         acres,
-        landUse: null,
+        landUse: (() => {
+          const acctType = readAttr(attrs, "accttype");
+          return acctType != null && String(acctType).trim()
+            ? String(acctType).trim()
+            : null;
+        })(),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: sale && sale > 0 ? sale : null,
@@ -1678,7 +1688,7 @@ async function queryDenverByAddress(
   url.searchParams.set("where", where);
   url.searchParams.set(
     "outFields",
-    "SCHEDNUM,SITUS_ADDRESS_LINE1,SITUS_CITY,SITUS_ZIP,APPRAISED_TOTAL_VALUE,ASSESSED_TOTAL_VALUE_LOCAL,TAXABLE_AMT_LOCAL,SALE_PRICE,SALE_DATE,LAND_AREA,RES_ORIG_YEAR_BUILT,RES_ABOVE_GRADE_AREA",
+    "SCHEDNUM,SITUS_ADDRESS_LINE1,SITUS_CITY,SITUS_ZIP,APPRAISED_TOTAL_VALUE,ASSESSED_TOTAL_VALUE_LOCAL,TAXABLE_AMT_LOCAL,SALE_PRICE,SALE_DATE,LAND_AREA,RES_ORIG_YEAR_BUILT,RES_ABOVE_GRADE_AREA,D_CLASS_CN,PROP_CLASS,COM_STRUCTURE_TYPE",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "5");
@@ -1754,7 +1764,15 @@ async function lookupDenver(
           },
         ],
         acres: landArea && landArea > 0 ? landArea / 43560 : null,
-        landUse: null,
+        landUse: (() => {
+          const dClass = readAttr(attrs, "D_CLASS_CN");
+          const comType = readAttr(attrs, "COM_STRUCTURE_TYPE");
+          const propClass = readAttr(attrs, "PROP_CLASS");
+          const parts = [dClass, comType, propClass]
+            .filter((x) => x != null && String(x).trim())
+            .map((x) => String(x).trim());
+          return parts.length ? parts.join(" · ") : null;
+        })(),
         yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
         livingAreaSqft: sqft && sqft > 0 ? sqft : null,
         lastSalePriceUsd: sale && sale > 0 ? sale : null,
@@ -9289,7 +9307,14 @@ async function lookupManatee(
     const sale = num(readAttr(attrs, "SALEPRICE"));
     const saleDate = readAttr(attrs, "SALEDATE");
     const acres = num(readAttr(attrs, "ACRES"));
-    const landUse = readAttr(attrs, "FUTURE_LAND_USE");
+    const lucDesc = readAttr(attrs, "LUC_DESCRIPTION");
+    const futureLu = readAttr(attrs, "FUTURE_LAND_USE");
+    const landUse =
+      lucDesc != null && String(lucDesc).trim()
+        ? String(lucDesc).trim()
+        : futureLu != null && String(futureLu).trim()
+          ? String(futureLu).trim()
+          : null;
 
     return {
       status: "ok",
@@ -9319,7 +9344,7 @@ async function lookupManatee(
           },
         ],
         acres,
-        landUse: landUse != null ? String(landUse) : null,
+        landUse,
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: sale && sale > 100 ? sale : null,

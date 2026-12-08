@@ -13,10 +13,15 @@ import { buildPropertyHistory } from "./data/property-history";
 import { estimatePremium } from "./data/premium";
 import { buildMultiHazardAssessment } from "./data/hazards";
 import { lookupStormSurge } from "./data/surge";
-import { estimateUtilities } from "./data/utilities";
+import {
+  classifyAssessorLandUse,
+  estimateUtilities,
+} from "./data/utilities";
 import { lookupElevation } from "./data/usgs";
 import { resolveStateForPoint } from "./regions";
 import type {
+  ClosingCostsEstimate,
+  HomeownersEstimate,
   ListingDetails,
   ListingPriceSource,
   ParcelTaxRecord,
@@ -172,13 +177,6 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     surge,
   });
   const premium = estimatePremium(floodZone.data, elevation.data);
-  const homeowners = estimateHomeownersInsurance({
-    regionCode,
-    flood: floodZone.data,
-    evacuation: evacuation.data,
-    lat: geocode.lat,
-    lng: geocode.lng,
-  });
   const resale = buildResaleInsight(floodZone, evacuation);
   const mortgage = await buildMortgageContext();
   const exchange1031 = buildExchange1031Walkthrough({
@@ -194,6 +192,13 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     regionCode,
     countyHint: geocode.city,
   });
+  const landUse = parcelTax.data?.landUse ?? null;
+  const occupancy = classifyAssessorLandUse(landUse);
+  const commercialParcel = occupancy.occupancy === "commercial";
+  const commercialNote = commercialParcel
+    ? `Assessor land use “${occupancy.use.rawLandUse}” (${occupancy.use.label}) — residential educational sketch not applicable to this commercial parcel.`
+    : null;
+
   let listing = await lookupListingDetails({
     address,
     regionCode,
@@ -202,18 +207,107 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
   // price whenever an assessor adapter returns it. MLS, pasted, or educational
   // median figures become secondary comparison only — never the headline.
   listing = promoteAssessedJustValuePrimary(listing, parcelTax);
-  const closingCosts = listing.data
+  // Commercial parcels: keep assessor just/market headline, but withhold the
+  // residential educational median comparison (nationwide).
+  if (listing.data && commercialParcel && commercialNote) {
+    const clearedMedian =
+      listing.data.comparisonPriceSource === "regional_median" ||
+      listing.data.priceSource === "regional_median";
+    listing = {
+      ...listing,
+      data: {
+        ...listing.data,
+        comparisonPriceUsd: clearedMedian ? null : listing.data.comparisonPriceUsd,
+        comparisonPriceSource: clearedMedian
+          ? null
+          : listing.data.comparisonPriceSource,
+        comparisonNotApplicableReason: clearedMedian ? commercialNote : null,
+        notes: [
+          clearedMedian
+            ? "Educational residential median withheld — commercial assessor land use (not a home-sale comps figure)."
+            : null,
+          ...listing.data.notes.filter(
+            (n) =>
+              !n.toLowerCase().includes("educational") ||
+              !n.toLowerCase().includes("median"),
+          ),
+        ].filter((n): n is string => Boolean(n)),
+      },
+    };
+  }
+
+  let homeowners: SourceResult<HomeownersEstimate> = estimateHomeownersInsurance({
+    regionCode,
+    flood: floodZone.data,
+    evacuation: evacuation.data,
+    lat: geocode.lat,
+    lng: geocode.lng,
+  });
+  if (commercialParcel && commercialNote) {
+    homeowners = {
+      status: "unavailable",
+      source: "Homeowners (HO-3) educational band",
+      note: `Residential homeowners insurance sketch not applicable — ${commercialNote}`,
+      data: homeowners.data
+        ? {
+            ...homeowners.data,
+            applicableToParcel: false,
+            occupancyNote: commercialNote,
+            teaserLowUsd: undefined,
+            teaserHighUsd: undefined,
+          }
+        : undefined,
+    };
+  } else if (homeowners.data) {
+    homeowners = {
+      ...homeowners,
+      data: {
+        ...homeowners.data,
+        applicableToParcel: true,
+        occupancyNote: null,
+      },
+    };
+  }
+
+  let closingCosts: SourceResult<ClosingCostsEstimate> = listing.data
     ? estimateClosingCosts(listing.data)
     : {
         status: "unavailable" as const,
         source: "Closing costs",
         note: "Price basis unavailable — closing costs not calculated.",
       };
+  if (commercialParcel && commercialNote) {
+    closingCosts = {
+      status: "unavailable",
+      source: "Closing costs (residential educational sketch)",
+      note: `Residential closing-cost sketch not applicable — ${commercialNote}`,
+      data: closingCosts.data
+        ? {
+            ...closingCosts.data,
+            applicableToParcel: false,
+            occupancyNote: commercialNote,
+          }
+        : undefined,
+    };
+  } else if (closingCosts.data) {
+    closingCosts = {
+      ...closingCosts,
+      data: {
+        ...closingCosts.data,
+        applicableToParcel: true,
+        occupancyNote: null,
+      },
+    };
+  }
+
   const utilities = estimateUtilities({
     regionCode,
     listing: listing.data,
     livingAreaSqft: listing.data?.livingAreaSqft ?? parcelTax.data?.livingAreaSqft ?? null,
     propertyType: listing.data?.propertyType ?? null,
+    // Nationwide: county assessor land-use / zoning / property-class drives
+    // commercial vs residential vs unverified utility occupancy flags.
+    landUse,
   });
   const propertyHistory = buildPropertyHistory({ regionCode, parcelTax });
 

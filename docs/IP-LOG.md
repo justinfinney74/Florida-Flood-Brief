@@ -7,6 +7,18 @@
 
 ---
 
+## 2026-12-07 — Nationwide commercial occupancy gating + closing-label wrap
+
+**Original code**
+- `src/lib/data/utilities.ts` — `classifyAssessorLandUse` + commercial planning bands; residential EIA path; **unverified** when land-use missing/unclear
+- `src/lib/report.ts` — commercial land-use gates utilities (commercial bands), HOI (N/A), educational median (withheld), closing costs (N/A); residential sketches no longer apply to commercial parcels
+- `src/lib/types.ts` — occupancy fields on utilities / HOI / closing / listing comparison
+- `src/components/FloodFunnel.tsx` — occupancy labels; HOI/closing N/A states; **buyer + seller** closing line labels wrap (`min-w-0`, `break-words`, `overflow-wrap:anywhere`) so long names like “transfer/recordation taxes” stay inside the box
+- `src/lib/data/parcel-tax.ts` — Manatee `LUC_DESCRIPTION`, Denver `D_CLASS_CN`/`COM_STRUCTURE_TYPE`, OK `accttype`, Sarasota `ZONING`
+
+**Method**
+Assessor land-use classifies occupancy nationwide. Commercial → commercial utilities; residential median / HO-3 / residential closing sketches labeled not applicable. Layout fix applies to both buyer and seller closing columns across all markets.
+
 ## 2026-12-07 — Territory place geocode (AS/MP smoke)
 
 **Original code**

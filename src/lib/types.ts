@@ -78,6 +78,9 @@ export type HomeownersEstimate = {
   teaserLowUsd?: number;
   teaserHighUsd?: number;
   calibrationLabel?: string | null;
+  /** False when assessor land-use is commercial — HO-3 sketch withheld. */
+  applicableToParcel?: boolean;
+  occupancyNote?: string | null;
   method: string;
   disclaimer: string;
 };
@@ -177,6 +180,9 @@ export type ClosingCostsEstimate = {
   buyerLines: ClosingCostLine[];
   sellerLines: ClosingCostLine[];
   assumptions: string[];
+  /** False when assessor land-use is commercial — residential closing sketch withheld. */
+  applicableToParcel?: boolean;
+  occupancyNote?: string | null;
   method: string;
   disclaimer: string;
 };
@@ -198,6 +204,11 @@ export type ListingDetails = {
    */
   comparisonPriceUsd: number | null;
   comparisonPriceSource: Exclude<ListingPriceSource, "assessed_just_value"> | null;
+  /**
+   * When set, the educational median / residential comparison is withheld for
+   * this parcel (typically commercial assessor land-use).
+   */
+  comparisonNotApplicableReason?: string | null;
   propertyTypeLabel: string;
   notes: string[];
 };
@@ -246,10 +257,19 @@ export type UtilityLine = {
   basis: string;
 };
 
+/** Residential EIA-style path vs commercial land-use path vs unverified (no clear use). */
+export type UtilityOccupancyClass = "residential" | "commercial" | "unverified";
+
 export type UtilitiesEstimate = {
   regionCode: string;
   propertyTypeLabel: string;
   livingAreaSqft: number | null;
+  /** How the estimate was classified for display (residential / commercial / unverified). */
+  occupancyClass: UtilityOccupancyClass;
+  /** Short UI flag, e.g. `Commercial · Restaurant / bar` or `Unverified occupancy`. */
+  occupancyLabel: string;
+  /** Raw assessor land-use string when available. */
+  landUse: string | null;
   totalMonthlyLowUsd: number;
   totalMonthlyHighUsd: number;
   lines: UtilityLine[];

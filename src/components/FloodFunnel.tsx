@@ -34,6 +34,7 @@ type Preview = {
   listingPriceSource?: string | null;
   comparisonPriceUsd?: number | null;
   comparisonPriceSource?: string | null;
+  comparisonNotApplicableReason?: string | null;
   lastSalePriceUsd?: number | null;
   lastSaleDate?: string | null;
   county?: string | null;
@@ -52,6 +53,7 @@ type Preview = {
     annualHighUsd: number;
     calibrationLabel?: string | null;
   } | null;
+  homeownersNotApplicableReason?: string | null;
 };
 
 type Step = "search" | "preview" | "report";
@@ -295,6 +297,19 @@ export function FloodFunnel() {
                   const secondarySource = hasJust
                     ? preview.comparisonPriceSource
                     : preview.listingPriceSource;
+                  if (preview.comparisonNotApplicableReason) {
+                    return (
+                      <p>
+                        <span className="text-[#e8dcc8]">
+                          Educational median: not applicable (commercial parcel)
+                        </span>
+                        <span className="text-[#9bb0b8]/80">
+                          {" "}
+                          · residential comps withheld
+                        </span>
+                      </p>
+                    );
+                  }
                   if (
                     secondaryUsd == null ||
                     secondarySource === "assessed_just_value" ||
@@ -316,6 +331,9 @@ export function FloodFunnel() {
                       <span className="text-[#9bb0b8]/80">
                         {" "}
                         · secondary data point only
+                        {secondarySource === "regional_median"
+                          ? " · residential planning median"
+                          : ""}
                       </span>
                     </p>
                   );
@@ -354,17 +372,25 @@ export function FloodFunnel() {
                     : ""}
                 </p>
               )}
-              {preview.homeownersTeaser?.annualLowUsd != null && (
+              {preview.homeownersNotApplicableReason ? (
                 <p className="pt-1 text-sm text-[#9bb0b8]">
                   Homeowners teaser:{" "}
-                  <span className="text-[#e8dcc8]">
-                    ${preview.homeownersTeaser.annualLowUsd.toLocaleString()}–
-                    ${preview.homeownersTeaser.annualHighUsd.toLocaleString()}/yr
-                  </span>
-                  {preview.homeownersTeaser.calibrationLabel
-                    ? ` · ${preview.homeownersTeaser.calibrationLabel}`
-                    : " · educational band"}
+                  <span className="text-[#e8dcc8]">not applicable (commercial parcel)</span>
+                  <span className="text-[#9bb0b8]/80"> · residential HO-3 withheld</span>
                 </p>
+              ) : (
+                preview.homeownersTeaser?.annualLowUsd != null && (
+                  <p className="pt-1 text-sm text-[#9bb0b8]">
+                    Homeowners teaser:{" "}
+                    <span className="text-[#e8dcc8]">
+                      ${preview.homeownersTeaser.annualLowUsd.toLocaleString()}–
+                      ${preview.homeownersTeaser.annualHighUsd.toLocaleString()}/yr
+                    </span>
+                    {preview.homeownersTeaser.calibrationLabel
+                      ? ` · ${preview.homeownersTeaser.calibrationLabel}`
+                      : " · educational band"}
+                  </p>
+                )
               )}
               {preview.unifiedSections && preview.unifiedSections.length > 0 && (
                 <div className="pt-3">
@@ -780,10 +806,15 @@ function HomeownersSection({
   homeowners: RiskReport["homeowners"];
 }) {
   const data = homeowners.data;
-  if (!data) {
+  if (!data || data.applicableToParcel === false || homeowners.status === "unavailable") {
     return (
       <Section title="Homeowners insurance estimate (educational)" status={homeowners.status}>
-        <p>{homeowners.note}</p>
+        <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+          {data?.applicableToParcel === false
+            ? "Not applicable · commercial parcel"
+            : "Unavailable"}
+        </p>
+        <p className="mt-2">{homeowners.note ?? data?.occupancyNote}</p>
         <SourceLine source={homeowners.source} />
       </Section>
     );
@@ -966,15 +997,29 @@ function UtilitiesSection({
       </Section>
     );
   }
+  const occupancyClass = data.occupancyClass ?? "unverified";
+  const occupancyLabel =
+    data.occupancyLabel ??
+    (occupancyClass === "commercial"
+      ? "Commercial"
+      : occupancyClass === "residential"
+        ? "Residential"
+        : "Unverified occupancy");
+
   return (
     <Section title="Utility bill estimates (educational)" status={utilities.status}>
-      <p className="text-lg text-[#e8dcc8]">
+      <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+        {occupancyLabel}
+        {occupancyClass === "unverified" ? " · confirm use with assessor" : ""}
+      </p>
+      <p className="mt-1 text-lg text-[#e8dcc8]">
         ${data.totalMonthlyLowUsd.toLocaleString()} – ${data.totalMonthlyHighUsd.toLocaleString()}{" "}
         / month combined
       </p>
-      <p className="mt-1 text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+      <p className="mt-1 text-xs uppercase tracking-[0.14em] text-[#9bb0b8]">
         {data.regionCode} · {data.propertyTypeLabel}
         {data.livingAreaSqft ? ` · ${data.livingAreaSqft.toLocaleString()} sq ft` : ""}
+        {data.landUse ? ` · land use ${data.landUse}` : ""}
       </p>
       <ul className="mt-3 space-y-1.5 text-sm text-[#9bb0b8]">
         {data.lines.map((line) => (
@@ -1172,13 +1217,17 @@ function HomePriceSection({
   const hasJust =
     typeof justUsd === "number" && Number.isFinite(justUsd) && justUsd > 0;
   const secondaryUsd =
-    data?.priceSource === "assessed_just_value"
-      ? data.comparisonPriceUsd
-      : data?.priceUsd ?? null;
+    data?.comparisonNotApplicableReason
+      ? null
+      : data?.priceSource === "assessed_just_value"
+        ? data.comparisonPriceUsd
+        : data?.priceUsd ?? null;
   const secondarySource =
-    data?.priceSource === "assessed_just_value"
-      ? (data.comparisonPriceSource ?? null)
-      : data?.priceSource ?? null;
+    data?.comparisonNotApplicableReason
+      ? null
+      : data?.priceSource === "assessed_just_value"
+        ? (data.comparisonPriceSource ?? null)
+        : data?.priceSource ?? null;
   const lastSale = parcelTax?.data?.lastSalePriceUsd ?? null;
   const lastSaleDate = parcelTax?.data?.lastSaleDate ?? null;
   const secondaryLabel =
@@ -1203,7 +1252,15 @@ function HomePriceSection({
         County assessor just / market value — educational headline for every market.
         Not an appraisal, MLS ask, or insurance quote.
       </p>
-      {secondaryUsd != null &&
+      {data?.comparisonNotApplicableReason ? (
+        <p className="mt-3 text-sm text-[#9bb0b8]">
+          <span className="text-[#e8dcc8]">
+            Educational median: not applicable (commercial parcel)
+          </span>
+          <span className="text-[#9bb0b8]/80"> · residential comps withheld</span>
+        </p>
+      ) : (
+        secondaryUsd != null &&
         secondarySource != null &&
         Math.round(secondaryUsd) !== Math.round(justUsd ?? 0) && (
           <p className="mt-3 text-sm text-[#9bb0b8]">
@@ -1212,7 +1269,8 @@ function HomePriceSection({
             </span>
             <span className="text-[#9bb0b8]/80"> · secondary data point only</span>
           </p>
-        )}
+        )
+      )}
       {lastSale != null &&
         lastSale >= 50_000 &&
         (!hasJust || Math.round(lastSale) !== Math.round(justUsd)) && (
@@ -1239,6 +1297,27 @@ function HomePriceSection({
   );
 }
 
+function ClosingCostLineRow({
+  label,
+  amountUsd,
+  county,
+}: {
+  label: string;
+  amountUsd: number;
+  county: string | null;
+}) {
+  return (
+    <li className="flex items-start justify-between gap-3">
+      <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-snug">
+        {label}
+      </span>
+      <span className="shrink-0 tabular-nums text-[#e8dcc8]">
+        {moneyWithCounty(amountUsd, county)}
+      </span>
+    </li>
+  );
+}
+
 function ClosingCostsSection({
   closingCosts,
   county,
@@ -1247,10 +1326,15 @@ function ClosingCostsSection({
   county: string | null;
 }) {
   const data = closingCosts.data;
-  if (!data) {
+  if (!data || data.applicableToParcel === false || closingCosts.status === "unavailable") {
     return (
       <Section title="Closing costs estimate (educational)" status={closingCosts.status}>
-        <p>{closingCosts.note}</p>
+        <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+          {data?.applicableToParcel === false
+            ? "Not applicable · commercial parcel"
+            : "Unavailable"}
+        </p>
+        <p className="mt-2">{closingCosts.note ?? data?.occupancyNote}</p>
         <SourceLine source={closingCosts.source} />
       </Section>
     );
@@ -1270,42 +1354,44 @@ function ClosingCostsSection({
         {priceLine(priceBasisLabel, data.priceUsd, county)}
       </p>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
-        <div className="rounded-lg border border-[#e8dcc8]/10 bg-[#0b1c24]/50 p-3">
+        <div className="min-w-0 overflow-hidden rounded-lg border border-[#e8dcc8]/10 bg-[#0b1c24]/50 p-3">
           <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">Buyer-side total</p>
           <p className="mt-1 text-lg tabular-nums text-[#e8dcc8]">
             {moneyWithCounty(data.buyerTotalUsd, county) ?? "—"}
           </p>
-          <ul className="mt-2 space-y-1 text-xs text-[#9bb0b8]">
+          <ul className="mt-2 space-y-1.5 text-xs text-[#9bb0b8]">
             {data.buyerLines.map((line) => (
-              <li key={line.id} className="flex justify-between gap-2">
-                <span>{line.label}</span>
-                <span className="shrink-0 tabular-nums text-[#e8dcc8]">
-                  {moneyWithCounty(line.amountUsd, county)}
-                </span>
-              </li>
+              <ClosingCostLineRow
+                key={line.id}
+                label={line.label}
+                amountUsd={line.amountUsd}
+                county={county}
+              />
             ))}
           </ul>
         </div>
-        <div className="rounded-lg border border-[#e8dcc8]/10 bg-[#0b1c24]/50 p-3">
+        <div className="min-w-0 overflow-hidden rounded-lg border border-[#e8dcc8]/10 bg-[#0b1c24]/50 p-3">
           <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">Seller-side total</p>
           <p className="mt-1 text-lg tabular-nums text-[#e8dcc8]">
             {moneyWithCounty(data.sellerTotalUsd, county) ?? "—"}
           </p>
-          <ul className="mt-2 space-y-1 text-xs text-[#9bb0b8]">
+          <ul className="mt-2 space-y-1.5 text-xs text-[#9bb0b8]">
             {data.sellerLines.map((line) => (
-              <li key={line.id} className="flex justify-between gap-2">
-                <span>{line.label}</span>
-                <span className="shrink-0 tabular-nums text-[#e8dcc8]">
-                  {moneyWithCounty(line.amountUsd, county)}
-                </span>
-              </li>
+              <ClosingCostLineRow
+                key={line.id}
+                label={line.label}
+                amountUsd={line.amountUsd}
+                county={county}
+              />
             ))}
           </ul>
         </div>
       </div>
       <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-[#9bb0b8]">
         {data.assumptions.map((a) => (
-          <li key={a}>{a}</li>
+          <li key={a} className="break-words [overflow-wrap:anywhere]">
+            {a}
+          </li>
         ))}
       </ul>
       <p className="mt-2 text-sm text-[#9bb0b8]">{data.method}</p>
@@ -1325,7 +1411,11 @@ function Exchange1031Section({
   const data = exchange1031.data;
   if (!data) {
     return (
-      <Section title="1031 exchange walkthrough (educational)" status={exchange1031.status}>
+      <Section
+        title="1031 exchange walkthrough (educational/example)"
+        status={exchange1031.status}
+        statusText="educational/example"
+      >
         <p>{exchange1031.note}</p>
         <SourceLine source={exchange1031.source} />
       </Section>
@@ -1333,7 +1423,11 @@ function Exchange1031Section({
   }
 
   return (
-    <Section title="1031 exchange walkthrough (educational)" status={exchange1031.status}>
+    <Section
+      title="1031 exchange walkthrough (educational/example)"
+      status={exchange1031.status}
+      statusText="educational/example"
+    >
       <p className="text-sm text-[#f4f7f5]/90">{data.scenarioSummary}</p>
       <p className="mt-1 text-xs text-[#9bb0b8]">
         Anchored to researched address: {data.relinquishedAddress} ({data.regionCode})
@@ -1460,17 +1554,20 @@ function Section({
   title,
   status,
   children,
+  statusText,
 }: {
   title: string;
   status: string;
   children: ReactNode;
+  /** Optional override for the status chip (e.g. 1031 educational/example). */
+  statusText?: string;
 }) {
   return (
     <div className="rounded-xl border border-[#e8dcc8]/10 bg-[#0b1c24]/55 p-4">
       <div className="mb-2 flex items-center justify-between gap-2">
         <h4 className="font-medium text-[#e8dcc8]">{title}</h4>
         <span className="text-[11px] uppercase tracking-wide text-[#9bb0b8]">
-          {statusLabel(status)}
+          {statusText ?? statusLabel(status)}
         </span>
       </div>
       <div className="space-y-2 text-sm text-[#f4f7f5]/90">{children}</div>

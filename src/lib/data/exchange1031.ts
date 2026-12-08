@@ -178,10 +178,10 @@ export function buildExchange1031Walkthrough(input?: {
 
   return {
     status: "estimated",
-    source: "Educational IRC §1031 walkthrough (illustrative numbers)",
+    source: "Educational/example IRC §1031 walkthrough (illustrative numbers — not a recorded sale)",
     data: {
-      title: "1031 like-kind exchange — step-by-step example",
-      scenarioSummary: `Investment rental sold ${closeSoldDate} for $${relinquishedSalePrice.toLocaleString()}; QI holds ≈$${amountToQI.toLocaleString()}; identify by ${day45}; replace by ${day180} with ≈$${replacement1Price.toLocaleString()} property.`,
+      title: "1031 like-kind exchange — step-by-step educational/example",
+      scenarioSummary: `Educational/example: Investment rental sold ${closeSoldDate} for $${relinquishedSalePrice.toLocaleString()}; QI holds ≈$${amountToQI.toLocaleString()}; identify by ${day45}; replace by ${day180} with ≈$${replacement1Price.toLocaleString()} property.`,
       relinquishedAddress: soldAddress,
       regionCode: market,
       rulesOfThumb: [
@@ -194,7 +194,7 @@ export function buildExchange1031Walkthrough(input?: {
       steps,
       failureCases,
       disclaimer:
-        "Educational illustration only — not tax, legal, or accounting advice. IRC §1031 has strict rules (related parties, vacation homes, vacation-home safe harbors, drop-and-swap, state conformity). Use a Qualified Intermediary and a CPA/tax attorney on your facts.",
+        "Educational/example illustration only — not a recorded sale for this parcel and not tax, legal, or accounting advice. IRC §1031 has strict rules (related parties, vacation homes, vacation-home safe harbors, drop-and-swap, state conformity). Use a Qualified Intermediary and a CPA/tax attorney on your facts.",
     },
   };
 }

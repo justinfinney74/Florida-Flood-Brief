@@ -63,8 +63,15 @@ export async function POST(req: Request) {
       {
         id: "hoi",
         label: "Homeowners insurance",
-        ready: Boolean(report.homeowners?.data),
-        emptyHint: emptyHint(report.homeowners?.status ?? "skipped"),
+        ready:
+          report.homeowners?.status !== "unavailable" &&
+          report.homeowners?.data?.applicableToParcel !== false &&
+          Boolean(report.homeowners?.data),
+        emptyHint:
+          report.homeowners?.data?.applicableToParcel === false ||
+          report.homeowners?.status === "unavailable"
+            ? "not applicable"
+            : emptyHint(report.homeowners?.status ?? "skipped"),
       },
       {
         id: "mortgage",
@@ -75,12 +82,19 @@ export async function POST(req: Request) {
       {
         id: "closing",
         label: "Closing costs",
-        ready: Boolean(report.closingCosts?.data),
-        emptyHint: emptyHint(report.closingCosts?.status ?? "skipped"),
+        ready:
+          report.closingCosts?.status !== "unavailable" &&
+          report.closingCosts?.data?.applicableToParcel !== false &&
+          Boolean(report.closingCosts?.data),
+        emptyHint:
+          report.closingCosts?.data?.applicableToParcel === false ||
+          report.closingCosts?.status === "unavailable"
+            ? "not applicable"
+            : emptyHint(report.closingCosts?.status ?? "skipped"),
       },
       {
         id: "exchange1031",
-        label: "1031 notes",
+        label: "1031 notes (educational/example)",
         ready: Boolean(report.exchange1031?.data),
         emptyHint: emptyHint(report.exchange1031?.status ?? "skipped"),
       },
@@ -125,8 +139,14 @@ export async function POST(req: Request) {
         unifiedSections,
         listingPriceUsd: report.listing?.data?.priceUsd ?? null,
         listingPriceSource: report.listing?.data?.priceSource ?? null,
-        comparisonPriceUsd: report.listing?.data?.comparisonPriceUsd ?? null,
-        comparisonPriceSource: report.listing?.data?.comparisonPriceSource ?? null,
+        comparisonPriceUsd: report.listing?.data?.comparisonNotApplicableReason
+          ? null
+          : (report.listing?.data?.comparisonPriceUsd ?? null),
+        comparisonPriceSource: report.listing?.data?.comparisonNotApplicableReason
+          ? null
+          : (report.listing?.data?.comparisonPriceSource ?? null),
+        comparisonNotApplicableReason:
+          report.listing?.data?.comparisonNotApplicableReason ?? null,
         lastSalePriceUsd: report.parcelTax?.data?.lastSalePriceUsd ?? null,
         lastSaleDate: report.parcelTax?.data?.lastSaleDate ?? null,
         county:
@@ -150,14 +170,23 @@ export async function POST(req: Request) {
                 ?.rateAprPct,
             }
           : null,
-        homeownersTeaser: report.homeowners?.data
-          ? {
-              annualLowUsd: report.homeowners.data.teaserLowUsd ?? report.homeowners.data.annualLowUsd,
-              annualHighUsd:
-                report.homeowners.data.teaserHighUsd ?? report.homeowners.data.annualHighUsd,
-              calibrationLabel: report.homeowners.data.calibrationLabel ?? null,
-            }
-          : null,
+        homeownersTeaser:
+          report.homeowners?.data &&
+          report.homeowners.data.applicableToParcel !== false &&
+          report.homeowners.status !== "unavailable"
+            ? {
+                annualLowUsd:
+                  report.homeowners.data.teaserLowUsd ?? report.homeowners.data.annualLowUsd,
+                annualHighUsd:
+                  report.homeowners.data.teaserHighUsd ?? report.homeowners.data.annualHighUsd,
+                calibrationLabel: report.homeowners.data.calibrationLabel ?? null,
+              }
+            : null,
+        homeownersNotApplicableReason:
+          report.homeowners?.data?.applicableToParcel === false ||
+          report.homeowners?.status === "unavailable"
+            ? (report.homeowners.data?.occupancyNote ?? report.homeowners.note ?? null)
+            : null,
       },
       storage: process.env.DATABASE_URL?.trim() ? "postgres" : "memory-token",
     });

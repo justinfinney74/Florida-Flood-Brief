@@ -4,13 +4,14 @@ import type {
   SourceResult,
   UtilitiesEstimate,
   UtilityLine,
+  UtilityOccupancyClass,
 } from "../types";
 
 /**
  * Educational monthly utility estimates by state + property size/type.
- * Electricity & gas sketches use EIA-style state residential averages (2024).
- * Water / sewer / trash are planning estimates (no single national official
- * residential bill series) — always disclosed as educational, usage-dependent.
+ * Residential: EIA-style state residential averages (2024) + planning water/sewer/trash/gas.
+ * Commercial: separate planning bands from assessor land-use (restaurant/bar/retail/…);
+ * never reuse the residential single-family default when commercial use is detected.
  */
 
 export type { UtilitiesEstimate };
@@ -30,7 +31,7 @@ type StateUtilityProfile = {
 const STATE_UTILS: Record<string, StateUtilityProfile> = {
   FL: {
     electricBaseUsd: 156,
-    gasBaseUsd: 45, // many FL homes electric; lower year-round gas
+    gasBaseUsd: 45,
     waterBaseUsd: 40,
     sewerBaseUsd: 45,
     trashBaseUsd: 28,
@@ -132,7 +133,6 @@ const STATE_UTILS: Record<string, StateUtilityProfile> = {
     trashBaseUsd: 40,
     notes: ["WA electric often lower (hydro); Seattle trash/water can run higher."],
   },
-  // Inland Wave A — Midwest (EIA-style educational electric)
   IL: {
     electricBaseUsd: 118,
     gasBaseUsd: 75,
@@ -363,13 +363,106 @@ const DEFAULT_UTILS: StateUtilityProfile = {
 const TYPE_MULT: Record<HomeownersPropertyType, number> = {
   single_family: 1,
   townhome: 0.9,
-  condo: 0.7, // shared walls; some utilities in HOA
+  condo: 0.7,
   manufactured: 0.95,
 };
 
+/** National residential electric anchor for cross-state commercial scaling. */
+const NATIONAL_ELECTRIC_ANCHOR = 142;
+
+type CommercialKind =
+  | "restaurant_bar"
+  | "retail"
+  | "office"
+  | "lodging"
+  | "industrial"
+  | "general_commercial";
+
+type CommercialUse = {
+  kind: CommercialKind;
+  label: string;
+  rawLandUse: string;
+};
+
+/** Unknown-area commercial monthly bases (educational planning envelopes). */
+const COMMERCIAL_UNKNOWN_AREA_BASE: Record<
+  CommercialKind,
+  {
+    electric: [number, number];
+    gas: [number, number];
+    water: [number, number];
+    sewer: [number, number];
+    trash: [number, number];
+  }
+> = {
+  restaurant_bar: {
+    electric: [1400, 4200],
+    gas: [800, 2400],
+    water: [350, 1100],
+    sewer: [300, 900],
+    trash: [200, 550],
+  },
+  retail: {
+    electric: [700, 2200],
+    gas: [150, 550],
+    water: [120, 400],
+    sewer: [100, 350],
+    trash: [120, 400],
+  },
+  office: {
+    electric: [600, 1800],
+    gas: [120, 450],
+    water: [80, 250],
+    sewer: [70, 220],
+    trash: [80, 250],
+  },
+  lodging: {
+    electric: [1600, 5000],
+    gas: [400, 1400],
+    water: [500, 1600],
+    sewer: [450, 1400],
+    trash: [250, 700],
+  },
+  industrial: {
+    electric: [1200, 4500],
+    gas: [400, 1800],
+    water: [200, 800],
+    sewer: [180, 700],
+    trash: [200, 800],
+  },
+  general_commercial: {
+    electric: [900, 2800],
+    gas: [200, 700],
+    water: [150, 500],
+    sewer: [130, 450],
+    trash: [150, 450],
+  },
+};
+
+/** Combined $/sqft/mo intensity when commercial building area is known. */
+const COMMERCIAL_SQFT_INTENSITY: Record<
+  CommercialKind,
+  { low: number; high: number }
+> = {
+  restaurant_bar: { low: 3.2, high: 8.5 },
+  retail: { low: 1.1, high: 3.0 },
+  office: { low: 0.9, high: 2.4 },
+  lodging: { low: 2.0, high: 5.5 },
+  industrial: { low: 1.4, high: 4.2 },
+  general_commercial: { low: 1.3, high: 3.6 },
+};
+
+/** Split of combined commercial total across utility lines. */
+const COMMERCIAL_LINE_SHARE = {
+  electricity: 0.42,
+  gas: 0.22,
+  water: 0.14,
+  sewer: 0.12,
+  trash: 0.1,
+} as const;
+
 function sizeMult(sqft: number | null): number {
   if (sqft == null || sqft <= 0) return 1;
-  // Anchor ~1,800 sq ft as 1.0
   const m = sqft / 1800;
   return Math.min(1.55, Math.max(0.65, m));
 }
@@ -382,18 +475,219 @@ function band(base: number, mult: number): { low: number; high: number } {
   };
 }
 
-export function estimateUtilities(input: {
+function roundMoney(n: number): number {
+  return Math.max(5, Math.round(n / 5) * 5);
+}
+
+function stateScale(profile: StateUtilityProfile): number {
+  return profile.electricBaseUsd / NATIONAL_ELECTRIC_ANCHOR;
+}
+
+export type LandUseOccupancyResult =
+  | { occupancy: "commercial"; use: CommercialUse }
+  | { occupancy: "residential"; label: string; rawLandUse: string }
+  | { occupancy: "unverified"; reason: string; rawLandUse: string | null };
+
+/**
+ * Detect residential vs commercial from county assessor land-use / zoning /
+ * property-class text. Nationwide — adapters only need to populate `landUse`.
+ */
+export function classifyAssessorLandUse(
+  landUse: string | null | undefined,
+): LandUseOccupancyResult {
+  if (!landUse?.trim()) {
+    return {
+      occupancy: "unverified",
+      reason: "Assessor land-use / property-class field missing on this parcel adapter.",
+      rawLandUse: null,
+    };
+  }
+  const raw = landUse.trim();
+  const u = raw.toUpperCase().replace(/\s+/g, " ");
+
+  const residentialHint =
+    /\b(SFR|SFH|SINGLE[-\s]?FAMILY|RESIDENTIAL|RES\b|DUPLEX|TRIPLEX|CONDO|TOWNHOME|TOWNHOUSE|MOBILE|MANUFACTURED|APARTMENT|MULTI[-\s]?FAMILY|VACANT RES|R-?1|R-?2|R-?3|RSF|RMF|RMH|RH)\b/.test(
+      u,
+    );
+  const commercialHint =
+    /\b(COMMERCIAL|RETAIL|STORE|SHOP|OFFICE|INDUSTRIAL|WAREHOUSE|HOTEL|MOTEL|LODGING|INN|RESTAURANT|RESTURANT|CAFETERIA|CAFE|BAR\b|TAVERN|NIGHTCLUB|CLUB|FOOD|LIQUOR|SALOON|PUB\b|BREWERY|WINERY|MALL|SHOPPING|STRIP|BANK|SERVICE STATION|GAS STATION|AUTO|GARAGE|THEATER|THEATRE|HOSPITAL|MEDICAL|CLINIC|CHURCH|SCHOOL|GOVERNMENT|PARKING|MIXED USE|BUSINESS|C&R|COMML)\b/.test(
+      u,
+    ) ||
+    /\b(CG|C-?1|C-?2|C-?3|CBD|CR|CH|IL|IH|I-?1|I-?2|M-?1|M-?2|MU|MXD|B-?1|B-?2|BC|CC|GC|CI)\b/.test(
+      u,
+    );
+
+  if (residentialHint && !commercialHint) {
+    return {
+      occupancy: "residential",
+      label: "Residential (assessor land use)",
+      rawLandUse: raw,
+    };
+  }
+  if (!commercialHint) {
+    return {
+      occupancy: "unverified",
+      reason: `Assessor land-use “${raw}” is present but not a clear residential or commercial class.`,
+      rawLandUse: raw,
+    };
+  }
+
+  let kind: CommercialKind = "general_commercial";
+  let label = "Commercial";
+
+  if (
+    /\b(RESTAURANT|RESTURANT|CAFETERIA|CAFE|BAR\b|TAVERN|NIGHTCLUB|SALOON|PUB\b|FOOD|BREWERY|WINERY|LIQUOR)\b/.test(
+      u,
+    )
+  ) {
+    kind = "restaurant_bar";
+    label = "Restaurant / bar / food service";
+  } else if (/\b(HOTEL|MOTEL|LODGING|INN)\b/.test(u)) {
+    kind = "lodging";
+    label = "Lodging / hotel";
+  } else if (/\b(INDUSTRIAL|WAREHOUSE|MANUFACTUR|FACTORY|IL|IH|I-?1|I-?2)\b/.test(u)) {
+    kind = "industrial";
+    label = "Industrial / warehouse";
+  } else if (/\b(OFFICE|BANK|MEDICAL|CLINIC|HOSPITAL)\b/.test(u)) {
+    kind = "office";
+    label = "Office / professional";
+  } else if (/\b(RETAIL|STORE|SHOP|MALL|SHOPPING|STRIP)\b/.test(u)) {
+    kind = "retail";
+    label = "Retail";
+  } else {
+    kind = "general_commercial";
+    label = "Commercial";
+  }
+
+  return {
+    occupancy: "commercial",
+    use: { kind, label, rawLandUse: raw },
+  };
+}
+
+function commercialLinesFromTotals(
+  lowTotal: number,
+  highTotal: number,
+  basis: string,
+): UtilityLine[] {
+  const ids = [
+    "electricity",
+    "gas",
+    "water",
+    "sewer",
+    "trash",
+  ] as const;
+  const labels: Record<(typeof ids)[number], string> = {
+    electricity: "Electricity",
+    gas: "Natural gas",
+    water: "Water",
+    sewer: "Sewer",
+    trash: "Trash / recycling",
+  };
+  return ids.map((id) => ({
+    id,
+    label: labels[id],
+    monthlyLowUsd: roundMoney(lowTotal * COMMERCIAL_LINE_SHARE[id]),
+    monthlyHighUsd: roundMoney(highTotal * COMMERCIAL_LINE_SHARE[id]),
+    basis,
+  }));
+}
+
+function estimateCommercialUtilities(input: {
   regionCode: string;
+  profile: StateUtilityProfile;
+  use: CommercialUse;
+  buildingSqft: number | null;
+}): SourceResult<UtilitiesEstimate> {
+  const { profile, use, regionCode, buildingSqft } = input;
+  const scale = stateScale(profile);
+  const occupancyClass: UtilityOccupancyClass = "commercial";
+
+  let lines: UtilityLine[];
+  let method: string;
+  let sizeNote: string;
+
+  if (buildingSqft != null && buildingSqft > 0) {
+    const intensity = COMMERCIAL_SQFT_INTENSITY[use.kind];
+    const lowTotal = roundMoney(buildingSqft * intensity.low * scale);
+    const highTotal = roundMoney(buildingSqft * intensity.high * scale);
+    lines = commercialLinesFromTotals(
+      lowTotal,
+      highTotal,
+      `Commercial ${use.label.toLowerCase()} intensity × ${buildingSqft.toLocaleString()} sq ft (educational; state-scaled)`,
+    );
+    method =
+      "Commercial educational bands from assessor land-use class × reported building area; state electric index scales the envelope. Not a utility tariff quote.";
+    sizeNote = `Building area ${buildingSqft.toLocaleString()} sq ft from listing/assessor fields.`;
+  } else {
+    const bases = COMMERCIAL_UNKNOWN_AREA_BASE[use.kind];
+    const mk = (pair: [number, number], label: string, id: UtilityLine["id"]): UtilityLine => ({
+      id,
+      label,
+      monthlyLowUsd: roundMoney(pair[0] * scale),
+      monthlyHighUsd: roundMoney(pair[1] * scale),
+      basis: `Commercial ${use.label.toLowerCase()} planning band (building area unknown — not a residential default)`,
+    });
+    lines = [
+      mk(bases.electric, "Electricity", "electricity"),
+      mk(bases.gas, "Natural gas", "gas"),
+      mk(bases.water, "Water", "water"),
+      mk(bases.sewer, "Sewer", "sewer"),
+      mk(bases.trash, "Trash / recycling", "trash"),
+    ];
+    method =
+      "Commercial educational planning bands keyed to assessor land-use (restaurant/bar, retail, office, etc.). Building area unknown — does not fall back to residential single-family EIA averages.";
+    sizeNote =
+      "Building area unknown — using commercial category planning envelope (not residential home defaults). Lot acreage alone is not used as living area.";
+  }
+
+  const totalMonthlyLowUsd = lines.reduce((s, l) => s + l.monthlyLowUsd, 0);
+  const totalMonthlyHighUsd = lines.reduce((s, l) => s + l.monthlyHighUsd, 0);
+
+  return {
+    status: "estimated",
+    source: "Educational commercial utility heuristic (assessor land-use class)",
+    data: {
+      regionCode,
+      propertyTypeLabel: use.label,
+      livingAreaSqft: buildingSqft,
+      occupancyClass,
+      occupancyLabel: `Commercial · ${use.label}`,
+      landUse: use.rawLandUse,
+      totalMonthlyLowUsd,
+      totalMonthlyHighUsd,
+      lines,
+      assumptions: [
+        `Occupancy: commercial (${use.label}) from assessor land use “${use.rawLandUse}”.`,
+        sizeNote,
+        `Region ${regionCode}; state electric index ×${scale.toFixed(2)} vs national residential anchor.`,
+        "Commercial bands are educational planning ranges for deal context — not rate quotes, not residential EIA Form EIA-861 averages.",
+        ...profile.notes,
+      ],
+      method,
+      disclaimer:
+        "Educational commercial utility sketch only — not a utility quote. Food service, lodging, and other commercial loads vary widely by hours, kitchen equipment, occupancy, and tariffs. Confirm with recent statements or the serving utilities.",
+      sourcesNote:
+        "Commercial estimates are internal educational planning bands triggered by assessor land-use text. They are intentionally separate from residential EIA-style averages so commercial parcels are not labeled as typical homes.",
+    },
+  };
+}
+
+function estimateResidentialUtilities(input: {
+  regionCode: string;
+  profile: StateUtilityProfile;
   listing?: ListingDetails | null;
   livingAreaSqft?: number | null;
   propertyType?: HomeownersPropertyType | null;
+  occupancyClass: UtilityOccupancyClass;
+  occupancyLabel: string;
+  landUse: string | null;
+  extraAssumptions?: string[];
 }): SourceResult<UtilitiesEstimate> {
-  const profile = STATE_UTILS[input.regionCode] ?? DEFAULT_UTILS;
-  const propertyType = input.propertyType ?? input.listing?.propertyType ?? "single_family";
-  const sqft =
-    input.livingAreaSqft ??
-    input.listing?.livingAreaSqft ??
-    null;
+  const profile = input.profile;
+  const propertyType =
+    input.propertyType ?? input.listing?.propertyType ?? "single_family";
+  const sqft = input.livingAreaSqft ?? input.listing?.livingAreaSqft ?? null;
   const mult = TYPE_MULT[propertyType] * sizeMult(sqft);
   const typeLabel =
     input.listing?.propertyTypeLabel ??
@@ -424,57 +718,117 @@ export function estimateUtilities(input: {
       label: "Natural gas",
       monthlyLowUsd: gas.low,
       monthlyHighUsd: gas.high,
-      basis: "Year-round gas sketch (climate + property type); many FL homes use little gas",
+      basis:
+        "Year-round residential gas sketch (climate + property type); many FL homes use little gas",
     },
     {
       id: "water",
       label: "Water",
       monthlyLowUsd: water.low,
       monthlyHighUsd: water.high,
-      basis: "Municipal planning estimate (no single national official bill series)",
+      basis: "Municipal residential planning estimate (no single national official bill series)",
     },
     {
       id: "sewer",
       label: "Sewer",
       monthlyLowUsd: sewer.low,
       monthlyHighUsd: sewer.high,
-      basis: "Often billed with water; educational split",
+      basis: "Often billed with water; educational residential split",
     },
     {
       id: "trash",
       label: "Trash / recycling",
       monthlyLowUsd: trash.low,
       monthlyHighUsd: trash.high,
-      basis: "Hauler/municipal sketch; condo may be in HOA dues",
+      basis: "Hauler/municipal residential sketch; condo may be in HOA dues",
     },
   ];
 
   const totalMonthlyLowUsd = lines.reduce((s, l) => s + l.monthlyLowUsd, 0);
   const totalMonthlyHighUsd = lines.reduce((s, l) => s + l.monthlyHighUsd, 0);
+  const unverified = input.occupancyClass === "unverified";
 
   return {
     status: "estimated",
-    source: "Educational utility heuristic (EIA-style electric + modeled water/sewer/trash/gas)",
+    source: unverified
+      ? "Educational utility heuristic — occupancy unverified (assessor land use missing/unclear)"
+      : "Educational residential utility heuristic (EIA-style electric + modeled water/sewer/trash/gas)",
     data: {
       regionCode: input.regionCode,
       propertyTypeLabel: typeLabel,
       livingAreaSqft: sqft,
+      occupancyClass: input.occupancyClass,
+      occupancyLabel: input.occupancyLabel,
+      landUse: input.landUse,
       totalMonthlyLowUsd,
       totalMonthlyHighUsd,
       lines,
       assumptions: [
-        `Region ${input.regionCode}; property type ${typeLabel}.`,
+        `Occupancy flag: ${input.occupancyLabel}.`,
+        `Region ${input.regionCode}; planning type ${typeLabel}.`,
         sqft
           ? `Living area ${sqft.toLocaleString()} sq ft scales usage vs ~1,800 sq ft anchor.`
           : "Living area unknown — using typical home size multiplier (1.0).",
+        ...(input.extraAssumptions ?? []),
         ...profile.notes,
       ],
-      method:
-        "State electric baselines aligned to EIA 2024 average residential bills; gas/water/sewer/trash are educational planning bands adjusted by property type and size.",
-      disclaimer:
-        "Educational estimates only — not a utility quote. Actual bills depend on usage, rates, seasons, solar, HOA inclusions, and local tariffs. Confirm with recent statements or the serving utilities.",
+      method: unverified
+        ? "Occupancy could not be verified from assessor land-use; showing residential EIA-style planning bands with an explicit Unverified flag (not a confirmed home or commercial tariff sketch)."
+        : "State electric baselines aligned to EIA 2024 average residential bills; gas/water/sewer/trash are educational planning bands adjusted by residential property type and size.",
+      disclaimer: unverified
+        ? "Occupancy unverified — educational planning sketch only. Do not treat as a confirmed residential or commercial utility estimate. Confirm use and bills with the assessor roll and serving utilities."
+        : "Educational residential estimates only — not a utility quote. Actual bills depend on usage, rates, seasons, solar, HOA inclusions, and local tariffs. Confirm with recent statements or the serving utilities.",
       sourcesNote:
         "Electric sketch informed by EIA Form EIA-861 / Table 5A style state averages (2024). Water/sewer/trash lack a single official national residential series — labeled as planning estimates.",
     },
   };
+}
+
+export function estimateUtilities(input: {
+  regionCode: string;
+  listing?: ListingDetails | null;
+  livingAreaSqft?: number | null;
+  propertyType?: HomeownersPropertyType | null;
+  /** Assessor land-use / LUDesc / zoning / property class — classifies occupancy nationwide. */
+  landUse?: string | null;
+}): SourceResult<UtilitiesEstimate> {
+  const profile = STATE_UTILS[input.regionCode] ?? DEFAULT_UTILS;
+  const classified = classifyAssessorLandUse(input.landUse);
+
+  if (classified.occupancy === "commercial") {
+    return estimateCommercialUtilities({
+      regionCode: input.regionCode,
+      profile,
+      use: classified.use,
+      buildingSqft: input.livingAreaSqft ?? input.listing?.livingAreaSqft ?? null,
+    });
+  }
+
+  if (classified.occupancy === "residential") {
+    return estimateResidentialUtilities({
+      regionCode: input.regionCode,
+      profile,
+      listing: input.listing,
+      livingAreaSqft: input.livingAreaSqft,
+      propertyType: input.propertyType,
+      occupancyClass: "residential",
+      occupancyLabel: `Residential · ${classified.label}`,
+      landUse: classified.rawLandUse,
+      extraAssumptions: [
+        `Assessor land use “${classified.rawLandUse}” classified as residential.`,
+      ],
+    });
+  }
+
+  return estimateResidentialUtilities({
+    regionCode: input.regionCode,
+    profile,
+    listing: input.listing,
+    livingAreaSqft: input.livingAreaSqft,
+    propertyType: input.propertyType,
+    occupancyClass: "unverified",
+    occupancyLabel: "Unverified occupancy",
+    landUse: classified.rawLandUse,
+    extraAssumptions: [classified.reason],
+  });
 }
