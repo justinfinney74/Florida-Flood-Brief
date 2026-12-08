@@ -864,7 +864,7 @@ function HomeownersSection({
     return (
       <Section
         id="report-section-hoi"
-        title="Homeowners insurance estimate (educational)"
+        title="Homeowners Insurance Estimate"
         status={homeowners.status}
         statusText={data?.applicableToParcel === false ? "not applicable" : undefined}
       >
@@ -881,7 +881,7 @@ function HomeownersSection({
   return (
     <Section
       id="report-section-hoi"
-      title="Homeowners insurance estimate (educational)"
+      title="Homeowners Insurance Estimate"
       status={homeowners.status}
     >
       <p className="text-lg text-[#e8dcc8]">

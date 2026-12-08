@@ -62,7 +62,7 @@ export async function POST(req: Request) {
       })),
       {
         id: "hoi",
-        label: "Homeowners insurance",
+        label: "Homeowners Insurance Estimate",
         ready:
           report.homeowners?.status !== "unavailable" &&
           report.homeowners?.data?.applicableToParcel !== false &&
