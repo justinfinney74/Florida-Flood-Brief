@@ -7,6 +7,10 @@
 
 ---
 
+## 2026-12-07 — VT local-evac · still parked
+
+**Assessor:** VCGI live. **Local-evac:** VEM/VCGI AGO re-search — no official Vermont evacuation-zone FeatureServer. Remains **parked** (do not proxy NFHL/dam inundation).
+
 ## 2026-12-07 — SD local-evac deepen · documented-none
 
 **Assessor:** Minnehaha live. **Local-evac:** No Sioux Falls / Pennington / Rapid City / SDOEM public community or EPZ zone FeatureServer. Keep `evac: none`.
