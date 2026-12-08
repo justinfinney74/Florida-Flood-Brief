@@ -1899,3 +1899,18 @@ Commercial assessor land use → residential educational median, homeowners insu
 | PA 1 S Broad | OFFICES | COMMERCIAL-GATE |
 | CO Bannock / TX Marilla / CA Market / SC Meeting | commercial text | COMMERCIAL-GATE |
 | OK Walker (control) | Residential | RESIDENTIAL |
+
+## 2026-12-07 — Per-line utility provider labels (all markets)
+
+### Original / UI
+
+| Path | Role |
+|------|------|
+| `src/lib/data/utilities.ts` | `resolveUtilityProviders` county map for electricity / gas / water / sewer / trash; applied on residential + commercial estimate paths |
+| `src/lib/types.ts` | `UtilityLine.providerName` / `providerShortName`; estimate-level electric short name retained |
+| `src/components/FloodFunnel.tsx` | Line format `Electricity: $X – $Y — FPL` (omit `— provider` when unknown) |
+| `src/lib/report.ts` | Passes assessor/hazards county into `estimateUtilities` |
+
+### Method
+
+High-confidence county→provider tables only. TX competitive electric omitted; Maricopa APS/SRP split omitted. Unknown services render without a provider tag — never guessed.

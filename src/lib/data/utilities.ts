@@ -360,6 +360,408 @@ const DEFAULT_UTILS: StateUtilityProfile = {
   notes: ["US educational baseline (~EIA national electric ~$142)."],
 };
 
+export type UtilityProviderRef = {
+  /** Full utility name for disclosures / assumptions */
+  name: string;
+  /** Short UI token beside the bill estimate (e.g. FPL) */
+  shortName: string;
+};
+
+/** @deprecated Use UtilityProviderRef */
+export type ElectricProviderRef = UtilityProviderRef;
+
+type UtilityServiceId = UtilityLine["id"];
+
+type CountyUtilityProviders = Partial<Record<UtilityServiceId, UtilityProviderRef>>;
+
+function p(name: string, shortName?: string): UtilityProviderRef {
+  return { name, shortName: shortName ?? name };
+}
+
+function normalizeCountyKey(county: string | null | undefined): string | null {
+  if (!county?.trim()) return null;
+  return county
+    .trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+COUNTY\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * High-confidence per-service utility providers by state + county.
+ * Only include a service when the serving entity is unambiguous for that county.
+ * Ambiguous territories (TX competitive electric retail, Maricopa APS vs SRP,
+ * multi-hauler trash) omit that service — never guess.
+ */
+const UTILITY_PROVIDERS_BY_COUNTY: Record<
+  string,
+  Record<string, CountyUtilityProviders>
+> = {
+  FL: {
+    SARASOTA: {
+      electricity: p("Florida Power & Light", "FPL"),
+      gas: p("Peoples Gas", "Peoples Gas"),
+      water: p("City of Sarasota Utilities", "Sarasota Utilities"),
+      sewer: p("City of Sarasota Utilities", "Sarasota Utilities"),
+      trash: p("City of Sarasota Solid Waste", "Sarasota Solid Waste"),
+    },
+    MANATEE: {
+      electricity: p("Florida Power & Light", "FPL"),
+      gas: p("Peoples Gas", "Peoples Gas"),
+      water: p("Manatee County Utilities", "Manatee Utilities"),
+      sewer: p("Manatee County Utilities", "Manatee Utilities"),
+    },
+    "MIAMI-DADE": {
+      electricity: p("Florida Power & Light", "FPL"),
+      gas: p("Florida City Gas", "Florida City Gas"),
+      water: p("Miami-Dade Water and Sewer", "MDWASD"),
+      sewer: p("Miami-Dade Water and Sewer", "MDWASD"),
+      trash: p("Miami-Dade Solid Waste", "MD Solid Waste"),
+    },
+    MIAMI: {
+      electricity: p("Florida Power & Light", "FPL"),
+      gas: p("Florida City Gas", "Florida City Gas"),
+      water: p("Miami-Dade Water and Sewer", "MDWASD"),
+      sewer: p("Miami-Dade Water and Sewer", "MDWASD"),
+    },
+    BROWARD: {
+      electricity: p("Florida Power & Light", "FPL"),
+      gas: p("Florida City Gas", "Florida City Gas"),
+    },
+    "PALM BEACH": {
+      electricity: p("Florida Power & Light", "FPL"),
+      gas: p("Florida Public Utilities", "FPU"),
+    },
+    COLLIER: { electricity: p("Florida Power & Light", "FPL") },
+    LEE: { electricity: p("Florida Power & Light", "FPL") },
+    CHARLOTTE: { electricity: p("Florida Power & Light", "FPL") },
+    MARTIN: { electricity: p("Florida Power & Light", "FPL") },
+    "ST LUCIE": { electricity: p("Florida Power & Light", "FPL") },
+    "SAINT LUCIE": { electricity: p("Florida Power & Light", "FPL") },
+    "INDIAN RIVER": { electricity: p("Florida Power & Light", "FPL") },
+    BREVARD: { electricity: p("Florida Power & Light", "FPL") },
+    VOLUSIA: { electricity: p("Florida Power & Light", "FPL") },
+    HILLSBOROUGH: {
+      electricity: p("Tampa Electric", "TECO"),
+      gas: p("Peoples Gas", "Peoples Gas"),
+      water: p("City of Tampa Water", "Tampa Water"),
+      sewer: p("City of Tampa Wastewater", "Tampa Wastewater"),
+    },
+    DUVAL: {
+      electricity: p("JEA", "JEA"),
+      water: p("JEA", "JEA"),
+      sewer: p("JEA", "JEA"),
+    },
+    ORANGE: {
+      electricity: p("Duke Energy Florida", "Duke Energy"),
+      gas: p("TECO Peoples Gas", "Peoples Gas"),
+    },
+    PINELLAS: {
+      electricity: p("Duke Energy Florida", "Duke Energy"),
+      gas: p("Peoples Gas", "Peoples Gas"),
+    },
+  },
+  GA: {
+    CHATHAM: {
+      electricity: p("Georgia Power", "Georgia Power"),
+      gas: p("Atlanta Gas Light", "AGL"),
+      water: p("City of Savannah Water Resources", "Savannah Water"),
+      sewer: p("City of Savannah Water Resources", "Savannah Water"),
+    },
+    FULTON: {
+      electricity: p("Georgia Power", "Georgia Power"),
+      gas: p("Atlanta Gas Light", "AGL"),
+    },
+  },
+  TN: {
+    DAVIDSON: {
+      electricity: p("Nashville Electric Service", "NES"),
+      gas: p("Piedmont Natural Gas", "Piedmont"),
+      water: p("Metro Water Services", "Metro Water"),
+      sewer: p("Metro Water Services", "Metro Water"),
+      trash: p("Metro Nashville Public Works", "Metro Public Works"),
+    },
+  },
+  SC: {
+    CHARLESTON: {
+      electricity: p("Dominion Energy South Carolina", "Dominion Energy"),
+      gas: p("Dominion Energy South Carolina", "Dominion Energy"),
+      water: p("Charleston Water System", "CWS"),
+      sewer: p("Charleston Water System", "CWS"),
+    },
+  },
+  NC: {
+    MECKLENBURG: {
+      electricity: p("Duke Energy Carolinas", "Duke Energy"),
+      gas: p("Piedmont Natural Gas", "Piedmont"),
+      water: p("Charlotte Water", "Charlotte Water"),
+      sewer: p("Charlotte Water", "Charlotte Water"),
+    },
+    WAKE: {
+      electricity: p("Duke Energy Progress", "Duke Energy"),
+      gas: p("Dominion Energy North Carolina", "Dominion Energy"),
+    },
+  },
+  VA: {
+    "VIRGINIA BEACH": {
+      electricity: p("Dominion Energy Virginia", "Dominion Energy"),
+      water: p("Virginia Beach Public Utilities", "VB Utilities"),
+      sewer: p("Virginia Beach Public Utilities", "VB Utilities"),
+    },
+    "VIRGINIA BEACH CITY": {
+      electricity: p("Dominion Energy Virginia", "Dominion Energy"),
+      water: p("Virginia Beach Public Utilities", "VB Utilities"),
+      sewer: p("Virginia Beach Public Utilities", "VB Utilities"),
+    },
+  },
+  MD: {
+    WORCESTER: {
+      electricity: p("Delmarva Power", "Delmarva Power"),
+    },
+  },
+  PA: {
+    PHILADELPHIA: {
+      electricity: p("PECO", "PECO"),
+      gas: p("PECO", "PECO"),
+      water: p("Philadelphia Water Department", "PWD"),
+      sewer: p("Philadelphia Water Department", "PWD"),
+      trash: p("Philadelphia Streets Department", "Streets Dept"),
+    },
+    ALLEGHENY: {
+      electricity: p("Duquesne Light", "Duquesne Light"),
+      gas: p("Peoples Natural Gas", "Peoples"),
+    },
+  },
+  IL: {
+    COOK: {
+      electricity: p("ComEd", "ComEd"),
+      gas: p("Peoples Gas", "Peoples Gas"),
+      water: p("Chicago Department of Water Management", "CDWM"),
+      sewer: p("Metropolitan Water Reclamation District", "MWRD"),
+    },
+    DUPAGE: {
+      electricity: p("ComEd", "ComEd"),
+      gas: p("Nicor Gas", "Nicor"),
+    },
+  },
+  CO: {
+    DENVER: {
+      electricity: p("Xcel Energy", "Xcel Energy"),
+      gas: p("Xcel Energy", "Xcel Energy"),
+      water: p("Denver Water", "Denver Water"),
+      sewer: p("Denver Wastewater Management", "Denver Wastewater"),
+    },
+  },
+  CA: {
+    "SAN FRANCISCO": {
+      electricity: p("Pacific Gas & Electric", "PG&E"),
+      gas: p("Pacific Gas & Electric", "PG&E"),
+      water: p("San Francisco PUC", "SFPUC"),
+      sewer: p("San Francisco PUC", "SFPUC"),
+      trash: p("Recology", "Recology"),
+    },
+    "LOS ANGELES": {
+      electricity: p("Los Angeles Department of Water and Power", "LADWP"),
+      water: p("Los Angeles Department of Water and Power", "LADWP"),
+    },
+  },
+  WA: {
+    KING: {
+      electricity: p("Seattle City Light", "Seattle City Light"),
+      gas: p("Puget Sound Energy", "PSE"),
+      water: p("Seattle Public Utilities", "SPU"),
+      sewer: p("Seattle Public Utilities", "SPU"),
+      trash: p("Seattle Public Utilities", "SPU"),
+    },
+  },
+  OR: {
+    MULTNOMAH: {
+      electricity: p("Portland General Electric", "PGE"),
+      gas: p("NW Natural", "NW Natural"),
+      water: p("Portland Water Bureau", "PWB"),
+      sewer: p("Portland Bureau of Environmental Services", "BES"),
+    },
+  },
+  NV: {
+    CLARK: {
+      electricity: p("NV Energy", "NV Energy"),
+      gas: p("Southwest Gas", "Southwest Gas"),
+      water: p("Las Vegas Valley Water District", "LVVWD"),
+    },
+  },
+  OK: {
+    OKLAHOMA: {
+      electricity: p("OG&E", "OG&E"),
+      gas: p("Oklahoma Natural Gas", "ONG"),
+      water: p("Oklahoma City Utilities", "OKC Utilities"),
+      sewer: p("Oklahoma City Utilities", "OKC Utilities"),
+    },
+  },
+  OH: {
+    FRANKLIN: {
+      electricity: p("AEP Ohio", "AEP Ohio"),
+      gas: p("Columbia Gas of Ohio", "Columbia Gas"),
+      water: p("Columbus Division of Water", "Columbus Water"),
+      sewer: p("Columbus Division of Sewerage and Drainage", "Columbus Sewer"),
+    },
+    CUYAHOGA: {
+      electricity: p("The Illuminating Company", "Illuminating Co."),
+      gas: p("Dominion Energy Ohio", "Dominion Energy"),
+      water: p("Cleveland Water", "Cleveland Water"),
+    },
+  },
+  MI: {
+    WAYNE: {
+      electricity: p("DTE Energy", "DTE"),
+      gas: p("DTE Gas", "DTE Gas"),
+      water: p("Great Lakes Water Authority", "GLWA"),
+      sewer: p("Great Lakes Water Authority", "GLWA"),
+    },
+  },
+  WI: {
+    MILWAUKEE: {
+      electricity: p("We Energies", "We Energies"),
+      gas: p("We Energies", "We Energies"),
+      water: p("Milwaukee Water Works", "MWW"),
+    },
+  },
+  MN: {
+    HENNEPIN: {
+      electricity: p("Xcel Energy", "Xcel Energy"),
+      gas: p("CenterPoint Energy", "CenterPoint"),
+      water: p("Minneapolis Water Works", "MPLS Water"),
+    },
+  },
+  IN: {
+    MARION: {
+      electricity: p("AES Indiana", "AES Indiana"),
+      gas: p("Citizens Energy Group", "Citizens"),
+      water: p("Citizens Energy Group", "Citizens"),
+      sewer: p("Citizens Energy Group", "Citizens"),
+    },
+  },
+  NY: {
+    ERIE: {
+      electricity: p("National Grid", "National Grid"),
+      gas: p("National Fuel Gas", "National Fuel"),
+    },
+  },
+  LA: {
+    ORLEANS: {
+      electricity: p("Entergy New Orleans", "Entergy"),
+      gas: p("Entergy New Orleans", "Entergy"),
+      water: p("Sewerage & Water Board of New Orleans", "SWBNO"),
+      sewer: p("Sewerage & Water Board of New Orleans", "SWBNO"),
+    },
+  },
+  AL: {
+    MOBILE: {
+      electricity: p("Alabama Power", "Alabama Power"),
+      gas: p("Spire Alabama", "Spire"),
+      water: p("Mobile Area Water & Sewer System", "MAWSS"),
+      sewer: p("Mobile Area Water & Sewer System", "MAWSS"),
+    },
+  },
+  MS: {
+    HARRISON: {
+      electricity: p("Mississippi Power", "Mississippi Power"),
+      gas: p("CenterPoint Energy", "CenterPoint"),
+    },
+  },
+  HI: {
+    HONOLULU: {
+      electricity: p("Hawaiian Electric", "HECO"),
+      gas: p("Hawaii Gas", "Hawaii Gas"),
+      water: p("Honolulu Board of Water Supply", "BWS"),
+    },
+  },
+  DC: {
+    "DISTRICT OF COLUMBIA": {
+      electricity: p("Pepco", "Pepco"),
+      gas: p("Washington Gas", "Washington Gas"),
+      water: p("DC Water", "DC Water"),
+      sewer: p("DC Water", "DC Water"),
+    },
+    WASHINGTON: {
+      electricity: p("Pepco", "Pepco"),
+      gas: p("Washington Gas", "Washington Gas"),
+      water: p("DC Water", "DC Water"),
+      sewer: p("DC Water", "DC Water"),
+    },
+  },
+  // TX: competitive retail electric — omit electricity; Atmos is common gas in DFW but
+  // not universal. Dallas water is Dallas Water Utilities when county is Dallas.
+  TX: {
+    DALLAS: {
+      gas: p("Atmos Energy", "Atmos"),
+      water: p("Dallas Water Utilities", "DWU"),
+      sewer: p("Dallas Water Utilities", "DWU"),
+    },
+    HARRIS: {
+      water: p("City of Houston Houston Public Works", "HPW"),
+      sewer: p("City of Houston Houston Public Works", "HPW"),
+    },
+    BEXAR: {
+      water: p("San Antonio Water System", "SAWS"),
+      sewer: p("San Antonio Water System", "SAWS"),
+      electricity: p("CPS Energy", "CPS Energy"),
+      gas: p("CPS Energy", "CPS Energy"),
+    },
+    TRAVIS: {
+      electricity: p("Austin Energy", "Austin Energy"),
+      water: p("Austin Water", "Austin Water"),
+      sewer: p("Austin Water", "Austin Water"),
+    },
+  },
+};
+
+/**
+ * Resolve all known utility providers for a county. Services without a confident
+ * mapping are omitted (caller shows those lines without a provider name).
+ */
+export function resolveUtilityProviders(
+  regionCode: string,
+  county?: string | null,
+): CountyUtilityProviders {
+  const region = regionCode.trim().toUpperCase();
+  const key = normalizeCountyKey(county);
+  if (!key) return {};
+  return UTILITY_PROVIDERS_BY_COUNTY[region]?.[key] ?? {};
+}
+
+/** Electric-only helper kept for callers / tests. */
+export function resolveElectricProvider(
+  regionCode: string,
+  county?: string | null,
+): UtilityProviderRef | null {
+  // TX competitive retail for most counties — only return when explicitly mapped.
+  return resolveUtilityProviders(regionCode, county).electricity ?? null;
+}
+
+function applyProvidersToLines(
+  lines: UtilityLine[],
+  providers: CountyUtilityProviders,
+): UtilityLine[] {
+  return lines.map((line) => {
+    const provider = providers[line.id];
+    if (!provider) {
+      return {
+        ...line,
+        providerName: null,
+        providerShortName: null,
+      };
+    }
+    return {
+      ...line,
+      providerName: provider.name,
+      providerShortName: provider.shortName,
+      basis: `${line.basis} · serving utility ${provider.name} (${provider.shortName})`,
+    };
+  });
+}
+
 const TYPE_MULT: Record<HomeownersPropertyType, number> = {
   single_family: 1,
   townhome: 0.9,
@@ -613,10 +1015,13 @@ function estimateCommercialUtilities(input: {
   profile: StateUtilityProfile;
   use: CommercialUse;
   buildingSqft: number | null;
+  county?: string | null;
 }): SourceResult<UtilitiesEstimate> {
   const { profile, use, regionCode, buildingSqft } = input;
   const scale = stateScale(profile);
   const occupancyClass: UtilityOccupancyClass = "commercial";
+  const providers = resolveUtilityProviders(regionCode, input.county);
+  const electricProvider = providers.electricity ?? null;
 
   let lines: UtilityLine[];
   let method: string;
@@ -663,6 +1068,24 @@ function estimateCommercialUtilities(input: {
 
   const totalMonthlyLowUsd = lines.reduce((s, l) => s + l.monthlyLowUsd, 0);
   const totalMonthlyHighUsd = lines.reduce((s, l) => s + l.monthlyHighUsd, 0);
+  lines = applyProvidersToLines(lines, providers);
+  const providerAssumptions = (["electricity", "gas", "water", "sewer", "trash"] as const)
+    .map((id) => {
+      const ref = providers[id];
+      if (!ref) return null;
+      const label =
+        id === "electricity"
+          ? "Electric"
+          : id === "gas"
+            ? "Gas"
+            : id === "water"
+              ? "Water"
+              : id === "sewer"
+                ? "Sewer"
+                : "Trash / recycling";
+      return `${label} utility (county map): ${ref.name} (${ref.shortName}).`;
+    })
+    .filter((x): x is string => Boolean(x));
 
   return {
     status: "estimated",
@@ -674,6 +1097,8 @@ function estimateCommercialUtilities(input: {
       occupancyClass,
       occupancyLabel: `Commercial · ${use.label}`,
       landUse: use.rawLandUse,
+      electricProviderName: electricProvider?.name ?? null,
+      electricProviderShortName: electricProvider?.shortName ?? null,
       totalMonthlyLowUsd,
       totalMonthlyHighUsd,
       lines,
@@ -681,6 +1106,11 @@ function estimateCommercialUtilities(input: {
         `Occupancy: commercial (${use.label}) from assessor land use “${use.rawLandUse}”.`,
         sizeNote,
         `Region ${regionCode}; state electric index ×${scale.toFixed(2)} vs national residential anchor.`,
+        ...(providerAssumptions.length > 0
+          ? providerAssumptions
+          : [
+              "Utility providers not labeled — county territory unknown or ambiguous for mapped services.",
+            ]),
         "Commercial bands are educational planning ranges for deal context — not rate quotes, not residential EIA Form EIA-861 averages.",
         ...profile.notes,
       ],
@@ -702,9 +1132,12 @@ function estimateResidentialUtilities(input: {
   occupancyClass: UtilityOccupancyClass;
   occupancyLabel: string;
   landUse: string | null;
+  county?: string | null;
   extraAssumptions?: string[];
 }): SourceResult<UtilitiesEstimate> {
   const profile = input.profile;
+  const providers = resolveUtilityProviders(input.regionCode, input.county);
+  const electricProvider = providers.electricity ?? null;
   const propertyType =
     input.propertyType ?? input.listing?.propertyType ?? "single_family";
   const sqft = input.livingAreaSqft ?? input.listing?.livingAreaSqft ?? null;
@@ -725,7 +1158,7 @@ function estimateResidentialUtilities(input: {
   const sewer = band(profile.sewerBaseUsd, mult);
   const trash = band(profile.trashBaseUsd, propertyType === "condo" ? 0.5 : 1);
 
-  const lines: UtilityLine[] = [
+  let lines: UtilityLine[] = [
     {
       id: "electricity",
       label: "Electricity",
@@ -763,10 +1196,28 @@ function estimateResidentialUtilities(input: {
       basis: "Hauler/municipal residential sketch; condo may be in HOA dues",
     },
   ];
+  lines = applyProvidersToLines(lines, providers);
 
   const totalMonthlyLowUsd = lines.reduce((s, l) => s + l.monthlyLowUsd, 0);
   const totalMonthlyHighUsd = lines.reduce((s, l) => s + l.monthlyHighUsd, 0);
   const unverified = input.occupancyClass === "unverified";
+  const providerAssumptions = (["electricity", "gas", "water", "sewer", "trash"] as const)
+    .map((id) => {
+      const ref = providers[id];
+      if (!ref) return null;
+      const label =
+        id === "electricity"
+          ? "Electric"
+          : id === "gas"
+            ? "Gas"
+            : id === "water"
+              ? "Water"
+              : id === "sewer"
+                ? "Sewer"
+                : "Trash / recycling";
+      return `${label} utility (county map): ${ref.name} (${ref.shortName}).`;
+    })
+    .filter((x): x is string => Boolean(x));
 
   return {
     status: "estimated",
@@ -780,6 +1231,8 @@ function estimateResidentialUtilities(input: {
       occupancyClass: input.occupancyClass,
       occupancyLabel: input.occupancyLabel,
       landUse: input.landUse,
+      electricProviderName: electricProvider?.name ?? null,
+      electricProviderShortName: electricProvider?.shortName ?? null,
       totalMonthlyLowUsd,
       totalMonthlyHighUsd,
       lines,
@@ -789,6 +1242,11 @@ function estimateResidentialUtilities(input: {
         sqft
           ? `Living area ${sqft.toLocaleString()} sq ft scales usage vs ~1,800 sq ft anchor.`
           : "Living area unknown — using typical home size multiplier (1.0).",
+        ...(providerAssumptions.length > 0
+          ? providerAssumptions
+          : [
+              "Utility providers not labeled — county territory unknown or ambiguous for mapped services.",
+            ]),
         ...(input.extraAssumptions ?? []),
         ...profile.notes,
       ],
@@ -811,6 +1269,8 @@ export function estimateUtilities(input: {
   propertyType?: HomeownersPropertyType | null;
   /** Assessor land-use / LUDesc / zoning / property class — classifies occupancy nationwide. */
   landUse?: string | null;
+  /** County name from assessor/hazards — used only for high-confidence electric provider labels. */
+  county?: string | null;
 }): SourceResult<UtilitiesEstimate> {
   const profile = STATE_UTILS[input.regionCode] ?? DEFAULT_UTILS;
   const classified = classifyAssessorLandUse(input.landUse);
@@ -821,6 +1281,7 @@ export function estimateUtilities(input: {
       profile,
       use: classified.use,
       buildingSqft: input.livingAreaSqft ?? input.listing?.livingAreaSqft ?? null,
+      county: input.county,
     });
   }
 
@@ -834,6 +1295,7 @@ export function estimateUtilities(input: {
       occupancyClass: "residential",
       occupancyLabel: `Residential · ${classified.label}`,
       landUse: classified.rawLandUse,
+      county: input.county,
       extraAssumptions: [
         `Assessor land use “${classified.rawLandUse}” classified as residential.`,
       ],
@@ -849,6 +1311,7 @@ export function estimateUtilities(input: {
     occupancyClass: "unverified",
     occupancyLabel: "Unverified occupancy",
     landUse: classified.rawLandUse,
+    county: input.county,
     extraAssumptions: [classified.reason],
   });
 }

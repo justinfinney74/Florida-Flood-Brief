@@ -308,6 +308,10 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     // Nationwide: county assessor land-use / zoning / property-class drives
     // commercial vs residential vs unverified utility occupancy flags.
     landUse,
+    county:
+      parcelTax.data?.county ??
+      hazards.data?.county ??
+      null,
   });
   const propertyHistory = buildPropertyHistory({ regionCode, parcelTax });
 

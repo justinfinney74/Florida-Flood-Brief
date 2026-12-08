@@ -1013,26 +1013,37 @@ function UtilitiesSection({
         {occupancyClass === "unverified" ? " · confirm use with assessor" : ""}
       </p>
       <p className="mt-1 text-lg text-[#e8dcc8]">
-        ${data.totalMonthlyLowUsd.toLocaleString()} – ${data.totalMonthlyHighUsd.toLocaleString()}{" "}
-        / month combined
+        Utility bill estimate: $
+        {data.totalMonthlyLowUsd.toLocaleString()} – $
+        {data.totalMonthlyHighUsd.toLocaleString()} / mo
       </p>
       <p className="mt-1 text-xs uppercase tracking-[0.14em] text-[#9bb0b8]">
         {data.regionCode} · {data.propertyTypeLabel}
         {data.livingAreaSqft ? ` · ${data.livingAreaSqft.toLocaleString()} sq ft` : ""}
         {data.landUse ? ` · land use ${data.landUse}` : ""}
       </p>
-      <ul className="mt-3 space-y-1.5 text-sm text-[#9bb0b8]">
-        {data.lines.map((line) => (
-          <li key={line.id} className="flex justify-between gap-3">
-            <span>
-              {line.label}
-              <span className="block text-xs opacity-80">{line.basis}</span>
-            </span>
-            <span className="shrink-0 tabular-nums text-[#e8dcc8]">
-              ${line.monthlyLowUsd.toLocaleString()} – ${line.monthlyHighUsd.toLocaleString()}
-            </span>
-          </li>
-        ))}
+      <ul className="mt-3 space-y-2 text-sm text-[#9bb0b8]">
+        {data.lines.map((line) => {
+          const amount = `$${line.monthlyLowUsd.toLocaleString()} – $${line.monthlyHighUsd.toLocaleString()}`;
+          const providerTag = line.providerShortName
+            ? ` — ${line.providerShortName}`
+            : "";
+          return (
+            <li key={line.id}>
+              <p className="text-[#e8dcc8]">
+                {line.label}: {amount}
+                {providerTag}
+              </p>
+              <p className="text-xs opacity-80">
+                {line.providerName
+                  ? line.providerName === line.providerShortName
+                    ? line.basis
+                    : `${line.providerName} · ${line.basis}`
+                  : line.basis}
+              </p>
+            </li>
+          );
+        })}
       </ul>
       <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-[#9bb0b8]">
         {data.assumptions.map((a) => (

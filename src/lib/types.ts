@@ -255,6 +255,10 @@ export type UtilityLine = {
   monthlyLowUsd: number;
   monthlyHighUsd: number;
   basis: string;
+  /** Full serving-utility name when county territory is mapped with confidence. */
+  providerName?: string | null;
+  /** Short UI token beside the line amount (e.g. FPL); null when unknown. */
+  providerShortName?: string | null;
 };
 
 /** Residential EIA-style path vs commercial land-use path vs unverified (no clear use). */
@@ -270,6 +274,13 @@ export type UtilitiesEstimate = {
   occupancyLabel: string;
   /** Raw assessor land-use string when available. */
   landUse: string | null;
+  /**
+   * Known electric utility for this county/market when mapped with high confidence
+   * (e.g. "Florida Power & Light"). Null when territory is ambiguous — never guessed.
+   */
+  electricProviderName: string | null;
+  /** Short label for UI (e.g. "FPL"); null when provider unknown. */
+  electricProviderShortName: string | null;
   totalMonthlyLowUsd: number;
   totalMonthlyHighUsd: number;
   lines: UtilityLine[];
