@@ -7,6 +7,22 @@
 
 ---
 
+## 2026-12-07 — KS KDEM Wolf Creek EPZ subzones (remaining-16)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/kansas.ts` | KDEM `Wolf_Creek_2023_View_Only` FeatureServer/9 EVAC/EPZ Zones; level=`ZONE_` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | KS promoted |
+
+Smoke: Burlington → SW-1; Topeka → none. Assessor Shawnee live.  
+**Parity:** KS assessor ✓ · local Wolf Creek EPZ ✓ → **full parity**.
+
+## 2026-12-07 — IN remaining-16 revisit · documented-none
+
+Indiana: no public Indy/IDHS/Genasys community evacuation FeatureServer (shelters/critical infrastructure only). Assessor Marion live. Keep `evac: none`.
+
 ## 2026-12-07 — IL IEMA Quad Cities / Clinton EPZ + DuPage FCVTOTAL (remaining-16)
 
 ### Original code / data-sourcing
