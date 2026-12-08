@@ -89,9 +89,9 @@ const SPECS: FederalSpec[] = [
   // UT moved to utah.ts (Davis / Draper / UFA Salt Lake evacuation) — keep out of federal-only spread
   { code: "VT", name: "Vermont", stateFips: "50", bbox: { minLng: -73.44, minLat: 42.73, maxLng: -71.46, maxLat: 45.02 } },
   // WA moved to washington.ts (WGS tsunami hazard) — keep out of federal-only spread
-  { code: "WV", name: "West Virginia", stateFips: "54", bbox: { minLng: -82.64, minLat: 37.2, maxLng: -77.72, maxLat: 40.64 }, note: "Phase 24 Wave D: Appalachian riverine/winter; HOI/closing/utilities profiles." },
-  { code: "WI", name: "Wisconsin", stateFips: "55", bbox: { minLng: -92.89, minLat: 42.49, maxLng: -86.81, maxLat: 47.08 } },
-  { code: "WY", name: "Wyoming", stateFips: "56", bbox: { minLng: -111.06, minLat: 40.99, maxLng: -104.05, maxLat: 45.01 }, note: "Phase 24 Wave E: high plains winter/wildfire fringe; HOI/closing/utilities profiles." },
+  { code: "WV", name: "West Virginia", stateFips: "54", bbox: { minLng: -82.64, minLat: 37.2, maxLng: -77.72, maxLat: 40.64 }, note: "Assessor live; local-evac documented-none (AGO hits are SC Charleston routes). Do not invent." },
+  // WI moved to wisconsin.ts (WEM Point Beach EPZ subareas) — keep out of federal-only spread
+  // WY moved to wyoming.ts (Washakie County evacuation zones) — keep out of federal-only spread
   // Five territories — same full-treatment backlog; federal flood where NFHL exists
   // PR moved to puerto-rico.ts (tsunami desalojo polygons) — keep out of federal-only spread
 

@@ -7,6 +7,35 @@
 
 ---
 
+## 2026-12-07 — WY Washakie County evacuation zones (29-state gap)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/wyoming.ts` | washEM `Washakie_Evacuation_Zones_view` FeatureServer/0; level=`Label` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | WY promoted from federal-only |
+
+Smoke: Worland → WC36; Cheyenne / Casper → none (disclosed).  
+**Parity:** WY assessor ✓ (DOR) · local Washakie ✓ → **full parity**.  
+**29-state continental gap local-evac queue complete** (VT parked; NH on hold; AS remains).
+
+## 2026-12-07 — WI WEM Point Beach Nuclear EPZ subareas (29-state gap)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/wisconsin.ts` | WEM SEOC `Sub_Areas_and_Total_Population` FeatureServer/0; level=`BLOCK` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | WI promoted; WV documented-none |
+
+Smoke: Two Rivers → 10S; Point Beach → 5; Milwaukee → none (disclosed).  
+**Parity:** WI assessor ✓ (Milwaukee) · local Point Beach EPZ ✓ → **full parity**.
+
+## 2026-12-07 — WV local-evac audit (29-state gap) · no public polygons
+
+AGO “Charleston evacuation” hits resolve to South Carolina hurricane routes / Clemson student layers — not West Virginia community zones. No Genasys US-WV layer found. Assessor live. Keep `evac: none`; do not invent.
+
 ## 2026-12-07 — UT Davis / Draper / UFA Salt Lake evacuation (29-state gap)
 
 ### Original code / data-sourcing

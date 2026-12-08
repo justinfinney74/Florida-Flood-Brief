@@ -29,6 +29,8 @@ import { oregon } from "./oregon";
 import { pennsylvania } from "./pennsylvania";
 import { tennessee } from "./tennessee";
 import { utah } from "./utah";
+import { wisconsin } from "./wisconsin";
+import { wyoming } from "./wyoming";
 import { puertoRico } from "./puerto-rico";
 import { rhodeIsland } from "./rhode-island";
 import { southCarolina } from "./south-carolina";
@@ -80,6 +82,8 @@ export const nationalConfig: NationalConfig = {
     PA: pennsylvania,
     TN: tennessee,
     UT: utah,
+    WI: wisconsin,
+    WY: wyoming,
     DC: districtOfColumbia,
     PR: puertoRico,
     GU: guam,
