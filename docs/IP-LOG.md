@@ -7,6 +7,18 @@
 
 ---
 
+## 2026-12-07 — AR ADH ANO EPZ zones (full parity)
+
+### Original code / data-sourcing
+
+| Path | Change |
+|------|--------|
+| `src/lib/regions/arkansas.ts` | ADH `ANO_EVACUATION_ZONES` layer 30 (`ZONE` / `CLASS`) |
+| `src/lib/regions/index.ts` / `federal-only.ts` | AR promoted |
+
+Smoke: Russellville → H; London → G; Little Rock → none. Fallout shelters unused.  
+**Parity:** AR assessor ✓ (CAMP) · local ANO EPZ ✓ → **full parity**.
+
 ## 2026-12-07 — AS + MP remaining-15 close · still blocked
 
 **AS:** No new ASEMA evacuation-zone FeatureServer; FEMA inundation still ≠ zones. No public ASG/ASDOC CAMA/value FeatureServer (standard TLS). Assessor + local-evac remain open/blocked.  

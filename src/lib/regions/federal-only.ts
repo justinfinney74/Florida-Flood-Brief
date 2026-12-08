@@ -53,7 +53,7 @@ function federalOnly(spec: FederalSpec): StateConfig {
 const SPECS: FederalSpec[] = [
   // AK moved to alaska.ts (KPB tsunami evac + Anchorage assessor) — keep out of federal-only spread
   // AZ moved to arizona.ts (DEMA Emergency Evacuation Zones) — keep out of federal-only spread
-  { code: "AR", name: "Arkansas", stateFips: "05", bbox: { minLng: -94.62, minLat: 33.0, maxLng: -89.64, maxLat: 36.5 }, note: "Assessor CAMP live; local-evac documented-none (no public ADEM/GeoStor/county zone polygons). Do not invent from NFHL/dam inundation/shelters." },
+  // AR moved to arkansas.ts (ADH ANO EPZ + CAMP assessor) — keep out of federal-only spread
   // CA moved to california.ts (Tsunami Hazard Area adapter) — keep out of federal-only spread
   // CO moved to colorado.ts (El Paso / Gilpin / San Juan evacuation) — keep out of federal-only spread
   // CT moved to connecticut.ts (DEMHS/DEEP hurricane evacuation 2014) — keep out of federal-only spread

@@ -1,5 +1,6 @@
 import { alabama } from "./alabama";
 import { alaska } from "./alaska";
+import { arkansas } from "./arkansas";
 import { arizona } from "./arizona";
 import { california } from "./california";
 import { colorado } from "./colorado";
@@ -65,6 +66,7 @@ export const nationalConfig: NationalConfig = {
     SC: southCarolina,
     LA: louisiana,
     AL: alabama,
+    AR: arkansas,
     MS: mississippi,
     CA: california,
     OR: oregon,
