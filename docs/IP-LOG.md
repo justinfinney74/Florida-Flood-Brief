@@ -7,6 +7,19 @@
 
 ---
 
+## 2026-12-07 — GU GovGuamGIS tsunami evacuation (evac deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/guam.ts` | GovGuamGIS `Tsunami_Evacuation_Map_WFL1` layer 6 Tsunami Evacuation Zone; fixed level |
+| `src/lib/regions/index.ts` / `federal-only.ts` | GU promoted from federal-only |
+
+Smoke: Hagåtña (144.750, 13.475) → Tsunami Evacuation Zone; Piti (144.692, 13.464) → hit; inland Barrigada → none.  
+**Parity:** GU assessor ✓ (Parcel26) · local tsunami evac ✓ → **full parity**.  
+Note: No public typhoon letter-zone FeatureServer; GHS OCD village route PDFs only.
+
 ## 2026-12-07 — PR tsunami desalojo (evac deepen) · VT parked
 
 ### Original code / data-sourcing

@@ -7,6 +7,7 @@ import { districtOfColumbia } from "./district-of-columbia";
 import { federalOnlyStates } from "./federal-only";
 import { florida } from "./florida";
 import { georgia } from "./georgia";
+import { guam } from "./guam";
 import { hawaii } from "./hawaii";
 import { louisiana } from "./louisiana";
 import { maryland } from "./maryland";
@@ -59,6 +60,7 @@ export const nationalConfig: NationalConfig = {
     AK: alaska,
     DC: districtOfColumbia,
     PR: puertoRico,
+    GU: guam,
   },
 };
 
