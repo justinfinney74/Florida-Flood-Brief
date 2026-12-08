@@ -189,10 +189,10 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Full parity (both):** AK, AL, **AR**, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **IA**, **ID**, **IL**, **KS**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, **MT**, **NE**, **NH**, **NM**, NJ, NY, NC, **OH**, OR, **PA**, **PR**, RI, SC, **TN**, TX, **UT**, VA, **VI**, WA, **WI**, **WV**, **WY** (47). MP local-evac ✓ · assessor ✗ (no property tax).  
 - **Mandate outcome (user cutoff triggered 2026-12-07 ~22:34 America/Toronto):** final verification pass found **no** new clean public community/EPZ/tsunami+assessor sources for the remaining nine. Permanently **documented-none**; **ship at 47/56**. Do not invent.  
 - **Permanently parked (9):** IN, KY, ND, NV, OK, SD, VT (evac); AS (evac + assessor); MP (assessor structural — no property tax; tsunami evac already live).  
-- **Next:** step 99 already `done` / durable prod `LIVE_FULL_SECTIONS` (re-verified 2026-12-08 ~00:37 America/Toronto — Nashville 305 Broadway commercial gates + landUse RESTURANT/CAFETERIA). Step 68 counsel still human-gated. Anonymous temp preview **EXPIRED** (needs Vercel login — do not retry). **Do not re-hunt** parked documented-nones.  
-- **In flight:** none for CR smoke — **110/110 pass** on `scripts/smoke-56-commercial-residential.ts` (`cursor/landuse-eight-markets-232d` @ `6906d93`).  
-- **Persistence:** `real-estate-plan-auto-advance` — durable prod already LIVE; never re-open remaining-9 hunts  
-- **Last updated:** 2026-12-08 ~01:47 America/Toronto · durable prod LIVE · eight landUse markets wired · CR smoke **110/110**  
+- **Next:** only **step 68** (counsel review) remains pending — human-gated. Step 99 `LIVE_FULL_SECTIONS` re-checked 2026-12-08 ~01:47 America/Toronto (Broadway median/HOI N/A). Anonymous temp preview **EXPIRED** (do not refresh). **Do not re-hunt** parked documented-nones.  
+- **Shipped on branch:** `cursor/landuse-eight-markets-232d` @ `587c692` — eight landUse markets + classifier `not_applicable` + CR smoke **110/110**. PR create via agent token denied (`Resource not accessible`); open from GitHub UI if desired.  
+- **Persistence:** `real-estate-plan-auto-advance` — idle wake for human-gated step 68 only; never re-open remaining-9 hunts  
+- **Last updated:** 2026-12-08 ~01:48 America/Toronto · durable prod LIVE · CR smoke **110/110**  
 - **Temp preview:** EXPIRED — do not refresh without Vercel login  
 - **Local preview:** http://127.0.0.1:3001  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
