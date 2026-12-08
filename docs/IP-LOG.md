@@ -7,6 +7,25 @@
 
 ---
 
+## 2026-12-07 — NE Cooper Nuclear EPZ letter zones (full parity)
+
+### Original code / data-sourcing
+
+| Path | Change |
+|------|--------|
+| `src/lib/regions/nebraska.ts` | MOSEMA `Cooper_Nuclear_Station_EPZ_WFL1` layer 2 `epz_cooper_Dissolve2` (`zone` A–R) |
+| `src/lib/regions/index.ts` / `federal-only.ts` | NE promoted |
+| `src/lib/data/evacuation.ts` | Stop rejecting bare level `N` (Maine already URL-filters N; Cooper uses N as a real letter) |
+
+Smoke: Nemaha → L; Brownville → R; Omaha → none. Ring buffers (layer 0) and MO-only sector join (layer 1) unused.  
+**Parity:** NE assessor ✓ (Douglas) · local Cooper EPZ ✓ → **full parity**.
+
+## 2026-12-07 — MT + ND local-evac deepen · documented-none
+
+**MT:** AGO — Lolo Peak incident / Jefferson+Carbon routes only; no community zone FeatureServer. Assessor DNRC live.  
+**ND:** Cass County Evacuation Zones Public is **Cass MN** (extent ~46–47°N / −94–−93°) — false positive for North Dakota. Assessor Fargo live.  
+Keep both `evac: none`.
+
 ## 2026-12-07 — KY local-evac deepen · documented-none
 
 **Assessor:** Boone PVA live (unchanged).  

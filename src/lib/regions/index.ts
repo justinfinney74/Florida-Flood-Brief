@@ -22,6 +22,7 @@ import { michigan } from "./michigan";
 import { minnesota } from "./minnesota";
 import { mississippi } from "./mississippi";
 import { missouri } from "./missouri";
+import { nebraska } from "./nebraska";
 import { newHampshire } from "./new-hampshire";
 import { newJersey } from "./new-jersey";
 import { newYork } from "./new-york";
@@ -83,6 +84,7 @@ export const nationalConfig: NationalConfig = {
     KS: kansas,
     MI: michigan,
     MO: missouri,
+    NE: nebraska,
     NH: newHampshire,
     OH: ohio,
     PA: pennsylvania,

@@ -96,11 +96,12 @@ export async function lookupEvacuationZone(
 
 function isUsableEvacLevel(level: string): boolean {
   const t = level.trim().toUpperCase();
-  // NYC Zone X / Maine EVACZONE N / empty placeholders are not evacuation zones.
+  // NYC Zone X / empty placeholders are not evacuation zones.
+  // Maine filters EVACZONE N at the query URL (A/B/C only). Do not reject
+  // bare "N" here — Cooper Nuclear EPZ (NE) uses letter N as a real subzone.
   return (
     t.length > 0 &&
     t !== "X" &&
-    t !== "N" &&
     t !== "NONE" &&
     t !== "N/A" &&
     t !== "NA" &&
