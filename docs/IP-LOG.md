@@ -7,6 +7,14 @@
 
 ---
 
+## 2026-12-08 — Nationwide tax-bill auto-discovery (Manatee template)
+
+**Original code / data-sourcing**
+- `src/lib/data/tax-bill-discovery.ts` — pattern-matched tax-collector host candidates from county+state; ptaxweb POST family (Manatee `secure.taxcollector.com` template) + bounded HTML scrape; validates year/amount; no per-county config; `cache: "no-store"` so each lookup refreshes.
+- `src/lib/data/parcel-tax.ts` — after any county adapter, `enrichParcelTaxWithDiscoveredBill` fills `taxAmountUsd` when GIS lacked a bill; Manatee collector fetch uses shared ptaxweb helper.
+- UI fallback unchanged: **tax bill not published by county** when amount remains null.
+- Smoke (`scripts/smoke-tax-bill-discovery.ts`): Manatee Ave A **$32,708.28 (2026)** working; Hillsborough/Sarasota/Mecklenburg/King → fallback in this run; GIS tax fields remain authoritative when adapters already publish amounts (e.g. Hennepin TOTAL_TAX, Boston gross_tax, Providence total_taxes, DC ANNUALTAX, DuPage TAXAMOUNT).
+
 ## 2026-12-08 — Strip + section headings title case (26)
 
 **Original UI**

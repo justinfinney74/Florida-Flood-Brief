@@ -1,5 +1,10 @@
 import { fetchArcGisJson, queryArcGisPoint, readAttr } from "./arcgis";
 import type { ParcelTaxRecord, ParcelTaxYear, SourceResult } from "../types";
+import {
+  applyDiscoveredTaxBill,
+  discoverTaxBill,
+  tryPtaxwebBillSearch,
+} from "./tax-bill-discovery";
 
 /**
  * County assessor / parcel tax + iMap lookup.
@@ -9913,93 +9918,24 @@ async function lookupVtParcels(
   }
 }
 
-const MANATEE_TAX_COLLECTOR_SEARCH_URL =
-  "https://secure.taxcollector.com/ptaxweb/editPropertySearch2.action";
-
 type ManateeTaxBillYear = {
   year: number;
   amountUsd: number;
   status: string | null;
 };
 
-function parseManateeTaxCollectorMoney(raw: string): number | null {
-  const n = Number(String(raw).replace(/[$,]/g, "").trim());
-  return Number.isFinite(n) ? n : null;
-}
-
-function stripHtmlText(raw: string): string {
-  return raw
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 /**
- * Manatee PA GIS has JUSTVAL but no annual tax bill. The Tax Collector
- * (secure.taxcollector.com / Manatee County) publishes paid/due by parcel id.
+ * Manatee PA GIS has JUSTVAL but no annual tax bill. Uses shared ptaxweb
+ * discovery (Manatee Tax Collector on secure.taxcollector.com).
  */
 async function fetchManateeTaxCollectorBills(
   parcelId: string,
 ): Promise<ManateeTaxBillYear[]> {
-  const id = parcelId.trim();
-  if (!/^\d{6,}$/.test(id)) return [];
-
-  const body = new URLSearchParams({
-    action: "search",
-    mode: "",
-    caseNumber: "",
-    disableGroupButton: "N",
-    disablePaymentButton: "N",
-    disableTaxBillButton: "N",
-    searchField: "accountNumber",
-    searchValue: id,
-    taxYear: "",
-    paidStatus: "",
-  });
-
-  const res = await fetch(MANATEE_TAX_COLLECTOR_SEARCH_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "text/html",
-      "User-Agent":
-        "Mozilla/5.0 (compatible; ParcelFloodCheck/1.0; +https://florida-flood-brief.vercel.app)",
-    },
-    body,
-    next: { revalidate: 86400 },
-  });
-  if (!res.ok) return [];
-  const html = await res.text();
-  const table = html.match(/id="currentTableObject"[\s\S]*?<\/table>/i)?.[0];
-  if (!table) return [];
-  const tbody = table.match(/<tbody[\s\S]*?<\/tbody>/i)?.[0] ?? table;
-  const rows = [...tbody.matchAll(/<tr[\s\S]*?<\/tr>/gi)].map((m) => m[0]);
-
-  const bills: ManateeTaxBillYear[] = [];
-  for (const row of rows) {
-    const cells = [...row.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((m) =>
-      stripHtmlText(m[1]),
-    );
-    // Pay | Print | Year | Property Id | Name/Location | Status | Amount Paid | Date Paid | Due
-    if (cells.length < 9) continue;
-    const year = Number(cells[2]);
-    const rowParcel = cells[3]?.replace(/\D/g, "") ?? "";
-    if (!Number.isFinite(year) || year < 1990 || year > 2100) continue;
-    if (rowParcel && rowParcel !== id) continue;
-    const paid = parseManateeTaxCollectorMoney(cells[6] ?? "");
-    const due = parseManateeTaxCollectorMoney(cells[8] ?? "");
-    const amountUsd = Math.round(((paid ?? 0) + (due ?? 0)) * 100) / 100;
-    if (!(amountUsd > 0)) continue;
-    bills.push({
-      year,
-      amountUsd,
-      status: cells[5] || null,
-    });
-  }
-
-  bills.sort((a, b) => b.year - a.year);
-  return bills;
+  const hit = await tryPtaxwebBillSearch(
+    "https://secure.taxcollector.com",
+    parcelId,
+  );
+  return hit?.bills ?? [];
 }
 
 async function lookupManatee(
@@ -10116,10 +10052,61 @@ async function lookupManatee(
 }
 
 /**
+ * After a county assessor adapter returns, auto-discover an official tax bill
+ * when the GIS layer did not publish one. Fresh on every lookup.
+ */
+async function enrichParcelTaxWithDiscoveredBill(
+  result: SourceResult<ParcelTaxRecord>,
+  input: {
+    regionCode: string;
+    countyHint?: string | null;
+  },
+): Promise<SourceResult<ParcelTaxRecord>> {
+  if (!result.data) return result;
+  if (
+    result.data.taxAmountUsd != null &&
+    Number.isFinite(result.data.taxAmountUsd) &&
+    result.data.taxAmountUsd > 0
+  ) {
+    return result;
+  }
+  if (!result.data.parcelId) return result;
+
+  try {
+    const discovered = await discoverTaxBill({
+      regionCode: input.regionCode || result.data.regionCode,
+      county: result.data.county || input.countyHint,
+      parcelId: result.data.parcelId,
+    });
+    if (!discovered) return result;
+    return {
+      ...result,
+      source: `${result.source} + ${discovered.sourceLabel}`,
+      data: applyDiscoveredTaxBill(result.data, discovered),
+    };
+  } catch {
+    return result;
+  }
+}
+
+/**
  * Resolve parcel tax / iMap for an address. County adapters expand over time;
  * outside known pilots → skipped with disclosure.
+ * Tax bills: GIS amount when published, else nationwide auto-discovery
+ * (Manatee ptaxweb template), else UI "tax bill not published by county".
  */
 export async function lookupParcelTax(input: {
+  lat: number;
+  lng: number;
+  address: string;
+  regionCode: string;
+  countyHint?: string | null;
+}): Promise<SourceResult<ParcelTaxRecord>> {
+  const raw = await lookupParcelTaxAdapters(input);
+  return enrichParcelTaxWithDiscoveredBill(raw, input);
+}
+
+async function lookupParcelTaxAdapters(input: {
   lat: number;
   lng: number;
   address: string;
