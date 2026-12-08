@@ -935,7 +935,7 @@ function MortgageSection({
     return (
       <Section
         id="report-section-mortgage"
-        title="Mortgage Examples"
+        title="Nationwide Mortgage Rates"
         status={mortgage.status}
         statusText={data?.applicableToParcel === false ? "not applicable" : undefined}
       >
@@ -954,7 +954,7 @@ function MortgageSection({
   return (
     <Section
       id="report-section-mortgage"
-      title="Mortgage Examples"
+      title="Nationwide Mortgage Rates"
       status={mortgage.status}
     >
       <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
