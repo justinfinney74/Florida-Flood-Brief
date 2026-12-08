@@ -7,6 +7,11 @@
 
 ---
 
+## 2026-12-07 — AS + MP hard-blocker deepen · still open
+
+**AS:** ASDOC Manu'a Evacuation app = **routes / shelters / start points only** (polylines/points) — no ASEMA zone polygons. FEMA COP / inundation / USGS pedestrian-time maps ≠ official Know-Your-Zone. No CAMA/value parcel FS on ASDOC. Keep `evac: none`; assessor open.  
+**MP:** Public confirmation — CNMI has **no land/building property tax**; PCRP/DPL parcels are tenure/lot only. Assessor valuation **structurally unavailable** until a taxable CAMA publishes. Tsunami evac already live.
+
 ## 2026-12-07 — IA HSEMD REP subareas via AGO (full parity · TLS-safe)
 
 ### Original code / data-sourcing
