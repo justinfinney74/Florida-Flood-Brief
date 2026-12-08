@@ -183,13 +183,13 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Production:** https://florida-flood-brief.vercel.app  
 - **Mandate:** full parity (assessor + local evac) for all **56** — federal-only is incomplete  
 - **Assessor live (50 states + DC):** AK, AL, AR, AZ, CA, CO, CT, DE, FL, GA, **HI (+Honolulu ASMTGIS)**, IA, ID, IN, **KY (+Boone PVA)**, KS, LA, MA, MD, **ME (+GeoLibrary ADB)**, MI, MN, MO, MS, **MT (+DNRC)**, NC, **ND (+Fargo)**, NE, **NH (+Manchester)**, NJ, NM, NV, NY, OH, OK, OR, PA, RI, SC, **SD (+Minnehaha)**, TN, TX, UT, VA, VT, WA, WI, **WV (+Kanawha)**, **WY (+DOR 2026)** + **DC OTR**  
-- **Local evac polygons (47):** all **46** full-parity markets + **MP** (PCRP tsunami).  
-- **Full parity (both):** AK, AL, **AR**, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **IA**, **ID**, **IL**, **KS**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, **MT**, **NE**, **NH**, NJ, NY, NC, **OH**, OR, **PA**, **PR**, RI, SC, **TN**, TX, **UT**, VA, **VI**, WA, **WI**, **WV**, **WY** (46). MP local-evac ✓ · assessor ✗ (no property tax).  
+- **Local evac polygons (48):** all **47** full-parity markets + **MP** (PCRP tsunami).  
+- **Full parity (both):** AK, AL, **AR**, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **IA**, **ID**, **IL**, **KS**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, **MT**, **NE**, **NH**, **NM**, NJ, NY, NC, **OH**, OR, **PA**, **PR**, RI, SC, **TN**, TX, **UT**, VA, **VI**, WA, **WI**, **WV**, **WY** (47). MP local-evac ✓ · assessor ✗ (no property tax).  
 - **Mandate (user):** finish **56/56** full parity before other work — clean TLS sources only; do not invent.  
-- **Next:** hunt IN/KY/ND/NM/NV/OK/SD/VT/AS local-evac + AS/MP assessor using permitted public layers only.  
-- **Still incomplete (10):** IN, KY, ND, NM, NV, OK, SD, VT, AS, MP  
+- **Next:** hunt IN/KY/ND/NV/OK/SD/VT/AS local-evac + AS/MP assessor using permitted public layers only.  
+- **Still incomplete (9):** IN, KY, ND, NV, OK, SD, VT, AS, MP  
 - **Persistence:** `real-estate-plan-auto-advance` — chain remaining parity hunts; never idle  
-- **Last updated:** 2026-12-07 ~22:25 America/Toronto · **46**/56 after WV+MT; hunting remaining 10  
+- **Last updated:** 2026-12-07 ~22:30 America/Toronto · **47**/56 after NM Santa Fe KYZ; hunting remaining 9  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
@@ -198,7 +198,7 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 
 ## Local-evac backlog (active hunt — user mandate 56/56)
 
-**IN, KY, ND, NM, NV, OK, SD, VT, AS** — assessors mostly live; need genuine local-evac polygons. **MT/WV resolved this wave.** Do not invent from NFHL/dam/routes/flow-depth.
+**IN, KY, ND, NV, OK, SD, VT, AS** — assessors mostly live; need genuine local-evac polygons. **MT/WV/NM resolved this wave.** Do not invent from NFHL/dam/routes/flow-depth.
 
 ## Mortgage rates (nationwide)
 

@@ -7,6 +7,15 @@
 
 ---
 
+## 2026-12-07 — NM full parity (Santa Fe OEM Know Your Zone)
+
+**Original code**
+- `src/lib/regions/new-mexico.ts` — Santa Fe OEM `NoticesAndEvacuations_KnowYourZone` (zoneid/zonename planning polygons) + Bernalillo assessor flagship
+- `src/lib/regions/federal-only.ts` / `index.ts` — NM promoted
+
+**Data-sourcing**
+- City of Santa Fe OEM Know Your Zone wildfire evacuation polygons (37 standing zones; quiescent status = No Evacuation Order). Hyde Park route lines excluded.
+
 ## 2026-12-07 — WV + MT full parity (Beaver Valley EPZ · Missoula flood zones)
 
 **Original code**

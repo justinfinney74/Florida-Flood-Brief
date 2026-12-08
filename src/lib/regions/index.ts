@@ -28,6 +28,7 @@ import { montana } from "./montana";
 import { nebraska } from "./nebraska";
 import { newHampshire } from "./new-hampshire";
 import { newJersey } from "./new-jersey";
+import { newMexico } from "./new-mexico";
 import { newYork } from "./new-york";
 import { northCarolina } from "./north-carolina";
 import { northernMarianaIslands } from "./northern-mariana-islands";
@@ -93,6 +94,7 @@ export const nationalConfig: NationalConfig = {
     MO: missouri,
     MT: montana,
     NE: nebraska,
+    NM: newMexico,
     NH: newHampshire,
     OH: ohio,
     PA: pennsylvania,
