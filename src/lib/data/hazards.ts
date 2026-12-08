@@ -97,7 +97,7 @@ const HAZARD_SPECS: HazardSpec[] = [
   { id: "heat", label: "Extreme Heat", prefix: "HWAV", alwaysShow: true },
   { id: "coastal_flood", label: "Coastal Flood Community NRI", prefix: "CFLD", alwaysShow: true },
   { id: "riverine_flood", label: "Riverine Inland Flood Community", prefix: "IFLD", alwaysShow: true },
-  { id: "strong_wind", label: "Strong wind", prefix: "SWND", alwaysShow: true },
+  { id: "strong_wind", label: "Strong Wind", prefix: "SWND", alwaysShow: true },
   { id: "lightning", label: "Lightning", prefix: "LTNG" },
   { id: "drought", label: "Drought", prefix: "DRGT" },
   { id: "tsunami", label: "Tsunami", prefix: "TSUN" },
@@ -309,7 +309,7 @@ function fallbackBands(regionCode: string): HazardBand[] {
     ),
     mk(
       "strong_wind",
-      "Strong wind",
+      "Strong Wind",
       coastal.has(regionCode) || tornado.has(regionCode),
       "Wind exposure proxy from coastal / severe-weather regional patterns.",
     ),
