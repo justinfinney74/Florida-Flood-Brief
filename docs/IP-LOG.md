@@ -7,6 +7,13 @@
 
 ---
 
+## 2026-12-07 — IA local-evac · blocked on TLS (no SSL bypass)
+
+**Assessor:** Polk live (unchanged).  
+**Local-evac:** Official Iowa EOC `Public/rep_public` MapServer `subareas` (DAEC/QCNS/FCNS) is the only candidate statewide REP polygon layer found this pass, but **`eoc.iowa.gov` fails standard TLS verification** (`CERTIFICATE_VERIFY_FAILED` / incomplete issuer chain). Per policy: **do not** disable certificate checks or otherwise circumvent TLS.  
+**Safe alternates probed (verified TLS):** ArcGIS Online + `geodata.iowa.gov` — no public Iowa EPZ/community zone FeatureServer with features; Butler County `NoticesAndEvacuations_KnowYourZone` / `_public` are **empty Esri templates** (count=0); `EvacuationRoutes_public` is routes/empty — not planning zones. Boone hazmat / NFHL / shelters remain disallowed proxies.  
+**Parity:** IA assessor ✓ · local-evac **blocked** (TLS on sole official candidate; no safe substitute). Keep `evac: none`. Next market: IN.
+
 ## 2026-12-07 — MP assessor deepen · still no public values
 
 Re-checked PCRP Saipan/Tinian/Rota parcels + BECQ Saipan: lot/tenure IDs only (`PARCEL_ID`, `LANDTENURE`, `LotID`) — **no assessed/market value fields**. Local tsunami evac already live. Assessor remains open; full parity blocked on valuation.

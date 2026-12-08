@@ -185,10 +185,10 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Local evac polygons (39):** AK, AL, **AZ (DEMA Emergency Evacuation Zones)**, CA, **CO (El Paso / Gilpin / San Juan)**, CT, **DC (HSEMA block-group routes)**, DE, FL, GA, **GU (GovGuamGIS tsunami)**, HI, **ID (Boise County)**, LA, MA, MD, **ME (MEMA Know Your Zone)**, **MI (MSP SEOC nuclear EPZ)**, **MN (Arrowhead counties)**, **MO (Callaway EPZ subareas)**, **MP (PCRP tsunami)**, MS, NJ, NY, NC, **OH (Davis-Besse EPZ)**, OR, **PA (PEMA Nuclear EPZ)**, **PR (tsunami desalojo)**, RI, SC, **TN (TEMA SQN/WBN/ORR)**, TX, **UT (Davis/Draper/UFA)**, VA, **VI (USVI_Tsunami)**, WA, **WI (WEM Point Beach EPZ)**, **WY (Washakie)**  
 - **Full parity (both):** AK, AL, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **ID**, **IL**, **KS**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, **NH**, NJ, NY, NC, **OH**, OR, **PA**, **PR**, RI, SC, **TN**, TX, **UT**, VA, **VI**, WA, **WI**, **WY** (41). MP local-evac ✓ · assessor ✗.  
 - **Remaining-16 revisit:** **COMPLETE** — **IL/NH/KS** new full parity; AR/IA/IN/KY/MT/ND/NE/NM/NV/OK/SD/VT/WV documented-none (reaffirmed).  
-- **Next (one market at a time):** MP assessor deepen; Cook IL retry; AS revisit if ASEMA zones/CAMA publish  
-- **Blocked/deferred:** Cook IL timeout (DuPage flagship used); **AS local-evac documented-none + assessor open**; Shelby TN Cloudflare; Travis no values; **PR SIGEJP geometry download parked**; Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship used); **VT parked pending polygons**; documented-none inland markets; counsel 68; Vercel 54; secrets 27  
+- **Next (one market at a time):** **IN** → KY → MT → ND → NE → NM → NV → OK → SD → VT → WV → AS → MP  
+- **Blocked/deferred:** **IA local-evac TLS-blocked** (`eoc.iowa.gov` CERT_VERIFY_FAILED; no SSL bypass; AGO/Butler KYZ empty); Cook IL timeout/404 (DuPage flagship); **AS local-evac documented-none + assessor open**; **MP tenure/lot parcels only**; Shelby TN Cloudflare; Travis no values; **PR SIGEJP geometry download parked**; Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship); **VT parked pending polygons**; documented-none inland markets; counsel 68; Vercel 54; secrets 27  
 - **Persistence:** plan-runner + `real-estate-plan-auto-advance` (timer push; no poll)  
-- **Last updated:** 2026-12-07 ~22:15 America/Toronto · AS documented-none/assessor open; **41** full parity; next **MP assessor**  
+- **Last updated:** 2026-12-07 ~22:03 America/Toronto · **IA blocked (TLS)**; **41**/56 full parity; remaining-15 queue advancing to **IN**  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
