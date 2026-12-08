@@ -7,6 +7,23 @@
 
 ---
 
+## 2026-12-07 — ID Boise County evacuation zones (29-state gap)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/idaho.ts` | Boise County structured evac polygons `ID_Boise_Evacuation_Zones` FeatureServer/0; level=`Zone` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | ID promoted from federal-only |
+
+Smoke: Garden Valley → GV-09; Horseshoe Bend → HSB-06; Lowman → LOW-03; Boise city / Ada → none (disclosed).  
+**Parity:** ID assessor ✓ (Ada TOTALVALUE) · local Boise County evac ✓ → **full parity**.
+
+## 2026-12-07 — IA local-evac audit (29-state gap) · no public polygons
+
+Searched AGO + Polk `gis4.polkcountyiowa.gov` EOC (Extreme Temp Centers / Debris / FEMA NFHL only) + Boone hazmat facility buffers + UNI campus points. No community evacuation-zone FeatureServer. Do not invent from NFHL or hazmat buffers.  
+**Parity:** IA assessor ✓ (Polk AssessedTotalValue) · local evac ✗ (documented none).
+
 ## 2026-12-07 — CO El Paso / Gilpin / San Juan evacuation zones (29-state gap)
 
 ### Original code / data-sourcing

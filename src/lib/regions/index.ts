@@ -11,6 +11,7 @@ import { florida } from "./florida";
 import { georgia } from "./georgia";
 import { guam } from "./guam";
 import { hawaii } from "./hawaii";
+import { idaho } from "./idaho";
 import { louisiana } from "./louisiana";
 import { maine } from "./maine";
 import { maryland } from "./maryland";
@@ -66,6 +67,7 @@ export const nationalConfig: NationalConfig = {
     AK: alaska,
     AZ: arizona,
     CO: colorado,
+    ID: idaho,
     DC: districtOfColumbia,
     PR: puertoRico,
     GU: guam,
