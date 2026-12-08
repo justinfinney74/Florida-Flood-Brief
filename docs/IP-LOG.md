@@ -7,6 +7,10 @@
 
 ---
 
+## 2026-12-07 — SD local-evac deepen · documented-none
+
+**Assessor:** Minnehaha live. **Local-evac:** No Sioux Falls / Pennington / Rapid City / SDOEM public community or EPZ zone FeatureServer. Keep `evac: none`.
+
 ## 2026-12-07 — OK local-evac deepen · documented-none
 
 **Assessor:** Oklahoma County live. **Local-evac:** EPA `TUL_ER1013_Public` is a **Weatherford anhydrous-ammonia incident** (Nov 2025) — not OEM community/EPZ planning zones. No public Know-Your-Zone FeatureServer. Keep `evac: none`.
