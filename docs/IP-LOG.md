@@ -7,6 +7,11 @@
 
 ---
 
+## 2026-12-07 — AS + MP remaining-15 close · still blocked
+
+**AS:** No new ASEMA evacuation-zone FeatureServer; FEMA inundation still ≠ zones. No public ASG/ASDOC CAMA/value FeatureServer (standard TLS). Assessor + local-evac remain open/blocked.  
+**MP:** Saipan Parcels 2020 + Rota Parcels still tenure/lot/geometry only — **no assessed/market value fields**. Tsunami evac already live. Assessor remains open.
+
 ## 2026-12-07 — WV local-evac deepen · documented-none
 
 **Assessor:** Kanawha live. **Local-evac:** No Kanawha/Charleston/WVEM public community or EPZ zone FeatureServer (prior SC Charleston route false positives remain disallowed). Keep `evac: none`.
