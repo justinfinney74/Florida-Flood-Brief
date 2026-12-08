@@ -49,7 +49,7 @@ export async function POST(req: Request) {
       },
       {
         id: "evac",
-        label: "Evacuation polygon",
+        label: "Evacuation zone",
         ready:
           report.evacuation.status === "ok" || report.evacuation.status === "estimated",
         emptyHint: emptyHint(report.evacuation.status),
