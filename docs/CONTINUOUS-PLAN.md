@@ -196,9 +196,9 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 
 **AS, MP** (Cook IL still timeout-blocked; DuPage IL flagship live)
 
-## Local-evac backlog (parked — no active retry)
+## Local-evac backlog (active hunt — user mandate 56/56)
 
-AS, **IN**, **KY**, **MT**, **ND**, **NM**, **NV**, **OK**, **SD**, **VT**, **WV** — logged documented-none/parked. **Do not start new scans.** Resume only if a new public layer appears independently.
+**IN, KY, ND, NM, NV, OK, SD, VT, AS** — assessors mostly live; need genuine local-evac polygons. **MT/WV resolved this wave.** Do not invent from NFHL/dam/routes/flow-depth.
 
 ## Mortgage rates (nationwide)
 
