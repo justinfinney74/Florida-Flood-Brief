@@ -95,7 +95,7 @@ const HAZARD_SPECS: HazardSpec[] = [
   { id: "earthquake", label: "Earthquake", prefix: "ERQK", alwaysShow: true },
   { id: "hail", label: "Hail", prefix: "HAIL", alwaysShow: true },
   { id: "heat", label: "Extreme Heat", prefix: "HWAV", alwaysShow: true },
-  { id: "coastal_flood", label: "Coastal flood (community NRI)", prefix: "CFLD", alwaysShow: true },
+  { id: "coastal_flood", label: "Coastal Flood Community NRI", prefix: "CFLD", alwaysShow: true },
   { id: "riverine_flood", label: "Riverine / inland flood (community NRI)", prefix: "IFLD", alwaysShow: true },
   { id: "strong_wind", label: "Strong wind", prefix: "SWND", alwaysShow: true },
   { id: "lightning", label: "Lightning", prefix: "LTNG" },
@@ -297,7 +297,7 @@ function fallbackBands(regionCode: string): HazardBand[] {
     ),
     mk(
       "coastal_flood",
-      "Coastal flood (community)",
+      "Coastal Flood Community NRI",
       coastal.has(regionCode),
       "See parcel FEMA NFHL flood band for site-specific SFHA; this is regional only.",
     ),

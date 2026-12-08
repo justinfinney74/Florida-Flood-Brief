@@ -14,6 +14,7 @@
 - Same file — evacuation chip label **Evacuation zone** (was “Evacuation polygon”); still `id: evac` → `#report-section-evac`.
 - `src/lib/data/hazards.ts` — hurricane band/chip label **Hurricane Tropical Cyclone** (was “Hurricane / tropical cyclone”); still `id: hurricane` → `#report-section-hazard-hurricane`.
 - Same file — heat band/chip label **Extreme Heat** (was “Extreme heat”); still `id: heat` → `#report-section-hazard-heat`.
+- Same file — coastal flood band/chip label **Coastal Flood Community NRI** (was “Coastal flood (community NRI)”); still `id: coastal_flood` → `#report-section-hazard-coastal_flood`.
 
 
 ## 2026-12-08 — Closing cost line labels shortened for two-column UI
