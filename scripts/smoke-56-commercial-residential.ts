@@ -21,7 +21,17 @@ type Case = {
 /** Flagship commercial + residential pairs (AS/MP: place-only, no assessor). */
 const CASES: Case[] = [
   { market: "FL", kind: "commercial", address: "1600 Ringling Blvd, Sarasota, FL 34236" },
-  { market: "FL", kind: "residential", address: "505 S Palm Ave, Sarasota, FL 34236" },
+  // FL residential pair (replaces failed Sarasota condo/urban slot): county-confirmed SFR only
+  {
+    market: "FL",
+    kind: "residential",
+    address: "2921 E Yukon St, Tampa, FL 33604", // Hillsborough; DOR_C=0100 (Single Family)
+  },
+  {
+    market: "FL",
+    kind: "residential",
+    address: "4605 33rd Ave W, Bradenton, FL 34209", // Manatee; LUC=0100 Single Family Residential (1554)
+  },
   { market: "GA", kind: "commercial", address: "2 E Bay St, Savannah, GA 31401" },
   { market: "GA", kind: "residential", address: "202 E Gwinnett St, Savannah, GA 31401" },
   { market: "AL", kind: "commercial", address: "1 Government St, Mobile, AL 36602" },
