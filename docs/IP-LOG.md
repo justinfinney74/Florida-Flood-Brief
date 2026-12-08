@@ -7,6 +7,11 @@
 
 ---
 
+## 2026-12-08 — Property Tax and IMAP visible label
+
+**Original UI**
+- Strip chip + section heading **Property Tax and IMAP** (was “Parcel Tax and IMAP Estimate”); internal `id: parcelTax` / `#report-section-parcelTax` unchanged. Dropped “Estimate” because published collector bills are not modeled estimates.
+
 ## 2026-12-08 — Prepared strip rebuilt to 26 canonical entries
 
 **Original UI / config**

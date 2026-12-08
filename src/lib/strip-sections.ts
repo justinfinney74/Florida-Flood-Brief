@@ -51,7 +51,7 @@ export const STRIP_CORE_AFTER_HAZARDS = [
   { id: "homePrice", label: "Home Price" },
   { id: "closing", label: "Closing Costs Estimate" },
   { id: "utilities", label: "Utility Bill Estimate" },
-  { id: "parcelTax", label: "Parcel Tax and IMAP Estimate" },
+  { id: "parcelTax", label: "Property Tax and IMAP" },
   { id: "propertyHistory", label: "Property History" },
   { id: "exchange1031", label: "1031 Exchange Walkthrough" },
 ] as const;

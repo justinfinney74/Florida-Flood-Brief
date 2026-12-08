@@ -1327,7 +1327,7 @@ function ParcelTaxSection({
     return (
       <Section
         id="report-section-parcelTax"
-        title="Parcel Tax and IMAP Estimate"
+        title="Property Tax and IMAP"
         number={stripNumberForId("parcelTax") ?? undefined}
         status={parcelTax.status}
       >
@@ -1343,7 +1343,7 @@ function ParcelTaxSection({
   return (
     <Section
       id="report-section-parcelTax"
-      title="Parcel Tax and IMAP Estimate"
+      title="Property Tax and IMAP"
       number={stripNumberForId("parcelTax") ?? undefined}
       status={parcelTax.status}
     >

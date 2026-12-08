@@ -155,7 +155,7 @@ export async function POST(req: Request) {
       },
       {
         id: "parcelTax",
-        label: "Parcel Tax and IMAP Estimate",
+        label: "Property Tax and IMAP",
         ready: Boolean(report.parcelTax?.data),
         emptyHint: emptyHint(report.parcelTax?.status ?? "skipped"),
       },
