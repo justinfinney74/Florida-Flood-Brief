@@ -76,7 +76,7 @@ const SPECS: FederalSpec[] = [
   { code: "NV", name: "Nevada", stateFips: "32", bbox: { minLng: -120.01, minLat: 35.0, maxLng: -114.04, maxLat: 42.0 }, note: "Assessor Clark live; local-evac documented-none (Nevada County CA Genasys/Zonehaven false positives only). Do not invent." },
   // NH moved to new-hampshire.ts (Seabrook protective-action sectors) — keep out of federal-only spread
   // NJ moved to new-jersey.ts (HES 2020 hurricane evacuation) — keep out of federal-only spread
-  { code: "NM", name: "New Mexico", stateFips: "35", bbox: { minLng: -109.05, minLat: 31.33, maxLng: -103.0, maxLat: 37.0 }, note: "Assessor Bernalillo live; local-evac documented-none (Los Alamos routes; Bernalillo CWPP communities ≠ zones). Do not invent." },
+  { code: "NM", name: "New Mexico", stateFips: "35", bbox: { minLng: -109.05, minLat: 31.33, maxLng: -103.0, maxLat: 37.0 }, note: "Assessor Bernalillo live; local-evac documented-none (Los Alamos Hyde Park/Canyon Road/Wilderness Gate routes only; no zone FS). Do not invent." },
   // NY moved to new-york.ts (NYC/Nassau/Suffolk hurricane evacuation) — keep out of federal-only spread
   { code: "ND", name: "North Dakota", stateFips: "38", bbox: { minLng: -104.05, minLat: 45.94, maxLng: -96.55, maxLat: 49.0 }, note: "Assessor Fargo live; local-evac documented-none (Cass County MN Evacuation_Zones_Public false positive only). Do not invent." },
   // OH moved to ohio.ts (Davis-Besse Nuclear EPZ subareas) — keep out of federal-only spread

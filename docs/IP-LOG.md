@@ -7,6 +7,10 @@
 
 ---
 
+## 2026-12-07 — NM local-evac deepen · documented-none
+
+**Assessor:** Bernalillo live. **Local-evac:** Los Alamos public layers are **evacuation routes** (Hyde Park / Canyon Road / Wilderness Gate) only — no community or EPZ zone FeatureServer. Keep `evac: none`.
+
 ## 2026-12-07 — NE Cooper Nuclear EPZ letter zones (full parity)
 
 ### Original code / data-sourcing
