@@ -407,17 +407,30 @@ export function FloodFunnel() {
                     Prepared from this one search
                   </p>
                   <ul className="mt-2 flex flex-wrap gap-2">
-                    {preview.unifiedSections.map((s) => (
-                      <li
-                        key={s.id}
-                        className={`rounded-md border px-2.5 py-1 text-xs ${
-                          s.ready
-                            ? "border-[#2a9d8f]/40 text-[#e8dcc8]"
-                            : "border-[#e8dcc8]/15 text-[#9bb0b8]"
-                        }`}
-                      >
-                        {s.label}
-                        {s.ready ? "" : ` · ${s.emptyHint || "pending"}`}
+                    {preview.unifiedSections.map((s, index) => (
+                      <li key={s.id}>
+                        <a
+                          href={`#report-section-${s.id}`}
+                          className={`inline-block rounded-md border px-2.5 py-1 text-xs no-underline transition hover:border-[#2a9d8f] hover:text-[#2a9d8f] ${
+                            s.ready
+                              ? "border-[#2a9d8f]/40 text-[#e8dcc8]"
+                              : "border-[#e8dcc8]/15 text-[#9bb0b8]"
+                          }`}
+                          onClick={(e) => {
+                            const el = document.getElementById(
+                              `report-section-${s.id}`,
+                            );
+                            if (!el) return;
+                            e.preventDefault();
+                            el.scrollIntoView({
+                              behavior: "smooth",
+                              block: "start",
+                            });
+                          }}
+                        >
+                          {index + 1}. {s.label}
+                          {s.ready ? "" : ` · ${s.emptyHint || "pending"}`}
+                        </a>
                       </li>
                     ))}
                   </ul>
@@ -597,7 +610,11 @@ function ReportPanel({
           Unlock notification email was sent.
         </p>
       )}
-      <Section title="FEMA flood zone" status={report.floodZone.status}>
+      <Section
+        id="report-section-flood"
+        title="FEMA flood zone"
+        status={report.floodZone.status}
+      >
         {report.floodZone.data ? (
           <p>
             Zone <strong>{report.floodZone.data.fldZone}</strong>
@@ -624,7 +641,11 @@ function ReportPanel({
         )}
         <SourceLine source={report.elevation.source} />
       </Section>
-      <Section title="Evacuation zone" status={report.evacuation.status}>
+      <Section
+        id="report-section-evac"
+        title="Evacuation zone"
+        status={report.evacuation.status}
+      >
         {report.evacuation.data ? (
           <p>
             Level <strong>{report.evacuation.data.level}</strong>
@@ -796,7 +817,12 @@ function MultiHazardSection({
         <SourceLine source={hazards.source} />
       </Section>
       {data.bands.map((band) => (
-        <Section key={band.id} title={band.label} status={band.status}>
+        <Section
+          key={band.id}
+          id={`report-section-hazard-${band.id}`}
+          title={band.label}
+          status={band.status}
+        >
           <p>
             Rating: <strong>{band.rating ?? "—"}</strong>
             {band.score != null ? ` · NRI score ${band.score.toFixed(1)}` : ""}
@@ -837,6 +863,7 @@ function HomeownersSection({
   if (!data || data.applicableToParcel === false || homeowners.status === "unavailable") {
     return (
       <Section
+        id="report-section-hoi"
         title="Homeowners insurance estimate (educational)"
         status={homeowners.status}
         statusText={data?.applicableToParcel === false ? "not applicable" : undefined}
@@ -852,7 +879,11 @@ function HomeownersSection({
     );
   }
   return (
-    <Section title="Homeowners insurance estimate (educational)" status={homeowners.status}>
+    <Section
+      id="report-section-hoi"
+      title="Homeowners insurance estimate (educational)"
+      status={homeowners.status}
+    >
       <p className="text-lg text-[#e8dcc8]">
         ${data.annualLowUsd.toLocaleString()} – ${data.annualHighUsd.toLocaleString()} / year
       </p>
@@ -902,6 +933,7 @@ function MortgageSection({
   if (!data || data.applicableToParcel === false || mortgage.status === "unavailable") {
     return (
       <Section
+        id="report-section-mortgage"
         title="Nationwide mortgage context (educational)"
         status={mortgage.status}
         statusText={data?.applicableToParcel === false ? "not applicable" : undefined}
@@ -919,7 +951,11 @@ function MortgageSection({
 
   const amounts = data.exampleLoanAmountsUsd;
   return (
-    <Section title="Nationwide mortgage context (educational)" status={mortgage.status}>
+    <Section
+      id="report-section-mortgage"
+      title="Nationwide mortgage context (educational)"
+      status={mortgage.status}
+    >
       <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
         P&amp;I only · {data.scope} · {data.asOfLabel}
       </p>
@@ -1032,7 +1068,11 @@ function UtilitiesSection({
   const data = utilities.data;
   if (!data) {
     return (
-      <Section title="Utility bill estimates (educational)" status={utilities.status}>
+      <Section
+        id="report-section-utilities"
+        title="Utility bill estimates (educational)"
+        status={utilities.status}
+      >
         <p>{utilities.note}</p>
         <SourceLine source={utilities.source} />
       </Section>
@@ -1048,7 +1088,11 @@ function UtilitiesSection({
         : "Unverified occupancy");
 
   return (
-    <Section title="Utility bill estimates (educational)" status={utilities.status}>
+    <Section
+      id="report-section-utilities"
+      title="Utility bill estimates (educational)"
+      status={utilities.status}
+    >
       <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
         {occupancyLabel}
         {occupancyClass === "unverified" ? " · confirm use with assessor" : ""}
@@ -1108,7 +1152,11 @@ function PropertyHistorySection({
   const data = propertyHistory.data;
   if (!data) {
     return (
-      <Section title="Property history (sales & transfers)" status={propertyHistory.status}>
+      <Section
+        id="report-section-propertyHistory"
+        title="Property history (sales & transfers)"
+        status={propertyHistory.status}
+      >
         <p>{propertyHistory.note}</p>
         <SourceLine source={propertyHistory.source} />
       </Section>
@@ -1116,7 +1164,11 @@ function PropertyHistorySection({
   }
   const countyName = county ?? data.county;
   return (
-    <Section title="Property history (sales & transfers)" status={propertyHistory.status}>
+    <Section
+      id="report-section-propertyHistory"
+      title="Property history (sales & transfers)"
+      status={propertyHistory.status}
+    >
       <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
         Separate from tax/assessed-value section
         {countyDisplayName(countyName) ? ` · ${countyDisplayName(countyName)}` : ""}
@@ -1184,7 +1236,11 @@ function ParcelTaxSection({
   const data = parcelTax.data;
   if (!data) {
     return (
-      <Section title="Parcel tax & iMap" status={parcelTax.status}>
+      <Section
+        id="report-section-parcelTax"
+        title="Parcel tax & iMap"
+        status={parcelTax.status}
+      >
         <p>{parcelTax.note}</p>
         <SourceLine source={parcelTax.source} />
       </Section>
@@ -1195,7 +1251,7 @@ function ParcelTaxSection({
   const countyLabel = countyDisplayName(county);
 
   return (
-    <Section title="Parcel tax & iMap" status={parcelTax.status}>
+    <Section id="report-section-parcelTax" title="Parcel tax & iMap" status={parcelTax.status}>
       <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
         {countyLabel ?? data.county} · {data.regionCode}
         {data.parcelId ? ` · parcel ${data.parcelId}` : ""}
@@ -1292,7 +1348,7 @@ function HomePriceSection({
           : "Comparison";
 
   return (
-    <Section title="Home price" status={listing.status}>
+    <Section id="report-section-listing" title="Home price" status={listing.status}>
       <p className="text-lg tabular-nums text-[#e8dcc8]">
         {priceLine(
           "Assessed Just Value",
@@ -1381,6 +1437,7 @@ function ClosingCostsSection({
   if (!data || data.applicableToParcel === false || closingCosts.status === "unavailable") {
     return (
       <Section
+        id="report-section-closing"
         title="Closing costs estimate (educational)"
         status={closingCosts.status}
         statusText={data?.applicableToParcel === false ? "not applicable" : undefined}
@@ -1402,7 +1459,11 @@ function ClosingCostsSection({
       : `Educational price basis (${data.priceSource.replace(/_/g, " ")})`;
 
   return (
-    <Section title="Closing costs estimate (educational)" status={closingCosts.status}>
+    <Section
+      id="report-section-closing"
+      title="Closing costs estimate (educational)"
+      status={closingCosts.status}
+    >
       <p className="text-sm text-[#9bb0b8]">
         {data.regionCode} · {data.propertyTypeLabel}
       </p>
@@ -1468,6 +1529,7 @@ function Exchange1031Section({
   if (!data) {
     return (
       <Section
+        id="report-section-exchange1031"
         title="1031 exchange walkthrough (educational/example)"
         status={exchange1031.status}
         statusText="educational/example"
@@ -1480,6 +1542,7 @@ function Exchange1031Section({
 
   return (
     <Section
+      id="report-section-exchange1031"
       title="1031 exchange walkthrough (educational/example)"
       status={exchange1031.status}
       statusText="educational/example"
@@ -1611,15 +1674,21 @@ function Section({
   status,
   children,
   statusText,
+  id,
 }: {
   title: string;
   status: string;
   children: ReactNode;
   /** Optional override for the status chip (e.g. 1031 educational/example). */
   statusText?: string;
+  /** Anchor id for “Prepared from this one search” jump links. */
+  id?: string;
 }) {
   return (
-    <div className="rounded-xl border border-[#e8dcc8]/10 bg-[#0b1c24]/55 p-4">
+    <div
+      id={id}
+      className="scroll-mt-24 rounded-xl border border-[#e8dcc8]/10 bg-[#0b1c24]/55 p-4"
+    >
       <div className="mb-2 flex items-center justify-between gap-2">
         <h4 className="font-medium text-[#e8dcc8]">{title}</h4>
         <span className="text-[11px] uppercase tracking-wide text-[#9bb0b8]">

@@ -1986,3 +1986,10 @@ Truly absent land-use fields do not guess occupancy — gate labeled not applica
 ### Smoke
 
 `npx tsx scripts/smoke-56-commercial-residential.ts` — **110/110 pass** (56 markets × commercial/residential; AS/MP no-assessor) at 2026-12-08 ~01:47 America/Toronto on `6906d93`.
+
+## 2026-12-08 — Prepared-from-search jump links
+
+### Original design / UI decisions
+- Soft-preview “Prepared from this one search” chips numbered and linked to matching unlocked brief sections via `report-section-*` anchors + smooth scroll.
+- Paths: `src/components/FloodFunnel.tsx` (chip strip + Section `id` anchors for flood, evac, hazard bands, hoi, mortgage, utilities, closing, exchange1031, listing, parcelTax, propertyHistory).
+
