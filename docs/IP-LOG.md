@@ -7,6 +7,10 @@
 
 ---
 
+## 2026-12-07 — IA local-evac · still TLS-blocked (no safe AGO alternate)
+
+**Assessor:** Polk live. **Local-evac:** `eoc.iowa.gov` REP subareas remain the only statewide candidate and still fail standard TLS — **no SSL bypass**. Fresh AGO/geodata search: no public DAEC/QCNS/FCNS or HSEMD zone FeatureServer with valid TLS. Butler KYZ templates still empty. Keep `evac: none` / TLS-blocked.
+
 ## 2026-12-07 — AR ADH ANO EPZ zones (full parity)
 
 ### Original code / data-sourcing
