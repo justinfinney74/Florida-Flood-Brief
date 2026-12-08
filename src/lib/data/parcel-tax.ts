@@ -4986,6 +4986,127 @@ async function queryAdaIdValuedNearPoint(
   return null;
 }
 
+const DUPAGE_IL_PARCELS_URL =
+  "https://services.arcgis.com/neJvtQ4PXvnQ86MJ/arcgis/rest/services/AssessmentParcels2024_RealEstateFile2024/FeatureServer/1/query";
+
+async function queryDuPageIlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(DUPAGE_IL_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PROPSTNAME) LIKE '%${safe}%' OR UPPER(CONCAT(PROPSTNUM, ' ', PROPSTNAME)) LIKE '%${safe}%'`,
+  );
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "FCVTOTAL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  const valued = feats.find((f) => {
+    const v = num(readAttr(f.attributes, "FCVTOTAL"));
+    return v != null && v > 0;
+  });
+  return valued?.attributes ?? feats[0]?.attributes ?? null;
+}
+
+async function lookupDuPageIl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "DuPage County IL Assessment parcels (FCVTOTAL)";
+  try {
+    const attrs =
+      (await queryDuPageIlByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(DUPAGE_IL_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No DuPage County parcel with FCVTOTAL matched this address/point.",
+      };
+    }
+    const tot = num(readAttr(attrs, "FCVTOTAL"));
+    const market = tot != null && tot > 0 ? tot : null;
+    const bill = num(readAttr(attrs, "BILLVALUE"));
+    const taxAmt = num(readAttr(attrs, "TAXAMOUNT"));
+    const pid = readAttr(attrs, "PIN");
+    const stnum = readAttr(attrs, "PROPSTNUM");
+    const stname = readAttr(attrs, "PROPSTNAME");
+    const city = readAttr(attrs, "PROPCITY") ?? readAttr(attrs, "MUNICIPALITY");
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const idStr = pid != null ? String(pid).trim() : null;
+    const streetLine =
+      stname != null
+        ? `${stnum != null ? String(stnum).trim() + " " : ""}${String(stname).replace(/\s+/g, " ").trim()}`
+        : null;
+    const situs =
+      streetLine != null
+        ? `${streetLine}${city != null ? `, ${String(city).trim()}, IL` : ", IL"}`
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "DuPage",
+        regionCode: "IL",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: bill != null && bill > 0 ? bill : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+        taxAmountEstimated: false,
+        valuationYear: 2024,
+        history: [
+          {
+            year: 2024,
+            assessedUsd: market,
+            taxableUsd: bill != null && bill > 0 ? bill : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+            note: "DuPage FCVTOTAL fair cash value total — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: readAttr(attrs, "PROPCLASS") != null ? String(readAttr(attrs, "PROPCLASS")) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.dupagecounty.gov/government/departments/supervisor_of_assessments/",
+        imapLabel: idStr ? `DuPage PIN ${idStr}` : "DuPage Assessment",
+        method:
+          "PROPSTNAME address then point query on AssessmentParcels2024_RealEstateFile2024 (FCVTOTAL).",
+        disclaimer:
+          "DuPage FCVTOTAL is fair cash value for assessment — not a listing price or appraisal quote. Confirm with the Supervisor of Assessments. Cook County GIS remains separately blocked.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "DuPage County parcel request failed",
+    };
+  }
+}
+
 async function lookupAdaId(
   lat: number,
   lng: number,
@@ -9507,6 +9628,10 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "UT") {
     return lookupSaltLakeUt(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "IL") {
+    return lookupDuPageIl(input.lat, input.lng, input.address);
   }
 
   if (input.regionCode === "ID") {

@@ -12,6 +12,7 @@ import { georgia } from "./georgia";
 import { guam } from "./guam";
 import { hawaii } from "./hawaii";
 import { idaho } from "./idaho";
+import { illinois } from "./illinois";
 import { louisiana } from "./louisiana";
 import { maine } from "./maine";
 import { maryland } from "./maryland";
@@ -20,6 +21,7 @@ import { michigan } from "./michigan";
 import { minnesota } from "./minnesota";
 import { mississippi } from "./mississippi";
 import { missouri } from "./missouri";
+import { newHampshire } from "./new-hampshire";
 import { newJersey } from "./new-jersey";
 import { newYork } from "./new-york";
 import { northCarolina } from "./north-carolina";
@@ -76,8 +78,10 @@ export const nationalConfig: NationalConfig = {
     AZ: arizona,
     CO: colorado,
     ID: idaho,
+    IL: illinois,
     MI: michigan,
     MO: missouri,
+    NH: newHampshire,
     OH: ohio,
     PA: pennsylvania,
     TN: tennessee,

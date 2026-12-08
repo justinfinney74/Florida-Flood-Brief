@@ -62,7 +62,7 @@ const SPECS: FederalSpec[] = [
   // HI moved to hawaii.ts (State GIS tsunami evacuation) — keep out of federal-only spread
   // ID moved to idaho.ts (Boise County evacuation zones) — keep out of federal-only spread
   { code: "IA", name: "Iowa", stateFips: "19", bbox: { minLng: -96.64, minLat: 40.38, maxLng: -90.14, maxLat: 43.5 }, note: "Assessor Polk live; local-evac documented-none (Polk EOC = shelters/sirens/NFHL only; Boone hazmat buffers ≠ community zones). Do not invent." },
-  { code: "IL", name: "Illinois", stateFips: "17", bbox: { minLng: -91.51, minLat: 36.97, maxLng: -87.02, maxLat: 42.51 }, note: "Local-evac documented-none; Cook assessor GIS still timeout-blocked. Do not invent." },
+  // IL moved to illinois.ts (IEMA Quad Cities/Clinton EPZ + DuPage FCVTOTAL) — keep out of federal-only spread
   { code: "IN", name: "Indiana", stateFips: "18", bbox: { minLng: -88.1, minLat: 37.77, maxLng: -84.78, maxLat: 41.76 }, note: "Assessor Marion live; local-evac documented-none (no public Indy/IDHS zone polygons). Do not invent." },
   { code: "KS", name: "Kansas", stateFips: "20", bbox: { minLng: -102.05, minLat: 36.99, maxLng: -94.59, maxLat: 40.0 }, note: "Assessor Shawnee live; local-evac documented-none (no KDEM/county community zone FeatureServer). Do not invent." },
   { code: "KY", name: "Kentucky", stateFips: "21", bbox: { minLng: -89.57, minLat: 36.5, maxLng: -81.96, maxLat: 39.15 }, note: "Assessor Boone PVA live; local-evac documented-none (EPA Applegate Superfund ≠ community zones). Do not invent." },
@@ -74,7 +74,7 @@ const SPECS: FederalSpec[] = [
   { code: "MT", name: "Montana", stateFips: "30", bbox: { minLng: -116.05, minLat: 44.36, maxLng: -104.04, maxLat: 49.0 }, note: "Assessor DNRC live; local-evac documented-none (routes/incident only). Do not invent." },
   { code: "NE", name: "Nebraska", stateFips: "31", bbox: { minLng: -104.05, minLat: 39.99, maxLng: -95.31, maxLat: 43.0 }, note: "Assessor Douglas live; local-evac documented-none (Cooper EPZ letter wedges only / no subarea FeatureServer). Do not invent." },
   { code: "NV", name: "Nevada", stateFips: "32", bbox: { minLng: -120.01, minLat: 35.0, maxLng: -114.04, maxLat: 42.0 }, note: "Assessor Clark live; local-evac documented-none (Nevada County CA Genasys false positives only). Do not invent." },
-  { code: "NH", name: "New Hampshire", stateFips: "33", bbox: { minLng: -72.56, minLat: 42.7, maxLng: -70.7, maxLat: 45.31 }, note: "On hold: assessor Manchester live; hurricane letter-zone local-evac documented-none — do not continue NH audit this wave." },
+  // NH moved to new-hampshire.ts (Seabrook protective-action sectors) — keep out of federal-only spread
   // NJ moved to new-jersey.ts (HES 2020 hurricane evacuation) — keep out of federal-only spread
   { code: "NM", name: "New Mexico", stateFips: "35", bbox: { minLng: -109.05, minLat: 31.33, maxLng: -103.0, maxLat: 37.0 }, note: "Assessor Bernalillo live; local-evac documented-none (Los Alamos routes; Bernalillo CWPP communities ≠ zones). Do not invent." },
   // NY moved to new-york.ts (NYC/Nassau/Suffolk hurricane evacuation) — keep out of federal-only spread

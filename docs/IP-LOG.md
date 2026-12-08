@@ -7,6 +7,36 @@
 
 ---
 
+## 2026-12-07 — IL IEMA Quad Cities / Clinton EPZ + DuPage FCVTOTAL (remaining-16)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/illinois.ts` | Layered IEMA `QuadCities` SubArea_ALL/99 + `Clinton` SubArea_ALL/49 |
+| `src/lib/data/parcel-tax.ts` | `lookupDuPageIl` — `AssessmentParcels2024_RealEstateFile2024` FCVTOTAL |
+| `src/lib/regions/index.ts` / `federal-only.ts` | IL promoted; Cook GIS remains blocked (DuPage flagship) |
+
+Smoke: Cordova → SubArea 3; Clinton → 7; Chicago → none; Wheaton FCVTOTAL 99720.  
+**Parity:** IL assessor ✓ (DuPage) · local IEMA EPZ ✓ → **full parity**.
+
+## 2026-12-07 — NH Seabrook protective-action sectors (remaining-16)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/new-hampshire.ts` | `Protective_Action_Sectors` FeatureServer/0; level=`ZONE` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | NH promoted (hold lifted for nuclear EPZ layer) |
+
+Smoke: Seabrook → ZONE A; Manchester → none (disclosed). Assessor Manchester TotalValuation live.  
+**Parity:** NH assessor ✓ · local Seabrook EPZ ✓ → **full parity**. Hurricane letter zones still unpublished — not invented.
+
+## 2026-12-07 — AR + IA remaining-16 revisit · still documented-none
+
+**Arkansas:** Re-audit — fallout shelters / no community zone or ANO EPZ FeatureServer. Assessor CAMP live. Keep `evac: none`.  
+**Iowa:** Re-audit — no community / Duane Arnold EPZ subarea FeatureServer. Assessor Polk live. Keep `evac: none`.
+
 ## 2026-12-07 — WY Washakie County evacuation zones (29-state gap)
 
 ### Original code / data-sourcing

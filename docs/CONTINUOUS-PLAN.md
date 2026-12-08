@@ -183,21 +183,21 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Mandate:** full parity (assessor + local evac) for all **56** — federal-only is incomplete  
 - **Assessor live (50 states + DC):** AK, AL, AR, AZ, CA, CO, CT, DE, FL, GA, **HI (+Honolulu ASMTGIS)**, IA, ID, IN, **KY (+Boone PVA)**, KS, LA, MA, MD, **ME (+GeoLibrary ADB)**, MI, MN, MO, MS, **MT (+DNRC)**, NC, **ND (+Fargo)**, NE, **NH (+Manchester)**, NJ, NM, NV, NY, OH, OK, OR, PA, RI, SC, **SD (+Minnehaha)**, TN, TX, UT, VA, VT, WA, WI, **WV (+Kanawha)**, **WY (+DOR 2026)** + **DC OTR**  
 - **Local evac polygons (39):** AK, AL, **AZ (DEMA Emergency Evacuation Zones)**, CA, **CO (El Paso / Gilpin / San Juan)**, CT, **DC (HSEMA block-group routes)**, DE, FL, GA, **GU (GovGuamGIS tsunami)**, HI, **ID (Boise County)**, LA, MA, MD, **ME (MEMA Know Your Zone)**, **MI (MSP SEOC nuclear EPZ)**, **MN (Arrowhead counties)**, **MO (Callaway EPZ subareas)**, **MP (PCRP tsunami)**, MS, NJ, NY, NC, **OH (Davis-Besse EPZ)**, OR, **PA (PEMA Nuclear EPZ)**, **PR (tsunami desalojo)**, RI, SC, **TN (TEMA SQN/WBN/ORR)**, TX, **UT (Davis/Draper/UFA)**, VA, **VI (USVI_Tsunami)**, WA, **WI (WEM Point Beach EPZ)**, **WY (Washakie)**  
-- **Full parity (both):** AK, AL, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **ID**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, NJ, NY, NC, **OH**, OR, **PA**, **PR**, RI, SC, **TN**, TX, **UT**, VA, **VI**, WA, **WI**, **WY** (38). MP local-evac ✓ · assessor ✗.  
-- **29-state gap:** **COMPLETE for active queue** — full parity or documented-none for every market except **VT (parked)** / **NH (on hold)** / **AS** remaining. Documented-none: AR, IA, IL, IN, KS, KY, MT, ND, NE, NM, NV, OK, SD, WV (+ NH).  
-- **Next (one market at a time):** American Samoa (AS) local-evac + assessor; MP assessor; IL Cook retry; revisit documented-none if new public polygons appear  
-- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; **PR SIGEJP geometry download parked** (assessor uses Catastro proxy instead); Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship used); **VT parked**; **NH on hold**; documented-none inland markets without public polygons; counsel 68; Vercel 54; secrets 27  
-- **Persistence:** plan-runner + `real-estate-plan-auto-advance`  
-- **Last updated:** 2026-12-07 ~22:12 America/Toronto · **WI** + **WY** full parity; **WV** documented-none; **29-state gap closed**; next **AS**  
+- **Full parity (both):** AK, AL, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **ID**, **IL**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, **NH**, NJ, NY, NC, **OH**, OR, **PA**, **PR**, RI, SC, **TN**, TX, **UT**, VA, **VI**, WA, **WI**, **WY** (40). MP local-evac ✓ · assessor ✗.  
+- **Remaining-16 revisit:** **AR/IA documented-none (reaffirmed)**; **IL + NH full parity**; next IN → KS → KY → MT → ND → NE → NM → NV → OK → SD → VT → WV → AS.  
+- **Next (one market at a time):** Indiana (IN) then continue remaining documented-none revisits; AS; MP assessor  
+- **Blocked/deferred:** Cook IL timeout (DuPage flagship used); Shelby TN Cloudflare; Travis no values; **PR SIGEJP geometry download parked**; Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship used); **VT parked pending polygons**; documented-none inland markets; counsel 68; Vercel 54; secrets 27  
+- **Persistence:** plan-runner + `real-estate-plan-auto-advance` (timer push; no poll)  
+- **Last updated:** 2026-12-07 ~22:00 America/Toronto · **IL** + **NH** full parity; AR/IA reaffirmed none; next **IN**  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
 
-IL + **AS, MP** (GU/VI/PR assessors done; all 50 states + DC have an assessor flagship except Cook IL still timeout-blocked)
+**AS, MP** (Cook IL still timeout-blocked; DuPage IL flagship live)
 
 ## Local-evac backlog (still `evac: none` or pending)
 
-**AR (documented-none)**, AS, **IA (documented-none)**, **IL (documented-none)**, **IN (documented-none)**, **KS (documented-none)**, **KY (documented-none)**, **MT (documented-none)**, **ND (documented-none)**, **NE (documented-none)**, **NH (on hold)**, **NM (documented-none)**, **NV (documented-none)**, **OK (documented-none)**, **SD (documented-none)**, **VT (parked)**, **WV (documented-none)** (+ revisit documented-none markets)
+**AR (documented-none)**, AS, **IA (documented-none)**, **IN (documented-none)**, **KS (documented-none)**, **KY (documented-none)**, **MT (documented-none)**, **ND (documented-none)**, **NE (documented-none)**, **NM (documented-none)**, **NV (documented-none)**, **OK (documented-none)**, **SD (documented-none)**, **VT (parked)**, **WV (documented-none)** (+ revisit)
 
 ## Mortgage rates (nationwide)
 
