@@ -163,7 +163,7 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 | 2026-12-07 | Maine assessor values | **Resolved:** Maine GeoLibrary Organized Towns ADB (layer 9) exposes `LAND_VAL`/`BLDG_VAL`; join from polygon layer 10 on `GEOCODE`+`MAP_BK_LOT`. Portland smoke live. |
 | 2026-12-07 | New Hampshire assessor values | **Resolved:** City of Manchester `BaseMapB_WM` parcels MapServer/3 exposes `TotalValuation` / LandValuation / BuildingsImprovementsValuation (public). |
 | 2026-12-07 | Oklahoma County assessor GIS | `gis.oklahomacounty.org` / `maps.oklahomacounty.org` DNS NXDOMAIN. **Resolved:** public AGO `TaxParcelsPublics_view` FeatureServer (`services8.arcgis.com/.../euhkr1dAJeQBIjV0`) + `okassessor.oklahomacounty.org` Property_Information MapServer/3 also reachable; adapter uses AGO view. |
-| 2026-12-07 | VT local evac polygons | **Revisited:** town (Burlington GIS), ANR Maps, VT Open Geodata Hub, university/federated hits, NFHL/SFHA/dam inundation — still **no** official VT evacuation-zone polygons (hub “evacuation” hits are non-VT). **Mitigated:** keep `evac: none` + NRI/NFHL; queued for revisit. |
+| 2026-12-07 | VT local evac polygons | **Parked (not active):** exhaustive town/state/federal/university/county audit found **no** official VT evacuation-zone polygons. Keep `evac: none` + NRI/NFHL. **Resume only when** VEM/town publishes official polygons — do not invent from NFHL/dam inundation. |
 | 2026-12-07 | DC local evac polygons | **Resolved:** DCGIS_APPS `Evacuation_Route_Map` layer 2 = census block-group → `EVAC_ID2` route assignment (not buffered lines). Wired with disclosure; route NAME resolved from Public Safety layer 8. |
 | 2026-12-07 | HI assessor values | **Resolved:** Honolulu CadastralTables ASMTGIS (`landvalue`/`buildingvalue`/`tnettaxval`) via LEGDAT_ADDRESS / All_Parcels TMK join. |
 | 2026-12-07 | ND Cass assessor values | Cass OpenData Tax Parcels remain value-less. **Resolved (flagship):** City of Fargo `FargoParcels` FeatureServer exposes `TotalValue` / LandValue+BldgValue. |
@@ -175,12 +175,12 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Production:** https://florida-flood-brief.vercel.app  
 - **Mandate:** full parity (assessor + local evac) for all **56** — federal-only is incomplete  
 - **Assessor live (50 states + DC):** AK, AL, AR, AZ, CA, CO, CT, DE, FL, GA, **HI (+Honolulu ASMTGIS)**, IA, ID, IN, **KY (+Boone PVA)**, KS, LA, MA, MD, **ME (+GeoLibrary ADB)**, MI, MN, MO, MS, **MT (+DNRC)**, NC, **ND (+Fargo)**, NE, **NH (+Manchester)**, NJ, NM, NV, NY, OH, OK, OR, PA, RI, SC, **SD (+Minnehaha)**, TN, TX, UT, VA, VT, WA, WI, **WV (+Kanawha)**, **WY (+DOR 2026)** + **DC OTR**  
-- **Local evac polygons (22):** AK, AL, CA, CT, **DC (HSEMA block-group routes)**, DE, FL, GA, HI, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, WA  
-- **Full parity (both):** AK, AL, CA, CT, **DC**, DE, FL, GA, **HI**, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, WA (22).  
-- **Next (one market at a time):** territories PR/AS/MP; GU/VI local-evac; IL Cook retry; inland/VT evac only if real public polygons appear  
-- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM; Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship used); **VT** + inland assessor-only lack public evac polygons; counsel 68; Vercel 54; secrets 27  
+- **Local evac polygons (23):** AK, AL, CA, CT, **DC (HSEMA block-group routes)**, DE, FL, GA, HI, LA, MA, MD, MS, NJ, NY, NC, OR, **PR (tsunami desalojo)**, RI, SC, TX, VA, WA  
+- **Full parity (both):** AK, AL, CA, CT, **DC**, DE, FL, GA, **HI**, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, WA (22). PR local-evac ✓ · assessor ✗.  
+- **Next (one market at a time):** GU/VI local-evac; AS/MP; IL Cook retry; inland parked/blocked markets only if real public polygons appear  
+- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM; Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship used); **VT parked** (waiting on official evac polygons); inland assessor-only lack public evac polygons; counsel 68; Vercel 54; secrets 27  
 - **Persistence:** plan-runner + `real-estate-plan-auto-advance`  
-- **Last updated:** 2026-12-07 ~19:10 America/Toronto · **GU** + **VI** assessors live; **VT** evac still blocked  
+- **Last updated:** 2026-12-07 ~19:15 America/Toronto · **VT parked**; **PR** tsunami desalojo started/wired  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
@@ -189,7 +189,7 @@ IL + **PR, AS, MP** (GU/VI assessors done; all 50 states + DC have an assessor f
 
 ## Local-evac backlog (still `evac: none` or pending)
 
-AR, AS, AZ, CO, GU, IA, ID, IL, IN, KS, KY, ME, MI, MN, MO, MP, MT, ND, NE, NH, NM, NV, OH, OK, PA, PR, SD, TN, UT, VI, VT, WI, WV, WY (+ revisit documented-none markets)
+AR, AS, AZ, CO, GU, IA, ID, IL, IN, KS, KY, ME, MI, MN, MO, MP, MT, ND, NE, NH, NM, NV, OH, OK, PA, SD, TN, UT, VI, **VT (parked)**, WI, WV, WY (+ revisit documented-none markets)
 
 ## Mortgage rates (nationwide)
 

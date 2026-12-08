@@ -16,6 +16,7 @@ import { newJersey } from "./new-jersey";
 import { newYork } from "./new-york";
 import { northCarolina } from "./north-carolina";
 import { oregon } from "./oregon";
+import { puertoRico } from "./puerto-rico";
 import { rhodeIsland } from "./rhode-island";
 import { southCarolina } from "./south-carolina";
 import { texas } from "./texas";
@@ -57,6 +58,7 @@ export const nationalConfig: NationalConfig = {
     HI: hawaii,
     AK: alaska,
     DC: districtOfColumbia,
+    PR: puertoRico,
   },
 };
 

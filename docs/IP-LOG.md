@@ -7,6 +7,22 @@
 
 ---
 
+## 2026-12-07 — PR tsunami desalojo (evac deepen) · VT parked
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/puerto-rico.ts` | Tsunami desalojo `PR_Tsunami_Evacuation_Zones` / Zonas_Desalojo_ALL; fixed level Tsunami Evacuation Zone |
+| `src/lib/regions/index.ts` / `federal-only.ts` | PR promoted from federal-only |
+
+Smoke: San Juan coast (−66.105, 18.466) → hit (Municipio San Juan); inland Cayey → none.  
+**Parity:** PR assessor ✗ (CRIM values still absent) · local tsunami evac ✓.
+
+### VT parked (same turn)
+
+Exhaustive audit complete — no official VT evacuation polygons. **Parked** awaiting new official GIS; not actively worked. Do not proxy NFHL/dam inundation as evacuation.
+
 ## 2026-12-07 — VI CaptureCAMA TotalValue (territory deepen)
 
 ### Original code / data-sourcing
