@@ -24,6 +24,7 @@ import { newJersey } from "./new-jersey";
 import { newYork } from "./new-york";
 import { northCarolina } from "./north-carolina";
 import { northernMarianaIslands } from "./northern-mariana-islands";
+import { ohio } from "./ohio";
 import { oregon } from "./oregon";
 import { puertoRico } from "./puerto-rico";
 import { rhodeIsland } from "./rhode-island";
@@ -72,6 +73,7 @@ export const nationalConfig: NationalConfig = {
     ID: idaho,
     MI: michigan,
     MO: missouri,
+    OH: ohio,
     DC: districtOfColumbia,
     PR: puertoRico,
     GU: guam,

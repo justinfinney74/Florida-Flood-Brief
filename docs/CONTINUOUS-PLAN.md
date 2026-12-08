@@ -182,13 +182,13 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Production:** https://florida-flood-brief.vercel.app  
 - **Mandate:** full parity (assessor + local evac) for all **56** — federal-only is incomplete  
 - **Assessor live (50 states + DC):** AK, AL, AR, AZ, CA, CO, CT, DE, FL, GA, **HI (+Honolulu ASMTGIS)**, IA, ID, IN, **KY (+Boone PVA)**, KS, LA, MA, MD, **ME (+GeoLibrary ADB)**, MI, MN, MO, MS, **MT (+DNRC)**, NC, **ND (+Fargo)**, NE, **NH (+Manchester)**, NJ, NM, NV, NY, OH, OK, OR, PA, RI, SC, **SD (+Minnehaha)**, TN, TX, UT, VA, VT, WA, WI, **WV (+Kanawha)**, **WY (+DOR 2026)** + **DC OTR**  
-- **Local evac polygons (33):** AK, AL, **AZ (DEMA Emergency Evacuation Zones)**, CA, **CO (El Paso / Gilpin / San Juan)**, CT, **DC (HSEMA block-group routes)**, DE, FL, GA, **GU (GovGuamGIS tsunami)**, HI, **ID (Boise County)**, LA, MA, MD, **ME (MEMA Know Your Zone)**, **MI (MSP SEOC nuclear EPZ)**, **MN (Arrowhead counties)**, **MO (Callaway EPZ subareas)**, **MP (PCRP tsunami)**, MS, NJ, NY, NC, OR, **PR (tsunami desalojo)**, RI, SC, TX, VA, **VI (USVI_Tsunami)**, WA  
-- **Full parity (both):** AK, AL, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **ID**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, NJ, NY, NC, OR, **PR**, RI, SC, TX, VA, **VI**, WA (32). MP local-evac ✓ · assessor ✗.  
-- **29-state gap remaining (local-evac):** **AR (documented-none)**, **IA (documented-none)**, **IL (documented-none; Cook assessor blocked)**, **IN (documented-none)**, **KS (documented-none)**, **KY (documented-none)**, MT, ND, NE, **NH (on hold / documented-none)**, NM, NV, OH, OK, PA, SD, TN, UT, **VT (parked)**, WI, WV, WY — plus AS. Assessor live except Cook IL.  
-- **Next (one market at a time):** Montana (MT) next; continue inland gap only with real public polygons; AS; MP assessor; IL Cook retry  
-- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; **PR SIGEJP geometry download parked** (assessor uses Catastro proxy instead); Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship used); **VT parked**; **NH on hold**; **AR/IA/IL/IN/KS/KY documented-none**; inland markets without public evac polygons; counsel 68; Vercel 54; secrets 27  
+- **Local evac polygons (34):** AK, AL, **AZ (DEMA Emergency Evacuation Zones)**, CA, **CO (El Paso / Gilpin / San Juan)**, CT, **DC (HSEMA block-group routes)**, DE, FL, GA, **GU (GovGuamGIS tsunami)**, HI, **ID (Boise County)**, LA, MA, MD, **ME (MEMA Know Your Zone)**, **MI (MSP SEOC nuclear EPZ)**, **MN (Arrowhead counties)**, **MO (Callaway EPZ subareas)**, **MP (PCRP tsunami)**, MS, NJ, NY, NC, **OH (Davis-Besse EPZ)**, OR, **PR (tsunami desalojo)**, RI, SC, TX, VA, **VI (USVI_Tsunami)**, WA  
+- **Full parity (both):** AK, AL, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **ID**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, NJ, NY, NC, **OH**, OR, **PR**, RI, SC, TX, VA, **VI**, WA (33). MP local-evac ✓ · assessor ✗.  
+- **29-state gap remaining (local-evac):** **AR (documented-none)**, **IA (documented-none)**, **IL (documented-none; Cook assessor blocked)**, **IN (documented-none)**, **KS (documented-none)**, **KY (documented-none)**, **MT (documented-none)**, **ND (documented-none)**, **NE (documented-none)**, **NH (on hold / documented-none)**, **NM (documented-none)**, **NV (documented-none)**, OK, PA, SD, TN, UT, **VT (parked)**, WI, WV, WY — plus AS. Assessor live except Cook IL.  
+- **Next (one market at a time):** Oklahoma (OK) next; continue inland gap only with real public polygons; AS; MP assessor; IL Cook retry  
+- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; **PR SIGEJP geometry download parked** (assessor uses Catastro proxy instead); Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship used); **VT parked**; **NH on hold**; **AR/IA/IL/IN/KS/KY/MT/ND/NE/NM/NV documented-none**; inland markets without public evac polygons; counsel 68; Vercel 54; secrets 27  
 - **Persistence:** plan-runner + `real-estate-plan-auto-advance`  
-- **Last updated:** 2026-12-07 ~21:40 America/Toronto · **MO** + **MI** full parity; next **MT**  
+- **Last updated:** 2026-12-07 ~21:50 America/Toronto · **OH** full parity; **MT–NV** documented-none batch; next **OK**  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
@@ -197,7 +197,7 @@ IL + **AS, MP** (GU/VI/PR assessors done; all 50 states + DC have an assessor fl
 
 ## Local-evac backlog (still `evac: none` or pending)
 
-**AR (documented-none)**, AS, **IA (documented-none)**, **IL (documented-none)**, **IN (documented-none)**, **KS (documented-none)**, **KY (documented-none)**, MT, ND, NE, **NH (on hold)**, NM, NV, OH, OK, PA, SD, TN, UT, **VT (parked)**, WI, WV, WY (+ revisit documented-none markets)
+**AR (documented-none)**, AS, **IA (documented-none)**, **IL (documented-none)**, **IN (documented-none)**, **KS (documented-none)**, **KY (documented-none)**, **MT (documented-none)**, **ND (documented-none)**, **NE (documented-none)**, **NH (on hold)**, **NM (documented-none)**, **NV (documented-none)**, OK, PA, SD, TN, UT, **VT (parked)**, WI, WV, WY (+ revisit documented-none markets)
 
 ## Mortgage rates (nationwide)
 

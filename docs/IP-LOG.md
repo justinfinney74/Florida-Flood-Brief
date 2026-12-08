@@ -7,6 +7,27 @@
 
 ---
 
+## 2026-12-07 — OH Davis-Besse Nuclear EPZ subareas (29-state gap)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/ohio.ts` | `Davis_Besse_EPZ_Subareas_2019` FeatureServer/0; level=`Name`, description=`Desciption` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | OH promoted from federal-only |
+
+Smoke: Oak Harbor → SUB AREA 5; Port Clinton → SUB-AREA 9; Columbus → none (disclosed).  
+**Parity:** OH assessor ✓ (Franklin Auditor) · local Davis-Besse EPZ ✓ → **full parity**.
+
+## 2026-12-07 — MT/ND/NE/NM/NV local-evac audits (29-state gap) · no public polygons
+
+**Montana:** Jefferson Co routes + Lolo Peak incident only — no community zone FeatureServer. Assessor DNRC live.  
+**North Dakota:** AGO “Cass County Evacuation Zones” geolocates to Cass **MN**, not ND. Assessor Fargo live.  
+**Nebraska:** No Omaha/Douglas/Genasys zone FeatureServer; Cooper EPZ letter wedges only (no subarea layer). Assessor Douglas live.  
+**New Mexico:** Los Alamos EMA = routes/shelters; Bernalillo CWPP = communities-at-risk / route risk — not evacuation zones. Assessor Bernalillo live.  
+**Nevada:** Hits are Nevada County **CA** Genasys. Assessor Clark live.  
+Keep `evac: none` for all five; do not invent.
+
 ## 2026-12-07 — MO Callaway Nuclear EPZ subareas (29-state gap)
 
 ### Original code / data-sourcing
