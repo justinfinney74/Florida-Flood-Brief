@@ -13,6 +13,7 @@ import { louisiana } from "./louisiana";
 import { maine } from "./maine";
 import { maryland } from "./maryland";
 import { massachusetts } from "./massachusetts";
+import { minnesota } from "./minnesota";
 import { mississippi } from "./mississippi";
 import { newJersey } from "./new-jersey";
 import { newYork } from "./new-york";
@@ -67,6 +68,7 @@ export const nationalConfig: NationalConfig = {
     VI: virginIslands,
     MP: northernMarianaIslands,
     ME: maine,
+    MN: minnesota,
   },
 };
 

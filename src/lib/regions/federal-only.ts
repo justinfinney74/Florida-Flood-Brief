@@ -69,7 +69,7 @@ const SPECS: FederalSpec[] = [
   // ME moved to maine.ts (MEMA Know Your Zone hurricane evacuation) — keep out of federal-only spread
   // MA moved to massachusetts.ts (MassGIS / MEMA hurricane evacuation) — keep out of federal-only spread
   { code: "MI", name: "Michigan", stateFips: "26", bbox: { minLng: -90.42, minLat: 41.7, maxLng: -82.41, maxLat: 48.31 } },
-  { code: "MN", name: "Minnesota", stateFips: "27", bbox: { minLng: -97.24, minLat: 43.5, maxLng: -89.49, maxLat: 49.38 } },
+  // MN moved to minnesota.ts (Arrowhead county evacuation polygons) — keep out of federal-only spread
   { code: "MO", name: "Missouri", stateFips: "29", bbox: { minLng: -95.77, minLat: 35.99, maxLng: -89.1, maxLat: 40.61 } },
   { code: "MT", name: "Montana", stateFips: "30", bbox: { minLng: -116.05, minLat: 44.36, maxLng: -104.04, maxLat: 49.0 }, note: "Phase 24 Wave C: wildfire WUI / winter; HOI/closing/utilities profiles." },
   { code: "NE", name: "Nebraska", stateFips: "31", bbox: { minLng: -104.05, minLat: 39.99, maxLng: -95.31, maxLat: 43.0 }, note: "Phase 24 Wave B: Plains hail/convective; HOI/closing/utilities profiles; no local evac polygons." },

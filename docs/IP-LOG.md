@@ -7,6 +7,31 @@
 
 ---
 
+## 2026-12-07 — PR CRIM Catastro Digital assessor (TOTALVAL)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCrimPr` via Catastro Digital portal proxy → `Parcelario/Parcelas/MapServer/654` (`LAND`/`STRUCTURE`/`MACHINERY`/`TOTALVAL`/`TAXABLE`) |
+| `src/lib/regions/puerto-rico.ts` | Coverage note: assessor live |
+
+Smoke: San Juan point (−66.1057, 18.4663) → catastro `040-014-160-19-000`, TOTALVAL ≈ $2.02M; Culebra `477-000-001-09-000` → $7,731.  
+**Parity:** PR assessor ✓ · local tsunami evac ✓ → **full parity**.  
+Note: SIGEJP geometry mirror remains parked; values come from Catastro portal proxy (not sigejp).
+
+## 2026-12-07 — MN Arrowhead county evacuation zones (29-state gap)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/minnesota.ts` | St. Louis `Evacuation_Zones_public` (Name); Lake `Evacuation_Zones_Public` (EvacuationZone); Cook MN public view layer 3 (Zone) |
+| `src/lib/regions/index.ts` / `federal-only.ts` | MN promoted from federal-only |
+
+Smoke: Duluth → Downtown Duluth; Two Harbors → City of Two Harbors-2; Grand Marais → Grand Marais 3; Minneapolis → none.  
+**Parity:** MN assessor ✓ (Hennepin EMV) · local Arrowhead evac ✓ → **full parity** (metro disclosed none until a public layer appears).
+
 ## 2026-12-07 — NH local-evac audit (29-state gap) · no public polygons
 
 Searched NH GRANIT / HSEM / AGO for hurricane or coastal letter-zone FeatureServers. Public layers are coastal flood-risk / SLR / Seabrook nuclear plume&EPZ radii — **not** statewide hurricane evacuation-zone polygons. Do not invent from NFHL or Seabrook plumes.  
