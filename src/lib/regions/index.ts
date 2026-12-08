@@ -14,6 +14,7 @@ import { guam } from "./guam";
 import { hawaii } from "./hawaii";
 import { idaho } from "./idaho";
 import { illinois } from "./illinois";
+import { iowa } from "./iowa";
 import { kansas } from "./kansas";
 import { louisiana } from "./louisiana";
 import { maine } from "./maine";
@@ -83,6 +84,7 @@ export const nationalConfig: NationalConfig = {
     CO: colorado,
     ID: idaho,
     IL: illinois,
+    IA: iowa,
     KS: kansas,
     MI: michigan,
     MO: missouri,

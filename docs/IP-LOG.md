@@ -7,6 +7,19 @@
 
 ---
 
+## 2026-12-07 — IA HSEMD REP subareas via AGO (full parity · TLS-safe)
+
+### Original code / data-sourcing
+
+| Path | Change |
+|------|--------|
+| `src/lib/regions/iowa.ts` | IowaHSEMD AGO `subareas` FeatureServer/0 (`Facility` DAEC/QCNS/FCNS + `Subarea`) |
+| `src/lib/regions/index.ts` / `federal-only.ts` | IA promoted |
+
+**TLS:** Uses `services6.arcgis.com` (valid cert). **Does not** call `eoc.iowa.gov` (CERT_VERIFY_FAILED; no bypass).  
+Smoke: Palo → 1; Cedar Rapids → 23; Center Point → 9; Des Moines → none. Status unused.  
+**Parity:** IA assessor ✓ (Polk) · local HSEMD REP ✓ → **full parity**.
+
 ## 2026-12-07 — AS + MP remaining-14 close · still open/blocked
 
 **AS:** ASDOC public GIS (villages/soils/flood zones/setbacks) — **no ASEMA evacuation-zone FS**; FEMA `AS_Tsunami_Inundation_Converted` still flow-depth only; **no CAMA/value parcel FS**. Keep `evac: none`; assessor open.  

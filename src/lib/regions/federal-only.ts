@@ -61,7 +61,7 @@ const SPECS: FederalSpec[] = [
   // DC moved to district-of-columbia.ts (HSEMA block-group → route assignment) — keep out of federal-only spread
   // HI moved to hawaii.ts (State GIS tsunami evacuation) — keep out of federal-only spread
   // ID moved to idaho.ts (Boise County evacuation zones) — keep out of federal-only spread
-  { code: "IA", name: "Iowa", stateFips: "19", bbox: { minLng: -96.64, minLat: 40.38, maxLng: -90.14, maxLat: 43.5 }, note: "Assessor Polk live; local-evac blocked — eoc.iowa.gov Public/rep_public subareas fails standard TLS (CERT_VERIFY_FAILED); no SSL bypass. AGO/geodata.iowa.gov + Butler Know Your Zone templates empty or routes-only. Do not invent." },
+  // IA moved to iowa.ts (HSEMD AGO-hosted REP subareas + Polk assessor) — keep out of federal-only spread
   // IL moved to illinois.ts (IEMA Quad Cities/Clinton EPZ + DuPage FCVTOTAL) — keep out of federal-only spread
   { code: "IN", name: "Indiana", stateFips: "18", bbox: { minLng: -88.1, minLat: 37.77, maxLng: -84.78, maxLat: 41.76 }, note: "Assessor Marion live; local-evac documented-none — IndyGIS Evacuation_Areas_2022 is 500-yr flood rescue/inundation (FloodSource), not community/EPZ zones; IDHS folder empty. Do not invent." },
   // KS moved to kansas.ts (KDEM Wolf Creek EPZ subzones) — keep out of federal-only spread
