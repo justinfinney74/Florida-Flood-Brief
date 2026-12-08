@@ -140,7 +140,7 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 | 93 | done | Parity wave: **AL Mobile**, **MS Hinds**, **LA East Baton Rouge** assessors live — all three full parity with coastal/local evac |
 | 94 | done | Parity wave: VT assessor live / evac parked; MA/NJ/CT/NY/RI/DE/SC/HI/DC/ME/NH full parity landed |
 | 95 | done | Parity wave Midwest/Plains: **IL/KS/IA/NE/AR** full parity; IN/KY/MT/ND/NM/NV/OK/SD/WV documented-none (parked — no retry) |
-| 97 | in_progress | **App finish:** product polish + disclosures for parked markets using already-wired sources only; timer must not re-hunt documented-nones |
+| 97 | in_progress | **App finish:** product polish + disclosures for parked markets using already-wired sources only; timer must not re-hunt documented-nones. **Parity hunts closed at 47/56** (remaining 9 permanently documented-none 2026-12-07). |
 | 96 | done | Parity wave: **DC OTR assessor + HSEMA block-group route assignment** → full parity (disclosed); PR CRIM retry + GU/VI/AS/MP pending |
 | 88 | done | Four-county audit fixes (Galveston state-token + GIS centroid; MD iMAP explicit fields; Cuyahoga valued-neighbor; Davidson Public SQ) — local 26/26 pass |
 | 89 | done | Always-on plan runner: disk queue + tmux worker + resume hook (`scripts/plan-runner/*`) |
