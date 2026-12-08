@@ -19,11 +19,16 @@ export async function POST(req: Request) {
       report.claims.status === "unavailable"
         ? report.claims.note || "NFIP claims sample unavailable for this run."
         : null,
-      report.evacuation.status === "unavailable"
+      report.evacuation.status === "unavailable" || report.evacuation.status === "skipped"
         ? report.evacuation.note || "Evacuation layer unavailable for this parcel."
         : null,
       report.surge.status === "unavailable" || report.surge.status === "skipped"
         ? report.surge.note || null
+        : null,
+      report.parcelTax &&
+      (report.parcelTax.status === "unavailable" || report.parcelTax.status === "skipped") &&
+      report.parcelTax.note
+        ? report.parcelTax.note
         : null,
       report.listing?.status === "estimated" && report.listing.note
         ? report.listing.note
@@ -31,63 +36,77 @@ export async function POST(req: Request) {
     ].filter((n): n is string => Boolean(n));
 
     const hazardBands = report.hazards?.data?.bands ?? [];
+    const emptyHint = (status: string): string =>
+      status === "unavailable" || status === "skipped" ? "not published" : "pending";
+
     /** Soft-preview strip: everything the unified lookup already prepared. */
     const unifiedSections = [
       {
         id: "flood",
         label: "Flood zone",
         ready: report.floodZone.status === "ok" || report.floodZone.status === "estimated",
+        emptyHint: emptyHint(report.floodZone.status),
       },
       {
         id: "evac",
         label: "Evacuation polygon",
         ready:
           report.evacuation.status === "ok" || report.evacuation.status === "estimated",
+        emptyHint: emptyHint(report.evacuation.status),
       },
       ...hazardBands.map((b) => ({
         id: `hazard-${b.id}`,
         label: b.label,
         ready: b.status === "ok" || b.status === "estimated",
+        emptyHint: emptyHint(b.status),
       })),
       {
         id: "hoi",
         label: "Homeowners insurance",
         ready: Boolean(report.homeowners?.data),
+        emptyHint: emptyHint(report.homeowners?.status ?? "skipped"),
       },
       {
         id: "mortgage",
         label: "Mortgage examples",
         ready: Boolean(report.mortgage?.data),
+        emptyHint: emptyHint(report.mortgage?.status ?? "skipped"),
       },
       {
         id: "closing",
         label: "Closing costs",
         ready: Boolean(report.closingCosts?.data),
+        emptyHint: emptyHint(report.closingCosts?.status ?? "skipped"),
       },
       {
         id: "exchange1031",
         label: "1031 notes",
         ready: Boolean(report.exchange1031?.data),
+        emptyHint: emptyHint(report.exchange1031?.status ?? "skipped"),
       },
       {
         id: "listing",
         label: "Listing details",
         ready: Boolean(report.listing?.data),
+        emptyHint: emptyHint(report.listing?.status ?? "skipped"),
       },
       {
         id: "parcelTax",
         label: "Parcel tax / iMap",
         ready: Boolean(report.parcelTax?.data),
+        emptyHint: emptyHint(report.parcelTax?.status ?? "skipped"),
       },
       {
         id: "utilities",
         label: "Utility estimates",
         ready: Boolean(report.utilities?.data),
+        emptyHint: emptyHint(report.utilities?.status ?? "skipped"),
       },
       {
         id: "propertyHistory",
         label: "Property history",
         ready: Boolean(report.propertyHistory?.data?.events?.length),
+        emptyHint: emptyHint(report.propertyHistory?.status ?? "skipped"),
       },
     ];
 

@@ -19,7 +19,13 @@ export async function lookupStormSurge(
 
   const cfg = state.surge;
   if (cfg.kind === "none") {
-    return { status: "skipped", source: cfg.label, note: cfg.note };
+    return {
+      status: "unavailable",
+      source: cfg.label,
+      note:
+        cfg.note ||
+        "No local surge product for this market — educational flood and hazard context still apply.",
+    };
   }
   if (cfg.kind === "from-evacuation") {
     return fromEvac(evacuation, cfg.label, cfg.note);

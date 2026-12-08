@@ -7,6 +7,27 @@
 
 ---
 
+## 2026-12-07 — Territory place geocode (AS/MP smoke)
+
+**Original code**
+- `src/lib/data/geocode.ts` — `geocodeTerritoryPlace` Nominatim place fallback for AS/MP/GU/VI/PR when Census has no street coverage
+- `scripts/smoke-markets.mjs` — Pago Pago / Garapan place addresses + disclosure assertions
+
+**Smoke:** local `47/47` markets OK including AS/MP after fallback.
+
+## 2026-12-07 — App-finish · documented-none empty-record + disclosures
+
+**Original code**
+- `src/lib/regions/federal-only.ts` — user-facing evacuation/surge disclosures (no internal audit jargon in report notes)
+- `src/lib/data/evacuation.ts` / `surge.ts` — kind `none` → `unavailable` so soft-preview sourceNotes surface
+- `src/app/api/report/route.ts` — sourceNotes include evac + parcel-tax empty; unifiedSections `emptyHint`
+- `src/components/FloodFunnel.tsx` — soft-preview “not published”; section status labels
+- `src/lib/data/parcel-tax.ts` — AS/MP structural assessor empty records
+- `src/lib/regions/northern-mariana-islands.ts` — assessor disclosure wording
+
+**UI / empty-record**
+Documented-none markets disclose clearly in soft preview and unlocked brief; empty assessor/evac rows use “not published” rather than silent skip.
+
 ## 2026-12-07 — Final-pass lock · ship 47/56 (remaining 9 documented-none)
 
 **Decision (user cutoff):** One final verification pass only; then permanently park unfindable markets and ship.

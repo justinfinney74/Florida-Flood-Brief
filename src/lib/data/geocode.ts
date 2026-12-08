@@ -113,6 +113,89 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult | n
     const gal = await geocodeGalvestonParcel(withState);
     if (gal && inEnabledMarket(gal.lat, gal.lng, gal.state)) return gal;
   }
+
+  // US territories: Census often has no address coverage; house#-gated Nominatim also
+  // misses place-only queries. Allow place/locality fallback for AS/MP/GU/VI/PR.
+  if (["AS", "MP", "GU", "VI", "PR"].includes(state.code)) {
+    const terr = await geocodeTerritoryPlace(withState, state.code);
+    if (terr && inEnabledMarket(terr.lat, terr.lng, terr.state)) return terr;
+  }
+  return null;
+}
+
+/** Place-level Nominatim for US territories when Census has no address matches. */
+async function geocodeTerritoryPlace(
+  address: string,
+  expectedCode: string,
+): Promise<GeocodeResult | null> {
+  try {
+    const queries = Array.from(
+      new Set([
+        address,
+        address.replace(/\b(AS|MP|GU|VI|PR)\b/gi, (m) => {
+          const map: Record<string, string> = {
+            AS: "American Samoa",
+            MP: "Northern Mariana Islands",
+            GU: "Guam",
+            VI: "US Virgin Islands",
+            PR: "Puerto Rico",
+          };
+          return map[m.toUpperCase()] || m;
+        }),
+      ]),
+    );
+    for (const q of queries) {
+      const url = new URL("https://nominatim.openstreetmap.org/search");
+      url.searchParams.set("format", "jsonv2");
+      url.searchParams.set("addressdetails", "1");
+      url.searchParams.set("limit", "5");
+      url.searchParams.set("countrycodes", "us");
+      url.searchParams.set("q", q);
+      const res = await fetch(url.toString(), {
+        headers: {
+          "User-Agent": "parcel-flood-check/0.1 (territory place geocode)",
+          Accept: "application/json",
+        },
+        next: { revalidate: 86400 },
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as Array<{
+        lat: string;
+        lon: string;
+        display_name: string;
+        address?: {
+          postcode?: string;
+          city?: string;
+          town?: string;
+          village?: string;
+          state?: string;
+        };
+      }>;
+      for (const hit of json) {
+        const lat = Number(hit.lat);
+        const lng = Number(hit.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        const stateCode = nominatimStateCode(hit.address?.state, address);
+        if (stateCode !== expectedCode) continue;
+        if (!inEnabledMarket(lat, lng, stateCode)) continue;
+        return {
+          address: hit.display_name,
+          lat,
+          lng,
+          zip: hit.address?.postcode ?? null,
+          city:
+            hit.address?.city ??
+            hit.address?.town ??
+            hit.address?.village ??
+            null,
+          state: stateCode,
+          provider: "nominatim",
+        };
+      }
+    }
+  } catch {
+    return null;
+  }
   return null;
 }
 

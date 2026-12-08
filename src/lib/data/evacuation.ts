@@ -41,7 +41,15 @@ export async function lookupEvacuationZone(
 
   const { adapter } = picked;
   if (adapter.kind === "none") {
-    return { status: "skipped", source: adapter.label, note: adapter.note };
+    // Documented-none / federal-only: disclose as unavailable (not "skipped")
+    // so soft-preview sourceNotes and report sections surface the note.
+    return {
+      status: "unavailable",
+      source: adapter.label,
+      note:
+        adapter.note ||
+        "No official public local evacuation-zone polygons are published for this market.",
+    };
   }
 
   if (adapter.kind === "arcgis-layered") {

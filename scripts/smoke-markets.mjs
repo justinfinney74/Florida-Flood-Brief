@@ -50,6 +50,11 @@ const cases = [
   { label: "TX Galveston", address: "2100 Strand St, Galveston, TX 77550", expectRegion: "TX" },
   { label: "NC Kill Devil Hills", address: "101 S Virginia Dare Trl, Kill Devil Hills, NC 27948", expectRegion: "NC" },
   { label: "SC Charleston", address: "200 Meeting St, Charleston, SC 29401", expectRegion: "SC" },
+  // Documented-none / federal-only empty-record markets (final-pass lock)
+  { label: "VT Burlington inland", address: "149 Church St, Burlington, VT 05401", expectRegion: "VT" },
+  // Territory place names — Census has no AS/MP street coverage; app uses Nominatim place fallback
+  { label: "AS Pago Pago", address: "Pago Pago, American Samoa", expectRegion: "AS" },
+  { label: "MP Saipan", address: "Garapan, Saipan, Northern Mariana Islands", expectRegion: "MP" },
 ];
 
 async function post(path, body) {
@@ -77,6 +82,41 @@ for (const c of cases) {
     console.error(`FAIL ${c.label}: region=${region} zone=${zone} token=${token}`);
     failed++;
     continue;
+  }
+  // Documented-none markets must disclose empty evacuation (and AS/MP assessor) in soft preview.
+  const documentedNoneEvac = new Set(["IN", "KY", "ND", "NV", "OK", "SD", "VT", "AS"]);
+  if (documentedNoneEvac.has(region)) {
+    const notes = report.json.preview?.sourceNotes || [];
+    const evacSection = (report.json.preview?.unifiedSections || []).find((s) => s.id === "evac");
+    const disclosed = notes.some((n) => /evacuat|ASEMA|polygon/i.test(n));
+    if (!disclosed) {
+      console.error(`FAIL ${c.label}: missing evacuation disclosure in sourceNotes`, notes);
+      failed++;
+      continue;
+    }
+    if (evacSection?.ready || evacSection?.emptyHint !== "not published") {
+      console.error(
+        `FAIL ${c.label}: evac section expected not published, got`,
+        evacSection,
+      );
+      failed++;
+      continue;
+    }
+  }
+  if (region === "AS" || region === "MP") {
+    const notes = report.json.preview?.sourceNotes || [];
+    const taxSection = (report.json.preview?.unifiedSections || []).find((s) => s.id === "parcelTax");
+    const taxDisclosed = notes.some((n) => /assessor|CAMA|property tax|tenure/i.test(n));
+    if (!taxDisclosed) {
+      console.error(`FAIL ${c.label}: missing assessor empty-record disclosure`, notes);
+      failed++;
+      continue;
+    }
+    if (taxSection?.ready || taxSection?.emptyHint !== "not published") {
+      console.error(`FAIL ${c.label}: parcelTax expected not published, got`, taxSection);
+      failed++;
+      continue;
+    }
   }
   const unlock = await post("/api/unlock", {
     searchId: report.json.searchId,

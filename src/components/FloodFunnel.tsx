@@ -16,6 +16,8 @@ type UnifiedSection = {
   id: string;
   label: string;
   ready: boolean;
+  /** Soft-preview empty-state hint: "not published" vs still "pending". */
+  emptyHint?: string;
 };
 
 type Preview = {
@@ -380,7 +382,7 @@ export function FloodFunnel() {
                         }`}
                       >
                         {s.label}
-                        {s.ready ? "" : " · pending"}
+                        {s.ready ? "" : ` · ${s.emptyHint || "pending"}`}
                       </li>
                     ))}
                   </ul>
@@ -1446,6 +1448,14 @@ function Exchange1031Section({
   );
 }
 
+function statusLabel(status: string): string {
+  if (status === "unavailable") return "not published";
+  if (status === "skipped") return "not available";
+  if (status === "estimated") return "estimated";
+  if (status === "ok") return "ok";
+  return status;
+}
+
 function Section({
   title,
   status,
@@ -1459,7 +1469,9 @@ function Section({
     <div className="rounded-xl border border-[#e8dcc8]/10 bg-[#0b1c24]/55 p-4">
       <div className="mb-2 flex items-center justify-between gap-2">
         <h4 className="font-medium text-[#e8dcc8]">{title}</h4>
-        <span className="text-[11px] uppercase tracking-wide text-[#9bb0b8]">{status}</span>
+        <span className="text-[11px] uppercase tracking-wide text-[#9bb0b8]">
+          {statusLabel(status)}
+        </span>
       </div>
       <div className="space-y-2 text-sm text-[#f4f7f5]/90">{children}</div>
       <p className="mt-3 border-t border-[#e8dcc8]/10 pt-2 text-[10px] leading-relaxed text-[#9bb0b8]/85">

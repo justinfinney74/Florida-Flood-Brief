@@ -10104,10 +10104,28 @@ export async function lookupParcelTax(input: {
     return lookupWake(input.lat, input.lng, input.address);
   }
 
+  // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
+  if (input.regionCode === "AS") {
+    return {
+      status: "unavailable",
+      source: "American Samoa assessor",
+      note:
+        "No public CAMA / assessed-value FeatureServer is published for American Samoa. Tenure and lot layers do not expose market or just value.",
+    };
+  }
+  if (input.regionCode === "MP") {
+    return {
+      status: "unavailable",
+      source: "CNMI assessor",
+      note:
+        "Northern Mariana Islands has no land/building property tax. Public Saipan/Tinian parcel layers expose tenure and lot IDs only — not assessed or market value.",
+    };
+  }
+
   return {
     status: "skipped",
     source: "Parcel tax / iMap",
     note:
-      "County assessor adapter not enabled for this market yet. See docs/PARCEL-TAX-IMAP-RESEARCH.md (public GIS only: Sarasota, Manatee, Hillsborough, MD iMAP, Miami-Dade, HCAD, Galveston, Bexar/BCAD, Detroit/Wayne, DCAD Dallas, Nashville/Davidson, Maricopa AZ, Oklahoma County AGO, Philadelphia OPA, Denver, Clark NV, Allegheny, Cuyahoga OH, Marion IN, Wake NC, Mecklenburg NC, Hennepin MN, Milwaukee WI, Franklin OH, King WA, Fulton GA, Multnomah OR, Marion OR, LA County CA, San Francisco Assessor, Mobile AL, DC OTR, NYC PLUTO, Alexandria VA, East Baton Rouge LA, Hinds MS, Boston MA, NJ MOD-IV, CT CAMA, Kent DE, Providence RI, Vermont VCGI).",
+      "County assessor adapter not enabled for this address yet. Flagship public GIS assessors cover many metros; this parcel is outside those adapters. FEMA flood, elevation, and hazard context still apply.",
   };
 }
