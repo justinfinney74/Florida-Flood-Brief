@@ -186,19 +186,23 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Local evac polygons (48):** all **47** full-parity markets + **MP** (PCRP tsunami).  
 - **Full parity (both):** AK, AL, **AR**, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **IA**, **ID**, **IL**, **KS**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, **MT**, **NE**, **NH**, **NM**, NJ, NY, NC, **OH**, OR, **PA**, **PR**, RI, SC, **TN**, TX, **UT**, VA, **VI**, WA, **WI**, **WV**, **WY** (47). MP local-evac ✓ · assessor ✗ (no property tax).  
 - **Mandate (user):** finish **56/56** full parity before other work — clean TLS sources only; do not invent.  
-- **Next:** hunt IN/KY/ND/NV/OK/SD/VT/AS local-evac + AS/MP assessor using permitted public layers only.  
+- **Cutoff (user 2026-12-07 ~22:33 America/Toronto):** **one final verification pass** on the remaining nine (IN, KY, ND, NV, OK, SD, VT, AS, MP). No open-ended retries after that pass.  
+  - **If a clean public layer lands during the pass:** wire it and bump the parity count.  
+  - **If none lands:** permanently mark each remaining market **documented-none** (evac and/or assessor as applicable) and **ship at 47/56**.  
+  - **Trigger:** end of this final pass (in-flight hunt agent + this cycle), not a calendar date.  
+- **Next:** complete the final pass only; then lock documented-none / ship 47/56 unless a hit wires mid-pass.  
 - **Still incomplete (9):** IN, KY, ND, NV, OK, SD, VT, AS, MP  
-- **Persistence:** `real-estate-plan-auto-advance` — chain remaining parity hunts; never idle  
-- **Last updated:** 2026-12-07 ~22:30 America/Toronto · **47**/56 after NM Santa Fe KYZ; hunting remaining 9  
+- **Persistence:** `real-estate-plan-auto-advance` — final pass only; do not re-arm endless hunts after lock  
+- **Last updated:** 2026-12-07 ~22:33 America/Toronto · **47**/56 · cutoff = 1 final pass then documented-none  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
 
 **AS, MP** (Cook IL still timeout-blocked; DuPage IL flagship live)
 
-## Local-evac backlog (active hunt — user mandate 56/56)
+## Local-evac backlog (FINAL PASS — then documented-none lock)
 
-**IN, KY, ND, NV, OK, SD, VT, AS** — assessors mostly live; need genuine local-evac polygons. **MT/WV/NM resolved this wave.** Do not invent from NFHL/dam/routes/flow-depth.
+**IN, KY, ND, NV, OK, SD, VT, AS** — assessors mostly live; need genuine local-evac polygons. **MT/WV/NM resolved this wave.** Do not invent from NFHL/dam/routes/flow-depth. After this pass with no hits → permanent documented-none; ship 47/56.
 
 ## Mortgage rates (nationwide)
 
