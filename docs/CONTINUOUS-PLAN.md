@@ -142,7 +142,7 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 | 95 | done | Parity wave Midwest/Plains: **IL/KS/IA/NE/AR** full parity; IN/KY/MT/ND/NM/NV/OK/SD/WV documented-none (parked — no retry) |
 | 97 | done | **App finish:** documented-none disclosures + empty-record handling; territory Nominatim place geocode for AS/MP; build OK; smoke **47/47** pass (incl. VT/AS/MP). Parity closed at **47/56**. |
 | 98 | done | **Temporary production preview:** anonymous `vercel deploy --temporary` → https://swift-nickel-dflzm4u.tmp.now (FL Avenue A + AS Pago Pago smoked; AS emptyHints=`not published`). Claim: https://vercel.com/claim-deployment?code=f3fa6e6c-b0f2-4e69-98c0-4e5639b3f702 (~60 min). Durable Vercel prod still blocked (no CLI login). |
-| 99 | done | **Durable go-live:** needs Justin claim of temp deploy or Vercel dashboard/CLI login to redeploy https://florida-flood-brief.vercel.app from `cursor/full-parity-remaining-232d`; then flip DEPLOY-STATUS to `LIVE_FULL_SECTIONS`. Agent keeps refreshing anonymous temp preview while blocked. **Updated 2026-12-07 ~23:51 America/Toronto:** Justin Pro promote landed commercial-utilities on durable prod; smoke Nashville commercial gate + Sarasota FPL. |
+| 99 | done | **Durable go-live:** `LIVE_FULL_SECTIONS` on https://florida-flood-brief.vercel.app. **Re-verified 2026-12-08 ~00:37 America/Toronto:** Nashville 305 Broadway → landUse RESTURANT/CAFETERIA; premium/HOI/mortgage `applicableToParcel=false`; median comparison N/A. Anonymous temp preview expired (no CLI login). |
 | 96 | done | Parity wave: **DC OTR assessor + HSEMA block-group route assignment** → full parity (disclosed); PR CRIM retry + GU/VI/AS/MP pending |
 | 88 | done | Four-county audit fixes (Galveston state-token + GIS centroid; MD iMAP explicit fields; Cuyahoga valued-neighbor; Davidson Public SQ) — local 26/26 pass |
 | 89 | done | Always-on plan runner: disk queue + tmux worker + resume hook (`scripts/plan-runner/*`) |
@@ -189,10 +189,11 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Full parity (both):** AK, AL, **AR**, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **IA**, **ID**, **IL**, **KS**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, **MT**, **NE**, **NH**, **NM**, NJ, NY, NC, **OH**, OR, **PA**, **PR**, RI, SC, **TN**, TX, **UT**, VA, **VI**, WA, **WI**, **WV**, **WY** (47). MP local-evac ✓ · assessor ✗ (no property tax).  
 - **Mandate outcome (user cutoff triggered 2026-12-07 ~22:34 America/Toronto):** final verification pass found **no** new clean public community/EPZ/tsunami+assessor sources for the remaining nine. Permanently **documented-none**; **ship at 47/56**. Do not invent.  
 - **Permanently parked (9):** IN, KY, ND, NV, OK, SD, VT (evac); AS (evac + assessor); MP (assessor structural — no property tax; tsunami evac already live).  
-- **Next:** step 99 blocked on Justin Vercel claim/login; step 68 counsel human-gated. Agent refreshes anonymous temp preview on timer. **Do not re-hunt** parked documented-nones.  
-- **Persistence:** `real-estate-plan-auto-advance` — refresh temp preview; never re-open remaining-9 hunts  
-- **Last updated:** 2026-12-07 ~22:52 America/Toronto · **47**/56 shipped · temp preview refreshed · remaining 9 locked documented-none  
-- **Temp preview:** https://swift-nickel-dflzm4u.tmp.now · claim https://vercel.com/claim-deployment?code=f3fa6e6c-b0f2-4e69-98c0-4e5639b3f702 (~56 min from last refresh)  
+- **Next:** step 99 already `done` / durable prod `LIVE_FULL_SECTIONS` (re-verified 2026-12-08 ~00:37 America/Toronto — Nashville 305 Broadway commercial gates + landUse RESTURANT/CAFETERIA). Step 68 counsel still human-gated. Anonymous temp preview **EXPIRED** (needs Vercel login — do not retry). **Do not re-hunt** parked documented-nones.  
+- **In flight:** nationwide commercial+residential smoke (`scripts/smoke-56-commercial-residential.ts`, 110 cases / 56 markets) after landUse wiring for HI/KS/KY/LA/MS/SD/VT/WY (`cursor/landuse-eight-markets-232d` @ `9ad53ab`).  
+- **Persistence:** `real-estate-plan-auto-advance` — re-check durable prod commercial gates; finish 56-market smoke; never re-open remaining-9 hunts  
+- **Last updated:** 2026-12-08 ~00:37 America/Toronto · durable prod LIVE · eight landUse markets wired · 56 CR smoke running  
+- **Temp preview:** EXPIRED — do not refresh without Vercel login  
 - **Local preview:** http://127.0.0.1:3001  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
