@@ -19,7 +19,7 @@
 - Same file — strong wind band/chip label **Strong Wind** (was “Strong wind”); still `id: strong_wind` → `#report-section-hazard-strong_wind`.
 - `src/components/FloodFunnel.tsx` / `src/app/api/report/route.ts` — HOI section + strip label **Homeowners Insurance Estimate** (dropped redundant “(educational)” from the heading; “Estimate” already signals non-bind).
 - Same files — strip item **15. Educational insurance band** (`id: premium` → `#report-section-premium`), after fixed hazard block ending **14. Cold Wave**; lightning/landslide/cold_wave alwaysShow + strip hazard ID list keeps Cold Wave at 14.
-- `FloodFunnel.tsx` + report route — strip chip **Mortgage Examples**; section heading **Nationwide Mortgage Rates** (`#report-section-mortgage`).
+- `FloodFunnel.tsx` + report route — strip chip **Mortgage Rates**; section heading **Nationwide Mortgage Rates** (`#report-section-mortgage`).
 
 
 ## 2026-12-08 — Closing cost line labels shortened for two-column UI

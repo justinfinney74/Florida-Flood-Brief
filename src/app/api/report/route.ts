@@ -109,7 +109,7 @@ export async function POST(req: Request) {
       },
       {
         id: "mortgage",
-        label: "Mortgage Examples",
+        label: "Mortgage Rates",
         ready:
           report.mortgage?.status !== "unavailable" &&
           report.mortgage?.data?.applicableToParcel !== false &&
