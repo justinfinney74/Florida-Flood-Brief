@@ -7,6 +7,15 @@
 
 ---
 
+## 2026-12-08 — Commercial gate status chip: not applicable (not “not published”)
+
+**Original code**
+- `src/components/FloodFunnel.tsx` — when `applicableToParcel === false`, Section `statusText` is **not applicable** for educational insurance band, homeowners, mortgage P&I, and closing costs (overrides default `unavailable` → “not published”).
+
+**UI**
+Commercial parcels show a consistent **not applicable** status chip instead of the documented-none “not published” label.
+
+
 ## 2026-12-07 — Commercial gate: flood insurance band + residential mortgage P&I
 
 **Original code**

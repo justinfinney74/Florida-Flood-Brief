@@ -645,7 +645,15 @@ function ReportPanel({
         <SourceLine source={report.surge.source} />
       </Section>
       {report.hazards && <MultiHazardSection hazards={report.hazards} />}
-      <Section title="Educational insurance band (not a quote)" status={report.premium.status}>
+      <Section
+        title="Educational insurance band (not a quote)"
+        status={report.premium.status}
+        statusText={
+          report.premium.data?.applicableToParcel === false
+            ? "not applicable"
+            : undefined
+        }
+      >
         {!report.premium.data ||
         report.premium.data.applicableToParcel === false ||
         report.premium.status === "unavailable" ? (
@@ -828,7 +836,11 @@ function HomeownersSection({
   const data = homeowners.data;
   if (!data || data.applicableToParcel === false || homeowners.status === "unavailable") {
     return (
-      <Section title="Homeowners insurance estimate (educational)" status={homeowners.status}>
+      <Section
+        title="Homeowners insurance estimate (educational)"
+        status={homeowners.status}
+        statusText={data?.applicableToParcel === false ? "not applicable" : undefined}
+      >
         <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
           {data?.applicableToParcel === false
             ? "Not applicable · commercial parcel"
@@ -889,7 +901,11 @@ function MortgageSection({
   const data = mortgage.data;
   if (!data || data.applicableToParcel === false || mortgage.status === "unavailable") {
     return (
-      <Section title="Nationwide mortgage context (educational)" status={mortgage.status}>
+      <Section
+        title="Nationwide mortgage context (educational)"
+        status={mortgage.status}
+        statusText={data?.applicableToParcel === false ? "not applicable" : undefined}
+      >
         <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
           {data?.applicableToParcel === false
             ? "Not applicable · commercial parcel"
@@ -1364,7 +1380,11 @@ function ClosingCostsSection({
   const data = closingCosts.data;
   if (!data || data.applicableToParcel === false || closingCosts.status === "unavailable") {
     return (
-      <Section title="Closing costs estimate (educational)" status={closingCosts.status}>
+      <Section
+        title="Closing costs estimate (educational)"
+        status={closingCosts.status}
+        statusText={data?.applicableToParcel === false ? "not applicable" : undefined}
+      >
         <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
           {data?.applicableToParcel === false
             ? "Not applicable · commercial parcel"
