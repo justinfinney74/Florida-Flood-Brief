@@ -916,15 +916,21 @@ export function classifyAssessorLandUse(
     // AZ Maricopa / ADOR PUC major 01–03 (residential / multi-res)
     /\bPUC 0[1-3]\d{0,2}\b/.test(u) ||
     // IL Cook/DuPage residential classes 2xx
-    /\bCLASS 2\d{2}\b/.test(u);
+    /\bCLASS 2\d{2}\b/.test(u) ||
+    // LBCS function/activity 1xxx household / residential
+    /\b1\d{3}-/.test(u) ||
+    // Vermont grand-list residential categories
+    /\bCAT R\d*\b/.test(u);
   const commercialHint =
-    /\b(COMMERCIAL|COMM|RETAIL|STORE|SHOP|OFFICES?|OFFC|INDUSTRIAL|WAREHOUSE|HOTEL|MOTEL|LODGING|INN|HTL|SPCLTY|RESTAURANT|RESTURANT|CAFETERIA|CAFE|BAR\b|TAVERN|NIGHTCLUB|CLUB|FOOD|LIQUOR|SALOON|PUB\b|BREWERY|WINERY|MALL|SHOPPING|STRIP|BANK|SERVICE STATION|GAS STATION|AUTO|GARAGE|THEATER|THEATRE|HOSPITAL|MEDICAL|CLINIC|CHURCH|SCHOOL|GOVERNMENT|EXEMPT|PARKING|MIXED USE|BUSINESS|C&R|COMML)\b/.test(
+    /\b(COMMERCIAL|COMM|RETAIL|STORE|SHOP|OFFICES?|OFFC|INDUSTRIAL|WAREHOUSE|WHSE|HOTEL|MOTEL|LODGING|INN|HTL|SPCLTY|RESTAURANT|RESTURANT|CAFETERIA|CAFE|BAR\b|TAVERN|NIGHTCLUB|CLUB|FOOD|LIQUOR|SALOON|PUB\b|BREWERY|WINERY|MALL|SHOPPING|STRIP|BANK|SERVICE STATION|GAS STATION|AUTO|GARAGE|THEATER|THEATRE|HOSPITAL|MEDICAL|CLINIC|CHURCH|SCHOOL|GOVERNMENT|PUBLIC|EXEMPT|PARKING|MIXED USE|BUSINESS|C&R|COMML|RESORT|FACTORY|FACT|MFG|MANUFACTUR)\b/.test(
       u,
     ) ||
-    /\b(CG|C-?1|C-?2|C-?3|CBD|CR|CH|IL|IH|I-?1|I-?2|M-?1|M-?2|MU|MXD|B-?1|B-?2|BC|CC|GC|CI|DTE|DTC|DTN)\b/.test(
+    /\b(CG|C-?[1-5]|CA-?\d*|RC|RCA\d*|CBD|CR|CH|IL|IH|I-?1|I-?2|M-?1|M-?2|MU|MXD|B-?1|B-?2|BC|CC|GC|CI|DTE|DTC|DTN|LC-?[123]|NB|LI|MUB)\b/.test(
       u,
     ) ||
-    /\b(RMX|CMX|MX)\d*\b/.test(u) ||
+    // EBR / Minnehaha zoning labels like "Zoning C5", "Zoning C", "Zoning CA1"
+    /\bZONING\s+(?:C|CA|RC|RCA|I|GC|B)-?[0-9A-Z]*\b/.test(u) ||
+    /\b(RMX|CMX|MX|RESMIX)\d*\b/.test(u) ||
     // GA Chatham Property_Use commercial / industrial / exempt letter codes
     /\bPROPERTY USE [CIE]\d*\b/.test(u) ||
     // AZ Maricopa / ADOR PUC lodging 04–06, commercial/industrial 07–89, gov/exempt 90–99
@@ -932,7 +938,11 @@ export function classifyAssessorLandUse(
     /\bPUC [1-9]\d{2,3}\b/.test(u) ||
     // IL Cook/DuPage commercial 5xx, industrial 6xx, exempt EX
     /\bCLASS [56]\d{2}\b/.test(u) ||
-    /\bCLASS EX\b/.test(u);
+    /\bCLASS EX\b/.test(u) ||
+    // LBCS function/activity 2xxx–9xxx (non-household)
+    /\b[2-9]\d{3}-/.test(u) ||
+    // Vermont grand-list commercial / industrial / utility categories
+    /\bCAT [CIU]\b/.test(u);
 
   if (residentialHint && !commercialHint) {
     return {
@@ -952,23 +962,26 @@ export function classifyAssessorLandUse(
   let kind: CommercialKind = "general_commercial";
   let label = "Commercial";
 
-  if (
+  if (/\b(HOTEL|MOTEL|LODGING|INN|HTL|SPCLTY-?HTL|RESORT)\b/.test(u)) {
+    kind = "lodging";
+    label = "Lodging / hotel";
+  } else if (
+    /\b(INDUSTRIAL|WAREHOUSE|WHSE|MANUFACTUR|FACTORY|FACT|MFG|IL|IH|I-?1|I-?2|LI)\b/.test(u)
+  ) {
+    kind = "industrial";
+    label = "Industrial / warehouse";
+  } else if (
     /\b(RESTAURANT|RESTURANT|CAFETERIA|CAFE|BAR\b|TAVERN|NIGHTCLUB|SALOON|PUB\b|FOOD|BREWERY|WINERY|LIQUOR)\b/.test(
       u,
-    )
+    ) &&
+    !/\b(MFG|MANUFACTUR|FACTORY|FACT|WAREHOUSE|WHSE)\b/.test(u)
   ) {
     kind = "restaurant_bar";
     label = "Restaurant / bar / food service";
-  } else if (/\b(HOTEL|MOTEL|LODGING|INN|HTL|SPCLTY-?HTL)\b/.test(u)) {
-    kind = "lodging";
-    label = "Lodging / hotel";
-  } else if (/\b(INDUSTRIAL|WAREHOUSE|MANUFACTUR|FACTORY|IL|IH|I-?1|I-?2)\b/.test(u)) {
-    kind = "industrial";
-    label = "Industrial / warehouse";
-  } else if (/\b(OFFICES?|OFFC|BANK|MEDICAL|CLINIC|HOSPITAL)\b/.test(u)) {
+  } else if (/\b(OFFICES?|OFFC|BANK|MEDICAL|CLINIC|HOSPITAL|GOVERNMENT|PUBLIC)\b/.test(u)) {
     kind = "office";
     label = "Office / professional";
-  } else if (/\b(RETAIL|STORE|SHOP|MALL|SHOPPING|STRIP)\b/.test(u)) {
+  } else if (/\b(RETAIL|STORE|SHOP|MALL|SHOPPING|STRIP|BUSINESS|NB|CB|MUB)\b/.test(u)) {
     kind = "retail";
     label = "Retail";
   } else {

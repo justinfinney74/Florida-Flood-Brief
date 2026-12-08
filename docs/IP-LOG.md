@@ -1942,3 +1942,30 @@ High-confidence county→provider tables only. TX competitive electric omitted; 
 Wired assessor land-use fields for Jackson MO (`landuse_cd_descr`), Polk IA (`ClassDescription`), Douglas NE (`BLDG_DESC`/`CLASS`), Fargo ND (`UseCodeDesc`), Salt Lake UT (`PROP_TYPE`), Montana (`PropType`), Arkansas CAMP (`parceltype`), Kent DE (`PropertyUse`), Connecticut CAMA (`State_Use_Description`).
 
 Remaining null where layer lacks usable class text: Shawnee KS, Minnehaha SD (403), Honolulu, Boone KY, Wyoming, EBR LA (value layer), Hinds MS, VT.
+
+## 2026-12-08 — Eight-market landUse remediation (HI KS KY LA MS SD VT WY)
+
+### Original code
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Wire land-use: KS `LBCSFUNCTION`; KY `ASSESSTYPE`/`ZONINGTX`; VT `DESCPROP`/`CAT`; SD `MRZON1`; HI Zoning overlay; EBR Zoning `ZONING_TYPE`; Hinds/CMPDD Existing Land Use layer 19 (`exlu2019`) with address + point paths; WY Laramie zoning overlay |
+| `src/lib/data/arcgis.ts` | `fetchArcGisJson` + optional `insecureTls` for CMPDD incomplete certificate chain; `queryArcGisPoint` accepts same option |
+| `src/lib/data/utilities.ts` | Classifier: LBCS 2–9xxx; VT `CAT C/I/U`; zoning `C1–C5` / `CA*` / `RC*` / `ZONING C…` (EBR C5, Minnehaha C) |
+
+### Data-sourcing
+
+| Market | Field / overlay | Commercial sample verified |
+|--------|-----------------|----------------------------|
+| KS | AppraisalDataPro `LBCSFUNCTION` | 915 SW Harrison, Topeka — 6210 Government offices → commercial gates |
+| KY | Boone PVA `ASSESSTYPE` | 61 Logistics Blvd, Walton — COMMERCIAL WAREHOUSE → gates |
+| VT | VCGI `CAT` + `DESCPROP` | 130 South Willard, Burlington — CAT C → gates |
+| HI | Honolulu Zoning FeatureServer | 2255 Kalakaua — Resort Mixed Use → lodging gates |
+| LA | EBR Zoning MapServer `ZONING_TYPE` | 451 Florida Blvd — Zoning C5 → gates |
+| MS | CMPDD Jackson Existing Land Use (FS/19) `exlu2019` (TLS-insecure) | 840 Commerce St — General Commercial → gates |
+| SD | Minnehaha `MRZON1` (+ User-Agent) | 6001 N Cliff Ave, Sioux Falls — Zoning C → gates |
+| WY | Laramie County zoning overlay | 2101 O Neil Ave, Cheyenne — CBD → gates |
+
+### Premium / scoring
+
+No formula change. Commercial occupancy continues to gate educational median, HOI, flood-premium band, mortgage P&I, and closing-cost lines (`applicableToParcel: false` / N/A chip).

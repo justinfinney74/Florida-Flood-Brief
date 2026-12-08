@@ -1,4 +1,4 @@
-import { queryArcGisPoint, readAttr } from "./arcgis";
+import { fetchArcGisJson, queryArcGisPoint, readAttr } from "./arcgis";
 import type { ParcelTaxRecord, ParcelTaxYear, SourceResult } from "../types";
 
 /**
@@ -6223,7 +6223,7 @@ async function queryShawneeKsByAddress(
   );
   url.searchParams.set(
     "outFields",
-    "PID,PARCELNUM,QUICKREFID,PADDRESS,PADDRESS2,LDVAL,BLDGVAL,TOTVAL,ACRES",
+    "PID,PARCELNUM,QUICKREFID,PADDRESS,PADDRESS2,LDVAL,BLDGVAL,TOTVAL,ACRES,LBCSFUNCTION,LBCSACTIVITY",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
@@ -6301,7 +6301,13 @@ async function lookupShawneeKs(
           },
         ],
         acres: num(readAttr(attrs, "ACRES")),
-        landUse: null,
+        landUse: (() => {
+          const fn = readAttr(attrs, "LBCSFUNCTION");
+          const act = readAttr(attrs, "LBCSACTIVITY");
+          if (fn != null && String(fn).trim()) return String(fn).trim();
+          if (act != null && String(act).trim()) return String(act).trim();
+          return null;
+        })(),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -6311,7 +6317,7 @@ async function lookupShawneeKs(
         imapUrl: "https://www.snco.us/ap/",
         imapLabel: idStr ? `Shawnee PID ${idStr}` : "Shawnee County Appraiser",
         method:
-          "Address (PADDRESS) then point query on AppraisalDataPro MapServer/4 (LDVAL / BLDGVAL / TOTVAL).",
+          "Address (PADDRESS) then point query on AppraisalDataPro MapServer/4 (LDVAL / BLDGVAL / TOTVAL; LBCSFUNCTION land-use).",
         disclaimer:
           "Shawnee TOTVAL is county appraised value for tax purposes — not a listing price or appraisal quote. Confirm with the Shawnee County Appraiser.",
       },
@@ -6472,13 +6478,16 @@ async function queryMinnehahaSdByAddress(
   );
   url.searchParams.set(
     "outFields",
-    "TAG,MRRDID,FULL_ADDRE,TOTAL,AGVALUE,NAVALUE,MRALVL,MRABVL,TOTAL_ACRE",
+    "TAG,MRRDID,FULL_ADDRE,TOTAL,AGVALUE,NAVALUE,MRALVL,MRABVL,TOTAL_ACRE,MRZON1",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
   url.searchParams.set("orderByFields", "TOTAL DESC");
   url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    headers: { "User-Agent": "ParcelFloodCheck/1.0 (educational; +https://florida-flood-brief.vercel.app)" },
+  });
   if (!res.ok) return null;
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
@@ -6544,7 +6553,12 @@ async function lookupMinnehahaSd(
           },
         ],
         acres: num(readAttr(attrs, "TOTAL_ACRE")),
-        landUse: null,
+        landUse: (() => {
+          const z = readAttr(attrs, "MRZON1");
+          if (z == null) return null;
+          const s = String(z).trim();
+          return s ? `Zoning ${s}` : null;
+        })(),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -6554,7 +6568,7 @@ async function lookupMinnehahaSd(
         imapUrl: "https://www.minnehahacounty.gov/dept/eq/eq.php",
         imapLabel: idStr ? `Minnehaha TAG ${idStr}` : "Minnehaha County Equalization",
         method:
-          "Address (FULL_ADDRE) then point query on Equalization/AssessedValues MapServer (TOTAL / AGVALUE / NAVALUE).",
+          "Address (FULL_ADDRE) then point query on Equalization/AssessedValues MapServer (TOTAL / AGVALUE / NAVALUE; MRZON1 zoning as land-use).",
         disclaimer:
           "Minnehaha assessed values are for tax equalization — not a listing price or appraisal. Confirm with Minnehaha County Equalization.",
       },
@@ -6751,6 +6765,91 @@ const HI_ASMTGIS_URL =
   "https://services.arcgis.com/tNJpAOha4mODLkXz/arcgis/rest/services/CadastralTables/FeatureServer/9/query";
 const HI_FULL_ADDRESS_URL =
   "https://services.arcgis.com/tNJpAOha4mODLkXz/arcgis/rest/services/Full_Address/FeatureServer/29/query";
+const HI_ZONING_URL =
+  "https://services.arcgis.com/tNJpAOha4mODLkXz/arcgis/rest/services/Zoning/FeatureServer/0/query";
+const EBR_ZONING_URL =
+  "https://maps.brla.gov/gis/rest/services/Cadastral/Zoning/MapServer/0/query";
+const HINDS_JACKSON_EXLU_URL =
+  "https://gis.cmpdd.org/arcgis/rest/services/Hosted/City_of_Jackson_Feature_Layer/FeatureServer/19/query";
+const WY_LARAMIE_ZONING_URL =
+  "https://maps.laramiecounty.com/arcgis/rest/services/features/CommonFeatures/FeatureServer/10/query";
+
+async function landUseFromZoningOverlay(
+  queryUrl: string,
+  lat: number,
+  lng: number,
+  pick: (attrs: Record<string, unknown>) => string | null,
+  opts?: { insecureTls?: boolean },
+): Promise<string | null> {
+  try {
+    const attrs = await queryArcGisPoint<Record<string, unknown>>(
+      queryUrl,
+      lat,
+      lng,
+      opts,
+    );
+    if (!attrs) return null;
+    const label = pick(attrs);
+    return label && label.trim() ? label.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function pickJacksonExlu(attrs: Record<string, unknown>): string | null {
+  const exlu = readAttr(attrs, "exlu2019");
+  const bldg = readAttr(attrs, "bm_bld_typ");
+  const useCod = readAttr(attrs, "lv_use_cod");
+  const zone = readAttr(attrs, "zoneclass");
+  if (exlu != null && String(exlu).trim()) return String(exlu).trim();
+  if (bldg != null && String(bldg).trim()) return `Building ${String(bldg).trim()}`;
+  if (useCod != null && String(useCod).trim()) return `Use code ${String(useCod).trim()}`;
+  if (zone != null && String(zone).trim()) return `Zoning ${String(zone).trim()}`;
+  return null;
+}
+
+async function queryHindsJacksonExluByAddress(
+  address: string,
+): Promise<string | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(AVE|AVENUE|ST|STREET|RD|ROAD|BLVD|DR|DRIVE|LN|LANE|HWY|WAY|CT|PL|PLACE|CIR|MS|MISSISSIPPI|JACKSON)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || !/^\d+$/.test(parts.num)) return null;
+  const url = new URL(HINDS_JACKSON_EXLU_URL);
+  url.searchParams.set(
+    "where",
+    `loc_num LIKE '%${parts.num}%' AND UPPER(loc_alpha) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "exlu2019,bm_bld_typ,lv_use_cod,zoneclass,loc_num,loc_alpha",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const json = await fetchArcGisJson<{
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    }>(url.toString(), { insecureTls: true });
+    for (const f of json.features ?? []) {
+      const label = pickJacksonExlu(f.attributes);
+      if (label) return label;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 function normalizeHiTmk(raw: unknown): string | null {
   if (raw == null) return null;
@@ -6903,6 +7002,20 @@ async function lookupHonoluluHi(
         const parid = readAttr(asmt, "parid");
         const idStr = tmk;
         situs = address.split(",")[0]?.trim() || null;
+        const zoningLandUse = await landUseFromZoningOverlay(
+          HI_ZONING_URL,
+          lat,
+          lng,
+          (z) => {
+            const desc = readAttr(z, "zoning_description");
+            const label = readAttr(z, "zoning_label");
+            const cls = readAttr(z, "zone_class");
+            if (desc != null && String(desc).trim()) return String(desc).trim();
+            if (label != null && String(label).trim()) return String(label).trim();
+            if (cls != null && String(cls).trim()) return String(cls).trim();
+            return null;
+          },
+        );
         return {
           status: "ok",
           source,
@@ -6928,7 +7041,7 @@ async function lookupHonoluluHi(
               },
             ],
             acres: null,
-            landUse: null,
+            landUse: zoningLandUse,
             yearBuilt: null,
             livingAreaSqft: null,
             lastSalePriceUsd: null,
@@ -6939,7 +7052,7 @@ async function lookupHonoluluHi(
               ? `https://qpublic.schneidercorp.com/Application.aspx?AppID=1045&LayerID=23618&PageTypeID=4&PageID=9951&KeyValue=${encodeURIComponent(String(parid))}`
               : "https://qpublic.schneidercorp.com/Application.aspx?AppID=1045&LayerID=23618&PageTypeID=2&PageID=9947",
             imapLabel: idStr ? `HI TMK ${idStr}` : "Honolulu qPublic",
-            method,
+            method: `${method} Honolulu Zoning overlay for land-use.`,
             disclaimer:
               "Honolulu County Real Property Assessment values are for property tax — not a listing price or appraisal. Confirm on qPublic.",
           },
@@ -7010,7 +7123,15 @@ async function lookupHonoluluHi(
           },
         ],
         acres: acres != null && acres > 0 ? acres : null,
-        landUse: null,
+        landUse: await landUseFromZoningOverlay(HI_ZONING_URL, point.lat, point.lng, (z) => {
+          const desc = readAttr(z, "zoning_description");
+          const label = readAttr(z, "zoning_label");
+          const cls = readAttr(z, "zone_class");
+          if (desc != null && String(desc).trim()) return String(desc).trim();
+          if (label != null && String(label).trim()) return String(label).trim();
+          if (cls != null && String(cls).trim()) return String(cls).trim();
+          return null;
+        }),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -7021,7 +7142,7 @@ async function lookupHonoluluHi(
           ? `https://qpublic.schneidercorp.com/Application.aspx?AppID=1045&LayerID=23618&PageTypeID=4&PageID=9951&KeyValue=${encodeURIComponent(String(parid))}`
           : "https://qpublic.schneidercorp.com/Application.aspx?AppID=1045&LayerID=23618&PageTypeID=2&PageID=9947",
         imapLabel: `HI TMK ${tmk}`,
-        method,
+        method: `${method} Honolulu Zoning overlay for land-use.`,
         disclaimer:
           "Honolulu County Real Property Assessment values are for property tax — not a listing price or appraisal. Confirm on qPublic.",
       },
@@ -7271,7 +7392,17 @@ async function lookupBooneKy(
           },
         ],
         acres: acres != null && acres > 0 ? acres : null,
-        landUse: null,
+        landUse: (() => {
+          const assessType = readAttr(attrs, "ASSESSTYPE");
+          const zoning = readAttr(attrs, "ZONINGTX");
+          if (assessType != null && String(assessType).trim()) {
+            return String(assessType).trim();
+          }
+          if (zoning != null && String(zoning).trim()) {
+            return `Zoning ${String(zoning).trim()}`;
+          }
+          return null;
+        })(),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: sale != null && sale > 1 ? sale : null,
@@ -7281,7 +7412,7 @@ async function lookupBooneKy(
         imapUrl: "https://www.boonecountypva.com/",
         imapLabel: idStr ? `Boone PIDN ${idStr}` : "Boone County PVA",
         method:
-          "SITENUM/STREETNAME (or SITEADD1) then point query on Boone Tax_Parcels FeatureServer (ASSESSVALU).",
+          "SITENUM/STREETNAME (or SITEADD1) then point query on Boone Tax_Parcels FeatureServer (ASSESSVALU; ASSESSTYPE land-use).",
         disclaimer:
           "Boone County PVA assessed values are for property tax — not a listing price or appraisal. Confirm with the PVA.",
       },
@@ -8313,7 +8444,22 @@ async function lookupWyomingParcels(
           },
         ],
         acres: num(readAttr(attrs, "landgrossa")),
-        landUse: null,
+        landUse: await landUseFromZoningOverlay(
+          WY_LARAMIE_ZONING_URL,
+          lat,
+          lng,
+          (z) => {
+            const zone = readAttr(z, "zone");
+            const code = readAttr(z, "code");
+            if (zone != null && String(zone).trim()) {
+              return code != null && String(code).trim()
+                ? `${String(zone).trim()} (${String(code).trim()})`
+                : String(zone).trim();
+            }
+            if (code != null && String(code).trim()) return String(code).trim();
+            return null;
+          },
+        ),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -8323,7 +8469,7 @@ async function lookupWyomingParcels(
         imapUrl: "https://wyo-prop-tax.wyo.gov/",
         imapLabel: idStr ? `WY parcel ${idStr}` : "Wyoming DOR parcels",
         method:
-          "Address (locationad) then point query on Wyoming_Parcels_for_2026 FeatureServer (actualvalu / assessedva).",
+          "Address (locationad) then point query on Wyoming_Parcels_for_2026; Laramie County zoning overlay (code/zone) for land-use when available.",
         disclaimer:
           "Wyoming DOR parcel values are for property tax — not a listing price or appraisal. Confirm with the county assessor.",
       },
@@ -8766,6 +8912,15 @@ async function lookupEbrLa(
     const acct = readAttr(attrs, "ASSESSMENT_NUM");
     const site = readAttr(attrs, "PHYSICAL_ADDRESS");
     const idStr = acct != null ? String(acct).trim() : null;
+    const zoningLandUse = await landUseFromZoningOverlay(
+      EBR_ZONING_URL,
+      lat,
+      lng,
+      (z) => {
+        const zt = readAttr(z, "ZONING_TYPE");
+        return zt != null && String(zt).trim() ? `Zoning ${String(zt).trim()}` : null;
+      },
+    );
     return {
       status: "ok",
       source,
@@ -8794,7 +8949,7 @@ async function lookupEbrLa(
           },
         ],
         acres: null,
-        landUse: null,
+        landUse: zoningLandUse,
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -8804,7 +8959,7 @@ async function lookupEbrLa(
         imapUrl: "https://www.ebrassessor.com/",
         imapLabel: idStr ? `EBR assessment ${idStr}` : "East Baton Rouge Assessor",
         method:
-          "Address (PHYSICAL_ADDRESS) then point query on Tax_Parcels_2026 FeatureServer (SUM_ASSESSED_VALUE / SUM_FAIR_MARKET_VALUE).",
+          "Address (PHYSICAL_ADDRESS) then point query on Tax_Parcels_2026; EBR Zoning MapServer ZONING_TYPE for land-use.",
         disclaimer:
           "EBR assessed values are for tax purposes — not a listing price or appraisal. Confirm with the East Baton Rouge Parish Assessor.",
       },
@@ -8923,7 +9078,15 @@ async function lookupHindsMs(
           },
         ],
         acres: acres != null && acres > 0 ? acres : null,
-        landUse: null,
+        landUse:
+          (await queryHindsJacksonExluByAddress(address)) ||
+          (await landUseFromZoningOverlay(
+            HINDS_JACKSON_EXLU_URL,
+            lat,
+            lng,
+            pickJacksonExlu,
+            { insecureTls: true },
+          )),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -8933,7 +9096,7 @@ async function lookupHindsMs(
         imapUrl: "https://www.co.hinds.ms.us/",
         imapLabel: idStr ? `Hinds parcel ${idStr}` : "Hinds County parcels",
         method:
-          "Address (SITEADD) then point query on Hinds County CAMA FeatureServer (TOTVAL or LANDVAL+IMPVAL).",
+          "Address (SITEADD) then point query on Hinds CAMA values; CMPDD Jackson Existing Land Use (layer 19, exlu2019; TLS-insecure host) for land-use.",
         disclaimer:
           "Hinds CAMA values are for tax purposes — not a listing price or appraisal. Confirm with the county tax assessor.",
       },
@@ -9602,7 +9765,7 @@ async function lookupProvidenceRi(
 const VT_PARCELS_URL =
   "https://services1.arcgis.com/BkFxaEFNwHqX3tAw/arcgis/rest/services/FS_VCGI_OPENDATA_Cadastral_VTPARCELS_poly_standardized_parcels_SP_v1/FeatureServer/0/query";
 const VT_OUT_FIELDS =
-  "TOWN,E911ADDR,LOCAPROP,LAND_LV,IMPRV_LV,HSITEVAL,GLVAL_HS,GLVAL_NR,OWNER1";
+  "TOWN,E911ADDR,LOCAPROP,LAND_LV,IMPRV_LV,HSITEVAL,GLVAL_HS,GLVAL_NR,OWNER1,DESCPROP,CAT,RESCODE";
 
 function vtMarket(attrs: Record<string, unknown>): number | null {
   const site = num(readAttr(attrs, "HSITEVAL"));
@@ -9717,7 +9880,16 @@ async function lookupVtParcels(
           },
         ],
         acres: null,
-        landUse: null,
+        landUse: (() => {
+          const desc = readAttr(attrs, "DESCPROP");
+          const cat = readAttr(attrs, "CAT");
+          const descStr = desc != null ? String(desc).trim() : "";
+          const catStr = cat != null ? String(cat).trim().toUpperCase() : "";
+          if (catStr && descStr) return `CAT ${catStr} — ${descStr}`;
+          if (descStr) return descStr;
+          if (catStr) return `CAT ${catStr}`;
+          return null;
+        })(),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -9727,7 +9899,7 @@ async function lookupVtParcels(
         imapUrl: "https://geodata.vermont.gov/datasets/VCGI::vt-data-statewide-standardized-parcel-data-parcel-polygons/",
         imapLabel: idStr ? `VT parcel ${idStr}` : "Vermont VCGI parcels",
         method:
-          "Address (E911ADDR + TOWN) then point query on VCGI standardized parcels (HSITEVAL or LAND_LV+IMPRV_LV).",
+          "Address (E911ADDR + TOWN) then point query on VCGI standardized parcels (HSITEVAL; DESCPROP/CAT land-use).",
         disclaimer:
           "Vermont listed values are for tax/equalization context — not a listing price or appraisal. Confirm with the local listers.",
       },

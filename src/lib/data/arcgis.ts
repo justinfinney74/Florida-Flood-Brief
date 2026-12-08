@@ -1,7 +1,39 @@
+/** CMPDD and a few county hosts present incomplete TLS chains; allow opt-in insecure GET. */
+export async function fetchArcGisJson<T>(
+  url: string,
+  opts?: { insecureTls?: boolean },
+): Promise<T> {
+  if (opts?.insecureTls) {
+    const https = await import("node:https");
+    return new Promise<T>((resolve, reject) => {
+      const req = https.get(
+        url,
+        { rejectUnauthorized: false, headers: { Accept: "application/json" } },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (c) => chunks.push(c as Buffer));
+          res.on("end", () => {
+            try {
+              resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as T);
+            } catch (e) {
+              reject(e);
+            }
+          });
+        },
+      );
+      req.on("error", reject);
+    });
+  }
+  const res = await fetch(url, { next: { revalidate: 86400 } });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as T;
+}
+
 export async function queryArcGisPoint<T extends Record<string, unknown>>(
   url: string,
   lat: number,
   lng: number,
+  opts?: { insecureTls?: boolean },
 ): Promise<T | null> {
   // Some state-plane layers miss exact 4326 point intersects; retry with a small buffer.
   const attempts: Array<Record<string, string>> = [
@@ -24,22 +56,21 @@ export async function queryArcGisPoint<T extends Record<string, unknown>>(
       endpoint.searchParams.set(k, v);
     }
 
-    const res = await fetch(endpoint.toString(), { next: { revalidate: 86400 } });
-    if (!res.ok) {
-      // Buffer retries can fail on some SRIDs — try the next attempt.
+    try {
+      const json = await fetchArcGisJson<{
+        error?: { message?: string };
+        features?: Array<{ attributes: T }>;
+      }>(endpoint.toString(), opts);
+      if (json.error?.message) {
+        if (Object.keys(extra).length > 0) continue;
+        throw new Error(json.error.message);
+      }
+      const attrs = json.features?.[0]?.attributes;
+      if (attrs) return attrs;
+    } catch (e) {
       if (Object.keys(extra).length > 0) continue;
-      throw new Error(`HTTP ${res.status}`);
+      throw e;
     }
-    const json = (await res.json()) as {
-      error?: { message?: string };
-      features?: Array<{ attributes: T }>;
-    };
-    if (json.error?.message) {
-      if (Object.keys(extra).length > 0) continue;
-      throw new Error(json.error.message);
-    }
-    const attrs = json.features?.[0]?.attributes;
-    if (attrs) return attrs;
   }
 
   return null;
