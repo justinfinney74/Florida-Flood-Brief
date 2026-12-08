@@ -7,6 +7,15 @@
 
 ---
 
+## 2026-12-08 — Closing costs buyer/seller row layout (contained, not tall column)
+
+**Original code / UI**
+- `src/components/FloodFunnel.tsx` — `ClosingCostsSection` buyer + seller cards use a fixed `grid-cols-2` horizontal row (`min-w-0 overflow-hidden` on the grid and each card). Line rows keep label | amount on one horizontal flex line; dropped `overflow-wrap:anywhere` (which stacked glyphs into a tall side column). Amounts cap at `max-w-[48%]` with `break-words` so county-tagged figures wrap inside the cell without overflowing or clipping outside the box. Applies to the result template for all addresses.
+
+**Design note**
+Restores the original side-by-side buyer/seller composition while keeping all text inside row/box boundaries.
+
+
 ## 2026-12-08 — Commercial gate status chip: not applicable (not “not published”)
 
 **Original code**

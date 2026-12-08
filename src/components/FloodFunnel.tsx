@@ -1415,11 +1415,9 @@ function ClosingCostLineRow({
   county: string | null;
 }) {
   return (
-    <li className="flex items-start justify-between gap-3">
-      <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-snug">
-        {label}
-      </span>
-      <span className="shrink-0 tabular-nums text-[#e8dcc8]">
+    <li className="flex min-w-0 items-baseline justify-between gap-2">
+      <span className="min-w-0 flex-1 break-words leading-snug">{label}</span>
+      <span className="max-w-[48%] shrink-0 break-words text-right tabular-nums text-[#e8dcc8]">
         {moneyWithCounty(amountUsd, county)}
       </span>
     </li>
@@ -1470,13 +1468,13 @@ function ClosingCostsSection({
       <p className="mt-1 text-sm tabular-nums text-[#e8dcc8]">
         {priceLine(priceBasisLabel, data.priceUsd, county)}
       </p>
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      <div className="mt-3 grid min-w-0 grid-cols-2 gap-3 overflow-hidden">
         <div className="min-w-0 overflow-hidden rounded-lg border border-[#e8dcc8]/10 bg-[#0b1c24]/50 p-3">
           <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">Buyer-side total</p>
-          <p className="mt-1 text-lg tabular-nums text-[#e8dcc8]">
+          <p className="mt-1 break-words text-lg tabular-nums text-[#e8dcc8]">
             {moneyWithCounty(data.buyerTotalUsd, county) ?? "—"}
           </p>
-          <ul className="mt-2 space-y-1.5 text-xs text-[#9bb0b8]">
+          <ul className="mt-2 min-w-0 space-y-1.5 text-xs text-[#9bb0b8]">
             {data.buyerLines.map((line) => (
               <ClosingCostLineRow
                 key={line.id}
@@ -1489,10 +1487,10 @@ function ClosingCostsSection({
         </div>
         <div className="min-w-0 overflow-hidden rounded-lg border border-[#e8dcc8]/10 bg-[#0b1c24]/50 p-3">
           <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">Seller-side total</p>
-          <p className="mt-1 text-lg tabular-nums text-[#e8dcc8]">
+          <p className="mt-1 break-words text-lg tabular-nums text-[#e8dcc8]">
             {moneyWithCounty(data.sellerTotalUsd, county) ?? "—"}
           </p>
-          <ul className="mt-2 space-y-1.5 text-xs text-[#9bb0b8]">
+          <ul className="mt-2 min-w-0 space-y-1.5 text-xs text-[#9bb0b8]">
             {data.sellerLines.map((line) => (
               <ClosingCostLineRow
                 key={line.id}
@@ -1506,7 +1504,7 @@ function ClosingCostsSection({
       </div>
       <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-[#9bb0b8]">
         {data.assumptions.map((a) => (
-          <li key={a} className="break-words [overflow-wrap:anywhere]">
+          <li key={a} className="break-words">
             {a}
           </li>
         ))}
