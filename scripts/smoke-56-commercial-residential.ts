@@ -6,9 +6,9 @@
  *  - commercial sample should classify commercial and gate premium/mortgage/HOI/median
  *  - residential sample should classify residential and leave those sketches applicable
  */
-import { buildRiskReport } from "../src/lib/report.ts";
-import { classifyAssessorLandUse } from "../src/lib/data/utilities.ts";
-import { getEnabledStates } from "../src/lib/regions/index.ts";
+import { buildRiskReport } from "../src/lib/report";
+import { classifyAssessorLandUse } from "../src/lib/data/utilities";
+import { getEnabledStates } from "../src/lib/regions/index";
 
 type ExpectKind = "commercial" | "residential" | "no_assessor";
 
