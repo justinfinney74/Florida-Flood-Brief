@@ -7,6 +7,11 @@
 
 ---
 
+## 2026-12-07 — AS + MP remaining-14 close · still open/blocked
+
+**AS:** ASDOC public GIS (villages/soils/flood zones/setbacks) — **no ASEMA evacuation-zone FS**; FEMA `AS_Tsunami_Inundation_Converted` still flow-depth only; **no CAMA/value parcel FS**. Keep `evac: none`; assessor open.  
+**MP:** PCRP/CRMOGIS Saipan/Tinian/Rota parcels still tenure/lot only — **no assessed values**. Tsunami evac already live. Assessor open.
+
 ## 2026-12-07 — MT→WV remaining-14 deepen · documented-none
 
 Assessor live where previously wired. No new official community/EPZ FeatureServers under standard TLS:
