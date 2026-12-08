@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-07 — MP assessor deepen · still no public values
+
+Re-checked PCRP Saipan/Tinian/Rota parcels + BECQ Saipan: lot/tenure IDs only (`PARCEL_ID`, `LANDTENURE`, `LotID`) — **no assessed/market value fields**. Local tsunami evac already live. Assessor remains open; full parity blocked on valuation.
+
+## 2026-12-07 — American Samoa (AS) territory deepen · documented-none / assessor open
+
+**Local-evac:** FEMA R9 `AS_Tsunami_Inundation_Converted` is **flow-depth inundation** (Sheet1__Flow_Depth bands), not ASEMA official evacuation-zone polygons. Keep `evac: none`; do not treat inundation as Know-Your-Zone.  
+**Assessor:** No public ASG/ASDOC CAMA/value FeatureServer found this pass. Assessor remains queued.  
+Federal-only note updated; full parity blocked on both legs until official ASEMA zones and/or taxable parcel values publish.
+
 ## 2026-12-07 — KY→WV remaining-16 revisit · documented-none batch
 
 Re-audited AGO for public community / EPZ planning polygons. Assessors remain live. Keep `evac: none`; do not invent.

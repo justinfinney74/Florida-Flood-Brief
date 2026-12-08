@@ -97,7 +97,7 @@ const SPECS: FederalSpec[] = [
 
   // GU moved to guam.ts (GovGuamGIS tsunami evacuation) — keep out of federal-only spread
   // VI moved to virgin-islands.ts (USVI_Tsunami impact zones) — keep out of federal-only spread
-  { code: "AS", name: "American Samoa", stateFips: "60", bbox: { minLng: -171.09, minLat: -14.55, maxLng: -169.42, maxLat: -14.16 }, note: "Territory: no public official ASEMA evacuation FeatureServer yet (FEMA flow-depth inundation ≠ official zones); assessor queued." },
+  { code: "AS", name: "American Samoa", stateFips: "60", bbox: { minLng: -171.09, minLat: -14.55, maxLng: -169.42, maxLat: -14.16 }, note: "Local-evac documented-none (FEMA R9 flow-depth inundation ≠ ASEMA zones). Assessor queued — no public CAMA/value FeatureServer. Do not invent." },
   // MP moved to northern-mariana-islands.ts (PCRP Tsunami_EvacZones_CNMI) — keep out of federal-only spread
 ];
 
