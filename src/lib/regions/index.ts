@@ -28,6 +28,7 @@ import { ohio } from "./ohio";
 import { oregon } from "./oregon";
 import { pennsylvania } from "./pennsylvania";
 import { tennessee } from "./tennessee";
+import { utah } from "./utah";
 import { puertoRico } from "./puerto-rico";
 import { rhodeIsland } from "./rhode-island";
 import { southCarolina } from "./south-carolina";
@@ -78,6 +79,7 @@ export const nationalConfig: NationalConfig = {
     OH: ohio,
     PA: pennsylvania,
     TN: tennessee,
+    UT: utah,
     DC: districtOfColumbia,
     PR: puertoRico,
     GU: guam,

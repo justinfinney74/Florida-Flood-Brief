@@ -7,6 +7,18 @@
 
 ---
 
+## 2026-12-07 — UT Davis / Draper / UFA Salt Lake evacuation (29-state gap)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/utah.ts` | Layered Davis `EvacuationZones_view/5` + Draper `DC_Emergency_Areas/11` + UFA `Evacuation_Zones/0` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | UT promoted from federal-only |
+
+Smoke: Farmington → FAR 024; SLC → SALT LAKE; Draper → Draper 6th; Provo → none (disclosed).  
+**Parity:** UT assessor ✓ (Salt Lake) · local Davis/Draper/UFA ✓ → **full parity**.
+
 ## 2026-12-07 — TN TEMA SQN / WBN / ORR sectors (29-state gap)
 
 ### Original code / data-sourcing
