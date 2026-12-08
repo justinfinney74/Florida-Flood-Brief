@@ -1969,3 +1969,16 @@ Remaining null where layer lacks usable class text: Shawnee KS, Minnehaha SD (40
 ### Premium / scoring
 
 No formula change. Commercial occupancy continues to gate educational median, HOI, flood-premium band, mortgage P&I, and closing-cost lines (`applicableToParcel: false` / N/A chip).
+
+## 2026-12-08 — Classifier not_applicable + 56-market CR smoke addresses
+
+### Original code
+
+| Path | Role |
+|------|------|
+| `src/lib/data/utilities.ts` | Missing assessor landUse → occupancy `not_applicable` (was unverified); expand residential (`RMF#`, ONE FAMILY, bare `R`) and commercial (`COM`, bare `C`, NJ `4A`/`15C`, Boston `E`, Detroit `PC`, Institutional/Municipal/Amusement) |
+| `scripts/smoke-56-commercial-residential.ts` | Nationwide 110-case commercial+residential smoke; corrected swapped samples (FL/DE/OH/MN/IA/OK/WY/WA) |
+
+### Method
+
+Truly absent land-use fields do not guess occupancy — gate labeled not applicable. Present but ambiguous codes remain `unverified`.

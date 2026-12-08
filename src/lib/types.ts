@@ -268,7 +268,11 @@ export type UtilityLine = {
 };
 
 /** Residential EIA-style path vs commercial land-use path vs unverified (no clear use). */
-export type UtilityOccupancyClass = "residential" | "commercial" | "unverified";
+export type UtilityOccupancyClass =
+  | "residential"
+  | "commercial"
+  | "unverified"
+  | "not_applicable";
 
 export type UtilitiesEstimate = {
   regionCode: string;

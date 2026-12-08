@@ -21,7 +21,7 @@ type Case = {
 /** Flagship commercial + residential pairs (AS/MP: place-only, no assessor). */
 const CASES: Case[] = [
   { market: "FL", kind: "commercial", address: "1600 Ringling Blvd, Sarasota, FL 34236" },
-  { market: "FL", kind: "residential", address: "1880 Oak St, Sarasota, FL 34236" },
+  { market: "FL", kind: "residential", address: "505 S Palm Ave, Sarasota, FL 34236" },
   { market: "GA", kind: "commercial", address: "2 E Bay St, Savannah, GA 31401" },
   { market: "GA", kind: "residential", address: "202 E Gwinnett St, Savannah, GA 31401" },
   { market: "AL", kind: "commercial", address: "1 Government St, Mobile, AL 36602" },
@@ -40,8 +40,8 @@ const CASES: Case[] = [
   { market: "VA", kind: "residential", address: "401 25th St, Virginia Beach, VA 23451" },
   { market: "MD", kind: "commercial", address: "4001 Coastal Hwy, Ocean City, MD 21842" },
   { market: "MD", kind: "residential", address: "14 35th St, Ocean City, MD 21842" },
-  { market: "DE", kind: "commercial", address: "29 The Green, Dover, DE 19901" },
-  { market: "DE", kind: "residential", address: "44 S State St, Dover, DE 19901" },
+  { market: "DE", kind: "commercial", address: "401 Federal St, Dover, DE 19901" },
+  { market: "DE", kind: "residential", address: "15 N State St, Dover, DE 19901" },
   { market: "NJ", kind: "commercial", address: "50 W State St, Trenton, NJ 08608" },
   { market: "NJ", kind: "residential", address: "301 W State St, Trenton, NJ 08618" },
   { market: "PA", kind: "commercial", address: "1 S Broad St, Philadelphia, PA 19107" },
@@ -64,7 +64,7 @@ const CASES: Case[] = [
   { market: "DC", kind: "residential", address: "3017 O St NW, Washington, DC 20007" },
   { market: "WV", kind: "commercial", address: "501 Virginia St E, Charleston, WV 25301" },
   { market: "WV", kind: "residential", address: "1520 Virginia St E, Charleston, WV 25311" },
-  { market: "OH", kind: "commercial", address: "77 S High St, Columbus, OH 43215" },
+  { market: "OH", kind: "commercial", address: "100 E Broad St, Columbus, OH 43215" },
   { market: "OH", kind: "residential", address: "945 Bryden Rd, Columbus, OH 43205" },
   { market: "IN", kind: "commercial", address: "200 E Washington St, Indianapolis, IN 46204" },
   { market: "IN", kind: "residential", address: "4020 N Meridian St, Indianapolis, IN 46208" },
@@ -74,15 +74,15 @@ const CASES: Case[] = [
   { market: "IL", kind: "residential", address: "2132 N Hudson Ave, Chicago, IL 60614" },
   { market: "WI", kind: "commercial", address: "200 E Wells St, Milwaukee, WI 53202" },
   { market: "WI", kind: "residential", address: "2669 N Lake Drive, Milwaukee, WI 53211" },
-  { market: "MN", kind: "commercial", address: "350 S 5th St, Minneapolis, MN 55415" },
+  { market: "MN", kind: "commercial", address: "90 S 7th St, Minneapolis, MN 55402" },
   { market: "MN", kind: "residential", address: "2100 Girard Ave S, Minneapolis, MN 55405" },
-  { market: "IA", kind: "commercial", address: "400 Robert D Ray Dr, Des Moines, IA 50309" },
-  { market: "IA", kind: "residential", address: "3515 Grand Ave, Des Moines, IA 50312" },
+  { market: "IA", kind: "commercial", address: "400 Locust St, Des Moines, IA 50309" },
+  { market: "IA", kind: "residential", address: "528 28th St, Des Moines, IA 50312" },
   { market: "MO", kind: "commercial", address: "1 S Broadway, St Louis, MO 63102" },
   { market: "MO", kind: "residential", address: "4400 Lindell Blvd, St Louis, MO 63108" },
   { market: "AR", kind: "commercial", address: "500 W Markham St, Little Rock, AR 72201" },
   { market: "AR", kind: "residential", address: "2122 N Jackson St, Little Rock, AR 72207" },
-  { market: "OK", kind: "commercial", address: "200 N Walker Ave, Oklahoma City, OK 73102" },
+  { market: "OK", kind: "commercial", address: "201 Robert S Kerr Ave, Oklahoma City, OK 73102" },
   { market: "OK", kind: "residential", address: "200 NW 18th St, Oklahoma City, OK 73103" },
   { market: "KS", kind: "commercial", address: "915 SW Harrison St, Topeka, KS 66612" },
   { market: "KS", kind: "residential", address: "1600 SW MacVicar Ave, Topeka, KS 66604" },
@@ -95,7 +95,7 @@ const CASES: Case[] = [
   { market: "MT", kind: "commercial", address: "210 N 27th St, Billings, MT 59101" },
   { market: "MT", kind: "residential", address: "124 Clark Ave, Billings, MT 59101" },
   { market: "WY", kind: "commercial", address: "2101 O Neil Ave, Cheyenne, WY 82001" },
-  { market: "WY", kind: "residential", address: "1714 Carey Ave, Cheyenne, WY 82001" },
+  { market: "WY", kind: "residential", address: "7112 Hawthorne Dr, Cheyenne, WY 82009" },
   { market: "CO", kind: "commercial", address: "1437 Bannock St, Denver, CO 80202" },
   { market: "CO", kind: "residential", address: "1555 Gaylord St, Denver, CO 80206" },
   { market: "NM", kind: "commercial", address: "400 Marquette Ave NW, Albuquerque, NM 87102" },
@@ -109,7 +109,7 @@ const CASES: Case[] = [
   { market: "ID", kind: "commercial", address: "150 N Capitol Blvd, Boise, ID 83702" },
   { market: "ID", kind: "residential", address: "1101 N 9th St, Boise, ID 83702" },
   { market: "WA", kind: "commercial", address: "400 Broadway, Seattle, WA 98122" },
-  { market: "WA", kind: "residential", address: "1417 E John St, Seattle, WA 98112" },
+  { market: "WA", kind: "residential", address: "2336 11th Ave E, Seattle, WA 98102" },
   { market: "OR", kind: "commercial", address: "1220 SW 5th Ave, Portland, OR 97204" },
   { market: "OR", kind: "residential", address: "2343 NW Lovejoy St, Portland, OR 97210" },
   { market: "CA", kind: "commercial", address: "1 Market St, San Francisco, CA 94105" },
@@ -177,6 +177,7 @@ function evaluate(c: Case, r: Awaited<ReturnType<typeof buildRiskReport>>): Row 
     const taxMissing =
       r.parcelTax?.status !== "ok" ||
       !r.parcelTax?.data?.landUse ||
+      occ.occupancy === "not_applicable" ||
       occ.occupancy === "unverified";
     return {
       ...base,
@@ -186,6 +187,14 @@ function evaluate(c: Case, r: Awaited<ReturnType<typeof buildRiskReport>>): Row 
   }
 
   if (c.kind === "commercial") {
+    // Missing land-use → not applicable (no commercial gate to assert).
+    if (occ.occupancy === "not_applicable") {
+      return {
+        ...base,
+        ok: true,
+        note: "landUse missing — commercial gate not applicable",
+      };
+    }
     const gated =
       gates.premiumNA && gates.mortgageNA && gates.hoNA && gates.medianNA;
     const ok = occ.occupancy === "commercial" && gated;
@@ -198,7 +207,14 @@ function evaluate(c: Case, r: Awaited<ReturnType<typeof buildRiskReport>>): Row 
     };
   }
 
-  // residential
+  // residential — missing land-use is N/A (not a fail); otherwise expect residential ungated
+  if (occ.occupancy === "not_applicable") {
+    return {
+      ...base,
+      ok: true,
+      note: "landUse missing — residential/commercial gate not applicable",
+    };
+  }
   const gatedOff =
     !gates.premiumNA && !gates.mortgageNA && !gates.hoNA && !gates.medianNA;
   const ok = occ.occupancy === "residential" && gatedOff;

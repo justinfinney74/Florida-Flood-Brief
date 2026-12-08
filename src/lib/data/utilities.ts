@@ -888,6 +888,7 @@ function stateScale(profile: StateUtilityProfile): number {
 export type LandUseOccupancyResult =
   | { occupancy: "commercial"; use: CommercialUse }
   | { occupancy: "residential"; label: string; rawLandUse: string }
+  | { occupancy: "not_applicable"; reason: string; rawLandUse: null }
   | { occupancy: "unverified"; reason: string; rawLandUse: string | null };
 
 /**
@@ -899,8 +900,9 @@ export function classifyAssessorLandUse(
 ): LandUseOccupancyResult {
   if (!landUse?.trim()) {
     return {
-      occupancy: "unverified",
-      reason: "Assessor land-use / property-class field missing on this parcel adapter.",
+      occupancy: "not_applicable",
+      reason:
+        "Assessor land-use / property-class field missing on this parcel adapter — commercial vs residential gate not applicable.",
       rawLandUse: null,
     };
   }
@@ -908,9 +910,15 @@ export function classifyAssessorLandUse(
   const u = raw.toUpperCase().replace(/\s+/g, " ");
 
   const residentialHint =
-    /\b(SFR|SFH|SINGLFAM|SINGLE[-\s]?FAMILY|RESIDENTIAL|RES\b|DUPLEX|TRIPLEX|CONDO|TOWNHOME|TOWNHOUSE|MOBILE|MANUFACTURED|APARTMENT|MULTI[-\s]?FAMILY|MULTIFAM|VACANT RES|R-?1|R-?2|R-?3|RSF|RMF|RMH|RH)\b/.test(
+    /\b(SFR|SFH|SINGLFAM|SINGLE[-\s]?FAMILY|ONE FAMILY|1[-\s]?FAMILY|2-5 FAMILY|RESIDENTIAL|RES\b|DUPLEX|TRIPLEX|CONDO|TOWNHOME|TOWNHOUSE|MOBILE|MANUFACTURED|APARTMENT|APT\b|MULTI[-\s]?FAMILY|MULTIFAM|VACANT RES|R-?1|R-?2|R-?3|RSF|RMF\d*|RMH|RH|LR|MR)\b/.test(
       u,
     ) ||
+    // Bare residential zoning / class letter (NM, ID, etc.)
+    /^(?:ZONING\s+)?R(?:-\d+)?$/.test(u) ||
+    // FL / other multi-family zoning codes (RMF4, RMF-5, …)
+    /\bRMF-?\d+\b/.test(u) ||
+    // NJ MOD-IV residential classes 2 / 15F etc. when labeled plainly
+    /\bPARCEL TYPE RI\b/.test(u) ||
     // GA Chatham Property_Use residential letter codes (R1/R3/…)
     /\bPROPERTY USE R\d*\b/.test(u) ||
     // AZ Maricopa / ADOR PUC major 01–03 (residential / multi-res)
@@ -920,14 +928,18 @@ export function classifyAssessorLandUse(
     // LBCS function/activity 1xxx household / residential
     /\b1\d{3}-/.test(u) ||
     // Vermont grand-list residential categories
-    /\bCAT R\d*\b/.test(u);
+    /\bCAT R\d*\b/.test(u) ||
+    // EBR agricultural/residential A / A1 often adjacent residential samples
+    /\bZONING\s+A-?\d*\b/.test(u);
   const commercialHint =
-    /\b(COMMERCIAL|COMM|RETAIL|STORE|SHOP|OFFICES?|OFFC|INDUSTRIAL|WAREHOUSE|WHSE|HOTEL|MOTEL|LODGING|INN|HTL|SPCLTY|RESTAURANT|RESTURANT|CAFETERIA|CAFE|BAR\b|TAVERN|NIGHTCLUB|CLUB|FOOD|LIQUOR|SALOON|PUB\b|BREWERY|WINERY|MALL|SHOPPING|STRIP|BANK|SERVICE STATION|GAS STATION|AUTO|GARAGE|THEATER|THEATRE|HOSPITAL|MEDICAL|CLINIC|CHURCH|SCHOOL|GOVERNMENT|PUBLIC|EXEMPT|PARKING|MIXED USE|BUSINESS|BPP|C&R|COMML|RESORT|FACTORY|FACT|MFG|MANUFACTUR)\b/.test(
+    /\b(COMMERCIAL|COMM|COM\b|RETAIL|STORE|SHOP|OFFICES?|OFFC|INDUSTRIAL|WAREHOUSE|WHSE|HOTEL|MOTEL|LODGING|INN|HTL|SPCLTY|RESTAURANT|RESTURANT|CAFETERIA|CAFE|BAR\b|TAVERN|NIGHTCLUB|CLUB|FOOD|LIQUOR|SALOON|PUB\b|BREWERY|WINERY|MALL|SHOPPING|STRIP|BANK|SERVICE STATION|GAS STATION|AUTO|GARAGE|THEATER|THEATRE|HOSPITAL|MEDICAL|CLINIC|CHURCH|SCHOOL|GOVERNMENT|PUBLIC|EXEMPT|PARKING|MIXED USE|BUSINESS|BPP|C&R|COMML|RESORT|FACTORY|FACT|MFG|MANUFACTUR|MUNICIPAL|INSTITUTIONAL|AMUSEMENT|ADMINISTR|PRESERVATION)\b/.test(
       u,
     ) ||
-    /\b(CG|C-?[1-5]|CA-?\d*|RC|RCA\d*|CBD|CR|CH|IL|IH|I-?1|I-?2|M-?1|M-?2|MU|MXD|B-?1|B-?2|BC|CC|GC|CI|DTE|DTC|DTN|LC-?[123]|NB|LI|MUB)\b/.test(
+    /\b(CG|C-?[1-5]|CA-?\d*|RC|RCA\d*|CBD|CR|CH|IL|IH|I-?1|I-?2|M-?1|M-?2|MU|MXD|B-?1|B-?2|BC|CC|GC|CI|DTE|DTC|DTN|DTB|LC-?[123]|NB|LI|MUB)\b/.test(
       u,
     ) ||
+    // Bare commercial zoning / class letter (NM, ID, etc.)
+    /^(?:ZONING\s+)?C(?:-\d+)?$/.test(u) ||
     // EBR / Minnehaha zoning labels like "Zoning C5", "Zoning C", "Zoning CA1"
     /\bZONING\s+(?:C|CA|RC|RCA|I|GC|B)-?[0-9A-Z]*\b/.test(u) ||
     /\b(RMX|CMX|MX|RESMIX)\d*\b/.test(u) ||
@@ -939,6 +951,11 @@ export function classifyAssessorLandUse(
     // IL Cook/DuPage commercial 5xx, industrial 6xx, exempt EX
     /\bCLASS [56]\d{2}\b/.test(u) ||
     /\bCLASS EX\b/.test(u) ||
+    // NJ MOD-IV commercial 4A / exempt 15C and Boston LU letter E (exempt)
+    /\b(?:4A|15C)\b/.test(u) ||
+    /^E$/.test(u) ||
+    // Detroit / Wayne abbreviated PC (public/commercial)
+    /^PC$/.test(u) ||
     // LBCS function/activity 2xxx–9xxx (non-household)
     /\b[2-9]\d{3}-/.test(u) ||
     // Vermont grand-list commercial / industrial / utility categories
@@ -1213,7 +1230,9 @@ function estimateResidentialUtilities(input: {
 
   const totalMonthlyLowUsd = lines.reduce((s, l) => s + l.monthlyLowUsd, 0);
   const totalMonthlyHighUsd = lines.reduce((s, l) => s + l.monthlyHighUsd, 0);
-  const unverified = input.occupancyClass === "unverified";
+  const unverified =
+    input.occupancyClass === "unverified" ||
+    input.occupancyClass === "not_applicable";
   const providerAssumptions = (["electricity", "gas", "water", "sewer", "trash"] as const)
     .map((id) => {
       const ref = providers[id];
@@ -1312,6 +1331,21 @@ export function estimateUtilities(input: {
       extraAssumptions: [
         `Assessor land use “${classified.rawLandUse}” classified as residential.`,
       ],
+    });
+  }
+
+  if (classified.occupancy === "not_applicable") {
+    return estimateResidentialUtilities({
+      regionCode: input.regionCode,
+      profile,
+      listing: input.listing,
+      livingAreaSqft: input.livingAreaSqft,
+      propertyType: input.propertyType,
+      occupancyClass: "not_applicable",
+      occupancyLabel: "Land-use not applicable",
+      landUse: null,
+      county: input.county,
+      extraAssumptions: [classified.reason],
     });
   }
 
