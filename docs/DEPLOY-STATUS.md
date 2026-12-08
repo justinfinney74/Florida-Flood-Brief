@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Status** | `TEMP_EXPIRED_PROD_STALE` — anonymous temp claim window expired (needs `vercel login`); durable prod https://florida-flood-brief.vercel.app is HTTP 200 but **pre–commercial-utilities** (Nashville 305 Broadway still shows HOI teaser, no commercial N/A). Justin Pro upgrade unblocks promote from dashboard. |
+| **Status** | `LIVE_FULL_SECTIONS` — durable production on https://florida-flood-brief.vercel.app serving commercial-utilities (commercial land-use gate + per-line utility providers verified) |
 | **Production URL (durable)** | https://florida-flood-brief.vercel.app (older build until redeploy; HTTP 200) |
 | **Temporary preview URL** | https://swift-nickel-dflzm4u.tmp.now |
 | **Claim URL** | https://vercel.com/claim-deployment?code=f3fa6e6c-b0f2-4e69-98c0-4e5639b3f702 |
@@ -10,7 +10,7 @@
 | **Deploy branch** | `cursor/commercial-utilities-232d` @ latest push |
 | **Local preview** | http://127.0.0.1:3001 (HTTP 200) |
 | **Verified (local smoke)** | 2026-12-07 ~22:34 America/Toronto — **47/47** markets green |
-| **Verified (temp deploy)** | 2026-12-07 ~23:50 America/Toronto — temp expired; prod still older build |
+| **Verified (durable prod)** | 2026-12-07 ~23:51 America/Toronto — Nashville 305 Broadway commercial median/HOI N/A; utilities NES/Piedmont/Metro Water; Sarasota Electricity — FPL |
 | **Justin notified** | This DEPLOY-STATUS + CONTINUOUS-PLAN step 98/99 |
 
 ## What’s on the ship branch (ready for durable prod)
@@ -51,3 +51,13 @@
 - Production URL remains https://florida-flood-brief.vercel.app (ready, older build).
 - Branch `commercial-utilities` is on GitHub at tip matching commercial land-use + provider work.
 - **Justin action:** In Vercel Pro project Deployments, select a Ready build from `commercial-utilities` → **Promote to Production** (or Redeploy Production from that branch). Then smoke Nashville 305 Broadway for commercial median/HOI N/A.
+
+
+## Durable production verified — 2026-12-07 ~23:51 America/Toronto
+
+| Check | Result |
+|-------|--------|
+| `GET https://florida-flood-brief.vercel.app/` | HTTP 200 · Parcel and Property USA |
+| `POST /api/report` 305 Broadway Nashville | Commercial gate: median + HOI N/A; utilities commercial · NES |
+| Unlock utilities Sarasota Ringling | Electricity — **FPL** |
+| Branch | `commercial-utilities` / `cursor/commercial-utilities-232d` |
