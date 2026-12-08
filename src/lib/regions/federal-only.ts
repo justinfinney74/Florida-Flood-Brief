@@ -70,7 +70,7 @@ const SPECS: FederalSpec[] = [
   // MA moved to massachusetts.ts (MassGIS / MEMA hurricane evacuation) — keep out of federal-only spread
   // MI moved to michigan.ts (MSP SEOC nuclear EPZ sectors) — keep out of federal-only spread
   // MN moved to minnesota.ts (Arrowhead county evacuation polygons) — keep out of federal-only spread
-  { code: "MO", name: "Missouri", stateFips: "29", bbox: { minLng: -95.77, minLat: 35.99, maxLng: -89.1, maxLat: 40.61 } },
+  // MO moved to missouri.ts (Callaway Nuclear EPZ subareas) — keep out of federal-only spread
   { code: "MT", name: "Montana", stateFips: "30", bbox: { minLng: -116.05, minLat: 44.36, maxLng: -104.04, maxLat: 49.0 }, note: "Phase 24 Wave C: wildfire WUI / winter; HOI/closing/utilities profiles." },
   { code: "NE", name: "Nebraska", stateFips: "31", bbox: { minLng: -104.05, minLat: 39.99, maxLng: -95.31, maxLat: 43.0 }, note: "Phase 24 Wave B: Plains hail/convective; HOI/closing/utilities profiles; no local evac polygons." },
   { code: "NV", name: "Nevada", stateFips: "32", bbox: { minLng: -120.01, minLat: 35.0, maxLng: -114.04, maxLat: 42.0 }, note: "Phase 24 Wave C: desert heat/wildfire; HOI/closing/utilities profiles; Clark GISMO APN/acres live." },

@@ -19,6 +19,7 @@ import { massachusetts } from "./massachusetts";
 import { michigan } from "./michigan";
 import { minnesota } from "./minnesota";
 import { mississippi } from "./mississippi";
+import { missouri } from "./missouri";
 import { newJersey } from "./new-jersey";
 import { newYork } from "./new-york";
 import { northCarolina } from "./north-carolina";
@@ -70,6 +71,7 @@ export const nationalConfig: NationalConfig = {
     CO: colorado,
     ID: idaho,
     MI: michigan,
+    MO: missouri,
     DC: districtOfColumbia,
     PR: puertoRico,
     GU: guam,
