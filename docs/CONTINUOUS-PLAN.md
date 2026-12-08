@@ -141,6 +141,8 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 | 94 | done | Parity wave: VT assessor live / evac parked; MA/NJ/CT/NY/RI/DE/SC/HI/DC/ME/NH full parity landed |
 | 95 | done | Parity wave Midwest/Plains: **IL/KS/IA/NE/AR** full parity; IN/KY/MT/ND/NM/NV/OK/SD/WV documented-none (parked — no retry) |
 | 97 | done | **App finish:** documented-none disclosures + empty-record handling; territory Nominatim place geocode for AS/MP; build OK; smoke **47/47** pass (incl. VT/AS/MP). Parity closed at **47/56**. |
+| 98 | done | **Temporary production preview:** anonymous `vercel deploy --temporary` → https://swift-nickel-dflzm4u.tmp.now (FL Avenue A + AS Pago Pago smoked; AS emptyHints=`not published`). Claim: https://vercel.com/claim-deployment?code=f3fa6e6c-b0f2-4e69-98c0-4e5639b3f702 (~60 min). Durable Vercel prod still blocked (no CLI login). |
+| 99 | pending | **Durable go-live:** Justin claims temp deploy or logs Vercel CLI / dashboard redeploy of https://florida-flood-brief.vercel.app from `cursor/full-parity-remaining-232d`; then flip DEPLOY-STATUS to `LIVE_FULL_SECTIONS`. |
 | 96 | done | Parity wave: **DC OTR assessor + HSEMA block-group route assignment** → full parity (disclosed); PR CRIM retry + GU/VI/AS/MP pending |
 | 88 | done | Four-county audit fixes (Galveston state-token + GIS centroid; MD iMAP explicit fields; Cuyahoga valued-neighbor; Davidson Public SQ) — local 26/26 pass |
 | 89 | done | Always-on plan runner: disk queue + tmux worker + resume hook (`scripts/plan-runner/*`) |
@@ -187,9 +189,11 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Full parity (both):** AK, AL, **AR**, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **IA**, **ID**, **IL**, **KS**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, **MT**, **NE**, **NH**, **NM**, NJ, NY, NC, **OH**, OR, **PA**, **PR**, RI, SC, **TN**, TX, **UT**, VA, **VI**, WA, **WI**, **WV**, **WY** (47). MP local-evac ✓ · assessor ✗ (no property tax).  
 - **Mandate outcome (user cutoff triggered 2026-12-07 ~22:34 America/Toronto):** final verification pass found **no** new clean public community/EPZ/tsunami+assessor sources for the remaining nine. Permanently **documented-none**; **ship at 47/56**. Do not invent.  
 - **Permanently parked (9):** IN, KY, ND, NV, OK, SD, VT (evac); AS (evac + assessor); MP (assessor structural — no property tax; tsunami evac already live).  
-- **Next:** app-finish / disclosures only — **do not re-hunt** parked documented-nones unless a new public layer appears independently.  
-- **Persistence:** `real-estate-plan-auto-advance` — app-finish queue only; never re-open remaining-9 hunts  
-- **Last updated:** 2026-12-07 ~22:34 America/Toronto · **47**/56 shipped · remaining 9 locked documented-none  
+- **Next:** durable Vercel go-live (step 99) — claim temp deploy or dashboard redeploy. Counsel review remains step 68. **Do not re-hunt** parked documented-nones.  
+- **Persistence:** `real-estate-plan-auto-advance` — go-live / counsel only; never re-open remaining-9 hunts  
+- **Last updated:** 2026-12-07 ~22:50 America/Toronto · **47**/56 shipped · temp preview live · remaining 9 locked documented-none  
+- **Temp preview:** https://swift-nickel-dflzm4u.tmp.now · claim https://vercel.com/claim-deployment?code=f3fa6e6c-b0f2-4e69-98c0-4e5639b3f702  
+- **Local preview:** http://127.0.0.1:3001  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor — PARKED)

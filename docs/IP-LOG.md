@@ -1830,3 +1830,25 @@ Continuous upgrade end state is **full coverage of 56 markets**: 50 US states, D
 ### Smoke
 
 Gulfport `1600 25th Ave` → region **MS**, evacuation **A**, unified sections (HOI/mortgage/closing/utilities/1031) populated.
+
+## 2026-12-07 — App finish + temporary Vercel preview (47/56)
+
+### Original / ship polish
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/federal-only.ts` | Public EVAC_NONE_DISCLOSURE; strip audit jargon from coverageNotes |
+| `src/lib/data/evacuation.ts` / `surge.ts` | `kind: none` → `status: unavailable` |
+| `src/lib/data/parcel-tax.ts` | AS/MP documented-none → unavailable notes |
+| `src/lib/data/geocode.ts` | Territory place Nominatim fallback (AS/MP/GU/VI/PR) |
+| `src/components/FloodFunnel.tsx` | `emptyHint` + statusLabel `not published` |
+| `scripts/smoke-markets.mjs` | AS/MP place addresses + empty-state asserts |
+| `docs/DEPLOY-STATUS.md` | TEMP_PREVIEW_LIVE + claim URL |
+
+### Methods
+
+Final verification pass locked nine markets as permanently documented-none. Soft preview maps unavailable local layers to `emptyHint: not published`. Temporary anonymous Vercel deploy smoked FL + AS; durable prod still needs claim/login.
+
+### Smoke
+
+Local 47/47; temp host FL Avenue A + AS Pago Pago HTTP 200 with AS `not published` emptyHints.
