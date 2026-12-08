@@ -7193,6 +7193,135 @@ async function queryGuamByEnvelope(
   return feats[0]?.attributes ?? null;
 }
 
+const USVI_PARCELS_URL =
+  "https://maps.capturecama.com/arcgis/rest/services/USVI/USVI10212021/MapServer/0/query";
+
+async function queryUsviByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(AVE|AVENUE|ST|STREET|RD|ROAD|BLVD|DR|DRIVE|LN|LANE|HWY|WAY|CT|PL|PLACE|CIR|VI|VIRGIN|ISLANDS|THOMAS|CROIX|JOHN)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem) return null;
+  // CaptureCAMA MapServer rejects pagination / orderBy — filter client-side.
+  const url = new URL(USVI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDRESS_1) LIKE '${parts.num} %${stem}%' OR UPPER(ADDRESS_1) LIKE '%${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "TotalValue"));
+    return v != null && v > 0;
+  });
+  feats.sort((a, b) => {
+    const va = num(readAttr(a.attributes, "TotalValue")) ?? 0;
+    const vb = num(readAttr(b.attributes, "TotalValue")) ?? 0;
+    return vb - va;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupUsviCaptureCama(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "USVI CaptureCAMA parcels (TotalValue)";
+  try {
+    const attrs =
+      (await queryUsviByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(USVI_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No USVI CaptureCAMA parcel matched this address/point.",
+      };
+    }
+    const total = num(readAttr(attrs, "TotalValue"));
+    const land = num(readAttr(attrs, "LandValu_1"));
+    const impr = num(readAttr(attrs, "Improved_1"));
+    const market =
+      total != null && total > 0
+        ? total
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    const pid = readAttr(attrs, "TAX_ID__");
+    const site = readAttr(attrs, "ADDRESS_1");
+    const city = readAttr(attrs, "CITY_1");
+    const idStr = pid != null ? String(pid).trim() : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: city != null ? String(city) : "U.S. Virgin Islands",
+        regionCode: "VI",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}${city != null ? `, ${String(city)}` : ""}, VI`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "USVI CaptureCAMA TotalValue (LandValu_1+Improved_1) — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: readAttr(attrs, "DPNR_ZONE") != null ? String(readAttr(attrs, "DPNR_ZONE")) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://propertytax.vi.gov/",
+        imapLabel: idStr ? `VI TAX_ID ${idStr}` : "USVI Tax Assessor",
+        method:
+          "ADDRESS_1 then point query on CaptureCAMA USVI10212021 parcels (TotalValue). Server rejects pagination.",
+        disclaimer:
+          "USVI Tax Assessor values are for property tax — not a listing price or appraisal. Confirm on the citizen portal.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "USVI parcel request failed",
+    };
+  }
+}
+
 async function lookupGuamParcel26(
   lat: number,
   lng: number,
@@ -9262,6 +9391,10 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "GU") {
     return lookupGuamParcel26(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "VI") {
+    return lookupUsviCaptureCama(input.lat, input.lng, input.address);
   }
 
   const kentDeHint =

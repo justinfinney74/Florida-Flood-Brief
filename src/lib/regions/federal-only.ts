@@ -95,7 +95,7 @@ const SPECS: FederalSpec[] = [
   // Five territories — same full-treatment backlog; federal flood where NFHL exists
   { code: "PR", name: "Puerto Rico", stateFips: "72", bbox: { minLng: -67.95, minLat: 17.88, maxLng: -65.22, maxLat: 18.52 }, note: "Territory: federal-only first pass; hurricane evac/assessor adapters queued." },
   { code: "GU", name: "Guam", stateFips: "66", bbox: { minLng: 144.61, minLat: 13.23, maxLng: 144.96, maxLat: 13.65 }, note: "Territory: Parcel26 assessor live; typhoon/local-evac polygons still queued." },
-  { code: "VI", name: "U.S. Virgin Islands", stateFips: "78", bbox: { minLng: -65.09, minLat: 17.67, maxLng: -64.56, maxLat: 18.42 }, note: "Territory: hurricane evac adapters queued." },
+  { code: "VI", name: "U.S. Virgin Islands", stateFips: "78", bbox: { minLng: -65.09, minLat: 17.67, maxLng: -64.56, maxLat: 18.42 }, note: "Territory: CaptureCAMA assessor live; hurricane/local-evac polygons still queued." },
   { code: "AS", name: "American Samoa", stateFips: "60", bbox: { minLng: -171.09, minLat: -14.55, maxLng: -169.42, maxLat: -14.16 }, note: "Territory: local adapters queued; federal layers where available." },
   { code: "MP", name: "Northern Mariana Islands", stateFips: "69", bbox: { minLng: 145.13, minLat: 14.11, maxLng: 145.83, maxLat: 20.55 }, note: "Territory: typhoon adapters queued; no permanent skip." },
 ];

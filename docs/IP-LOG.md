@@ -7,6 +7,19 @@
 
 ---
 
+## 2026-12-07 — VI CaptureCAMA TotalValue (territory deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupUsviCaptureCama` — CaptureCAMA `USVI10212021` `TotalValue` via `ADDRESS_1` / point (no pagination) |
+| `src/lib/regions/federal-only.ts` | VI coverage note: assessor live; local hurricane evac still queued |
+
+Smoke: St Thomas point (−64.933, 18.341) → TAX_ID `105302410300`, TotalValue ≈ $1.60M.  
+Smoke: `5035 Norre Gade, St Thomas` → TAX_ID `207200010100`, TotalValue ≈ $2.67M.  
+**Parity:** VI assessor ✓ · local evac ✗.
+
 ## 2026-12-07 — GU Guam Parcel26 assessor (territory deepen)
 
 ### Original code / data-sourcing
