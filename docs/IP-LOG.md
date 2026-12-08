@@ -7,6 +7,19 @@
 
 ---
 
+## 2026-12-07 — CO El Paso / Gilpin / San Juan evacuation zones (29-state gap)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/colorado.ts` | Layered: El Paso Genasys `Evacuation_Zones` (`zone_id`); Gilpin `EvacuationZones` (`zone_name`); San Juan `SJC_EvacZones2026` (`ZoneLabel`) |
+| `src/lib/regions/index.ts` / `federal-only.ts` | CO promoted from federal-only |
+
+Smoke: Colorado Springs → US-CO-ELP-COS-*; Central City → Central City; Silverton → SJC-01: Silverton Vicinity; Denver → none (disclosed).  
+Skipped Boulder incident/live notification feeds (not planning-zone polygons).  
+**Parity:** CO assessor ✓ (Denver ODC) · local county evac ✓ → **full parity**.
+
 ## 2026-12-07 — AZ DEMA Emergency Evacuation Zones (29-state gap)
 
 ### Original code / data-sourcing

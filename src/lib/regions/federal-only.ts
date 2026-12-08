@@ -55,7 +55,7 @@ const SPECS: FederalSpec[] = [
   // AZ moved to arizona.ts (DEMA Emergency Evacuation Zones) — keep out of federal-only spread
   { code: "AR", name: "Arkansas", stateFips: "05", bbox: { minLng: -94.62, minLat: 33.0, maxLng: -89.64, maxLat: 36.5 }, note: "Assessor CAMP live; local-evac documented-none (no public ADEM/GeoStor/county zone polygons). Do not invent from NFHL/dam inundation/shelters." },
   // CA moved to california.ts (Tsunami Hazard Area adapter) — keep out of federal-only spread
-  { code: "CO", name: "Colorado", stateFips: "08", bbox: { minLng: -109.06, minLat: 36.99, maxLng: -102.04, maxLat: 41.0 }, note: "Phase 24 Wave C: hail/wildfire WUI; HOI/closing/utilities profiles; Denver ODC parcels live." },
+  // CO moved to colorado.ts (El Paso / Gilpin / San Juan evacuation) — keep out of federal-only spread
   // CT moved to connecticut.ts (DEMHS/DEEP hurricane evacuation 2014) — keep out of federal-only spread
   // DE moved to delaware.ts (Know Your Zone evacuation) — keep out of federal-only spread
   // DC moved to district-of-columbia.ts (HSEMA block-group → route assignment) — keep out of federal-only spread
