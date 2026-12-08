@@ -22,6 +22,7 @@ import { rhodeIsland } from "./rhode-island";
 import { southCarolina } from "./south-carolina";
 import { texas } from "./texas";
 import { virginia } from "./virginia";
+import { virginIslands } from "./virgin-islands";
 import { washington } from "./washington";
 import type { NationalConfig, StateConfig } from "./types";
 
@@ -61,6 +62,7 @@ export const nationalConfig: NationalConfig = {
     DC: districtOfColumbia,
     PR: puertoRico,
     GU: guam,
+    VI: virginIslands,
   },
 };
 

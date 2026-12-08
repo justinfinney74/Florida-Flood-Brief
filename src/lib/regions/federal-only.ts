@@ -96,7 +96,7 @@ const SPECS: FederalSpec[] = [
   // PR moved to puerto-rico.ts (tsunami desalojo polygons) — keep out of federal-only spread
 
   // GU moved to guam.ts (GovGuamGIS tsunami evacuation) — keep out of federal-only spread
-  { code: "VI", name: "U.S. Virgin Islands", stateFips: "78", bbox: { minLng: -65.09, minLat: 17.67, maxLng: -64.56, maxLat: 18.42 }, note: "Territory: CaptureCAMA assessor live; hurricane/local-evac polygons still queued." },
+  // VI moved to virgin-islands.ts (USVI_Tsunami impact zones) — keep out of federal-only spread
   { code: "AS", name: "American Samoa", stateFips: "60", bbox: { minLng: -171.09, minLat: -14.55, maxLng: -169.42, maxLat: -14.16 }, note: "Territory: local adapters queued; federal layers where available." },
   { code: "MP", name: "Northern Mariana Islands", stateFips: "69", bbox: { minLng: 145.13, minLat: 14.11, maxLng: 145.83, maxLat: 20.55 }, note: "Territory: typhoon adapters queued; no permanent skip." },
 ];

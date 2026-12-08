@@ -7,6 +7,19 @@
 
 ---
 
+## 2026-12-07 — VI USVI_Tsunami impact zones (evac deepen)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/virgin-islands.ts` | USVI_Layers FeatureServer/6 `USVI_Tsunami` impact/evac polygons; fixed level Tsunami Impact Zone |
+| `src/lib/regions/index.ts` / `federal-only.ts` | VI promoted from federal-only |
+
+Smoke: Charlotte Amalie (−64.933, 18.341) → Tsunami Impact Zone; Christiansted (−64.702, 17.747) → hit; inland St Croix center (−64.783, 17.724) → none (beyond 2 km query buffer).  
+**Parity:** VI assessor ✓ (CaptureCAMA) · local tsunami impact/evac ✓ → **full parity**.  
+Note: VITEMA hurricane doctrine is shelter-in-place; no public hurricane letter-zone FeatureServer.
+
 ## 2026-12-07 — GU GovGuamGIS tsunami evacuation (evac deepen)
 
 ### Original code / data-sourcing
