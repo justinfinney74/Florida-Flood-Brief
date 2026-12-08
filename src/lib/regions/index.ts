@@ -16,6 +16,7 @@ import { mississippi } from "./mississippi";
 import { newJersey } from "./new-jersey";
 import { newYork } from "./new-york";
 import { northCarolina } from "./north-carolina";
+import { northernMarianaIslands } from "./northern-mariana-islands";
 import { oregon } from "./oregon";
 import { puertoRico } from "./puerto-rico";
 import { rhodeIsland } from "./rhode-island";
@@ -63,6 +64,7 @@ export const nationalConfig: NationalConfig = {
     PR: puertoRico,
     GU: guam,
     VI: virginIslands,
+    MP: northernMarianaIslands,
   },
 };
 

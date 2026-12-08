@@ -159,7 +159,7 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 | 2026-12-07 | LA Phase I–III zones | No verified public FeatureServer for timed Phase I/II/III letter polygons (GOHSEP PDF/Hub; LADOTD routes are lines). **Mitigated:** LA enabled on FEMA R6 HES parish study-area polygons with disclosure. |
 | 2026-12-07 | AL Baldwin Zone 1–5 | Official Baldwin letter polygons are county JPG/map only; no public FeatureServer. **Mitigated:** AEMA Baldwin county footprint as disclosed study-area fallback (FEMA R4 has no public R4_HES_Boundaries twin of R6). Mobile Zone 1–4 live via AL GSA CMP. |
 | 2026-12-07 | Cook County IL assessor GIS | `gis.cookcountyil.gov` times out / HTTP 500 from this agent — no verified public FeatureServer for Cook parcels yet. **Mitigated:** Midwest Wave A uses federal NFHL+NRI + educational profiles; Detroit/Wayne public parcels wired as MI flagship; Cook queued when public endpoint is stable. |
-| 2026-12-07 | Puerto Rico CRIM parcels | `sigejp.pr.gov` CRIM MapServer connect-timeout from this agent; public parcelas layers lack assessed/just value fields (NUM_CATASTRO only). **Mitigated:** PR stays federal-only first-pass; assessor deepen queued. |
+| 2026-12-07 | Puerto Rico CRIM parcels | **Geometry path parked:** `sigejp.pr.gov` `crim_feb_2025` is reachable (≈1.44M polygons; IDs/geometry only — no values). No local bulk shapefile; Productos Cartográficos token/paid. Do not re-attempt SIGEJP bulk download this session. **Valuation path (separate):** Catastro Digital portal proxy `Parcelario/Parcelas/MapServer/654` returns `LAND`/`STRUCTURE`/`TOTALVAL`/`TAXABLE` (direct REST token-required). Assessor deepen queued on portal-proxy path, not SIGEJP geometry. |
 | 2026-12-07 | Maine assessor values | **Resolved:** Maine GeoLibrary Organized Towns ADB (layer 9) exposes `LAND_VAL`/`BLDG_VAL`; join from polygon layer 10 on `GEOCODE`+`MAP_BK_LOT`. Portland smoke live. |
 | 2026-12-07 | New Hampshire assessor values | **Resolved:** City of Manchester `BaseMapB_WM` parcels MapServer/3 exposes `TotalValuation` / LandValuation / BuildingsImprovementsValuation (public). |
 | 2026-12-07 | Oklahoma County assessor GIS | `gis.oklahomacounty.org` / `maps.oklahomacounty.org` DNS NXDOMAIN. **Resolved:** public AGO `TaxParcelsPublics_view` FeatureServer (`services8.arcgis.com/.../euhkr1dAJeQBIjV0`) + `okassessor.oklahomacounty.org` Property_Information MapServer/3 also reachable; adapter uses AGO view. |
@@ -175,12 +175,12 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Production:** https://florida-flood-brief.vercel.app  
 - **Mandate:** full parity (assessor + local evac) for all **56** — federal-only is incomplete  
 - **Assessor live (50 states + DC):** AK, AL, AR, AZ, CA, CO, CT, DE, FL, GA, **HI (+Honolulu ASMTGIS)**, IA, ID, IN, **KY (+Boone PVA)**, KS, LA, MA, MD, **ME (+GeoLibrary ADB)**, MI, MN, MO, MS, **MT (+DNRC)**, NC, **ND (+Fargo)**, NE, **NH (+Manchester)**, NJ, NM, NV, NY, OH, OK, OR, PA, RI, SC, **SD (+Minnehaha)**, TN, TX, UT, VA, VT, WA, WI, **WV (+Kanawha)**, **WY (+DOR 2026)** + **DC OTR**  
-- **Local evac polygons (25):** AK, AL, CA, CT, **DC (HSEMA block-group routes)**, DE, FL, GA, **GU (GovGuamGIS tsunami)**, HI, LA, MA, MD, MS, NJ, NY, NC, OR, **PR (tsunami desalojo)**, RI, SC, TX, VA, **VI (USVI_Tsunami)**, WA  
-- **Full parity (both):** AK, AL, CA, CT, **DC**, DE, FL, GA, **GU**, **HI**, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, **VI**, WA (24). PR local-evac ✓ · assessor ✗.  
-- **Next (one market at a time):** AS/MP assessor + local-evac; IL Cook retry; inland parked/blocked markets only if real public polygons appear  
-- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; PR CRIM; Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship used); **VT parked** (waiting on official evac polygons); inland assessor-only lack public evac polygons; counsel 68; Vercel 54; secrets 27  
+- **Local evac polygons (26):** AK, AL, CA, CT, **DC (HSEMA block-group routes)**, DE, FL, GA, **GU (GovGuamGIS tsunami)**, HI, LA, MA, MD, **MP (PCRP tsunami)**, MS, NJ, NY, NC, OR, **PR (tsunami desalojo)**, RI, SC, TX, VA, **VI (USVI_Tsunami)**, WA  
+- **Full parity (both):** AK, AL, CA, CT, **DC**, DE, FL, GA, **GU**, **HI**, LA, MA, MD, MS, NJ, NY, NC, OR, RI, SC, TX, VA, **VI**, WA (24). PR/MP local-evac ✓ · assessor ✗.  
+- **Next (one market at a time):** AS local-evac/assessor; PR assessor via Catastro portal proxy (not SIGEJP geometry); IL Cook retry; inland only if real public polygons appear  
+- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; **PR SIGEJP geometry download parked**; Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship used); **VT parked** (waiting on official evac polygons); inland assessor-only lack public evac polygons; counsel 68; Vercel 54; secrets 27  
 - **Persistence:** plan-runner + `real-estate-plan-auto-advance`  
-- **Last updated:** 2026-12-07 ~19:25 America/Toronto · **VI** tsunami impact → full parity; AS/MP next  
+- **Last updated:** 2026-12-07 ~19:35 America/Toronto · **MP** tsunami evac wired; SIGEJP CRIM geometry parked; **AS** next  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
@@ -189,7 +189,7 @@ IL + **PR, AS, MP** (GU/VI assessors done; all 50 states + DC have an assessor f
 
 ## Local-evac backlog (still `evac: none` or pending)
 
-AR, AS, AZ, CO, IA, ID, IL, IN, KS, KY, ME, MI, MN, MO, MP, MT, ND, NE, NH, NM, NV, OH, OK, PA, SD, TN, UT, **VT (parked)**, WI, WV, WY (+ revisit documented-none markets)
+AR, AS, AZ, CO, IA, ID, IL, IN, KS, KY, ME, MI, MN, MO, MT, ND, NE, NH, NM, NV, OH, OK, PA, SD, TN, UT, **VT (parked)**, WI, WV, WY (+ revisit documented-none markets)
 
 ## Mortgage rates (nationwide)
 

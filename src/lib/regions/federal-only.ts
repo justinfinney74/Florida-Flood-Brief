@@ -97,8 +97,8 @@ const SPECS: FederalSpec[] = [
 
   // GU moved to guam.ts (GovGuamGIS tsunami evacuation) — keep out of federal-only spread
   // VI moved to virgin-islands.ts (USVI_Tsunami impact zones) — keep out of federal-only spread
-  { code: "AS", name: "American Samoa", stateFips: "60", bbox: { minLng: -171.09, minLat: -14.55, maxLng: -169.42, maxLat: -14.16 }, note: "Territory: local adapters queued; federal layers where available." },
-  { code: "MP", name: "Northern Mariana Islands", stateFips: "69", bbox: { minLng: 145.13, minLat: 14.11, maxLng: 145.83, maxLat: 20.55 }, note: "Territory: typhoon adapters queued; no permanent skip." },
+  { code: "AS", name: "American Samoa", stateFips: "60", bbox: { minLng: -171.09, minLat: -14.55, maxLng: -169.42, maxLat: -14.16 }, note: "Territory: no public official ASEMA evacuation FeatureServer yet (FEMA flow-depth inundation ≠ official zones); assessor queued." },
+  // MP moved to northern-mariana-islands.ts (PCRP Tsunami_EvacZones_CNMI) — keep out of federal-only spread
 ];
 
 export const federalOnlyStates: Record<string, StateConfig> = Object.fromEntries(

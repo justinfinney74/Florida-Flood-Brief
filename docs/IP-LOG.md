@@ -7,6 +7,22 @@
 
 ---
 
+## 2026-12-07 — MP CNMI tsunami evacuation zones (evac deepen) · SIGEJP geometry parked
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/northern-mariana-islands.ts` | PCRP `Tsunami_EvacZones_CNMI` FeatureServer/0; fixed level Tsunami Evacuation Zone; Island attribution |
+| `src/lib/regions/index.ts` / `federal-only.ts` | MP promoted from federal-only |
+
+Smoke: Garapan Saipan (145.720, 15.209) → Tsunami Evacuation Zone; Tinian harbor → hit; inland Saipan (145.740, 15.185) → none.  
+**Parity:** MP local tsunami evac ✓ · assessor ✗ (public Saipan/Tinian parcels = tenure/lot IDs only).
+
+### SIGEJP CRIM geometry download parked (same turn)
+
+Do **not** bulk-download `sigejp.pr.gov` `crim_feb_2025` Parcelas geometry this session. Layer is queryable (≈1.44M polygons, IDs/geometry only) but no local bulk set exists and paid Productos Cartográficos / token-gated Catastro folders are out of scope. Valuation remains available separately via Catastro Digital portal proxy (`Parcelas/MapServer/654` → `LAND`/`STRUCTURE`/`TOTALVAL`) — not the same as the SIGEJP geometry mirror.
+
 ## 2026-12-07 — VI USVI_Tsunami impact zones (evac deepen)
 
 ### Original code / data-sourcing
