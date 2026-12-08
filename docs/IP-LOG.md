@@ -7,17 +7,17 @@
 
 ---
 
-## 2026-12-07 — MI MSP SEOC nuclear EPZ sectors (29-state gap)
+## 2026-12-07 — MO Callaway Nuclear EPZ subareas (29-state gap)
 
 ### Original code / data-sourcing
 
 | Path | Role |
 |------|------|
-| `src/lib/regions/michigan.ts` | MSP SEOC `EPZ` FeatureServer/0 (Cook/Fermi/Palisades 10-mile); `where=EXCLUDE='N'`; level=`Plant`, sector via `SECTOR` |
-| `src/lib/regions/index.ts` / `federal-only.ts` | MI promoted from federal-only |
+| `src/lib/regions/missouri.ts` | Missouri EMGIS `Enriched_Callaway_Subareas_2019` FeatureServer/0; level=`subarea` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | MO promoted from federal-only |
 
-Smoke: Bridgman → Cook; Newport → Fermi; Palisades plant → Palisades; Detroit → none (disclosed).  
-**Parity:** MI assessor ✓ (Detroit/Wayne) · local nuclear EPZ ✓ → **full parity**.
+Smoke: Callaway plant → C1; Fulton → C9; Kansas City / St. Louis → none (disclosed).  
+**Parity:** MO assessor ✓ (Jackson Ascend) · local Callaway EPZ ✓ → **full parity**.
 
 ## 2026-12-07 — MI MSP SEOC nuclear EPZ sectors (29-state gap)
 
