@@ -25,10 +25,10 @@ Smoke: Callaway plant → C1; Fulton → C9; Kansas City / St. Louis → none (d
 
 | Path | Role |
 |------|------|
-| `src/lib/regions/michigan.ts` | MSP SEOC `EPZ` FeatureServer/0 (Cook/Fermi/Palisades 10-mile); `where=EXCLUDE='N'`; level=`ZONE`, plant=`Plant` |
+| `src/lib/regions/michigan.ts` | MSP SEOC `EPZ` FeatureServer/0 (Cook/Fermi/Palisades 10-mile); `where=EXCLUDE='N'`; level=`Plant`, sector=`SECTOR` |
 | `src/lib/regions/index.ts` / `federal-only.ts` | MI promoted from federal-only |
 
-Smoke: Bridgman (Cook) → Zone 1; Newport (Fermi) → Zone 1; Palisades plant → Zone 1; Detroit → none (disclosed).  
+Smoke: Bridgman → Cook; Newport → Fermi; Palisades plant → Palisades; Detroit → none (disclosed).  
 **Parity:** MI assessor ✓ (Detroit/Wayne) · local nuclear EPZ ✓ → **full parity**.
 
 ## 2026-12-07 — KS + KY local-evac audits (29-state gap) · no public polygons
