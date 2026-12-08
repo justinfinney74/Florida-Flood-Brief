@@ -898,7 +898,15 @@ export type LandUseOccupancyResult =
 export function classifyAssessorLandUse(
   landUse: string | null | undefined,
 ): LandUseOccupancyResult {
-  if (!landUse?.trim()) {
+  const trimmed = landUse?.trim() ?? "";
+  // Blank / sentinel "0" / bare tax-district / single opaque "P" placeholders.
+  if (
+    !trimmed ||
+    trimmed === "0" ||
+    /^P$/i.test(trimmed) ||
+    /^TAX DIST\b/i.test(trimmed) ||
+    /^TAX DISTRICT\b/i.test(trimmed)
+  ) {
     return {
       occupancy: "not_applicable",
       reason:
@@ -906,17 +914,24 @@ export function classifyAssessorLandUse(
       rawLandUse: null,
     };
   }
-  const raw = landUse.trim();
+  const raw = trimmed;
   const u = raw.toUpperCase().replace(/\s+/g, " ");
 
   const residentialHint =
     /\b(SFR|SFH|SINGLFAM|SINGLE[-\s]?FAMILY|ONE FAMILY|1[-\s]?FAMILY|2-5 FAMILY|RESIDENTIAL|RES\b|DUPLEX|TRIPLEX|CONDO|TOWNHOME|TOWNHOUSE|MOBILE|MANUFACTURED|APARTMENT|APT\b|MULTI[-\s]?FAMILY|MULTIFAM|VACANT RES|R-?1|R-?2|R-?3|RSF|RMF\d*|RMH|RH|LR|MR)\b/.test(
       u,
     ) ||
-    // Bare residential zoning / class letter (NM, ID, etc.)
+    // Bare residential zoning / class letter (NM, ID, GU R-1, etc.)
     /^(?:ZONING\s+)?R(?:-\d+)?$/.test(u) ||
-    // FL / other multi-family zoning codes (RMF4, RMF-5, …)
+    // NJ MOD-IV numeric classes: 1 vacant residential / 2 residential
+    /^(?:CLASS\s*)?[12]$/.test(u) ||
+    // Boston residential LU letters (R / A / RC mixed residential emphasis when alone)
+    /^(?:R|A|RC)$/.test(u) ||
+    // FL / other multi-family zoning codes (RMF4, RMF-5, …) + A-2 apartment districts
     /\bRMF-?\d+\b/.test(u) ||
+    /\bA-\d+\b.*\bAPARTMENT\b/.test(u) ||
+    // MT DNRC / generic improved residential rolls
+    /\bIMPROVED PROPERTY\b/.test(u) ||
     // NJ MOD-IV residential classes 2 / 15F etc. when labeled plainly
     /\bPARCEL TYPE RI\b/.test(u) ||
     // GA Chatham Property_Use residential letter codes (R1/R3/…)
@@ -938,8 +953,9 @@ export function classifyAssessorLandUse(
     /\b(CG|C-?[1-5]|CA-?\d*|RC|RCA\d*|CBD|CR|CH|IL|IH|I-?1|I-?2|M-?1|M-?2|MU|MXD|B-?1|B-?2|BC|CC|GC|CI|DTE|DTC|DTN|DTB|LC-?[123]|NB|LI|MUB)\b/.test(
       u,
     ) ||
-    // Bare commercial zoning / class letter (NM, ID, etc.)
+    // Bare commercial zoning / class letter (NM, ID, Boston CM, etc.)
     /^(?:ZONING\s+)?C(?:-\d+)?$/.test(u) ||
+    /^(?:CM|CL|C&I)$/.test(u) ||
     // EBR / Minnehaha zoning labels like "Zoning C5", "Zoning C", "Zoning CA1"
     /\bZONING\s+(?:C|CA|RC|RCA|I|GC|B)-?[0-9A-Z]*\b/.test(u) ||
     /\b(RMX|CMX|MX|RESMIX)\d*\b/.test(u) ||
