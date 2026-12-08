@@ -68,7 +68,7 @@ const SPECS: FederalSpec[] = [
   { code: "KY", name: "Kentucky", stateFips: "21", bbox: { minLng: -89.57, minLat: 36.5, maxLng: -81.96, maxLat: 39.15 }, note: "Assessor Boone PVA live; local-evac documented-none (EPA Applegate Superfund ≠ community zones). Do not invent." },
   // ME moved to maine.ts (MEMA Know Your Zone hurricane evacuation) — keep out of federal-only spread
   // MA moved to massachusetts.ts (MassGIS / MEMA hurricane evacuation) — keep out of federal-only spread
-  { code: "MI", name: "Michigan", stateFips: "26", bbox: { minLng: -90.42, minLat: 41.7, maxLng: -82.41, maxLat: 48.31 } },
+  // MI moved to michigan.ts (MSP SEOC nuclear EPZ sectors) — keep out of federal-only spread
   // MN moved to minnesota.ts (Arrowhead county evacuation polygons) — keep out of federal-only spread
   { code: "MO", name: "Missouri", stateFips: "29", bbox: { minLng: -95.77, minLat: 35.99, maxLng: -89.1, maxLat: 40.61 } },
   { code: "MT", name: "Montana", stateFips: "30", bbox: { minLng: -116.05, minLat: 44.36, maxLng: -104.04, maxLat: 49.0 }, note: "Phase 24 Wave C: wildfire WUI / winter; HOI/closing/utilities profiles." },
