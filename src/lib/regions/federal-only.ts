@@ -84,8 +84,8 @@ const SPECS: FederalSpec[] = [
   // OR moved to oregon.ts (DOGAMI tsunami evacuation) — keep out of federal-only spread
   // PA moved to pennsylvania.ts (PEMA Nuclear EPZ sectors) — keep out of federal-only spread
   // RI moved to rhode-island.ts (RIEMA hurricane evacuation) — keep out of federal-only spread
-  { code: "SD", name: "South Dakota", stateFips: "46", bbox: { minLng: -104.06, minLat: 42.48, maxLng: -96.44, maxLat: 45.95 }, note: "Phase 24 Wave E: Plains hail/winter; HOI/closing/utilities profiles." },
-  { code: "TN", name: "Tennessee", stateFips: "47", bbox: { minLng: -90.31, minLat: 34.98, maxLng: -81.65, maxLat: 36.68 }, note: "Phase 24 Wave B: Dixie Alley; Metro Nashville/Davidson public parcel adapter live." },
+  { code: "SD", name: "South Dakota", stateFips: "46", bbox: { minLng: -104.06, minLat: 42.48, maxLng: -96.44, maxLat: 45.95 }, note: "Assessor Minnehaha live; local-evac documented-none (no public community/EPZ zone FeatureServer). Do not invent." },
+  // TN moved to tennessee.ts (TEMA SQN/WBN/ORR sectors) — keep out of federal-only spread
   { code: "UT", name: "Utah", stateFips: "49", bbox: { minLng: -114.05, minLat: 36.99, maxLng: -109.04, maxLat: 42.0 }, note: "Phase 24 Wave C: Wasatch seismic/wildfire; HOI/closing/utilities profiles." },
   { code: "VT", name: "Vermont", stateFips: "50", bbox: { minLng: -73.44, minLat: 42.73, maxLng: -71.46, maxLat: 45.02 } },
   // WA moved to washington.ts (WGS tsunami hazard) — keep out of federal-only spread

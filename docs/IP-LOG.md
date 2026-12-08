@@ -7,6 +7,22 @@
 
 ---
 
+## 2026-12-07 — TN TEMA SQN / WBN / ORR sectors (29-state gap)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/tennessee.ts` | Layered TEMA `SQN_Sectors_view` + `WBN_Sectors_view` + `ORR_Sectors_view`; level=`GEO_ID` / `SEC_NAME` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | TN promoted; SD documented-none |
+
+Smoke: Soddy-Daisy → Sequoyah D-3; Watts Bar → Watts Bar D-1; Nashville → none (disclosed).  
+**Parity:** TN assessor ✓ (Davidson) · local TEMA EPZ ✓ → **full parity**.
+
+## 2026-12-07 — SD local-evac audit (29-state gap) · no public polygons
+
+No Sioux Falls / Rapid City / Minnehaha / Pennington / Black Hills community evacuation FeatureServer; no Genasys US-SD zones; no nuclear EPZ subareas. Assessor Minnehaha live. Keep `evac: none`; do not invent.
+
 ## 2026-12-07 — PA PEMA Nuclear EPZ sectors (29-state gap)
 
 ### Original code / data-sourcing

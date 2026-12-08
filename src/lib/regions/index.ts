@@ -27,6 +27,7 @@ import { northernMarianaIslands } from "./northern-mariana-islands";
 import { ohio } from "./ohio";
 import { oregon } from "./oregon";
 import { pennsylvania } from "./pennsylvania";
+import { tennessee } from "./tennessee";
 import { puertoRico } from "./puerto-rico";
 import { rhodeIsland } from "./rhode-island";
 import { southCarolina } from "./south-carolina";
@@ -76,6 +77,7 @@ export const nationalConfig: NationalConfig = {
     MO: missouri,
     OH: ohio,
     PA: pennsylvania,
+    TN: tennessee,
     DC: districtOfColumbia,
     PR: puertoRico,
     GU: guam,
