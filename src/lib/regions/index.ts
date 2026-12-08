@@ -10,6 +10,7 @@ import { georgia } from "./georgia";
 import { guam } from "./guam";
 import { hawaii } from "./hawaii";
 import { louisiana } from "./louisiana";
+import { maine } from "./maine";
 import { maryland } from "./maryland";
 import { massachusetts } from "./massachusetts";
 import { mississippi } from "./mississippi";
@@ -65,6 +66,7 @@ export const nationalConfig: NationalConfig = {
     GU: guam,
     VI: virginIslands,
     MP: northernMarianaIslands,
+    ME: maine,
   },
 };
 

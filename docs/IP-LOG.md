@@ -7,6 +7,19 @@
 
 ---
 
+## 2026-12-07 — ME MEMA Know Your Zone hurricane evacuation (29-state gap)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/maine.ts` | MEMA/USACE `Hurricane_Evacuation_Zones_RoutesJoin` EVACZONE A/B/C (N filtered) |
+| `src/lib/data/evacuation.ts` | Reject unusable levels `N` / “not an evacuation zone” on point + layered paths |
+| `src/lib/regions/index.ts` / `federal-only.ts` | ME promoted from federal-only |
+
+Smoke: Portland / Old Orchard Beach → Zone A; inland Farmington → none; Bangor estuary → A (MEMA HES).  
+**Parity:** ME assessor ✓ (GeoLibrary ADB) · local hurricane evac ✓ → **full parity**.
+
 ## 2026-12-07 — MP CNMI tsunami evacuation zones (evac deepen) · SIGEJP geometry parked
 
 ### Original code / data-sourcing

@@ -96,7 +96,16 @@ export async function lookupEvacuationZone(
 
 function isUsableEvacLevel(level: string): boolean {
   const t = level.trim().toUpperCase();
-  return t.length > 0 && t !== "X" && t !== "NONE" && t !== "N/A" && t !== "NA";
+  // NYC Zone X / Maine EVACZONE N / empty placeholders are not evacuation zones.
+  return (
+    t.length > 0 &&
+    t !== "X" &&
+    t !== "N" &&
+    t !== "NONE" &&
+    t !== "N/A" &&
+    t !== "NA" &&
+    t !== "NOT AN EVACUATION ZONE"
+  );
 }
 
 async function lookupLayered(
@@ -170,6 +179,13 @@ function mapEvac(
       status: "unavailable",
       source: adapter.label,
       note: "Evacuation attributes missing on feature.",
+    };
+  }
+  if (!isUsableEvacLevel(String(level))) {
+    return {
+      status: "unavailable",
+      source: adapter.label,
+      note: "Point falls outside designated evacuation zones for this layer.",
     };
   }
   const storm = readAttr(attrs, adapter.fields.stormCategory);

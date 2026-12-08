@@ -66,7 +66,7 @@ const SPECS: FederalSpec[] = [
   { code: "IA", name: "Iowa", stateFips: "19", bbox: { minLng: -96.64, minLat: 40.38, maxLng: -90.14, maxLat: 43.5 } },
   { code: "KS", name: "Kansas", stateFips: "20", bbox: { minLng: -102.05, minLat: 36.99, maxLng: -94.59, maxLat: 40.0 }, note: "Phase 24 Wave B: hail/tornado belt; HOI/closing/utilities profiles; no local evac polygons." },
   { code: "KY", name: "Kentucky", stateFips: "21", bbox: { minLng: -89.57, minLat: 36.5, maxLng: -81.96, maxLat: 39.15 }, note: "Phase 24 Wave B: Ohio River / severe wx; HOI/closing/utilities profiles; no local evac polygons." },
-  { code: "ME", name: "Maine", stateFips: "23", bbox: { minLng: -71.08, minLat: 43.06, maxLng: -66.95, maxLat: 47.46 } },
+  // ME moved to maine.ts (MEMA Know Your Zone hurricane evacuation) — keep out of federal-only spread
   // MA moved to massachusetts.ts (MassGIS / MEMA hurricane evacuation) — keep out of federal-only spread
   { code: "MI", name: "Michigan", stateFips: "26", bbox: { minLng: -90.42, minLat: 41.7, maxLng: -82.41, maxLat: 48.31 } },
   { code: "MN", name: "Minnesota", stateFips: "27", bbox: { minLng: -97.24, minLat: 43.5, maxLng: -89.49, maxLat: 49.38 } },
