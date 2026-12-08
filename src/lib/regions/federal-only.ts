@@ -80,9 +80,9 @@ const SPECS: FederalSpec[] = [
   // NY moved to new-york.ts (NYC/Nassau/Suffolk hurricane evacuation) — keep out of federal-only spread
   { code: "ND", name: "North Dakota", stateFips: "38", bbox: { minLng: -104.05, minLat: 45.94, maxLng: -96.55, maxLat: 49.0 }, note: "Assessor Fargo live; local-evac documented-none (Cass County MN false positive only). Do not invent." },
   // OH moved to ohio.ts (Davis-Besse Nuclear EPZ subareas) — keep out of federal-only spread
-  { code: "OK", name: "Oklahoma", stateFips: "40", bbox: { minLng: -103.0, minLat: 33.62, maxLng: -94.43, maxLat: 37.0 }, note: "Phase 24 Wave B: Tornado Alley; Oklahoma County TaxParcelsPublics_view (AGO) live — gis/maps.oklahomacounty.org DNS dead." },
+  { code: "OK", name: "Oklahoma", stateFips: "40", bbox: { minLng: -103.0, minLat: 33.62, maxLng: -94.43, maxLat: 37.0 }, note: "Assessor Oklahoma County live; local-evac documented-none (OFS fire warnings + EPA incident only). Do not invent." },
   // OR moved to oregon.ts (DOGAMI tsunami evacuation) — keep out of federal-only spread
-  { code: "PA", name: "Pennsylvania", stateFips: "42", bbox: { minLng: -80.52, minLat: 39.72, maxLng: -74.69, maxLat: 42.27 }, note: "Phase 24 Wave D: riverine/winter; Philadelphia OPA public parcels live." },
+  // PA moved to pennsylvania.ts (PEMA Nuclear EPZ sectors) — keep out of federal-only spread
   // RI moved to rhode-island.ts (RIEMA hurricane evacuation) — keep out of federal-only spread
   { code: "SD", name: "South Dakota", stateFips: "46", bbox: { minLng: -104.06, minLat: 42.48, maxLng: -96.44, maxLat: 45.95 }, note: "Phase 24 Wave E: Plains hail/winter; HOI/closing/utilities profiles." },
   { code: "TN", name: "Tennessee", stateFips: "47", bbox: { minLng: -90.31, minLat: 34.98, maxLng: -81.65, maxLat: 36.68 }, note: "Phase 24 Wave B: Dixie Alley; Metro Nashville/Davidson public parcel adapter live." },

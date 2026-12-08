@@ -7,6 +7,22 @@
 
 ---
 
+## 2026-12-07 — PA PEMA Nuclear EPZ sectors (29-state gap)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/pennsylvania.ts` | PEMA `Nuclear_EPZ_Sectors_Update_25_26` FeatureServer/0; level=`Name` (plant), `countyName`=`Designatio` (sector) |
+| `src/lib/regions/index.ts` / `federal-only.ts` | PA promoted; OK documented-none |
+
+Smoke: Limerick → LGS; Peach Bottom → PBAPS; Philadelphia → none (disclosed).  
+**Parity:** PA assessor ✓ (Philadelphia OPA) · local PEMA EPZ ✓ → **full parity**.
+
+## 2026-12-07 — OK local-evac audit (29-state gap) · no public polygons
+
+Oklahoma Forestry Fire Warning polygons are incident warnings (not community planning zones). EPA Tulsa ER layers are hazmat monitoring. No Genasys/county community evacuation FeatureServer found. Assessor Oklahoma County live. Keep `evac: none`; do not invent.
+
 ## 2026-12-07 — OH Davis-Besse Nuclear EPZ subareas (29-state gap)
 
 ### Original code / data-sourcing
