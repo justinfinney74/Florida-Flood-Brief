@@ -7,6 +7,10 @@
 
 ---
 
+## 2026-12-07 — OK local-evac deepen · documented-none
+
+**Assessor:** Oklahoma County live. **Local-evac:** EPA `TUL_ER1013_Public` is a **Weatherford anhydrous-ammonia incident** (Nov 2025) — not OEM community/EPZ planning zones. No public Know-Your-Zone FeatureServer. Keep `evac: none`.
+
 ## 2026-12-07 — NV local-evac deepen · documented-none
 
 **Assessor:** Clark live. **Local-evac:** AGO hits are **Nevada County CA** Zonehaven/Genasys (`state_abbr=CA`, Grass Valley/Truckee) — not Nevada state. No Clark/Washoe public community zone FeatureServer. Keep `evac: none`.

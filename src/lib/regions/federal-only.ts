@@ -80,7 +80,7 @@ const SPECS: FederalSpec[] = [
   // NY moved to new-york.ts (NYC/Nassau/Suffolk hurricane evacuation) — keep out of federal-only spread
   { code: "ND", name: "North Dakota", stateFips: "38", bbox: { minLng: -104.05, minLat: 45.94, maxLng: -96.55, maxLat: 49.0 }, note: "Assessor Fargo live; local-evac documented-none (Cass County MN Evacuation_Zones_Public false positive only). Do not invent." },
   // OH moved to ohio.ts (Davis-Besse Nuclear EPZ subareas) — keep out of federal-only spread
-  { code: "OK", name: "Oklahoma", stateFips: "40", bbox: { minLng: -103.0, minLat: 33.62, maxLng: -94.43, maxLat: 37.0 }, note: "Assessor Oklahoma County live; local-evac documented-none (OFS fire warnings + EPA incident only). Do not invent." },
+  { code: "OK", name: "Oklahoma", stateFips: "40", bbox: { minLng: -103.0, minLat: 33.62, maxLng: -94.43, maxLat: 37.0 }, note: "Assessor Oklahoma County live; local-evac documented-none (EPA Weatherford ammonia TUL_ER1013 incident ≠ community zones). Do not invent." },
   // OR moved to oregon.ts (DOGAMI tsunami evacuation) — keep out of federal-only spread
   // PA moved to pennsylvania.ts (PEMA Nuclear EPZ sectors) — keep out of federal-only spread
   // RI moved to rhode-island.ts (RIEMA hurricane evacuation) — keep out of federal-only spread
