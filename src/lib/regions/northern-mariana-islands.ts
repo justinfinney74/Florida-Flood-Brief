@@ -43,6 +43,6 @@ export const northernMarianaIslands: StateConfig = {
   },
   coverageNotes: [
     "Territory deepen: MP PCRP Tsunami_EvacZones_CNMI (Saipan/Tinian/Rota) + national FEMA/USGS/OpenFEMA.",
-    "Assessor: public Saipan/Tinian parcel layers expose tenure/lot IDs only — assessed values still queued.",
+    "FINAL PASS LOCKED 2026-12-07: Assessor permanently documented-none — CNMI has no land/building property tax; public parcels are tenure/lot only. Full parity blocked on valuation until a taxable CAMA publishes.",
   ],
 };

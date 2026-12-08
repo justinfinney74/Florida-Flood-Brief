@@ -7,6 +7,22 @@
 
 ---
 
+## 2026-12-07 — Final-pass lock · ship 47/56 (remaining 9 documented-none)
+
+**Decision (user cutoff):** One final verification pass only; then permanently park unfindable markets and ship.
+
+**Standing:** **47/56** full parity. Permanently documented-none after final pass:
+- **IN, KY, ND, NV, OK, SD, VT** — assessors live; local-evac none (FEMA EPZ_10mi = 0; rejected false positives: Cook 50-mi, Washoe incident EOC, Cass 911 ESZ, EPA TUL incident, KYEM empty, USGS/FEMA AS inundation ≠ ASEMA, etc.)
+- **AS** — evac none + assessor none (no public CAMA; no ASEMA zone FS)
+- **MP** — tsunami evac live; assessor structural none (CNMI no property tax)
+
+**Code / docs**
+- `src/lib/regions/federal-only.ts` — FINAL PASS LOCKED notes on IN/KY/NV/ND/OK/SD/VT/AS
+- `src/lib/regions/northern-mariana-islands.ts` — assessor structural lock disclosure
+- `docs/CONTINUOUS-PLAN.md` — ship 47/56; app-finish only; no re-hunt
+
+**Policy:** Do not invent zones. Do not start new retry scans of these nine unless an independent new public FeatureServer appears.
+
 ## 2026-12-07 — NM full parity (Santa Fe OEM Know Your Zone)
 
 **Original code**
