@@ -7322,6 +7322,190 @@ async function lookupUsviCaptureCama(
   }
 }
 
+const CRIM_PARCELAS_QUERY =
+  "https://catastro.crimpr.net/server/rest/services/Parcelario/Parcelas/MapServer/654/query";
+const CRIM_PORTAL_ORIGIN = "https://catastro.crimpr.net";
+const CRIM_OUT_FIELDS =
+  "NUM_CATASTRO,CATASTRO,TIPO,MUNICIPIO,CONTACT,DIRECCION_FISICA,DIRECCION_POSTAL,CABIDA,LAND,STRUCTURE,MACHINERY,TOTALVAL,EXEMP,TAXABLE,SALESAMT,SALESDTTM,INSIDE_X,INSIDE_Y";
+
+/** CRIM Catastro Digital layer 654 requires a portal proxy (direct REST → Token Required). */
+async function queryCrimParcelasViaProxy(
+  params: Record<string, string>,
+): Promise<Record<string, unknown> | null> {
+  const qs = new URLSearchParams(params);
+  const target = `${CRIM_PARCELAS_QUERY}?${qs.toString()}`;
+  const proxy = `${CRIM_PORTAL_ORIGIN}/proxy/proxy.ashx?${encodeURIComponent(target)}`;
+  const res = await fetch(proxy, {
+    headers: {
+      Referer: `${CRIM_PORTAL_ORIGIN}/cdprpc/`,
+      Accept: "application/json,text/plain,*/*",
+    },
+    next: { revalidate: 86400 },
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    error?: { message?: string };
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  if (json.error?.message) throw new Error(json.error.message);
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function queryCrimByCatastroOrAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const raw = address.split(",")[0]?.trim() ?? "";
+  const digits = raw.replace(/[^0-9]/g, "");
+  if (digits.length === 11 || digits.length === 14) {
+    const cat =
+      digits.length === 11
+        ? `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6, 9)}-${digits.slice(9, 11)}`
+        : `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6, 9)}-${digits.slice(9, 11)}-${digits.slice(11, 14)}`;
+    return queryCrimParcelasViaProxy({
+      where: `NUM_CATASTRO='${cat.replace(/'/g, "''")}' OR CATASTRO LIKE '${cat.replace(/'/g, "''")}%'`,
+      outFields: CRIM_OUT_FIELDS,
+      returnGeometry: "false",
+      resultRecordCount: "1",
+      f: "json",
+    });
+  }
+  const street = raw
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  return queryCrimParcelasViaProxy({
+    where: `UPPER(DIRECCION_FISICA) LIKE '%${safe}%'`,
+    outFields: CRIM_OUT_FIELDS,
+    returnGeometry: "false",
+    resultRecordCount: "1",
+    f: "json",
+  });
+}
+
+async function queryCrimByPoint(
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  const attempts: Array<Record<string, string>> = [
+    {},
+    { distance: "250", units: "esriSRUnit_Meter" },
+    { distance: "2000", units: "esriSRUnit_Meter" },
+  ];
+  for (const extra of attempts) {
+    const attrs = await queryCrimParcelasViaProxy({
+      geometry: `${lng},${lat}`,
+      geometryType: "esriGeometryPoint",
+      inSR: "4326",
+      spatialRel: "esriSpatialRelIntersects",
+      outFields: CRIM_OUT_FIELDS,
+      returnGeometry: "false",
+      resultRecordCount: "1",
+      f: "json",
+      ...extra,
+    });
+    if (attrs) return attrs;
+  }
+  return null;
+}
+
+async function lookupCrimPr(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "CRIM Catastro Digital (TOTALVAL / LAND+STRUCTURE)";
+  try {
+    const attrs =
+      (await queryCrimByCatastroOrAddress(address)) ||
+      (await queryCrimByPoint(lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No CRIM Catastro parcel matched this address/point.",
+      };
+    }
+    const land = num(readAttr(attrs, "LAND"));
+    const structure = num(readAttr(attrs, "STRUCTURE"));
+    const machinery = num(readAttr(attrs, "MACHINERY"));
+    const total = num(readAttr(attrs, "TOTALVAL"));
+    const taxable = num(readAttr(attrs, "TAXABLE"));
+    const assessed =
+      total != null && total > 0
+        ? total
+        : land != null || structure != null || machinery != null
+          ? (land ?? 0) + (structure ?? 0) + (machinery ?? 0)
+          : null;
+    const pid =
+      readAttr(attrs, "CATASTRO") ?? readAttr(attrs, "NUM_CATASTRO");
+    const site = readAttr(attrs, "DIRECCION_FISICA");
+    const muni = readAttr(attrs, "MUNICIPIO");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const cabida = num(readAttr(attrs, "CABIDA"));
+    const sale = num(readAttr(attrs, "SALESAMT"));
+    const saleMs = readAttr(attrs, "SALESDTTM");
+    const saleDate =
+      typeof saleMs === "number" && saleMs > 0
+        ? new Date(saleMs).toISOString().slice(0, 10)
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: muni != null ? String(muni) : "Puerto Rico",
+        regionCode: "PR",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? String(site).replace(/\n/g, ", ").replace(/\s+/g, " ").trim()
+            : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxAmountUsd: null,
+            note: "CRIM TOTALVAL (LAND+STRUCTURE+MACHINERY) — tax base, not a market listing price.",
+          },
+        ],
+        acres: cabida != null && cabida > 0 ? cabida / 4046.8564224 : null,
+        landUse: readAttr(attrs, "TIPO") != null ? String(readAttr(attrs, "TIPO")) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          lat != null && lng != null
+            ? `${CRIM_PORTAL_ORIGIN}/cdprpc/?find=${lng},${lat}`
+            : `${CRIM_PORTAL_ORIGIN}/cdprpc/`,
+        imapLabel: idStr ? `CRIM catastro ${idStr}` : "CRIM Catastro Digital",
+        method:
+          "Address/catastro then point query via Catastro Digital portal proxy on Parcelario/Parcelas/MapServer/654 (TOTALVAL).",
+        disclaimer:
+          "CRIM assessed values (valor tasado) are a municipal tax base — typically far below market. Not a listing price, appraisal, or insurance quote. Confirm with CRIM.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "CRIM Catastro request failed",
+    };
+  }
+}
+
 async function lookupGuamParcel26(
   lat: number,
   lng: number,
@@ -9387,6 +9571,10 @@ export async function lookupParcelTax(input: {
 
   if (input.regionCode === "NH") {
     return lookupManchesterNh(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "PR") {
+    return lookupCrimPr(input.lat, input.lng, input.address);
   }
 
   if (input.regionCode === "GU") {

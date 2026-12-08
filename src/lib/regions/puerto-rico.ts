@@ -43,7 +43,7 @@ export const puertoRico: StateConfig = {
   },
   coverageNotes: [
     "Territory deepen: PR tsunami desalojo polygons (Zonas_Desalojo_ALL) + national FEMA/USGS/OpenFEMA.",
-    "Assessor: public CRIM parcelas expose NUM_CATASTRO only — values still queued.",
+    "Assessor: CRIM Catastro Digital Parcelario/Parcelas/654 via portal proxy (TOTALVAL / LAND+STRUCTURE+TAXABLE).",
     "PREMA 2018 letter zones also exist publicly; tsunami desalojo is the primary local-evac product this pass.",
   ],
 };
