@@ -1351,7 +1351,14 @@ function HomePriceSection({
           : "Comparison";
 
   return (
-    <Section id="report-section-listing" title="Home price" status={listing.status}>
+    <>
+    {/* Alias so “Listing details” strip chip scrolls to the same block. */}
+    <div id="report-section-listing" className="scroll-mt-24" />
+    <Section
+      id="report-section-homePrice"
+      title="Home Price Estimated Assessed Just Value"
+      status={listing.status}
+    >
       <p className="text-lg tabular-nums text-[#e8dcc8]">
         {priceLine(
           "Assessed Just Value",
@@ -1405,6 +1412,7 @@ function HomePriceSection({
       ) : null}
       <SourceLine source={listing.source} />
     </Section>
+    </>
   );
 }
 

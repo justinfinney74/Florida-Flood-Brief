@@ -121,6 +121,16 @@ export async function POST(req: Request) {
             : emptyHint(report.mortgage?.status ?? "skipped"),
       },
       {
+        id: "homePrice",
+        label: "Home Price Estimated Assessed Just Value",
+        ready:
+          Boolean(report.listing?.data) ||
+          Boolean(report.parcelTax?.data?.marketOrJustUsd),
+        emptyHint: emptyHint(
+          report.listing?.status ?? report.parcelTax?.status ?? "skipped",
+        ),
+      },
+      {
         id: "closing",
         label: "Closing Cost Estimate",
         ready:

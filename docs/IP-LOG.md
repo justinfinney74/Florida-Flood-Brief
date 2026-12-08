@@ -22,6 +22,7 @@
 - `FloodFunnel.tsx` + report route — strip chip **Mortgage Rates**; section heading **Nationwide Mortgage Rates** (`#report-section-mortgage`).
 - Same files — closing strip/section label **Closing Cost Estimate** (dropped “(educational)” parenthetical).
 - Same files — utilities strip chip moved after closing as **Utility Bill Estimate**; section heading matches (no educational tag); jump `#report-section-utilities`.
+- Report route + FloodFunnel — strip insert **Home Price Estimated Assessed Just Value** (`#report-section-homePrice`) immediately before Closing Cost Estimate; sequential numbers 18–24 with no gaps/duplicates; Listing details keeps alias `#report-section-listing`.
 
 
 ## 2026-12-08 — Closing cost line labels shortened for two-column UI
