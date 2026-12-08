@@ -176,9 +176,9 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     evacuation,
     surge,
   });
-  const premium = estimatePremium(floodZone.data, elevation.data);
+  let premium = estimatePremium(floodZone.data, elevation.data);
   const resale = buildResaleInsight(floodZone, evacuation);
-  const mortgage = await buildMortgageContext();
+  let mortgage = await buildMortgageContext();
   const exchange1031 = buildExchange1031Walkthrough({
     relinquishedAddress: geocode.address,
     regionCode,
@@ -198,6 +198,57 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
   const commercialNote = commercialParcel
     ? `Assessor land use “${occupancy.use.rawLandUse}” (${occupancy.use.label}) — residential educational sketch not applicable to this commercial parcel.`
     : null;
+
+  // Commercial parcels: withhold the residential flood-insurance educational band
+  // (same gate as HO-3 / median / closing — NFIP dwelling bands are not commercial quotes).
+  if (commercialParcel && commercialNote) {
+    premium = {
+      status: "unavailable",
+      source: "Educational flood insurance band (residential heuristic)",
+      note: `Residential flood insurance educational band not applicable — ${commercialNote}`,
+      data: premium.data
+        ? {
+            ...premium.data,
+            applicableToParcel: false,
+            occupancyNote: commercialNote,
+          }
+        : undefined,
+    };
+  } else if (premium.data) {
+    premium = {
+      ...premium,
+      data: {
+        ...premium.data,
+        applicableToParcel: true,
+        occupancyNote: null,
+      },
+    };
+  }
+
+  // Commercial parcels: withhold Freddie Mac PMMS / residential P&I mortgage sketch.
+  if (commercialParcel && commercialNote) {
+    mortgage = {
+      status: "unavailable",
+      source: "Freddie Mac PMMS (residential educational sketch)",
+      note: `Residential mortgage P&I sketch not applicable — ${commercialNote}`,
+      data: mortgage.data
+        ? {
+            ...mortgage.data,
+            applicableToParcel: false,
+            occupancyNote: commercialNote,
+          }
+        : undefined,
+    };
+  } else if (mortgage.data) {
+    mortgage = {
+      ...mortgage,
+      data: {
+        ...mortgage.data,
+        applicableToParcel: true,
+        occupancyNote: null,
+      },
+    };
+  }
 
   let listing = await lookupListingDetails({
     address,

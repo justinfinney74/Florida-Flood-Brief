@@ -7,6 +7,17 @@
 
 ---
 
+## 2026-12-07 — Commercial gate: flood insurance band + residential mortgage P&I
+
+**Original code**
+- `src/lib/report.ts` — commercial land-use also gates `premium` (educational flood insurance band) and `mortgage` (Freddie Mac PMMS / residential P&I)
+- `src/lib/types.ts` — `applicableToParcel` / `occupancyNote` on `PremiumEstimate` + `MortgageContext`
+- `src/components/FloodFunnel.tsx` — N/A UI for educational insurance band + mortgage section; soft-preview mortgage teaser N/A
+- `src/app/api/report/route.ts` — soft-preview `mortgageNotApplicableReason`; mortgage unifiedSection `not applicable`
+
+**Method**
+Same assessor land-use commercial classifier already used for HO-3 / median / closing. Residential NFIP-style band and residential PMMS P&I sketches are labeled not applicable on commercial parcels (e.g. Nashville 305 Broadway restaurant).
+
 ## 2026-12-07 — Nationwide commercial occupancy gating + closing-label wrap
 
 **Original code**

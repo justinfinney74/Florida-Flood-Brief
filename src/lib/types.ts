@@ -32,6 +32,9 @@ export type PremiumEstimate = {
   annualHighUsd: number;
   method: string;
   disclaimer: string;
+  /** False when assessor land-use is commercial — residential flood-band sketch withheld. */
+  applicableToParcel?: boolean;
+  occupancyNote?: string | null;
 };
 
 export type ClaimsSummary = {
@@ -109,6 +112,9 @@ export type MortgageContext = {
   products: MortgageProduct[];
   exampleLoanAmountsUsd: number[];
   examples: MortgagePaymentExample[];
+  /** False when assessor land-use is commercial — residential PMMS / P&I sketch withheld. */
+  applicableToParcel?: boolean;
+  occupancyNote?: string | null;
 };
 
 export type Exchange1031StepDollars = {

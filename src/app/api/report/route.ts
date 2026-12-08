@@ -76,8 +76,15 @@ export async function POST(req: Request) {
       {
         id: "mortgage",
         label: "Mortgage examples",
-        ready: Boolean(report.mortgage?.data),
-        emptyHint: emptyHint(report.mortgage?.status ?? "skipped"),
+        ready:
+          report.mortgage?.status !== "unavailable" &&
+          report.mortgage?.data?.applicableToParcel !== false &&
+          Boolean(report.mortgage?.data),
+        emptyHint:
+          report.mortgage?.data?.applicableToParcel === false ||
+          report.mortgage?.status === "unavailable"
+            ? "not applicable"
+            : emptyHint(report.mortgage?.status ?? "skipped"),
       },
       {
         id: "closing",
@@ -161,15 +168,23 @@ export async function POST(req: Request) {
               bandCount: report.hazards.data.bands.length,
             }
           : null,
-        mortgageTeaser: report.mortgage?.data
-          ? {
-              asOfLabel: report.mortgage.data.asOfLabel,
-              fixed30: report.mortgage.data.products.find((p) => p.id === "fixed30")
-                ?.rateAprPct,
-              fixed15: report.mortgage.data.products.find((p) => p.id === "fixed15")
-                ?.rateAprPct,
-            }
-          : null,
+        mortgageTeaser:
+          report.mortgage?.data &&
+          report.mortgage.data.applicableToParcel !== false &&
+          report.mortgage.status !== "unavailable"
+            ? {
+                asOfLabel: report.mortgage.data.asOfLabel,
+                fixed30: report.mortgage.data.products.find((p) => p.id === "fixed30")
+                  ?.rateAprPct,
+                fixed15: report.mortgage.data.products.find((p) => p.id === "fixed15")
+                  ?.rateAprPct,
+              }
+            : null,
+        mortgageNotApplicableReason:
+          report.mortgage?.data?.applicableToParcel === false ||
+          report.mortgage?.status === "unavailable"
+            ? (report.mortgage.data?.occupancyNote ?? report.mortgage.note ?? null)
+            : null,
         homeownersTeaser:
           report.homeowners?.data &&
           report.homeowners.data.applicableToParcel !== false &&

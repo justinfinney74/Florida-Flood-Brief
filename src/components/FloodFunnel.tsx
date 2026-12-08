@@ -48,6 +48,7 @@ type Preview = {
     fixed30?: number;
     fixed15?: number;
   } | null;
+  mortgageNotApplicableReason?: string | null;
   homeownersTeaser?: {
     annualLowUsd: number;
     annualHighUsd: number;
@@ -358,19 +359,27 @@ export function FloodFunnel() {
                     </p>
                   )}
               </div>
-              {preview.mortgageTeaser?.fixed30 != null && (
+              {preview.mortgageNotApplicableReason ? (
                 <p className="pt-1 text-sm text-[#9bb0b8]">
                   Mortgage teaser:{" "}
-                  <span className="text-[#e8dcc8]">
-                    30-yr {preview.mortgageTeaser.fixed30.toFixed(2)}%
-                    {preview.mortgageTeaser.fixed15 != null
-                      ? ` · 15-yr ${preview.mortgageTeaser.fixed15.toFixed(2)}%`
-                      : ""}
-                  </span>
-                  {preview.mortgageTeaser.asOfLabel
-                    ? ` · ${preview.mortgageTeaser.asOfLabel}`
-                    : ""}
+                  <span className="text-[#e8dcc8]">not applicable (commercial parcel)</span>
+                  <span className="text-[#9bb0b8]/80"> · residential P&amp;I withheld</span>
                 </p>
+              ) : (
+                preview.mortgageTeaser?.fixed30 != null && (
+                  <p className="pt-1 text-sm text-[#9bb0b8]">
+                    Mortgage teaser:{" "}
+                    <span className="text-[#e8dcc8]">
+                      30-yr {preview.mortgageTeaser.fixed30.toFixed(2)}%
+                      {preview.mortgageTeaser.fixed15 != null
+                        ? ` · 15-yr ${preview.mortgageTeaser.fixed15.toFixed(2)}%`
+                        : ""}
+                    </span>
+                    {preview.mortgageTeaser.asOfLabel
+                      ? ` · ${preview.mortgageTeaser.asOfLabel}`
+                      : ""}
+                  </p>
+                )
               )}
               {preview.homeownersNotApplicableReason ? (
                 <p className="pt-1 text-sm text-[#9bb0b8]">
@@ -637,7 +646,20 @@ function ReportPanel({
       </Section>
       {report.hazards && <MultiHazardSection hazards={report.hazards} />}
       <Section title="Educational insurance band (not a quote)" status={report.premium.status}>
-        {report.premium.data ? (
+        {!report.premium.data ||
+        report.premium.data.applicableToParcel === false ||
+        report.premium.status === "unavailable" ? (
+          <>
+            <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+              {report.premium.data?.applicableToParcel === false
+                ? "Not applicable · commercial parcel"
+                : "Unavailable"}
+            </p>
+            <p className="mt-2">
+              {report.premium.note ?? report.premium.data?.occupancyNote}
+            </p>
+          </>
+        ) : (
           <>
             <p className="text-lg text-[#e8dcc8]">
               ${report.premium.data.annualLowUsd.toLocaleString()} – $
@@ -649,8 +671,6 @@ function ReportPanel({
             <p className="mt-1 text-sm text-[#9bb0b8]">{report.premium.data.method}</p>
             <p className="text-sm text-[#9bb0b8]">{report.premium.data.disclaimer}</p>
           </>
-        ) : (
-          <p>{report.premium.note}</p>
         )}
         <SourceLine source={report.premium.source} />
       </Section>
@@ -867,10 +887,15 @@ function MortgageSection({
   mortgage: RiskReport["mortgage"];
 }) {
   const data = mortgage.data;
-  if (!data) {
+  if (!data || data.applicableToParcel === false || mortgage.status === "unavailable") {
     return (
       <Section title="Nationwide mortgage context (educational)" status={mortgage.status}>
-        <p>{mortgage.note}</p>
+        <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+          {data?.applicableToParcel === false
+            ? "Not applicable · commercial parcel"
+            : "Unavailable"}
+        </p>
+        <p className="mt-2">{mortgage.note ?? data?.occupancyNote}</p>
         <SourceLine source={mortgage.source} />
       </Section>
     );
