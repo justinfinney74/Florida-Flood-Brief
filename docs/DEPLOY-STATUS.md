@@ -2,15 +2,15 @@
 
 | Field | Value |
 |-------|-------|
-| **Status** | `TEMP_PREVIEW_LIVE` — anonymous Vercel temporary deploy smoked; durable production still awaiting claim / CLI login |
-| **Production URL (durable)** | https://florida-flood-brief.vercel.app (older build until redeploy) |
+| **Status** | `TEMP_PREVIEW_LIVE` — anonymous Vercel temporary deploy smoked + refreshed; durable production still awaiting claim / CLI login (step 99 blocked) |
+| **Production URL (durable)** | https://florida-flood-brief.vercel.app (older build until redeploy; HTTP 200) |
 | **Temporary preview URL** | https://swift-nickel-dflzm4u.tmp.now |
 | **Claim URL** | https://vercel.com/claim-deployment?code=f3fa6e6c-b0f2-4e69-98c0-4e5639b3f702 |
-| **Temp expiry** | ~60 minutes from 2026-12-07 ~22:48 America/Toronto (claim to keep) |
-| **Deploy branch** | `cursor/full-parity-remaining-232d` @ `a90c633` (+ docs for step 98) |
-| **Local preview** | http://127.0.0.1:3001 |
+| **Temp expiry** | ~56 minutes from last refresh 2026-12-07 ~22:52 America/Toronto (claim to keep) |
+| **Deploy branch** | `cursor/full-parity-remaining-232d` @ latest push |
+| **Local preview** | http://127.0.0.1:3001 (HTTP 200) |
 | **Verified (local smoke)** | 2026-12-07 ~22:34 America/Toronto — **47/47** markets green |
-| **Verified (temp deploy)** | 2026-12-07 ~22:50 America/Toronto — FL Avenue A + AS Pago Pago report 200 |
+| **Verified (temp deploy)** | 2026-12-07 ~22:50 America/Toronto — FL Avenue A + AS Pago Pago report 200; refreshed ~22:52 |
 | **Justin notified** | This DEPLOY-STATUS + CONTINUOUS-PLAN step 98/99 |
 
 ## What’s on the ship branch (ready for durable prod)
