@@ -9913,12 +9913,102 @@ async function lookupVtParcels(
   }
 }
 
+const MANATEE_TAX_COLLECTOR_SEARCH_URL =
+  "https://secure.taxcollector.com/ptaxweb/editPropertySearch2.action";
+
+type ManateeTaxBillYear = {
+  year: number;
+  amountUsd: number;
+  status: string | null;
+};
+
+function parseManateeTaxCollectorMoney(raw: string): number | null {
+  const n = Number(String(raw).replace(/[$,]/g, "").trim());
+  return Number.isFinite(n) ? n : null;
+}
+
+function stripHtmlText(raw: string): string {
+  return raw
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Manatee PA GIS has JUSTVAL but no annual tax bill. The Tax Collector
+ * (secure.taxcollector.com / Manatee County) publishes paid/due by parcel id.
+ */
+async function fetchManateeTaxCollectorBills(
+  parcelId: string,
+): Promise<ManateeTaxBillYear[]> {
+  const id = parcelId.trim();
+  if (!/^\d{6,}$/.test(id)) return [];
+
+  const body = new URLSearchParams({
+    action: "search",
+    mode: "",
+    caseNumber: "",
+    disableGroupButton: "N",
+    disablePaymentButton: "N",
+    disableTaxBillButton: "N",
+    searchField: "accountNumber",
+    searchValue: id,
+    taxYear: "",
+    paidStatus: "",
+  });
+
+  const res = await fetch(MANATEE_TAX_COLLECTOR_SEARCH_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "text/html",
+      "User-Agent":
+        "Mozilla/5.0 (compatible; ParcelFloodCheck/1.0; +https://florida-flood-brief.vercel.app)",
+    },
+    body,
+    next: { revalidate: 86400 },
+  });
+  if (!res.ok) return [];
+  const html = await res.text();
+  const table = html.match(/id="currentTableObject"[\s\S]*?<\/table>/i)?.[0];
+  if (!table) return [];
+  const tbody = table.match(/<tbody[\s\S]*?<\/tbody>/i)?.[0] ?? table;
+  const rows = [...tbody.matchAll(/<tr[\s\S]*?<\/tr>/gi)].map((m) => m[0]);
+
+  const bills: ManateeTaxBillYear[] = [];
+  for (const row of rows) {
+    const cells = [...row.matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((m) =>
+      stripHtmlText(m[1]),
+    );
+    // Pay | Print | Year | Property Id | Name/Location | Status | Amount Paid | Date Paid | Due
+    if (cells.length < 9) continue;
+    const year = Number(cells[2]);
+    const rowParcel = cells[3]?.replace(/\D/g, "") ?? "";
+    if (!Number.isFinite(year) || year < 1990 || year > 2100) continue;
+    if (rowParcel && rowParcel !== id) continue;
+    const paid = parseManateeTaxCollectorMoney(cells[6] ?? "");
+    const due = parseManateeTaxCollectorMoney(cells[8] ?? "");
+    const amountUsd = Math.round(((paid ?? 0) + (due ?? 0)) * 100) / 100;
+    if (!(amountUsd > 0)) continue;
+    bills.push({
+      year,
+      amountUsd,
+      status: cells[5] || null,
+    });
+  }
+
+  bills.sort((a, b) => b.year - a.year);
+  return bills;
+}
+
 async function lookupManatee(
   lat: number,
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Manatee County open parcels (Property Appraiser GIS)";
+  const source =
+    "Manatee County open parcels (Property Appraiser GIS) + Tax Collector";
   try {
     const attrs =
       (await queryManateeByAddress(address)) ||
@@ -9948,6 +10038,16 @@ async function lookupManatee(
           ? String(futureLu).trim()
           : null;
 
+    let taxBills: ManateeTaxBillYear[] = [];
+    if (parcelIdStr) {
+      try {
+        taxBills = await fetchManateeTaxCollectorBills(parcelIdStr);
+      } catch {
+        taxBills = [];
+      }
+    }
+    const latestBill = taxBills[0] ?? null;
+
     return {
       status: "ok",
       source,
@@ -9959,21 +10059,33 @@ async function lookupManatee(
         assessedUsd: just,
         taxableUsd: null,
         marketOrJustUsd: just,
-        taxAmountUsd: null,
+        taxAmountUsd: latestBill?.amountUsd ?? null,
         taxAmountEstimated: false,
-        valuationYear: null,
+        valuationYear: latestBill?.year ?? null,
         history: [
           {
-            year: null,
+            year: latestBill?.year ?? null,
             assessedUsd: just,
             taxableUsd: null,
             marketOrJustUsd: just,
-            taxAmountUsd: null,
+            taxAmountUsd: latestBill?.amountUsd ?? null,
             note:
-              just != null
-                ? "Manatee JUSTVAL (assessed just value) — educational, not a market listing price."
-                : "Manatee parcel matched; JUSTVAL unavailable on this feature.",
+              latestBill != null
+                ? `Manatee Tax Collector ${latestBill.year} bill${
+                    latestBill.status ? ` (${latestBill.status})` : ""
+                  }; JUSTVAL is assessed just value — educational, not a market listing price.`
+                : just != null
+                  ? "Manatee JUSTVAL (assessed just value) — educational, not a market listing price. Annual tax bill not published by county on this lookup."
+                  : "Manatee parcel matched; JUSTVAL unavailable on this feature.",
           },
+          ...taxBills.slice(1, 5).map((b) => ({
+            year: b.year,
+            assessedUsd: null,
+            taxableUsd: null,
+            marketOrJustUsd: null,
+            taxAmountUsd: b.amountUsd,
+            note: `Manatee Tax Collector ${b.year} bill${b.status ? ` (${b.status})` : ""}.`,
+          })),
         ],
         acres,
         landUse,
@@ -9987,10 +10099,11 @@ async function lookupManatee(
           ? `https://www.manateepao.gov/parcel/?parid=${encodeURIComponent(parcelIdStr)}`
           : "https://www.manateepao.gov/",
         imapLabel: "Manatee County Property Appraiser",
-        method:
-          "Address then point query on Manatee open General FeatureServer parcels (PRIMARY_ADDRESS / JUSTVAL).",
+        method: latestBill
+          ? "PA GIS parcel (PRIMARY_ADDRESS / JUSTVAL) plus Manatee Tax Collector property-id search for annual tax bill (Amount Paid + Due)."
+          : "Address then point query on Manatee open General FeatureServer parcels (PRIMARY_ADDRESS / JUSTVAL). Tax bill lookup against the Tax Collector returned no published amount.",
         disclaimer:
-          "Manatee JUSTVAL is assessed just value for tax purposes — not a listing price, appraisal, or market quote. Confirm with the Property Appraiser.",
+          "Manatee JUSTVAL is assessed just value — not a listing price or appraisal. Tax amounts come from the Manatee County Tax Collector when published and are educational, not a payoff quote. Confirm with the Property Appraiser / Tax Collector.",
       },
     };
   } catch (e) {

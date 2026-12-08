@@ -1283,7 +1283,9 @@ function ParcelTaxSection({
                   "Tax amount",
                   null,
                   county,
-                  data.taxAmountEstimated ? "est. n/a" : "Not on GIS layer",
+                  data.taxAmountEstimated
+                    ? "est. n/a"
+                    : "tax bill not published by county",
                 )}
           </span>
         </p>

@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-08 — Manatee annual tax bill from Tax Collector
+
+**Original code / data-sourcing**
+- `src/lib/data/parcel-tax.ts` — after Manatee PA GIS parcel match (`PARCEL_ID` / `JUSTVAL`), POST property-id search to Manatee County Tax Collector (`secure.taxcollector.com/ptaxweb`) and parse Amount Paid + Due for the latest tax year into `taxAmountUsd` / history.
+- `src/components/FloodFunnel.tsx` — when no tax amount is available, Parcel tax section shows **tax bill not published by county** (replaces “Not on GIS layer”).
+
+**Method**
+PA open parcels layer has assessed just value but no annual tax bill fields. Tax Collector HTML results table is the published bill source for Manatee (verified on parcel `7439300000` / 2206 Avenue A, Bradenton Beach).
+
+
 ## 2026-12-08 — Closing costs buyer/seller row layout (contained, not tall column)
 
 **Original code / UI**
