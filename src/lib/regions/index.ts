@@ -1,5 +1,6 @@
 import { alabama } from "./alabama";
 import { alaska } from "./alaska";
+import { arizona } from "./arizona";
 import { california } from "./california";
 import { connecticut } from "./connecticut";
 import { delaware } from "./delaware";
@@ -62,6 +63,7 @@ export const nationalConfig: NationalConfig = {
     DE: delaware,
     HI: hawaii,
     AK: alaska,
+    AZ: arizona,
     DC: districtOfColumbia,
     PR: puertoRico,
     GU: guam,

@@ -52,8 +52,8 @@ function federalOnly(spec: FederalSpec): StateConfig {
 /** Approximate bboxes — routing prefers Census state/territory code over bbox. */
 const SPECS: FederalSpec[] = [
   // AK moved to alaska.ts (KPB tsunami evac + Anchorage assessor) — keep out of federal-only spread
-  { code: "AZ", name: "Arizona", stateFips: "04", bbox: { minLng: -114.82, minLat: 31.33, maxLng: -109.04, maxLat: 37.0 }, note: "Phase 24 Wave C: heat/monsoon/wildfire; Maricopa Assessor public parcels live." },
-  { code: "AR", name: "Arkansas", stateFips: "05", bbox: { minLng: -94.62, minLat: 33.0, maxLng: -89.64, maxLat: 36.5 }, note: "Phase 24 Wave B: severe wx + riverine; HOI/closing/utilities profiles; no local evac polygons." },
+  // AZ moved to arizona.ts (DEMA Emergency Evacuation Zones) — keep out of federal-only spread
+  { code: "AR", name: "Arkansas", stateFips: "05", bbox: { minLng: -94.62, minLat: 33.0, maxLng: -89.64, maxLat: 36.5 }, note: "Assessor CAMP live; local-evac documented-none (no public ADEM/GeoStor/county zone polygons). Do not invent from NFHL/dam inundation/shelters." },
   // CA moved to california.ts (Tsunami Hazard Area adapter) — keep out of federal-only spread
   { code: "CO", name: "Colorado", stateFips: "08", bbox: { minLng: -109.06, minLat: 36.99, maxLng: -102.04, maxLat: 41.0 }, note: "Phase 24 Wave C: hail/wildfire WUI; HOI/closing/utilities profiles; Denver ODC parcels live." },
   // CT moved to connecticut.ts (DEMHS/DEEP hurricane evacuation 2014) — keep out of federal-only spread
@@ -74,7 +74,7 @@ const SPECS: FederalSpec[] = [
   { code: "MT", name: "Montana", stateFips: "30", bbox: { minLng: -116.05, minLat: 44.36, maxLng: -104.04, maxLat: 49.0 }, note: "Phase 24 Wave C: wildfire WUI / winter; HOI/closing/utilities profiles." },
   { code: "NE", name: "Nebraska", stateFips: "31", bbox: { minLng: -104.05, minLat: 39.99, maxLng: -95.31, maxLat: 43.0 }, note: "Phase 24 Wave B: Plains hail/convective; HOI/closing/utilities profiles; no local evac polygons." },
   { code: "NV", name: "Nevada", stateFips: "32", bbox: { minLng: -120.01, minLat: 35.0, maxLng: -114.04, maxLat: 42.0 }, note: "Phase 24 Wave C: desert heat/wildfire; HOI/closing/utilities profiles; Clark GISMO APN/acres live." },
-  { code: "NH", name: "New Hampshire", stateFips: "33", bbox: { minLng: -72.56, minLat: 42.7, maxLng: -70.7, maxLat: 45.31 } },
+  { code: "NH", name: "New Hampshire", stateFips: "33", bbox: { minLng: -72.56, minLat: 42.7, maxLng: -70.7, maxLat: 45.31 }, note: "On hold: assessor Manchester live; hurricane letter-zone local-evac documented-none — do not continue NH audit this wave." },
   // NJ moved to new-jersey.ts (HES 2020 hurricane evacuation) — keep out of federal-only spread
   { code: "NM", name: "New Mexico", stateFips: "35", bbox: { minLng: -109.05, minLat: 31.33, maxLng: -103.0, maxLat: 37.0 }, note: "Phase 24 Wave C: wildfire/hail/drought; HOI/closing/utilities profiles." },
   // NY moved to new-york.ts (NYC/Nassau/Suffolk hurricane evacuation) — keep out of federal-only spread

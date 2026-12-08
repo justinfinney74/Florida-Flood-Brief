@@ -7,6 +7,25 @@
 
 ---
 
+## 2026-12-07 — AZ DEMA Emergency Evacuation Zones (29-state gap)
+
+### Original code / data-sourcing
+
+| Path | Role |
+|------|------|
+| `src/lib/regions/arizona.ts` | DEMA `Arizona_Evacuation_Zones` FeatureServer/0; level=`ZoneName`, county=`County` |
+| `src/lib/regions/index.ts` / `federal-only.ts` | AZ promoted from federal-only |
+
+Smoke: Phoenix → Phoenix city-*; Flagstaff → Downtown Flagstaff / Flagstaff Townsite; Tucson → Downtown-001.  
+Note: `Status` (None/Set/Go) is Ready-Set-Go operational state — not used as level (None would be filtered).  
+**Parity:** AZ assessor ✓ (Maricopa FCV) · local DEMA evac ✓ → **full parity**.
+
+## 2026-12-07 — AR local-evac audit (29-state gap) · no public polygons
+
+Searched ADEM Hosted (adaesri), GeoStor FEATURESERVICES (Society/Environment/Water), Pulaski/Benton/Washington/Garland county AGO, and statewide “evacuation zone” FeatureServers. Public hits are fallout shelters, EM districts, wildfire *points*, dam facilities — **not** evacuation-zone polygons. Do not invent from NFHL, dam inundation, or shelter buffers.  
+**Parity:** AR assessor ✓ (statewide CAMP `totalvalue`) · local evac ✗ (documented none). Full parity cannot land without a published polygon layer.  
+**NH:** on hold — no further NH audit/docs this wave.
+
 ## 2026-12-07 — PR CRIM Catastro Digital assessor (TOTALVAL)
 
 ### Original code / data-sourcing
