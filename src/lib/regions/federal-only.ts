@@ -64,8 +64,8 @@ const SPECS: FederalSpec[] = [
   { code: "IA", name: "Iowa", stateFips: "19", bbox: { minLng: -96.64, minLat: 40.38, maxLng: -90.14, maxLat: 43.5 }, note: "Assessor Polk live; local-evac documented-none (Polk EOC = shelters/sirens/NFHL only; Boone hazmat buffers ≠ community zones). Do not invent." },
   { code: "IL", name: "Illinois", stateFips: "17", bbox: { minLng: -91.51, minLat: 36.97, maxLng: -87.02, maxLat: 42.51 }, note: "Local-evac documented-none; Cook assessor GIS still timeout-blocked. Do not invent." },
   { code: "IN", name: "Indiana", stateFips: "18", bbox: { minLng: -88.1, minLat: 37.77, maxLng: -84.78, maxLat: 41.76 }, note: "Assessor Marion live; local-evac documented-none (no public Indy/IDHS zone polygons). Do not invent." },
-  { code: "KS", name: "Kansas", stateFips: "20", bbox: { minLng: -102.05, minLat: 36.99, maxLng: -94.59, maxLat: 40.0 }, note: "Phase 24 Wave B: hail/tornado belt; HOI/closing/utilities profiles; no local evac polygons." },
-  { code: "KY", name: "Kentucky", stateFips: "21", bbox: { minLng: -89.57, minLat: 36.5, maxLng: -81.96, maxLat: 39.15 }, note: "Phase 24 Wave B: Ohio River / severe wx; HOI/closing/utilities profiles; no local evac polygons." },
+  { code: "KS", name: "Kansas", stateFips: "20", bbox: { minLng: -102.05, minLat: 36.99, maxLng: -94.59, maxLat: 40.0 }, note: "Assessor Shawnee live; local-evac documented-none (no KDEM/county community zone FeatureServer). Do not invent." },
+  { code: "KY", name: "Kentucky", stateFips: "21", bbox: { minLng: -89.57, minLat: 36.5, maxLng: -81.96, maxLat: 39.15 }, note: "Assessor Boone PVA live; local-evac documented-none (EPA Applegate Superfund ≠ community zones). Do not invent." },
   // ME moved to maine.ts (MEMA Know Your Zone hurricane evacuation) — keep out of federal-only spread
   // MA moved to massachusetts.ts (MassGIS / MEMA hurricane evacuation) — keep out of federal-only spread
   { code: "MI", name: "Michigan", stateFips: "26", bbox: { minLng: -90.42, minLat: 41.7, maxLng: -82.41, maxLat: 48.31 } },

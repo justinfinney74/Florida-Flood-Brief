@@ -169,6 +169,8 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 | 2026-12-07 | IA local evac polygons | **Documented-none:** Polk EOC FeatureServer = shelters/debris/NFHL only; Boone hazmat buffers ≠ community zones; no Genasys/HSEMD public polygons. Assessor Polk live. Keep `evac: none`; do not invent. |
 | 2026-12-07 | IL local evac polygons | **Documented-none:** No community zone FeatureServer (DuPage dashboard invalid; ISU assembly points; Chicago research network; NPP routes only). Cook assessor still blocked. |
 | 2026-12-07 | IN local evac polygons | **Documented-none:** No public Indy/IDHS/Genasys evacuation-zone FeatureServer. Assessor Marion live. |
+| 2026-12-07 | KS local evac polygons | **Documented-none:** No KDEM/county community evacuation-zone FeatureServer (Genasys false positives only). Assessor Shawnee live. |
+| 2026-12-07 | KY local evac polygons | **Documented-none:** No Louisville/Boone/statewide zone FeatureServer; EPA Applegate Superfund Evac/SIP only. Assessor Boone PVA live. |
 | 2026-12-07 | DC local evac polygons | **Resolved:** DCGIS_APPS `Evacuation_Route_Map` layer 2 = census block-group → `EVAC_ID2` route assignment (not buffered lines). Wired with disclosure; route NAME resolved from Public Safety layer 8. |
 | 2026-12-07 | HI assessor values | **Resolved:** Honolulu CadastralTables ASMTGIS (`landvalue`/`buildingvalue`/`tnettaxval`) via LEGDAT_ADDRESS / All_Parcels TMK join. |
 | 2026-12-07 | ND Cass assessor values | Cass OpenData Tax Parcels remain value-less. **Resolved (flagship):** City of Fargo `FargoParcels` FeatureServer exposes `TotalValue` / LandValue+BldgValue. |
@@ -182,11 +184,11 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Assessor live (50 states + DC):** AK, AL, AR, AZ, CA, CO, CT, DE, FL, GA, **HI (+Honolulu ASMTGIS)**, IA, ID, IN, **KY (+Boone PVA)**, KS, LA, MA, MD, **ME (+GeoLibrary ADB)**, MI, MN, MO, MS, **MT (+DNRC)**, NC, **ND (+Fargo)**, NE, **NH (+Manchester)**, NJ, NM, NV, NY, OH, OK, OR, PA, RI, SC, **SD (+Minnehaha)**, TN, TX, UT, VA, VT, WA, WI, **WV (+Kanawha)**, **WY (+DOR 2026)** + **DC OTR**  
 - **Local evac polygons (31):** AK, AL, **AZ (DEMA Emergency Evacuation Zones)**, CA, **CO (El Paso / Gilpin / San Juan)**, CT, **DC (HSEMA block-group routes)**, DE, FL, GA, **GU (GovGuamGIS tsunami)**, HI, **ID (Boise County)**, LA, MA, MD, **ME (MEMA Know Your Zone)**, **MN (Arrowhead counties)**, **MP (PCRP tsunami)**, MS, NJ, NY, NC, OR, **PR (tsunami desalojo)**, RI, SC, TX, VA, **VI (USVI_Tsunami)**, WA  
 - **Full parity (both):** AK, AL, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **ID**, LA, MA, MD, **ME**, **MN**, MS, NJ, NY, NC, OR, **PR**, RI, SC, TX, VA, **VI**, WA (30). MP local-evac ✓ · assessor ✗.  
-- **29-state gap remaining (local-evac):** **AR (documented-none)**, **IA (documented-none)**, **IL (documented-none; Cook assessor blocked)**, **IN (documented-none)**, KS, KY, MI, MO, MT, ND, NE, **NH (on hold / documented-none)**, NM, NV, OH, OK, PA, SD, TN, UT, **VT (parked)**, WI, WV, WY — plus AS. Assessor live except Cook IL.  
-- **Next (one market at a time):** Kansas (KS) next; continue inland gap only with real public polygons; AS; MP assessor; IL Cook retry  
-- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; **PR SIGEJP geometry download parked** (assessor uses Catastro proxy instead); Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship used); **VT parked**; **NH on hold**; **AR/IA/IL/IN documented-none**; inland markets without public evac polygons; counsel 68; Vercel 54; secrets 27  
+- **29-state gap remaining (local-evac):** **AR (documented-none)**, **IA (documented-none)**, **IL (documented-none; Cook assessor blocked)**, **IN (documented-none)**, **KS (documented-none)**, **KY (documented-none)**, MI, MO, MT, ND, NE, **NH (on hold / documented-none)**, NM, NV, OH, OK, PA, SD, TN, UT, **VT (parked)**, WI, WV, WY — plus AS. Assessor live except Cook IL.  
+- **Next (one market at a time):** Michigan (MI) next; continue inland gap only with real public polygons; AS; MP assessor; IL Cook retry  
+- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; **PR SIGEJP geometry download parked** (assessor uses Catastro proxy instead); Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship used); **VT parked**; **NH on hold**; **AR/IA/IL/IN/KS/KY documented-none**; inland markets without public evac polygons; counsel 68; Vercel 54; secrets 27  
 - **Persistence:** plan-runner + `real-estate-plan-auto-advance`  
-- **Last updated:** 2026-12-07 ~20:05 America/Toronto · **ID** last full-parity land; **IL/IN** documented-none; next **KS**  
+- **Last updated:** 2026-12-07 ~20:10 America/Toronto · **KS/KY** documented-none; next **MI**; last full-parity land **ID**  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
@@ -195,7 +197,7 @@ IL + **AS, MP** (GU/VI/PR assessors done; all 50 states + DC have an assessor fl
 
 ## Local-evac backlog (still `evac: none` or pending)
 
-**AR (documented-none)**, AS, **IA (documented-none)**, **IL (documented-none)**, **IN (documented-none)**, KS, KY, MI, MO, MT, ND, NE, **NH (on hold)**, NM, NV, OH, OK, PA, SD, TN, UT, **VT (parked)**, WI, WV, WY (+ revisit documented-none markets)
+**AR (documented-none)**, AS, **IA (documented-none)**, **IL (documented-none)**, **IN (documented-none)**, **KS (documented-none)**, **KY (documented-none)**, MI, MO, MT, ND, NE, **NH (on hold)**, NM, NV, OH, OK, PA, SD, TN, UT, **VT (parked)**, WI, WV, WY (+ revisit documented-none markets)
 
 ## Mortgage rates (nationwide)
 

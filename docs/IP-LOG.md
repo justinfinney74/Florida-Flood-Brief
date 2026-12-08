@@ -7,6 +7,11 @@
 
 ---
 
+## 2026-12-07 — KS + KY local-evac audits (29-state gap) · no public polygons
+
+**Kansas:** AGO + KDEM/Genasys/Johnson-Sedgwick-Shawnee searches found no community evacuation-zone FeatureServer (Wichita Fire folder empty of evac; Douglas hits are Colorado). Assessor Shawnee live. Keep `evac: none`; do not invent.  
+**Kentucky:** AGO + Louisville/Boone/Genasys searches found no community zone FeatureServer. EPA Applegate Superfund contingency Evac/SIP polygons are incident-specific — not statewide/county planning zones. Assessor Boone PVA live. Keep `evac: none`; do not invent.
+
 ## 2026-12-07 — IL + IN local-evac audits (29-state gap) · no public polygons
 
 **Illinois:** AGO + IEMA/DuPage/Chicago OEM searches found no community evacuation-zone FeatureServer. Hits are DuPage student dashboard (invalid URL), ISU campus assembly points, Chicago research transport network, and NPP route polylines — not planning zones. Cook assessor still blocked. Keep `evac: none`; do not invent.  
