@@ -39,6 +39,22 @@ export async function POST(req: Request) {
     const emptyHint = (status: string): string =>
       status === "unavailable" || status === "skipped" ? "not published" : "pending";
 
+    /** Fixed hazard order for strip numbers 3–14 (Cold Wave = 14). */
+    const STRIP_HAZARD_IDS = [
+      "hurricane",
+      "tornado",
+      "wildfire",
+      "earthquake",
+      "hail",
+      "heat",
+      "coastal_flood",
+      "riverine_flood",
+      "strong_wind",
+      "lightning",
+      "landslide",
+      "cold_wave",
+    ] as const;
+
     /** Soft-preview strip: everything the unified lookup already prepared. */
     const unifiedSections = [
       {
@@ -54,12 +70,30 @@ export async function POST(req: Request) {
           report.evacuation.status === "ok" || report.evacuation.status === "estimated",
         emptyHint: emptyHint(report.evacuation.status),
       },
-      ...hazardBands.map((b) => ({
-        id: `hazard-${b.id}`,
-        label: b.label,
-        ready: b.status === "ok" || b.status === "estimated",
-        emptyHint: emptyHint(b.status),
-      })),
+      ...STRIP_HAZARD_IDS.map((hid) => {
+        const b = hazardBands.find((x) => x.id === hid);
+        return {
+          id: `hazard-${hid}`,
+          label: b?.label ?? hid,
+          ready: b
+            ? b.status === "ok" || b.status === "estimated"
+            : false,
+          emptyHint: b ? emptyHint(b.status) : "pending",
+        };
+      }),
+      {
+        id: "premium",
+        label: "Educational insurance band",
+        ready:
+          report.premium?.status !== "unavailable" &&
+          report.premium?.data?.applicableToParcel !== false &&
+          Boolean(report.premium?.data),
+        emptyHint:
+          report.premium?.data?.applicableToParcel === false ||
+          report.premium?.status === "unavailable"
+            ? "not applicable"
+            : emptyHint(report.premium?.status ?? "skipped"),
+      },
       {
         id: "hoi",
         label: "Homeowners Insurance Estimate",

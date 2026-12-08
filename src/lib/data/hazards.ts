@@ -98,15 +98,16 @@ const HAZARD_SPECS: HazardSpec[] = [
   { id: "coastal_flood", label: "Coastal Flood Community NRI", prefix: "CFLD", alwaysShow: true },
   { id: "riverine_flood", label: "Riverine Inland Flood Community", prefix: "IFLD", alwaysShow: true },
   { id: "strong_wind", label: "Strong Wind", prefix: "SWND", alwaysShow: true },
-  { id: "lightning", label: "Lightning", prefix: "LTNG" },
+  { id: "lightning", label: "Lightning", prefix: "LTNG", alwaysShow: true },
+  { id: "landslide", label: "Landslide", prefix: "LNDS", alwaysShow: true },
+  { id: "cold_wave", label: "Cold Wave", prefix: "CWAV", alwaysShow: true },
+  // Optional bands after the numbered strip hazard block (15+ if shown).
   { id: "drought", label: "Drought", prefix: "DRGT" },
   { id: "tsunami", label: "Tsunami", prefix: "TSUN" },
-  { id: "landslide", label: "Landslide", prefix: "LNDS" },
   { id: "avalanche", label: "Avalanche", prefix: "AVLN" },
   { id: "volcano", label: "Volcano", prefix: "VLCN" },
   { id: "ice_storm", label: "Ice storm", prefix: "ISTM" },
   { id: "winter_weather", label: "Winter weather", prefix: "WNTW" },
-  { id: "cold_wave", label: "Cold wave", prefix: "CWAV" },
 ];
 
 const SKIP_RATINGS = new Set([

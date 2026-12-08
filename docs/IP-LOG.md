@@ -18,6 +18,7 @@
 - Same file — riverine flood band/chip label **Riverine Inland Flood Community** (was “Riverine / inland flood (community NRI)”); still `id: riverine_flood` → `#report-section-hazard-riverine_flood`.
 - Same file — strong wind band/chip label **Strong Wind** (was “Strong wind”); still `id: strong_wind` → `#report-section-hazard-strong_wind`.
 - `src/components/FloodFunnel.tsx` / `src/app/api/report/route.ts` — HOI section + strip label **Homeowners Insurance Estimate** (dropped redundant “(educational)” from the heading; “Estimate” already signals non-bind).
+- Same files — strip item **15. Educational insurance band** (`id: premium` → `#report-section-premium`), after fixed hazard block ending **14. Cold Wave**; lightning/landslide/cold_wave alwaysShow + strip hazard ID list keeps Cold Wave at 14.
 
 
 ## 2026-12-08 — Closing cost line labels shortened for two-column UI

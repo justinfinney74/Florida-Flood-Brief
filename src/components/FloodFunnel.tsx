@@ -667,6 +667,7 @@ function ReportPanel({
       </Section>
       {report.hazards && <MultiHazardSection hazards={report.hazards} />}
       <Section
+        id="report-section-premium"
         title="Educational insurance band (not a quote)"
         status={report.premium.status}
         statusText={
