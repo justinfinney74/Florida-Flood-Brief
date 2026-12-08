@@ -7,6 +7,11 @@
 
 ---
 
+## 2026-12-07 — IL + IN local-evac audits (29-state gap) · no public polygons
+
+**Illinois:** AGO + IEMA/DuPage/Chicago OEM searches found no community evacuation-zone FeatureServer. Hits are DuPage student dashboard (invalid URL), ISU campus assembly points, Chicago research transport network, and NPP route polylines — not planning zones. Cook assessor still blocked. Keep `evac: none`; do not invent.  
+**Indiana:** AGO + Indy xmaps IFD/IMPD folders + IDHS/Genasys searches found no public county/state evacuation-zone FeatureServer. Assessor Marion ASSESSORYEAR_TOTALAV live. Keep `evac: none`; do not invent.
+
 ## 2026-12-07 — ID Boise County evacuation zones (29-state gap)
 
 ### Original code / data-sourcing
