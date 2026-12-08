@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { buildRiskReport } from "@/lib/report";
 import { saveSearch } from "@/lib/store";
+import { STRIP_HAZARD_IDS, STRIP_HAZARD_LABELS } from "@/lib/strip-sections";
 
 export const runtime = "nodejs";
 
@@ -39,23 +40,7 @@ export async function POST(req: Request) {
     const emptyHint = (status: string): string =>
       status === "unavailable" || status === "skipped" ? "not published" : "pending";
 
-    /** Fixed hazard order for strip numbers 3–14 (Cold Wave = 14). */
-    const STRIP_HAZARD_IDS = [
-      "hurricane",
-      "tornado",
-      "wildfire",
-      "earthquake",
-      "hail",
-      "heat",
-      "coastal_flood",
-      "riverine_flood",
-      "strong_wind",
-      "lightning",
-      "landslide",
-      "cold_wave",
-    ] as const;
-
-    /** Soft-preview strip: everything the unified lookup already prepared. */
+    /** Soft-preview strip — exact 26-entry product order. */
     const unifiedSections = [
       {
         id: "flood",
@@ -64,17 +49,36 @@ export async function POST(req: Request) {
         emptyHint: emptyHint(report.floodZone.status),
       },
       {
+        id: "elevation",
+        label: "Elevation",
+        ready:
+          report.elevation.status === "ok" || report.elevation.status === "estimated",
+        emptyHint: emptyHint(report.elevation.status),
+      },
+      {
         id: "evac",
         label: "Evacuation zone",
         ready:
           report.evacuation.status === "ok" || report.evacuation.status === "estimated",
         emptyHint: emptyHint(report.evacuation.status),
       },
+      {
+        id: "surge",
+        label: "Storm surge",
+        ready: report.surge.status === "ok" || report.surge.status === "estimated",
+        emptyHint: emptyHint(report.surge.status),
+      },
+      {
+        id: "hazards",
+        label: "Multi-hazard risk assessment",
+        ready: Boolean(report.hazards?.data),
+        emptyHint: emptyHint(report.hazards?.status ?? "skipped"),
+      },
       ...STRIP_HAZARD_IDS.map((hid) => {
         const b = hazardBands.find((x) => x.id === hid);
         return {
           id: `hazard-${hid}`,
-          label: b?.label ?? hid,
+          label: STRIP_HAZARD_LABELS[hid],
           ready: b
             ? b.status === "ok" || b.status === "estimated"
             : false,
@@ -109,7 +113,7 @@ export async function POST(req: Request) {
       },
       {
         id: "mortgage",
-        label: "Mortgage Rates",
+        label: "Nationwide Mortgage Rates",
         ready:
           report.mortgage?.status !== "unavailable" &&
           report.mortgage?.data?.applicableToParcel !== false &&
@@ -122,7 +126,7 @@ export async function POST(req: Request) {
       },
       {
         id: "homePrice",
-        label: "Home Price Estimated Assessed Just Value",
+        label: "Home Price",
         ready:
           Boolean(report.listing?.data) ||
           Boolean(report.parcelTax?.data?.marketOrJustUsd),
@@ -132,7 +136,7 @@ export async function POST(req: Request) {
       },
       {
         id: "closing",
-        label: "Closing Cost Estimate",
+        label: "Closing Costs Estimate",
         ready:
           report.closingCosts?.status !== "unavailable" &&
           report.closingCosts?.data?.applicableToParcel !== false &&
@@ -150,28 +154,22 @@ export async function POST(req: Request) {
         emptyHint: emptyHint(report.utilities?.status ?? "skipped"),
       },
       {
-        id: "exchange1031",
-        label: "1031 notes (educational/example)",
-        ready: Boolean(report.exchange1031?.data),
-        emptyHint: emptyHint(report.exchange1031?.status ?? "skipped"),
-      },
-      {
-        id: "listing",
-        label: "Listing details",
-        ready: Boolean(report.listing?.data),
-        emptyHint: emptyHint(report.listing?.status ?? "skipped"),
-      },
-      {
         id: "parcelTax",
-        label: "Parcel tax / iMap",
+        label: "Parcel Tax and IMAP Estimate",
         ready: Boolean(report.parcelTax?.data),
         emptyHint: emptyHint(report.parcelTax?.status ?? "skipped"),
       },
       {
         id: "propertyHistory",
-        label: "Property history",
+        label: "Property History",
         ready: Boolean(report.propertyHistory?.data?.events?.length),
         emptyHint: emptyHint(report.propertyHistory?.status ?? "skipped"),
+      },
+      {
+        id: "exchange1031",
+        label: "1031 Exchange Walkthrough",
+        ready: Boolean(report.exchange1031?.data),
+        emptyHint: emptyHint(report.exchange1031?.status ?? "skipped"),
       },
     ];
 

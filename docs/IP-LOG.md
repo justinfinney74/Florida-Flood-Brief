@@ -7,6 +7,14 @@
 
 ---
 
+## 2026-12-08 — Prepared strip rebuilt to 26 canonical entries
+
+**Original UI / config**
+- `src/lib/strip-sections.ts` — canonical ordered strip (26): FEMA flood zone → Elevation → Evacuation → Storm surge → Multi-hazard → 12 NRI hazards → Educational insurance band → HOI → Nationwide Mortgage Rates → Home Price → Closing Costs Estimate → Utility Bill Estimate → Parcel Tax and IMAP Estimate → Property History → 1031 Exchange Walkthrough.
+- `src/app/api/report/route.ts` — `unifiedSections` rebuilt to that exact list (removed Listing details / old labels).
+- `src/components/FloodFunnel.tsx` — matching section titles + anchors; headings show strip numbers; Closing Costs Estimate (plural) matches strip chip; side-by-side closing layout retained.
+- `src/lib/data/hazards.ts` — Coastal Flood; Riverine and Inland Flood labels for strip/section parity.
+
 ## 2026-12-08 — Soft-preview chip: FEMA flood zone label
 
 **Original UI**

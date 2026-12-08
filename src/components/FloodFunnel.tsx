@@ -11,6 +11,11 @@ import {
   SECTION_DISCLAIMER_SHORT,
 } from "@/lib/legal";
 import type { GeocodeResult, RiskReport } from "@/lib/types";
+import {
+  STRIP_HAZARD_IDS,
+  STRIP_HAZARD_LABELS,
+  stripNumberForId,
+} from "@/lib/strip-sections";
 
 type UnifiedSection = {
   id: string;
@@ -613,6 +618,7 @@ function ReportPanel({
       <Section
         id="report-section-flood"
         title="FEMA flood zone"
+        number={stripNumberForId("flood") ?? undefined}
         status={report.floodZone.status}
       >
         {report.floodZone.data ? (
@@ -630,7 +636,12 @@ function ReportPanel({
         )}
         <SourceLine source={report.floodZone.source} />
       </Section>
-      <Section title="Elevation" status={report.elevation.status}>
+      <Section
+        id="report-section-elevation"
+        title="Elevation"
+        number={stripNumberForId("elevation") ?? undefined}
+        status={report.elevation.status}
+      >
         {report.elevation.data ? (
           <p>
             {report.elevation.data.elevationFt.toFixed(2)} {report.elevation.data.units} (
@@ -644,6 +655,7 @@ function ReportPanel({
       <Section
         id="report-section-evac"
         title="Evacuation zone"
+        number={stripNumberForId("evac") ?? undefined}
         status={report.evacuation.status}
       >
         {report.evacuation.data ? (
@@ -661,14 +673,20 @@ function ReportPanel({
         )}
         <SourceLine source={report.evacuation.source} />
       </Section>
-      <Section title="Storm surge context" status={report.surge.status}>
+      <Section
+        id="report-section-surge"
+        title="Storm surge"
+        number={stripNumberForId("surge") ?? undefined}
+        status={report.surge.status}
+      >
         <p>{report.surge.data?.summary ?? report.surge.note}</p>
         <SourceLine source={report.surge.source} />
       </Section>
       {report.hazards && <MultiHazardSection hazards={report.hazards} />}
       <Section
         id="report-section-premium"
-        title="Educational insurance band (not a quote)"
+        title="Educational insurance band"
+        number={stripNumberForId("premium") ?? undefined}
         status={report.premium.status}
         statusText={
           report.premium.data?.applicableToParcel === false
@@ -794,15 +812,36 @@ function MultiHazardSection({
   const data = hazards.data;
   if (!data) {
     return (
-      <Section title="Multi-hazard risk assessment (educational)" status={hazards.status}>
+      <Section
+        id="report-section-hazards"
+        title="Multi-hazard risk assessment"
+        number={stripNumberForId("hazards") ?? undefined}
+        status={hazards.status}
+      >
         <p>{hazards.note ?? "Hazard bands unavailable for this address."}</p>
         <SourceLine source={hazards.source} />
       </Section>
     );
   }
+  const stripHazardSet = new Set<string>(STRIP_HAZARD_IDS);
+  const stripBands = STRIP_HAZARD_IDS.map((hid) => {
+    const band = data.bands.find((b) => b.id === hid);
+    return {
+      id: hid,
+      label: STRIP_HAZARD_LABELS[hid],
+      status: band?.status ?? "unavailable",
+      band,
+    };
+  });
+  const extraBands = data.bands.filter((b) => !stripHazardSet.has(b.id));
   return (
     <>
-      <Section title="Multi-hazard risk assessment (educational)" status={hazards.status}>
+      <Section
+        id="report-section-hazards"
+        title="Multi-hazard risk assessment"
+        number={stripNumberForId("hazards") ?? undefined}
+        status={hazards.status}
+      >
         <p className="text-lg text-[#e8dcc8]">
           {data.compositeRating ?? "Composite rating unavailable"}
           {data.compositeScore != null ? ` · score ${data.compositeScore.toFixed(1)}` : ""}
@@ -817,7 +856,48 @@ function MultiHazardSection({
         <p className="text-sm text-[#9bb0b8]">{data.disclaimer}</p>
         <SourceLine source={hazards.source} />
       </Section>
-      {data.bands.map((band) => (
+      {stripBands.map(({ id, label, status, band }) => (
+        <Section
+          key={id}
+          id={`report-section-hazard-${id}`}
+          title={label}
+          number={stripNumberForId(`hazard-${id}`) ?? undefined}
+          status={status}
+        >
+          {band ? (
+            <>
+          <p>
+            Rating: <strong>{band.rating ?? "—"}</strong>
+            {band.score != null ? ` · NRI score ${band.score.toFixed(1)}` : ""}
+            {band.severity !== "unknown" && band.severity !== "none"
+              ? ` · severity ${band.severity.replace("_", " ")}`
+              : ""}
+          </p>
+          {(band.annualFrequency != null || band.eventCount != null) && (
+            <p className="text-sm text-[#9bb0b8]">
+              {band.annualFrequency != null && band.annualFrequency > 0
+                ? band.annualFrequency >= 1
+                  ? `Annualized frequency ~${band.annualFrequency.toFixed(2)} / yr`
+                  : `Annualized frequency ~${(band.annualFrequency * 100).toFixed(2)}%`
+                : null}
+              {band.eventCount != null && band.eventCount > 0
+                ? `${band.annualFrequency ? " · " : ""}${Math.round(band.eventCount)} NRI historical events`
+                : null}
+            </p>
+          )}
+          <p>{band.summary}</p>
+          {band.localOverlay && (
+            <p className="text-sm text-[#e8dcc8]">Local overlay: {band.localOverlay}</p>
+          )}
+          {band.note && <p className="text-sm text-[#9bb0b8]">{band.note}</p>}
+          <SourceLine source={band.source} />
+            </>
+          ) : (
+            <p>Hazard band not published for this address.</p>
+          )}
+        </Section>
+      ))}
+      {extraBands.map((band) => (
         <Section
           key={band.id}
           id={`report-section-hazard-${band.id}`}
@@ -866,6 +946,7 @@ function HomeownersSection({
       <Section
         id="report-section-hoi"
         title="Homeowners Insurance Estimate"
+        number={stripNumberForId("hoi") ?? undefined}
         status={homeowners.status}
         statusText={data?.applicableToParcel === false ? "not applicable" : undefined}
       >
@@ -883,6 +964,7 @@ function HomeownersSection({
     <Section
       id="report-section-hoi"
       title="Homeowners Insurance Estimate"
+      number={stripNumberForId("hoi") ?? undefined}
       status={homeowners.status}
     >
       <p className="text-lg text-[#e8dcc8]">
@@ -936,6 +1018,7 @@ function MortgageSection({
       <Section
         id="report-section-mortgage"
         title="Nationwide Mortgage Rates"
+        number={stripNumberForId("mortgage") ?? undefined}
         status={mortgage.status}
         statusText={data?.applicableToParcel === false ? "not applicable" : undefined}
       >
@@ -955,6 +1038,7 @@ function MortgageSection({
     <Section
       id="report-section-mortgage"
       title="Nationwide Mortgage Rates"
+      number={stripNumberForId("mortgage") ?? undefined}
       status={mortgage.status}
     >
       <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
@@ -1072,6 +1156,7 @@ function UtilitiesSection({
       <Section
         id="report-section-utilities"
         title="Utility Bill Estimate"
+        number={stripNumberForId("utilities") ?? undefined}
         status={utilities.status}
       >
         <p>{utilities.note}</p>
@@ -1092,6 +1177,7 @@ function UtilitiesSection({
     <Section
       id="report-section-utilities"
       title="Utility Bill Estimate"
+      number={stripNumberForId("utilities") ?? undefined}
       status={utilities.status}
     >
       <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
@@ -1155,7 +1241,8 @@ function PropertyHistorySection({
     return (
       <Section
         id="report-section-propertyHistory"
-        title="Property history (sales & transfers)"
+        title="Property History"
+        number={stripNumberForId("propertyHistory") ?? undefined}
         status={propertyHistory.status}
       >
         <p>{propertyHistory.note}</p>
@@ -1167,7 +1254,8 @@ function PropertyHistorySection({
   return (
     <Section
       id="report-section-propertyHistory"
-      title="Property history (sales & transfers)"
+      title="Property History"
+      number={stripNumberForId("propertyHistory") ?? undefined}
       status={propertyHistory.status}
     >
       <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
@@ -1239,7 +1327,8 @@ function ParcelTaxSection({
     return (
       <Section
         id="report-section-parcelTax"
-        title="Parcel tax & iMap"
+        title="Parcel Tax and IMAP Estimate"
+        number={stripNumberForId("parcelTax") ?? undefined}
         status={parcelTax.status}
       >
         <p>{parcelTax.note}</p>
@@ -1252,7 +1341,12 @@ function ParcelTaxSection({
   const countyLabel = countyDisplayName(county);
 
   return (
-    <Section id="report-section-parcelTax" title="Parcel tax & iMap" status={parcelTax.status}>
+    <Section
+      id="report-section-parcelTax"
+      title="Parcel Tax and IMAP Estimate"
+      number={stripNumberForId("parcelTax") ?? undefined}
+      status={parcelTax.status}
+    >
       <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
         {countyLabel ?? data.county} · {data.regionCode}
         {data.parcelId ? ` · parcel ${data.parcelId}` : ""}
@@ -1351,12 +1445,10 @@ function HomePriceSection({
           : "Comparison";
 
   return (
-    <>
-    {/* Alias so “Listing details” strip chip scrolls to the same block. */}
-    <div id="report-section-listing" className="scroll-mt-24" />
     <Section
       id="report-section-homePrice"
-      title="Home Price Estimated Assessed Just Value"
+      title="Home Price"
+      number={stripNumberForId("homePrice") ?? undefined}
       status={listing.status}
     >
       <p className="text-lg tabular-nums text-[#e8dcc8]">
@@ -1412,7 +1504,6 @@ function HomePriceSection({
       ) : null}
       <SourceLine source={listing.source} />
     </Section>
-    </>
   );
 }
 
@@ -1449,7 +1540,8 @@ function ClosingCostsSection({
     return (
       <Section
         id="report-section-closing"
-        title="Closing Cost Estimate"
+        title="Closing Costs Estimate"
+        number={stripNumberForId("closing") ?? undefined}
         status={closingCosts.status}
         statusText={data?.applicableToParcel === false ? "not applicable" : undefined}
       >
@@ -1472,7 +1564,8 @@ function ClosingCostsSection({
   return (
     <Section
       id="report-section-closing"
-      title="Closing Cost Estimate"
+      title="Closing Costs Estimate"
+      number={stripNumberForId("closing") ?? undefined}
       status={closingCosts.status}
     >
       <p className="text-sm text-[#9bb0b8]">
@@ -1539,9 +1632,9 @@ function Exchange1031Section({
     return (
       <Section
         id="report-section-exchange1031"
-        title="1031 exchange walkthrough (educational/example)"
+        title="1031 Exchange Walkthrough"
+        number={stripNumberForId("exchange1031") ?? undefined}
         status={exchange1031.status}
-        statusText="educational/example"
       >
         <p>{exchange1031.note}</p>
         <SourceLine source={exchange1031.source} />
@@ -1552,9 +1645,9 @@ function Exchange1031Section({
   return (
     <Section
       id="report-section-exchange1031"
-      title="1031 exchange walkthrough (educational/example)"
+      title="1031 Exchange Walkthrough"
+      number={stripNumberForId("exchange1031") ?? undefined}
       status={exchange1031.status}
-      statusText="educational/example"
     >
       <p className="text-sm text-[#f4f7f5]/90">{data.scenarioSummary}</p>
       <p className="mt-1 text-xs text-[#9bb0b8]">
@@ -1684,6 +1777,7 @@ function Section({
   children,
   statusText,
   id,
+  number,
 }: {
   title: string;
   status: string;
@@ -1692,6 +1786,8 @@ function Section({
   statusText?: string;
   /** Anchor id for “Prepared from this one search” jump links. */
   id?: string;
+  /** 1-based strip number shown beside the heading. */
+  number?: number;
 }) {
   return (
     <div
@@ -1699,7 +1795,9 @@ function Section({
       className="scroll-mt-24 rounded-xl border border-[#e8dcc8]/10 bg-[#0b1c24]/55 p-4"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h4 className="font-medium text-[#e8dcc8]">{title}</h4>
+        <h4 className="font-medium text-[#e8dcc8]">
+          {number != null ? `${number}. ${title}` : title}
+        </h4>
         <span className="text-[11px] uppercase tracking-wide text-[#9bb0b8]">
           {statusText ?? statusLabel(status)}
         </span>
