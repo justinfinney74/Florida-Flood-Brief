@@ -1,29 +1,63 @@
+"use client";
+
 import Link from "next/link";
+import { type FormEvent, useState } from "react";
 import { SiteFooter } from "@/components/SiteFooter";
 import { LEGAL_OWNER_NAME, LEGAL_PRODUCT_NAME, LEGAL_YEAR } from "@/lib/legal";
 
-export const metadata = {
-  title: `Privacy Policy | ${LEGAL_PRODUCT_NAME}`,
-  description: "How Parcel and Property USA handles lead and usage data.",
-};
-
 export default function PrivacyPage() {
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [reason, setReason] = useState("");
+  const [status, setStatus] = useState<"idle" | "loading" | "done" | "error">(
+    "idle",
+  );
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function submitDeletion(e: FormEvent) {
+    e.preventDefault();
+    setStatus("loading");
+    setMessage(null);
+    try {
+      const res = await fetch("/api/privacy/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email,
+          name: name || null,
+          reason: reason || null,
+        }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) throw new Error(data.error || "Request failed");
+      setStatus("done");
+      setMessage(data.message || "Deletion request completed.");
+      setEmail("");
+      setName("");
+      setReason("");
+    } catch (err) {
+      setStatus("error");
+      setMessage(err instanceof Error ? err.message : "Request failed");
+    }
+  }
+
   return (
     <div className="min-h-screen bg-[#0a151a] text-[#f4f7f5]">
       <main className="mx-auto max-w-3xl px-4 py-12 sm:px-6">
         <p className="text-sm uppercase tracking-[0.2em] text-[#2a9d8f]">Legal</p>
         <h1 className="font-display mt-2 text-4xl text-[#f4f7f5]">Privacy Policy</h1>
         <p className="mt-2 text-sm text-[#9bb0b8]">
-          Last updated {LEGAL_YEAR}-12-07 · Framework for counsel review.
+          Last updated {LEGAL_YEAR}-12-08 · Framework for counsel review.
         </p>
 
         <div className="mt-8 space-y-6 text-sm leading-relaxed text-[#9bb0b8]">
           <section>
             <h2 className="text-lg text-[#e8dcc8]">1. What we collect</h2>
             <p className="mt-2">
-              When you unlock a brief we may collect your name, email, optional phone, the address
-              you researched, technical logs (IP, user agent), and report identifiers. Optional
-              analytics may be added later and will be disclosed here.
+              When you unlock a brief we collect your name, email, optional phone, the address you
+              researched, and report identifiers. These are stored in our configured database when
+              available (primary), and may also generate an email alert to {LEGAL_OWNER_NAME}.
+              Optional analytics may be added later and will be disclosed here.
             </p>
           </section>
 
@@ -56,11 +90,54 @@ export default function PrivacyPage() {
           </section>
 
           <section>
-            <h2 className="text-lg text-[#e8dcc8]">5. Your choices</h2>
+            <h2 className="text-lg text-[#e8dcc8]">5. Your choices — request deletion</h2>
             <p className="mt-2">
-              Contact: PAP USA ({LEGAL_OWNER_NAME}) via the email shown in the app to request access,
-              correction, or deletion where applicable law requires.
+              Use the form below to request deletion of lead contact records (name, email, phone)
+              tied to your email. You may also contact PAP USA ({LEGAL_OWNER_NAME}) via the email
+              shown in the app.
             </p>
+            <form
+              onSubmit={submitDeletion}
+              className="mt-4 space-y-3 rounded-xl border border-[#e8dcc8]/15 bg-[#0b1c24]/70 p-4"
+            >
+              <input
+                required
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Email used to unlock"
+                className="w-full rounded-xl border border-[#e8dcc8]/20 bg-[#122a34] px-3 py-2.5 outline-none focus:ring-2 focus:ring-[#2a9d8f]"
+              />
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Name (optional)"
+                className="w-full rounded-xl border border-[#e8dcc8]/20 bg-[#122a34] px-3 py-2.5 outline-none focus:ring-2 focus:ring-[#2a9d8f]"
+              />
+              <textarea
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Reason (optional)"
+                rows={3}
+                className="w-full rounded-xl border border-[#e8dcc8]/20 bg-[#122a34] px-3 py-2.5 outline-none focus:ring-2 focus:ring-[#2a9d8f]"
+              />
+              <button
+                type="submit"
+                disabled={status === "loading"}
+                className="rounded-xl bg-[#2a9d8f] px-4 py-2.5 font-medium text-[#0a151a] disabled:opacity-50"
+              >
+                {status === "loading" ? "Submitting…" : "Request deletion"}
+              </button>
+              {message && (
+                <p
+                  className={
+                    status === "error" ? "text-sm text-red-300" : "text-sm text-[#2a9d8f]"
+                  }
+                >
+                  {message}
+                </p>
+              )}
+            </form>
           </section>
 
           <section>

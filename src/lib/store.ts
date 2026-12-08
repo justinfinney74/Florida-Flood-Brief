@@ -125,17 +125,30 @@ export async function saveSearch(report: RiskReport): Promise<{
   return { searchId, reportToken };
 }
 
+/**
+ * Unlock a brief: persist lead + searched address as the primary record.
+ * When DATABASE_URL is set, Postgres (`leads` + `searches`) is authoritative —
+ * including when the report is recovered from a client-held reportToken after a
+ * cold start. Memory is only a fallback when Postgres is unavailable.
+ */
 export async function unlockSearch(input: {
   searchId: string;
   reportToken?: string | null;
   name: string;
   email: string;
   phone?: string | null;
-}): Promise<{ report: RiskReport } | { error: string }> {
+}): Promise<
+  | { report: RiskReport; storage: "postgres" | "memory-token" }
+  | { error: string }
+> {
   const leadId = newId();
   const createdAt = new Date().toISOString();
+  const email = input.email.trim().toLowerCase();
+
+  // Resolve report + address from Postgres, memory, or signed token.
   let report: RiskReport | null = null;
   let address = "";
+  let fromPostgresRow = false;
 
   if (hasPostgres()) {
     try {
@@ -147,26 +160,19 @@ export async function unlockSearch(input: {
       if (rows[0]) {
         report = JSON.parse(rows[0].report_json) as RiskReport;
         address = rows[0].address;
-        await sql(
-          `INSERT INTO leads (id, name, email, phone) VALUES ($1, $2, $3, $4)`,
-          [leadId, input.name, input.email, input.phone ?? null],
-        );
-        await sql(`UPDATE searches SET lead_id = $1, unlocked = TRUE WHERE id = $2`, [
-          leadId,
-          input.searchId,
-        ]);
-        return { report };
+        fromPostgresRow = true;
       }
     } catch {
-      // fall through
+      // continue to token/memory
     }
   }
 
   const mem = memory().searches.get(input.searchId);
-  if (mem) {
+  if (!report && mem) {
     report = mem.report;
     address = mem.address;
-  } else if (input.reportToken) {
+  }
+  if (!report && input.reportToken) {
     const verified = verifyReportToken(input.reportToken);
     if (!verified || verified.searchId !== input.searchId) {
       return { error: "Invalid or expired report token" };
@@ -174,16 +180,78 @@ export async function unlockSearch(input: {
     report = verified.report;
     address = verified.report.geocode.address;
   }
-
   if (!report) {
     return { error: "Search not found" };
   }
 
+  // Primary: durable Postgres write (upsert search if only the token survived).
+  if (hasPostgres()) {
+    try {
+      await sql(
+        `INSERT INTO leads (id, name, email, phone) VALUES ($1, $2, $3, $4)`,
+        [leadId, input.name.trim(), email, input.phone?.trim() || null],
+      );
+
+      if (fromPostgresRow) {
+        await sql(`UPDATE searches SET lead_id = $1, unlocked = TRUE WHERE id = $2`, [
+          leadId,
+          input.searchId,
+        ]);
+      } else {
+        await sql(
+          `INSERT INTO searches (id, lead_id, address, lat, lng, zip, report_json, unlocked)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+           ON CONFLICT (id) DO UPDATE SET
+             lead_id = EXCLUDED.lead_id,
+             unlocked = TRUE,
+             address = EXCLUDED.address,
+             lat = EXCLUDED.lat,
+             lng = EXCLUDED.lng,
+             zip = EXCLUDED.zip,
+             report_json = EXCLUDED.report_json`,
+          [
+            input.searchId,
+            leadId,
+            address,
+            report.geocode.lat,
+            report.geocode.lng,
+            report.geocode.zip,
+            JSON.stringify(report),
+          ],
+        );
+      }
+
+      // Mirror into memory for same-instance admin reads.
+      memory().leads.set(leadId, {
+        id: leadId,
+        name: input.name.trim(),
+        email,
+        phone: input.phone?.trim() || null,
+        createdAt,
+      });
+      memory().searches.set(input.searchId, {
+        id: input.searchId,
+        leadId,
+        address,
+        lat: report.geocode.lat,
+        lng: report.geocode.lng,
+        zip: report.geocode.zip,
+        report,
+        unlocked: true,
+        createdAt: mem?.createdAt ?? createdAt,
+      });
+
+      return { report, storage: "postgres" };
+    } catch {
+      // Fall through to memory-token only if Postgres write fails.
+    }
+  }
+
   memory().leads.set(leadId, {
     id: leadId,
-    name: input.name,
-    email: input.email,
-    phone: input.phone ?? null,
+    name: input.name.trim(),
+    email,
+    phone: input.phone?.trim() || null,
     createdAt,
   });
   memory().searches.set(input.searchId, {
@@ -198,7 +266,97 @@ export async function unlockSearch(input: {
     createdAt: mem?.createdAt ?? createdAt,
   });
 
-  return { report };
+  return { report, storage: "memory-token" };
+}
+
+/**
+ * Privacy deletion: remove lead rows matching email and detach them from
+ * searches; record an audit row in deletion_requests when Postgres is available.
+ */
+export async function requestLeadDeletion(input: {
+  email: string;
+  name?: string | null;
+  reason?: string | null;
+}): Promise<{
+  storage: "postgres" | "memory-token";
+  leadsDeleted: number;
+  searchesUpdated: number;
+  requestId: string;
+}> {
+  const email = input.email.trim().toLowerCase();
+  const requestId = newId();
+  let leadsDeleted = 0;
+  let searchesUpdated = 0;
+
+  if (hasPostgres()) {
+    try {
+      const leads = await sql<{ id: string }>(
+        `SELECT id FROM leads WHERE lower(email) = lower($1)`,
+        [email],
+      );
+      const leadIds = leads.map((l) => l.id);
+      leadsDeleted = leadIds.length;
+
+      if (leadIds.length) {
+        const updated = await sql<{ id: string }>(
+          `UPDATE searches SET lead_id = NULL
+           WHERE lead_id = ANY($1::text[])
+           RETURNING id`,
+          [leadIds],
+        );
+        searchesUpdated = updated.length;
+        await sql(`DELETE FROM leads WHERE id = ANY($1::text[])`, [leadIds]);
+      }
+
+      await sql(
+        `INSERT INTO deletion_requests
+           (id, email, name, reason, status, leads_deleted, searches_updated)
+         VALUES ($1, $2, $3, $4, 'completed', $5, $6)`,
+        [
+          requestId,
+          email,
+          input.name?.trim() || null,
+          input.reason?.trim() || null,
+          leadsDeleted,
+          searchesUpdated,
+        ],
+      );
+
+      // Clear matching memory mirrors
+      for (const [id, lead] of [...memory().leads.entries()]) {
+        if (lead.email.toLowerCase() === email) memory().leads.delete(id);
+      }
+      for (const s of memory().searches.values()) {
+        if (s.leadId && !memory().leads.has(s.leadId)) {
+          s.leadId = null;
+        }
+      }
+
+      return { storage: "postgres", leadsDeleted, searchesUpdated, requestId };
+    } catch {
+      // fall through to memory-only
+    }
+  }
+
+  for (const [id, lead] of [...memory().leads.entries()]) {
+    if (lead.email.toLowerCase() === email) {
+      memory().leads.delete(id);
+      leadsDeleted += 1;
+    }
+  }
+  for (const s of memory().searches.values()) {
+    if (s.leadId && !memory().leads.has(s.leadId)) {
+      s.leadId = null;
+      searchesUpdated += 1;
+    }
+  }
+
+  return {
+    storage: "memory-token",
+    leadsDeleted,
+    searchesUpdated,
+    requestId,
+  };
 }
 
 export async function listLeads(): Promise<

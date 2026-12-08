@@ -6,6 +6,28 @@ import pg from "pg";
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
 let pool: pg.Pool | undefined;
 let local: Promise<PGlite> | undefined;
+let remoteMigrations: Promise<void> | undefined;
+
+async function ensureRemoteMigrations(clientPool: pg.Pool): Promise<void> {
+  await clientPool.query(`
+    CREATE TABLE IF NOT EXISTS _migrations (
+      id TEXT PRIMARY KEY,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  const files = (await readdir("migrations").catch(() => []))
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
+  for (const file of files) {
+    const existing = await clientPool.query("SELECT 1 FROM _migrations WHERE id = $1", [
+      file,
+    ]);
+    if (existing.rows.length) continue;
+    const body = await readFile(path.join("migrations", file), "utf8");
+    await clientPool.query(body);
+    await clientPool.query("INSERT INTO _migrations (id) VALUES ($1)", [file]);
+  }
+}
 
 /**
  * Postgres when DATABASE_URL is set.
@@ -18,6 +40,11 @@ export async function sql<T = Record<string, unknown>>(
 ): Promise<T[]> {
   if (databaseUrl !== "") {
     pool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
+    remoteMigrations ??= ensureRemoteMigrations(pool).catch((error: unknown) => {
+      remoteMigrations = undefined;
+      throw error;
+    });
+    await remoteMigrations;
     return (await pool.query(text, params)).rows as T[];
   }
 

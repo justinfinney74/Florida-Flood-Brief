@@ -49,6 +49,44 @@ export async function notifyJustinLead(input: {
   }
 }
 
+/** Secondary alert when a visitor requests lead deletion. */
+export async function notifyJustinDeletionRequest(input: {
+  email: string;
+  name?: string | null;
+  reason?: string | null;
+  requestId: string;
+  leadsDeleted: number;
+}): Promise<{ sent: boolean; reason?: string }> {
+  const { apiKey, to, from } = notifyTarget();
+  if (!apiKey) {
+    return { sent: false, reason: "RESEND_API_KEY not configured" };
+  }
+  try {
+    const resend = new Resend(apiKey);
+    await resend.emails.send({
+      from,
+      to,
+      subject: `Privacy deletion request: ${input.email}`,
+      text: [
+        "A visitor requested deletion of unlock lead records.",
+        `Email: ${input.email}`,
+        input.name ? `Name: ${input.name}` : null,
+        input.reason ? `Reason: ${input.reason}` : null,
+        `Leads deleted: ${input.leadsDeleted}`,
+        `Request ID: ${input.requestId}`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    });
+    return { sent: true };
+  } catch (e) {
+    return {
+      sent: false,
+      reason: e instanceof Error ? e.message : "Resend send failed",
+    };
+  }
+}
+
 /** Alert Justin the moment the full-section product is live on Vercel. */
 export async function notifyJustinGoLive(input: {
   url: string;

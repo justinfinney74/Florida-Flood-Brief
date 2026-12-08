@@ -40,6 +40,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       unlocked: true,
       report: result.report,
+      storage: result.storage,
       emailNotify: notify,
     });
   } catch (e) {

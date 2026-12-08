@@ -7,6 +7,14 @@
 
 ---
 
+## 2026-12-08 — Unlock leads: Postgres primary + deletion requests
+
+**Original code / data-sourcing**
+- `src/lib/store.ts` — `unlockSearch` always writes `leads` + `searches` when `DATABASE_URL` is set, including reportToken cold-start path (upsert search); returns `storage: postgres | memory-token`. Resend remains secondary notify.
+- `migrations/002_deletion_requests.sql` + `requestLeadDeletion` — delete `leads` by email, detach `searches.lead_id`, audit in `deletion_requests`.
+- `POST /api/privacy/delete` + Privacy page form — visitor self-serve deletion; optional Resend alert to Justin.
+- `src/lib/db.ts` — apply SQL migrations on remote Postgres (same `_migrations` table as PGlite).
+
 ## 2026-12-08 — Nationwide tax-bill auto-discovery (Manatee template)
 
 **Original code / data-sourcing**
