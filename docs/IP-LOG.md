@@ -21,6 +21,7 @@
 - Same files — strip item **15. Educational insurance band** (`id: premium` → `#report-section-premium`), after fixed hazard block ending **14. Cold Wave**; lightning/landslide/cold_wave alwaysShow + strip hazard ID list keeps Cold Wave at 14.
 - `FloodFunnel.tsx` + report route — strip chip **Mortgage Rates**; section heading **Nationwide Mortgage Rates** (`#report-section-mortgage`).
 - Same files — closing strip/section label **Closing Cost Estimate** (dropped “(educational)” parenthetical).
+- Same files — utilities strip chip moved after closing as **Utility Bill Estimate**; section heading matches (no educational tag); jump `#report-section-utilities`.
 
 
 ## 2026-12-08 — Closing cost line labels shortened for two-column UI

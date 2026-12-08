@@ -134,6 +134,12 @@ export async function POST(req: Request) {
             : emptyHint(report.closingCosts?.status ?? "skipped"),
       },
       {
+        id: "utilities",
+        label: "Utility Bill Estimate",
+        ready: Boolean(report.utilities?.data),
+        emptyHint: emptyHint(report.utilities?.status ?? "skipped"),
+      },
+      {
         id: "exchange1031",
         label: "1031 notes (educational/example)",
         ready: Boolean(report.exchange1031?.data),
@@ -150,12 +156,6 @@ export async function POST(req: Request) {
         label: "Parcel tax / iMap",
         ready: Boolean(report.parcelTax?.data),
         emptyHint: emptyHint(report.parcelTax?.status ?? "skipped"),
-      },
-      {
-        id: "utilities",
-        label: "Utility estimates",
-        ready: Boolean(report.utilities?.data),
-        emptyHint: emptyHint(report.utilities?.status ?? "skipped"),
       },
       {
         id: "propertyHistory",

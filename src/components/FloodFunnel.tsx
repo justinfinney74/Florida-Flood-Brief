@@ -1071,7 +1071,7 @@ function UtilitiesSection({
     return (
       <Section
         id="report-section-utilities"
-        title="Utility bill estimates (educational)"
+        title="Utility Bill Estimate"
         status={utilities.status}
       >
         <p>{utilities.note}</p>
@@ -1091,7 +1091,7 @@ function UtilitiesSection({
   return (
     <Section
       id="report-section-utilities"
-      title="Utility bill estimates (educational)"
+      title="Utility Bill Estimate"
       status={utilities.status}
     >
       <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
