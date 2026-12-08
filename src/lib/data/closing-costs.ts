@@ -39,9 +39,9 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   FL: {
     transferTaxRate: 0.007, // $0.70 / $100 documentary stamps on deed
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "Florida documentary stamp tax (deed)",
+    transferTaxLabel: "Deed doc stamps",
     mortgageTaxRate: 0.0035, // $0.35 / $100 on notes
-    mortgageTaxLabel: "Florida documentary stamps on mortgage note",
+    mortgageTaxLabel: "Mortgage doc stamps",
     recordingDeedUsd: 70,
     recordingMortgageUsd: 90,
     ownersTitleRate: 0.0055,
@@ -55,9 +55,9 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   GA: {
     transferTaxRate: 0.001, // $1 / $1000
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "Georgia real estate transfer tax",
+    transferTaxLabel: "Transfer tax",
     mortgageTaxRate: 0.003, // intangible recording tax ~$1.50/$500 on loan
-    mortgageTaxLabel: "Georgia intangible recording tax (loan)",
+    mortgageTaxLabel: "Intangible tax",
     recordingDeedUsd: 55,
     recordingMortgageUsd: 55,
     ownersTitleRate: 0.005,
@@ -71,7 +71,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   VA: {
     transferTaxRate: 0.0033, // state grantor + local recordation sketch
     transferTaxPaidBy: "split",
-    transferTaxLabel: "Virginia grantor / recordation taxes (sketch)",
+    transferTaxLabel: "Grantor/recordation",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 80,
@@ -87,7 +87,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   MD: {
     transferTaxRate: 0.014, // state + county transfer/recordation sketch
     transferTaxPaidBy: "split",
-    transferTaxLabel: "Maryland transfer + recordation taxes (sketch)",
+    transferTaxLabel: "Transfer/recordation",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 100,
@@ -103,7 +103,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   NC: {
     transferTaxRate: 0.002, // $1 / $500 excise
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "North Carolina excise tax (deed)",
+    transferTaxLabel: "Deed excise tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 65,
@@ -119,7 +119,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   SC: {
     transferTaxRate: 0.00185, // deed recording fee sketch ~$1.85/$500
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "South Carolina deed recording fee",
+    transferTaxLabel: "Deed recording",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 55,
@@ -135,7 +135,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   TX: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Texas transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 75,
@@ -151,7 +151,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   MS: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Mississippi transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 50,
@@ -167,9 +167,9 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   AL: {
     transferTaxRate: 0.001, // deed tax sketch
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "Alabama deed tax (sketch)",
+    transferTaxLabel: "Deed tax",
     mortgageTaxRate: 0.0015,
-    mortgageTaxLabel: "Alabama mortgage tax (sketch)",
+    mortgageTaxLabel: "Mortgage tax",
     recordingDeedUsd: 50,
     recordingMortgageUsd: 50,
     ownersTitleRate: 0.005,
@@ -183,7 +183,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   LA: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Louisiana transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 60,
@@ -199,7 +199,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   CA: {
     transferTaxRate: 0.0011, // $1.10 / $1000 base; city add-ons not modeled
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "California documentary transfer tax (county base)",
+    transferTaxLabel: "Doc transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 90,
@@ -215,7 +215,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   OR: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Oregon transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 80,
@@ -231,7 +231,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   WA: {
     transferTaxRate: 0.0128, // REET sketch ~1.28% graduated mid-tier
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "Washington real estate excise tax (REET sketch)",
+    transferTaxLabel: "REET",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 100,
@@ -248,7 +248,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   IL: {
     transferTaxRate: 0.001, // state + local transfer sketch (Chicago city add-ons not modeled)
     transferTaxPaidBy: "split",
-    transferTaxLabel: "Illinois transfer taxes (state/local sketch)",
+    transferTaxLabel: "Transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 90,
@@ -264,7 +264,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   OH: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Ohio transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 70,
@@ -280,7 +280,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   IN: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Indiana transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 60,
@@ -296,7 +296,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   MI: {
     transferTaxRate: 0.0075, // state transfer tax sketch ~$3.75/$500 + county
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "Michigan real estate transfer tax (sketch)",
+    transferTaxLabel: "Transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 70,
@@ -312,7 +312,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   WI: {
     transferTaxRate: 0.003, // ~$3 / $1000 sketch
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "Wisconsin real estate transfer fee (sketch)",
+    transferTaxLabel: "Transfer fee",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 65,
@@ -328,9 +328,9 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   MN: {
     transferTaxRate: 0.0033, // deed tax sketch ~$1.65/$500 + mortgage registry
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "Minnesota deed tax (sketch)",
+    transferTaxLabel: "Deed tax",
     mortgageTaxRate: 0.0023,
-    mortgageTaxLabel: "Minnesota mortgage registry tax (sketch)",
+    mortgageTaxLabel: "Mortgage registry tax",
     recordingDeedUsd: 70,
     recordingMortgageUsd: 70,
     ownersTitleRate: 0.005,
@@ -344,7 +344,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   IA: {
     transferTaxRate: 0.0016, // ~$0.80 / $500 sketch
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "Iowa real estate transfer tax (sketch)",
+    transferTaxLabel: "Transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 55,
@@ -360,7 +360,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   MO: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Missouri transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 60,
@@ -376,7 +376,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   OK: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Oklahoma transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 55,
@@ -392,7 +392,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   KS: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Kansas transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 55,
@@ -408,7 +408,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   NE: {
     transferTaxRate: 0.00225, // documentary stamp sketch ~$2.25 / $1000
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "Nebraska documentary stamp tax (sketch)",
+    transferTaxLabel: "Doc stamp tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 50,
@@ -424,7 +424,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   AR: {
     transferTaxRate: 0.0033, // ~$3.30 / $1000 sketch
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "Arkansas real property transfer tax (sketch)",
+    transferTaxLabel: "Transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 50,
@@ -440,9 +440,9 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   TN: {
     transferTaxRate: 0.0037, // transfer + mortgage taxes sketch
     transferTaxPaidBy: "buyer",
-    transferTaxLabel: "Tennessee transfer / recordation taxes (sketch)",
+    transferTaxLabel: "Transfer/recordation",
     mortgageTaxRate: 0.00115,
-    mortgageTaxLabel: "Tennessee mortgage tax (sketch)",
+    mortgageTaxLabel: "Mortgage tax",
     recordingDeedUsd: 60,
     recordingMortgageUsd: 60,
     ownersTitleRate: 0.005,
@@ -456,7 +456,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   KY: {
     transferTaxRate: 0.001, // deed transfer tax sketch
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "Kentucky deed transfer tax (sketch)",
+    transferTaxLabel: "Deed transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 55,
@@ -472,7 +472,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   CO: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Colorado transfer tax (local may apply)",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 75,
@@ -488,7 +488,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   AZ: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Arizona transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 70,
@@ -504,7 +504,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   NV: {
     transferTaxRate: 0.00195, // ~$1.95 / $500 sketch varies by county
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "Nevada real property transfer tax (sketch)",
+    transferTaxLabel: "Transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 65,
@@ -520,7 +520,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   UT: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Utah transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 60,
@@ -536,7 +536,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   NM: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide New Mexico transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 55,
@@ -552,7 +552,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   ID: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Idaho transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 55,
@@ -568,7 +568,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   MT: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Montana transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 55,
@@ -584,7 +584,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   PA: {
     transferTaxRate: 0.02, // 1% state + ~1% local common sketch
     transferTaxPaidBy: "split",
-    transferTaxLabel: "Pennsylvania realty transfer tax (state+local sketch)",
+    transferTaxLabel: "Realty transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 125,
@@ -600,7 +600,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   WV: {
     transferTaxRate: 0.0033, // privilege tax sketch
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "West Virginia excise/privilege tax (sketch)",
+    transferTaxLabel: "Excise tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 50,
@@ -616,9 +616,9 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   NY: {
     transferTaxRate: 0.004, // state mansion tax thresholds simplified
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "New York state transfer tax (inland sketch; NYC higher)",
+    transferTaxLabel: "State transfer tax",
     mortgageTaxRate: 0.005,
-    mortgageTaxLabel: "New York mortgage recording tax (upstate sketch)",
+    mortgageTaxLabel: "Mortgage recording tax",
     recordingDeedUsd: 100,
     recordingMortgageUsd: 100,
     ownersTitleRate: 0.006,
@@ -632,7 +632,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   ND: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide North Dakota transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 50,
@@ -648,7 +648,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   SD: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide South Dakota transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 50,
@@ -664,7 +664,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
   WY: {
     transferTaxRate: 0,
     transferTaxPaidBy: "seller",
-    transferTaxLabel: "No statewide Wyoming transfer tax",
+    transferTaxLabel: "No transfer tax",
     mortgageTaxRate: 0,
     mortgageTaxLabel: null,
     recordingDeedUsd: 50,
@@ -682,7 +682,7 @@ const STATE_PROFILES: Record<string, StateClosingProfile> = {
 const DEFAULT_PROFILE: StateClosingProfile = {
   transferTaxRate: 0.002,
   transferTaxPaidBy: "seller",
-  transferTaxLabel: "State/local transfer tax (generic sketch)",
+  transferTaxLabel: "Transfer tax",
   mortgageTaxRate: 0,
   mortgageTaxLabel: null,
   recordingDeedUsd: 60,
@@ -778,14 +778,14 @@ export function estimateClosingCosts(
   push(
     "buyer",
     "recording-mortgage",
-    "Mortgage recording fee",
+    "Mortgage recording",
     profile.recordingMortgageUsd,
     "Flat educational county recording sketch",
   );
   push(
     "seller",
     "recording-deed",
-    "Deed recording fee",
+    "Deed recording",
     profile.recordingDeedUsd,
     "Flat educational county recording sketch",
   );
@@ -797,21 +797,21 @@ export function estimateClosingCosts(
   push(
     "buyer",
     "owners-title-buyer",
-    "Owner’s title insurance (sketch)",
+    "Owner’s title",
     ownersParts.buyer,
     `${(profile.ownersTitleRate * 100).toFixed(2)}% of price · ${profile.titlePaidBy}`,
   );
   push(
     "seller",
     "owners-title-seller",
-    "Owner’s title insurance (sketch)",
+    "Owner’s title",
     ownersParts.seller,
     `${(profile.ownersTitleRate * 100).toFixed(2)}% of price · ${profile.titlePaidBy}`,
   );
   push(
     "buyer",
     "lenders-title",
-    "Lender’s title insurance (sketch)",
+    "Lender’s title",
     lendersTitle,
     `${(profile.lendersTitleRate * 100).toFixed(2)}% of assumed loan`,
   );
@@ -822,14 +822,14 @@ export function estimateClosingCosts(
   push(
     "buyer",
     "escrow-buyer",
-    "Escrow / settlement fee",
+    "Escrow/settlement",
     escrowParts.buyer,
     `$${profile.escrowFlatUsd} + ${(profile.escrowRate * 100).toFixed(2)}% · ${profile.escrowPaidBy}`,
   );
   push(
     "seller",
     "escrow-seller",
-    "Escrow / settlement fee",
+    "Escrow/settlement",
     escrowParts.seller,
     `$${profile.escrowFlatUsd} + ${(profile.escrowRate * 100).toFixed(2)}% · ${profile.escrowPaidBy}`,
   );
@@ -838,12 +838,12 @@ export function estimateClosingCosts(
   push(
     "buyer",
     "origination",
-    "Loan origination / points sketch",
+    "Origination",
     loanAmount * BUYER_ORIGINATION_RATE,
     `${(BUYER_ORIGINATION_RATE * 100).toFixed(1)}% of assumed loan`,
   );
   push("buyer", "appraisal", "Appraisal", BUYER_APPRAISAL_USD, "Flat educational fee");
-  push("buyer", "inspection", "Home inspection", BUYER_INSPECTION_USD, "Flat educational fee");
+  push("buyer", "inspection", "Inspection", BUYER_INSPECTION_USD, "Flat educational fee");
   push(
     "buyer",
     "credit",
@@ -854,7 +854,7 @@ export function estimateClosingCosts(
   push(
     "buyer",
     "prepaid-escrow",
-    "Prepaid taxes/insurance escrow sketch",
+    "Prepaid escrow",
     price * BUYER_PREPAID_RATE * BUYER_PREPAID_ESCROW_MONTHS,
     `${BUYER_PREPAID_ESCROW_MONTHS} months × ~1.2%/yr tax+HOI proxy`,
   );
@@ -863,7 +863,7 @@ export function estimateClosingCosts(
   push(
     "seller",
     "commission",
-    "Brokerage commission sketch",
+    "Commission",
     price * SELLER_COMMISSION_RATE,
     `${(SELLER_COMMISSION_RATE * 100).toFixed(1)}% of price (buyer+listing sides combined)`,
   );
@@ -873,7 +873,7 @@ export function estimateClosingCosts(
     push(
       "seller",
       "hoa-estoppel",
-      "HOA / condo estoppel & docs",
+      "HOA estoppel",
       350,
       "Flat educational fee for attached housing",
     );

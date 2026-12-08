@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-08 — Closing cost line labels shortened for two-column UI
+
+**Original code / UI**
+- `src/lib/data/closing-costs.ts` — concise transfer/mortgage/title/escrow/line labels (e.g. FL “Deed doc stamps” / “Mortgage doc stamps”; “Owner’s title”; “Origination”) so buyer|seller row cells stay readable.
+- `src/components/FloodFunnel.tsx` — line amounts show bare `$` figures (county kept on section totals); label wrap uses word-boundary `break-word` only (no mid-glyph stacking).
+
+**Design note**
+Side-by-side buyer/seller grid retained; long prose moved out of the chip-width line rows.
+
+
 ## 2026-12-08 — Manatee annual tax bill from Tax Collector
 
 **Original code / data-sourcing**

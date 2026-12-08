@@ -1410,17 +1410,19 @@ function HomePriceSection({
 function ClosingCostLineRow({
   label,
   amountUsd,
-  county,
 }: {
   label: string;
   amountUsd: number;
-  county: string | null;
 }) {
   return (
     <li className="flex min-w-0 items-baseline justify-between gap-2">
-      <span className="min-w-0 flex-1 break-words leading-snug">{label}</span>
-      <span className="max-w-[48%] shrink-0 break-words text-right tabular-nums text-[#e8dcc8]">
-        {moneyWithCounty(amountUsd, county)}
+      <span className="min-w-0 flex-1 hyphens-none break-words leading-snug [overflow-wrap:break-word]">
+        {label}
+      </span>
+      <span className="shrink-0 whitespace-nowrap tabular-nums text-[#e8dcc8]">
+        {amountUsd != null && Number.isFinite(amountUsd)
+          ? `$${Math.round(amountUsd).toLocaleString()}`
+          : "—"}
       </span>
     </li>
   );
@@ -1482,7 +1484,6 @@ function ClosingCostsSection({
                 key={line.id}
                 label={line.label}
                 amountUsd={line.amountUsd}
-                county={county}
               />
             ))}
           </ul>
@@ -1498,7 +1499,6 @@ function ClosingCostsSection({
                 key={line.id}
                 label={line.label}
                 amountUsd={line.amountUsd}
-                county={county}
               />
             ))}
           </ul>
