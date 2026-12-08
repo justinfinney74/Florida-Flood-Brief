@@ -7,6 +7,17 @@
 
 ---
 
+## 2026-12-07 — WV + MT full parity (Beaver Valley EPZ · Missoula flood zones)
+
+**Original code**
+- `src/lib/regions/west-virginia.ts` — WVDHSEM `EPZ_General_Pop` 10-mile BVPS sectors (`Name` 10K–10N) + Kanawha assessor flagship
+- `src/lib/regions/montana.ts` — Missoula OEM `Evacution_Zones_Public` filtered `incidenttype='Flood'` (CITY/MRFD/FRFD planning zones); wildfire incident archives excluded
+- `src/lib/regions/federal-only.ts` / `index.ts` — WV/MT promoted out of federal-only
+
+**Data-sourcing**
+- WV: official WVDHSEM AGO FeatureServer (standard TLS); PEMA BVPS also intersects Hancock WV but WVDHSEM preferred
+- MT: Missoula County official Evacuation Zone Viewer layer; flood planning polygons only
+
 ## 2026-12-07 — Park rule clarified (in-flight never interrupted)
 
 **Policy:** Parking documented-none / VT / exhausted AS·MP hunts means **do not start new retry scans** after the current pass finishes. It does **not** stall, pause, or kill any search already in progress. Auto-advance may only pick up cleanly reachable app-finish work or newly discovered independent sources — not re-scan parked nones.

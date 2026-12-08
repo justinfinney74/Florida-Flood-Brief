@@ -71,7 +71,7 @@ const SPECS: FederalSpec[] = [
   // MI moved to michigan.ts (MSP SEOC nuclear EPZ sectors) — keep out of federal-only spread
   // MN moved to minnesota.ts (Arrowhead county evacuation polygons) — keep out of federal-only spread
   // MO moved to missouri.ts (Callaway Nuclear EPZ subareas) — keep out of federal-only spread
-  { code: "MT", name: "Montana", stateFips: "30", bbox: { minLng: -116.05, minLat: 44.36, maxLng: -104.04, maxLat: 49.0 }, note: "Assessor DNRC live; local-evac documented-none (Lolo Peak incident / routes only; no community zone FS). Do not invent." },
+  // MT moved to montana.ts (Missoula OEM flood evac zones + DNRC assessor) — keep out of federal-only spread
   // NE moved to nebraska.ts (Cooper Nuclear EPZ letter zones + Douglas TOTAL_VALU) — keep out of federal-only spread
   { code: "NV", name: "Nevada", stateFips: "32", bbox: { minLng: -120.01, minLat: 35.0, maxLng: -114.04, maxLat: 42.0 }, note: "Assessor Clark live; local-evac documented-none (Nevada County CA Genasys/Zonehaven false positives only). Do not invent." },
   // NH moved to new-hampshire.ts (Seabrook protective-action sectors) — keep out of federal-only spread
@@ -89,7 +89,7 @@ const SPECS: FederalSpec[] = [
   // UT moved to utah.ts (Davis / Draper / UFA Salt Lake evacuation) — keep out of federal-only spread
   { code: "VT", name: "Vermont", stateFips: "50", bbox: { minLng: -73.44, minLat: 42.73, maxLng: -71.46, maxLat: 45.02 } },
   // WA moved to washington.ts (WGS tsunami hazard) — keep out of federal-only spread
-  { code: "WV", name: "West Virginia", stateFips: "54", bbox: { minLng: -82.64, minLat: 37.2, maxLng: -77.72, maxLat: 40.64 }, note: "Assessor live; local-evac documented-none (AGO hits are SC Charleston routes). Do not invent." },
+  // WV moved to west-virginia.ts (WVDHSEM Beaver Valley 10-mile EPZ + Kanawha assessor) — keep out of federal-only spread
   // WI moved to wisconsin.ts (WEM Point Beach EPZ subareas) — keep out of federal-only spread
   // WY moved to wyoming.ts (Washakie County evacuation zones) — keep out of federal-only spread
   // Five territories — same full-treatment backlog; federal flood where NFHL exists

@@ -183,13 +183,13 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Production:** https://florida-flood-brief.vercel.app  
 - **Mandate:** full parity (assessor + local evac) for all **56** — federal-only is incomplete  
 - **Assessor live (50 states + DC):** AK, AL, AR, AZ, CA, CO, CT, DE, FL, GA, **HI (+Honolulu ASMTGIS)**, IA, ID, IN, **KY (+Boone PVA)**, KS, LA, MA, MD, **ME (+GeoLibrary ADB)**, MI, MN, MO, MS, **MT (+DNRC)**, NC, **ND (+Fargo)**, NE, **NH (+Manchester)**, NJ, NM, NV, NY, OH, OK, OR, PA, RI, SC, **SD (+Minnehaha)**, TN, TX, UT, VA, VT, WA, WI, **WV (+Kanawha)**, **WY (+DOR 2026)** + **DC OTR**  
-- **Local evac polygons (45):** all **44** full-parity markets + **MP** (PCRP tsunami).  
-- **Full parity (both):** AK, AL, **AR**, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **IA**, **ID**, **IL**, **KS**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, **NE**, **NH**, NJ, NY, NC, **OH**, OR, **PA**, **PR**, RI, SC, **TN**, TX, **UT**, VA, **VI**, WA, **WI**, **WY** (44). MP local-evac ✓ · assessor ✗ (no property tax).  
-- **Park rule (clarified):** Never interrupt in-flight searches. After a market is logged documented-none/parked, **do not start new retry scans** of that market. Resume a parked market only if a new public layer is discovered independently (or Justin asks).  
-- **Next:** finish the app from **already-reachable sources only** — product polish, disclosures, wiring of found adapters, deploy/smoke. Timer must **not** re-scan parked documented-nones.  
-- **Blocked/deferred (parked — no active retry):** **IN/KY/MT/ND/NM/NV/OK/SD/WV documented-none**; **VT parked**; **AS** zones/CAMA open but not actively re-scanned; **MP** structural (no property tax); Cook IL timeout (DuPage flagship); counsel 68; Vercel 54; secrets 27  
-- **Persistence:** plan-runner + `real-estate-plan-auto-advance` (app-finish work only; no documented-none re-hunt)  
-- **Last updated:** 2026-12-07 ~22:19 America/Toronto · park = no new retries; in-flight never killed; **44**/56; app-finish queue  
+- **Local evac polygons (47):** all **46** full-parity markets + **MP** (PCRP tsunami).  
+- **Full parity (both):** AK, AL, **AR**, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **IA**, **ID**, **IL**, **KS**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, **MT**, **NE**, **NH**, NJ, NY, NC, **OH**, OR, **PA**, **PR**, RI, SC, **TN**, TX, **UT**, VA, **VI**, WA, **WI**, **WV**, **WY** (46). MP local-evac ✓ · assessor ✗ (no property tax).  
+- **Mandate (user):** finish **56/56** full parity before other work — clean TLS sources only; do not invent.  
+- **Next:** hunt IN/KY/ND/NM/NV/OK/SD/VT/AS local-evac + AS/MP assessor using permitted public layers only.  
+- **Still incomplete (10):** IN, KY, ND, NM, NV, OK, SD, VT, AS, MP  
+- **Persistence:** `real-estate-plan-auto-advance` — chain remaining parity hunts; never idle  
+- **Last updated:** 2026-12-07 ~22:25 America/Toronto · **46**/56 after WV+MT; hunting remaining 10  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)

@@ -24,6 +24,7 @@ import { michigan } from "./michigan";
 import { minnesota } from "./minnesota";
 import { mississippi } from "./mississippi";
 import { missouri } from "./missouri";
+import { montana } from "./montana";
 import { nebraska } from "./nebraska";
 import { newHampshire } from "./new-hampshire";
 import { newJersey } from "./new-jersey";
@@ -44,6 +45,7 @@ import { texas } from "./texas";
 import { virginia } from "./virginia";
 import { virginIslands } from "./virgin-islands";
 import { washington } from "./washington";
+import { westVirginia } from "./west-virginia";
 import type { NationalConfig, StateConfig } from "./types";
 
 export type { BBox, StateConfig } from "./types";
@@ -72,6 +74,7 @@ export const nationalConfig: NationalConfig = {
     CA: california,
     OR: oregon,
     WA: washington,
+    WV: westVirginia,
     MA: massachusetts,
     NJ: newJersey,
     CT: connecticut,
@@ -88,6 +91,7 @@ export const nationalConfig: NationalConfig = {
     KS: kansas,
     MI: michigan,
     MO: missouri,
+    MT: montana,
     NE: nebraska,
     NH: newHampshire,
     OH: ohio,
