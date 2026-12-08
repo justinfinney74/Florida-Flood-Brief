@@ -96,7 +96,7 @@ const HAZARD_SPECS: HazardSpec[] = [
   { id: "hail", label: "Hail", prefix: "HAIL", alwaysShow: true },
   { id: "heat", label: "Extreme Heat", prefix: "HWAV", alwaysShow: true },
   { id: "coastal_flood", label: "Coastal Flood Community NRI", prefix: "CFLD", alwaysShow: true },
-  { id: "riverine_flood", label: "Riverine / inland flood (community NRI)", prefix: "IFLD", alwaysShow: true },
+  { id: "riverine_flood", label: "Riverine Inland Flood Community", prefix: "IFLD", alwaysShow: true },
   { id: "strong_wind", label: "Strong wind", prefix: "SWND", alwaysShow: true },
   { id: "lightning", label: "Lightning", prefix: "LTNG" },
   { id: "drought", label: "Drought", prefix: "DRGT" },
@@ -303,7 +303,7 @@ function fallbackBands(regionCode: string): HazardBand[] {
     ),
     mk(
       "riverine_flood",
-      "Riverine / inland flood (community)",
+      "Riverine Inland Flood Community",
       true,
       "Riverine flood occurs in most markets — rely on FEMA NFHL parcel flood band.",
     ),
