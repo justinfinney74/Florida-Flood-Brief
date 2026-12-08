@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-07 — KY local-evac deepen · documented-none
+
+**Assessor:** Boone PVA live (unchanged).  
+**Local-evac:** Re-audit — EPA R4 `Applegate Evac and SIP Areas` remains Superfund contingency SIP/evac (1 polygon, no zone IDs), not community planning zones. KYEM Response Hub / AGO searches: no public KY EPZ or Know-Your-Zone FeatureServer. Web “Know Your Zone!” hit resolves to **CT DEMHS** hurricane zones (already wired), not Kentucky.  
+**Parity:** KY assessor ✓ · local-evac ✗ (documented-none). Keep `evac: none`.
+
 ## 2026-12-07 — IN local-evac deepen · documented-none
 
 **Assessor:** Marion live (unchanged).  

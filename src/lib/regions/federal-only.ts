@@ -65,7 +65,7 @@ const SPECS: FederalSpec[] = [
   // IL moved to illinois.ts (IEMA Quad Cities/Clinton EPZ + DuPage FCVTOTAL) — keep out of federal-only spread
   { code: "IN", name: "Indiana", stateFips: "18", bbox: { minLng: -88.1, minLat: 37.77, maxLng: -84.78, maxLat: 41.76 }, note: "Assessor Marion live; local-evac documented-none — IndyGIS Evacuation_Areas_2022 is 500-yr flood rescue/inundation (FloodSource), not community/EPZ zones; IDHS folder empty. Do not invent." },
   // KS moved to kansas.ts (KDEM Wolf Creek EPZ subzones) — keep out of federal-only spread
-  { code: "KY", name: "Kentucky", stateFips: "21", bbox: { minLng: -89.57, minLat: 36.5, maxLng: -81.96, maxLat: 39.15 }, note: "Assessor Boone PVA live; local-evac documented-none (EPA Applegate Superfund ≠ community zones). Do not invent." },
+  { code: "KY", name: "Kentucky", stateFips: "21", bbox: { minLng: -89.57, minLat: 36.5, maxLng: -81.96, maxLat: 39.15 }, note: "Assessor Boone PVA live; local-evac documented-none — EPA Applegate Superfund SIP/evac only; KYEM hub has no public zone FS; CT DEMHS KYZ is not KY. Do not invent." },
   // ME moved to maine.ts (MEMA Know Your Zone hurricane evacuation) — keep out of federal-only spread
   // MA moved to massachusetts.ts (MassGIS / MEMA hurricane evacuation) — keep out of federal-only spread
   // MI moved to michigan.ts (MSP SEOC nuclear EPZ sectors) — keep out of federal-only spread
