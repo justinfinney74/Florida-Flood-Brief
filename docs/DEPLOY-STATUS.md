@@ -6,11 +6,11 @@
 | **Production URL (durable)** | https://florida-flood-brief.vercel.app (older build until redeploy; HTTP 200) |
 | **Temporary preview URL** | https://swift-nickel-dflzm4u.tmp.now |
 | **Claim URL** | https://vercel.com/claim-deployment?code=f3fa6e6c-b0f2-4e69-98c0-4e5639b3f702 |
-| **Temp expiry** | ~56 minutes from last refresh 2026-12-07 ~22:52 America/Toronto (claim to keep) |
-| **Deploy branch** | `cursor/full-parity-remaining-232d` @ latest push |
+| **Temp expiry** | ~10 minutes from last refresh 2026-12-07 ~23:37 America/Toronto (claim to keep; anonymous temp window shortened) |
+| **Deploy branch** | `cursor/commercial-utilities-232d` @ latest push |
 | **Local preview** | http://127.0.0.1:3001 (HTTP 200) |
 | **Verified (local smoke)** | 2026-12-07 ~22:34 America/Toronto — **47/47** markets green |
-| **Verified (temp deploy)** | 2026-12-07 ~22:50 America/Toronto — FL Avenue A + AS Pago Pago report 200; refreshed ~22:52 |
+| **Verified (temp deploy)** | 2026-12-07 ~23:37 America/Toronto — refreshed same URL; Nashville 305 Broadway report 200 with commercial median/HOI N/A |
 | **Justin notified** | This DEPLOY-STATUS + CONTINUOUS-PLAN step 98/99 |
 
 ## What’s on the ship branch (ready for durable prod)
@@ -34,3 +34,12 @@
 2. Smoke: Avenue A → Assessed Just Value (Manatee) + About/Contact PAP USA.
 3. Smoke: AS/MP → soft preview with `not published` (not “pending”) for local evac / assessor gaps.
 4. Flip this file to `LIVE_FULL_SECTIONS` when those checks pass on the durable host.
+
+
+## Temporary deploy refresh — 2026-12-07 ~23:37 America/Toronto
+
+| Check | Result |
+|-------|--------|
+| `npx vercel deploy --temporary` | Same URL https://swift-nickel-dflzm4u.tmp.now READY (expires ~10 min unless claimed) |
+| Claim | https://vercel.com/claim-deployment?code=f3fa6e6c-b0f2-4e69-98c0-4e5639b3f702 |
+| `POST /api/report` 305 Broadway Nashville | HTTP 200 · commercial gate (median/HOI N/A) |
