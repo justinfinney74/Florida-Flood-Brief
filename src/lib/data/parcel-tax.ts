@@ -6934,7 +6934,7 @@ async function lookupMaineOrganizedTowns(
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source = "Maine GeoLibrary Organized Towns ADB (LAND_VAL+BLDG_VAL)";
   try {
-    let poly =
+    const poly =
       (await queryMeParcelPolyByAddress(address)) ||
       (await queryArcGisPoint<Record<string, unknown>>(ME_PARCELS_POLY_URL, lat, lng));
     if (!poly) {
