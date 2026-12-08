@@ -89,7 +89,7 @@ type HazardSpec = {
 };
 
 const HAZARD_SPECS: HazardSpec[] = [
-  { id: "hurricane", label: "Hurricane / tropical cyclone", prefix: "HRCN", alwaysShow: true },
+  { id: "hurricane", label: "Hurricane Tropical Cyclone", prefix: "HRCN", alwaysShow: true },
   { id: "tornado", label: "Tornado", prefix: "TRND", alwaysShow: true },
   { id: "wildfire", label: "Wildfire", prefix: "WFIR", alwaysShow: true },
   { id: "earthquake", label: "Earthquake", prefix: "ERQK", alwaysShow: true },
@@ -251,7 +251,7 @@ function fallbackBands(regionCode: string): HazardBand[] {
   return [
     mk(
       "hurricane",
-      "Hurricane / tropical cyclone",
+      "Hurricane Tropical Cyclone",
       coastal.has(regionCode),
       coastal.has(regionCode)
         ? "Coastal / island market — use local evacuation polygons when present; NRI tract miss."
