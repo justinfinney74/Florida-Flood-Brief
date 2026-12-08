@@ -7,6 +7,11 @@
 
 ---
 
+## 2026-12-08 — Strip + section headings title case (26)
+
+**Original UI**
+- All 26 prepared-strip labels and matching section headings use title case (every word capitalized, including **And**): FEMA Flood Zone … Property Tax And IMAP … 1031 Exchange Walkthrough.
+
 ## 2026-12-08 — Property Tax and IMAP visible label
 
 **Original UI**

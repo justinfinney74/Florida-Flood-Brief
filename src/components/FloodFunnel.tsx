@@ -617,7 +617,7 @@ function ReportPanel({
       )}
       <Section
         id="report-section-flood"
-        title="FEMA flood zone"
+        title="FEMA Flood Zone"
         number={stripNumberForId("flood") ?? undefined}
         status={report.floodZone.status}
       >
@@ -654,7 +654,7 @@ function ReportPanel({
       </Section>
       <Section
         id="report-section-evac"
-        title="Evacuation zone"
+        title="Evacuation Zone"
         number={stripNumberForId("evac") ?? undefined}
         status={report.evacuation.status}
       >
@@ -675,7 +675,7 @@ function ReportPanel({
       </Section>
       <Section
         id="report-section-surge"
-        title="Storm surge"
+        title="Storm Surge"
         number={stripNumberForId("surge") ?? undefined}
         status={report.surge.status}
       >
@@ -685,7 +685,7 @@ function ReportPanel({
       {report.hazards && <MultiHazardSection hazards={report.hazards} />}
       <Section
         id="report-section-premium"
-        title="Educational insurance band"
+        title="Educational Insurance Band"
         number={stripNumberForId("premium") ?? undefined}
         status={report.premium.status}
         statusText={
@@ -814,7 +814,7 @@ function MultiHazardSection({
     return (
       <Section
         id="report-section-hazards"
-        title="Multi-hazard risk assessment"
+        title="Multi-Hazard Risk Assessment"
         number={stripNumberForId("hazards") ?? undefined}
         status={hazards.status}
       >
@@ -838,7 +838,7 @@ function MultiHazardSection({
     <>
       <Section
         id="report-section-hazards"
-        title="Multi-hazard risk assessment"
+        title="Multi-Hazard Risk Assessment"
         number={stripNumberForId("hazards") ?? undefined}
         status={hazards.status}
       >
@@ -1327,7 +1327,7 @@ function ParcelTaxSection({
     return (
       <Section
         id="report-section-parcelTax"
-        title="Property Tax and IMAP"
+        title="Property Tax And IMAP"
         number={stripNumberForId("parcelTax") ?? undefined}
         status={parcelTax.status}
       >
@@ -1343,7 +1343,7 @@ function ParcelTaxSection({
   return (
     <Section
       id="report-section-parcelTax"
-      title="Property Tax and IMAP"
+      title="Property Tax And IMAP"
       number={stripNumberForId("parcelTax") ?? undefined}
       status={parcelTax.status}
     >

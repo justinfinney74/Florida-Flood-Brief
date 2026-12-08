@@ -44,7 +44,7 @@ export async function POST(req: Request) {
     const unifiedSections = [
       {
         id: "flood",
-        label: "FEMA flood zone",
+        label: "FEMA Flood Zone",
         ready: report.floodZone.status === "ok" || report.floodZone.status === "estimated",
         emptyHint: emptyHint(report.floodZone.status),
       },
@@ -57,20 +57,20 @@ export async function POST(req: Request) {
       },
       {
         id: "evac",
-        label: "Evacuation zone",
+        label: "Evacuation Zone",
         ready:
           report.evacuation.status === "ok" || report.evacuation.status === "estimated",
         emptyHint: emptyHint(report.evacuation.status),
       },
       {
         id: "surge",
-        label: "Storm surge",
+        label: "Storm Surge",
         ready: report.surge.status === "ok" || report.surge.status === "estimated",
         emptyHint: emptyHint(report.surge.status),
       },
       {
         id: "hazards",
-        label: "Multi-hazard risk assessment",
+        label: "Multi-Hazard Risk Assessment",
         ready: Boolean(report.hazards?.data),
         emptyHint: emptyHint(report.hazards?.status ?? "skipped"),
       },
@@ -87,7 +87,7 @@ export async function POST(req: Request) {
       }),
       {
         id: "premium",
-        label: "Educational insurance band",
+        label: "Educational Insurance Band",
         ready:
           report.premium?.status !== "unavailable" &&
           report.premium?.data?.applicableToParcel !== false &&
@@ -155,7 +155,7 @@ export async function POST(req: Request) {
       },
       {
         id: "parcelTax",
-        label: "Property Tax and IMAP",
+        label: "Property Tax And IMAP",
         ready: Boolean(report.parcelTax?.data),
         emptyHint: emptyHint(report.parcelTax?.status ?? "skipped"),
       },
