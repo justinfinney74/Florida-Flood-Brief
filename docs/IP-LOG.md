@@ -7,6 +7,11 @@
 
 ---
 
+## 2026-12-07 — NH local-evac audit (29-state gap) · no public polygons
+
+Searched NH GRANIT / HSEM / AGO for hurricane or coastal letter-zone FeatureServers. Public layers are coastal flood-risk / SLR / Seabrook nuclear plume&EPZ radii — **not** statewide hurricane evacuation-zone polygons. Do not invent from NFHL or Seabrook plumes.  
+**Parity:** NH assessor ✓ (Manchester TotalValuation) · local hurricane evac ✗ (documented none).
+
 ## 2026-12-07 — ME MEMA Know Your Zone hurricane evacuation (29-state gap)
 
 ### Original code / data-sourcing

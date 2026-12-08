@@ -178,10 +178,10 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Local evac polygons (27):** AK, AL, CA, CT, **DC (HSEMA block-group routes)**, DE, FL, GA, **GU (GovGuamGIS tsunami)**, HI, LA, MA, MD, **ME (MEMA Know Your Zone)**, **MP (PCRP tsunami)**, MS, NJ, NY, NC, OR, **PR (tsunami desalojo)**, RI, SC, TX, VA, **VI (USVI_Tsunami)**, WA  
 - **Full parity (both):** AK, AL, CA, CT, **DC**, DE, FL, GA, **GU**, **HI**, LA, MA, MD, **ME**, MS, NJ, NY, NC, OR, RI, SC, TX, VA, **VI**, WA (25). PR/MP local-evac ✓ · assessor ✗.  
 - **29-state gap (local-evac missing):** AR, AZ, CO, IA, ID, IL, IN, KS, KY, MI, MN, MO, MT, ND, NE, **NH**, NM, NV, OH, OK, PA, SD, TN, UT, **VT (parked)**, WI, WV, WY — plus AS territory. Assessor already live for these except Cook IL.  
-- **Next (one market at a time):** continue 29-state gap (NH next; inland only with real public polygons); PR Catastro portal-proxy assessor; AS; IL Cook retry  
-- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; **PR SIGEJP geometry download parked**; Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship used); **VT parked**; inland markets without public evac polygons; counsel 68; Vercel 54; secrets 27  
+- **Next (one market at a time):** continue 29-state gap (PA and remaining inland only with real public polygons); PR Catastro portal-proxy assessor; AS; IL Cook retry  
+- **Blocked/deferred:** Cook IL timeout; Shelby TN Cloudflare; Travis no values; **PR SIGEJP geometry download parked**; Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship used); **VT parked**; **NH documented-none** for hurricane letter zones (assessor live); inland markets without public evac polygons; counsel 68; Vercel 54; secrets 27  
 - **Persistence:** plan-runner + `real-estate-plan-auto-advance`  
-- **Last updated:** 2026-12-07 ~19:45 America/Toronto · **ME** full parity; 29-state gap in progress  
+- **Last updated:** 2026-12-07 ~19:48 America/Toronto · **ME** full parity; **NH** evac audit none; 28 gaps remain  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
