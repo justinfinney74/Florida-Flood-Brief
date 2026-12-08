@@ -13,6 +13,7 @@
 - `src/app/api/report/route.ts` — unifiedSections flood chip label **FEMA flood zone** (was “Flood zone”); still `id: flood` → `#report-section-flood` / FEMA flood zone section.
 - Same file — evacuation chip label **Evacuation zone** (was “Evacuation polygon”); still `id: evac` → `#report-section-evac`.
 - `src/lib/data/hazards.ts` — hurricane band/chip label **Hurricane Tropical Cyclone** (was “Hurricane / tropical cyclone”); still `id: hurricane` → `#report-section-hazard-hurricane`.
+- Same file — heat band/chip label **Extreme Heat** (was “Extreme heat”); still `id: heat` → `#report-section-hazard-heat`.
 
 
 ## 2026-12-08 — Closing cost line labels shortened for two-column UI

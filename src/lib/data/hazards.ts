@@ -94,7 +94,7 @@ const HAZARD_SPECS: HazardSpec[] = [
   { id: "wildfire", label: "Wildfire", prefix: "WFIR", alwaysShow: true },
   { id: "earthquake", label: "Earthquake", prefix: "ERQK", alwaysShow: true },
   { id: "hail", label: "Hail", prefix: "HAIL", alwaysShow: true },
-  { id: "heat", label: "Extreme heat", prefix: "HWAV", alwaysShow: true },
+  { id: "heat", label: "Extreme Heat", prefix: "HWAV", alwaysShow: true },
   { id: "coastal_flood", label: "Coastal flood (community NRI)", prefix: "CFLD", alwaysShow: true },
   { id: "riverine_flood", label: "Riverine / inland flood (community NRI)", prefix: "IFLD", alwaysShow: true },
   { id: "strong_wind", label: "Strong wind", prefix: "SWND", alwaysShow: true },
@@ -289,7 +289,7 @@ function fallbackBands(regionCode: string): HazardBand[] {
     ),
     mk(
       "heat",
-      "Extreme heat",
+      "Extreme Heat",
       heat.has(regionCode),
       heat.has(regionCode)
         ? "Hot-climate market — heat-wave exposure elevated regionally."
