@@ -5738,7 +5738,7 @@ async function queryArkansasCampByAddress(
   );
   url.searchParams.set(
     "outFields",
-    "parcelid,adrlabel,adrcity,adrzip5,county,countyfips,totalvalue,assessvalue,landvalue,impvalue,camadate,pubdate",
+    "parcelid,adrlabel,adrcity,adrzip5,county,countyfips,totalvalue,assessvalue,landvalue,impvalue,camadate,pubdate,parceltype",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
@@ -5824,7 +5824,12 @@ async function lookupArkansasCamp(
           },
         ],
         acres: null,
-        landUse: null,
+        landUse: (() => {
+          const parcelType = readAttr(attrs, "parceltype");
+          return parcelType != null && String(parcelType).trim()
+            ? `Parcel type ${String(parcelType).trim()}`
+            : null;
+        })(),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -5861,7 +5866,7 @@ async function queryJacksonMoAscend(
   url.searchParams.set("where", where);
   url.searchParams.set(
     "outFields",
-    "parcel_number,situs_address,situs_city,situs_zip,Market_Value_Total,Assessed_Value_Total,Taxable_Value_Total,tax_year,year_built,total_sqft,property_id",
+    "parcel_number,situs_address,situs_city,situs_zip,Market_Value_Total,Assessed_Value_Total,Taxable_Value_Total,tax_year,year_built,total_sqft,property_id,landuse_cd,landuse_cd_descr",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
@@ -5993,7 +5998,14 @@ async function lookupJacksonMo(
           },
         ],
         acres: null,
-        landUse: null,
+        landUse: (() => {
+          const descr = readAttr(attrs, "landuse_cd_descr");
+          if (descr != null && String(descr).trim()) return String(descr).trim();
+          const code = readAttr(attrs, "landuse_cd");
+          return code != null && String(code).trim()
+            ? `Land use ${String(code).trim()}`
+            : null;
+        })(),
         yearBuilt: num(readAttr(attrs, "year_built")),
         livingAreaSqft: num(readAttr(attrs, "total_sqft")),
         lastSalePriceUsd: null,
@@ -6030,7 +6042,7 @@ async function queryPolkIaValueByParcel(
   url.searchParams.set("where", `ParcelNumber='${safe}'`);
   url.searchParams.set(
     "outFields",
-    "ParcelNumber,AssessedTotalValue,TaxableTotalValue,FullTotalValue,AssessedLandValue,AssessedBuildingValue,AssessedDwellingValue",
+    "ParcelNumber,AssessedTotalValue,TaxableTotalValue,FullTotalValue,AssessedLandValue,AssessedBuildingValue,AssessedDwellingValue,ClassCode,ClassDescription",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "1");
@@ -6159,7 +6171,14 @@ async function lookupPolkIa(
           },
         ],
         acres: null,
-        landUse: null,
+        landUse: (() => {
+          const descr = readAttr(value, "ClassDescription");
+          if (descr != null && String(descr).trim()) return String(descr).trim();
+          const code = readAttr(value, "ClassCode");
+          return code != null && String(code).trim()
+            ? `Class ${String(code).trim()}`
+            : null;
+        })(),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -6327,7 +6346,7 @@ async function queryDouglasNeByAddress(
   );
   url.searchParams.set(
     "outFields",
-    "PIN,PROPERTY_A,LAND_VALUE,IMPROVEMEN,TOTAL_VALU",
+    "PIN,PROPERTY_A,LAND_VALUE,IMPROVEMEN,TOTAL_VALU,CLASS,BLDG_DESC,DCAACCTYPE",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
@@ -6399,7 +6418,16 @@ async function lookupDouglasNe(
           },
         ],
         acres: null,
-        landUse: null,
+        landUse: (() => {
+          const bldg = readAttr(attrs, "BLDG_DESC");
+          if (bldg != null && String(bldg).trim()) return String(bldg).trim();
+          const acct = readAttr(attrs, "DCAACCTYPE");
+          if (acct != null && String(acct).trim()) return String(acct).trim();
+          const cls = readAttr(attrs, "CLASS");
+          return cls != null && String(cls).trim()
+            ? `Class ${String(cls).trim()}`
+            : null;
+        })(),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -6409,7 +6437,7 @@ async function lookupDouglasNe(
         imapUrl: "https://www.douglascountyassessor.org/",
         imapLabel: idStr ? `Douglas PIN ${idStr}` : "Douglas County Assessor",
         method:
-          "Address (PROPERTY_A) then point query on SmartGov_Parcels MapServer (LAND_VALUE / IMPROVEMEN / TOTAL_VALU).",
+          "Address (PROPERTY_A) then point query on SmartGov_Parcels MapServer (TOTAL_VALU + CLASS/BLDG_DESC).",
         disclaimer:
           "Douglas TOTAL_VALU is for tax assessment — not a listing price or appraisal quote. Confirm with the Douglas County Assessor.",
       },
@@ -6561,7 +6589,7 @@ async function queryMontanaByAddress(
   );
   url.searchParams.set(
     "outFields",
-    "PARCELID,AddressLine1,CityStateZip,TotalValue,TotalLandValue,TotalBuildingValue,TaxYear,COUNTYCD,TotalAcres",
+    "PARCELID,AddressLine1,CityStateZip,TotalValue,TotalLandValue,TotalBuildingValue,TaxYear,COUNTYCD,TotalAcres,PropType",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
@@ -6640,7 +6668,12 @@ async function lookupMontanaCadastral(
           },
         ],
         acres: num(readAttr(attrs, "TotalAcres")),
-        landUse: null,
+        landUse: (() => {
+          const propType = readAttr(attrs, "PropType");
+          return propType != null && String(propType).trim()
+            ? String(propType).trim()
+            : null;
+        })(),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -7359,7 +7392,16 @@ async function lookupFargoNd(
           },
         ],
         acres: num(readAttr(attrs, "ACRES")),
-        landUse: null,
+        landUse: (() => {
+          const useDesc = readAttr(attrs, "UseCodeDesc");
+          if (useDesc != null && String(useDesc).trim()) return String(useDesc).trim();
+          const typeDesc = readAttr(attrs, "TypeDesc");
+          if (typeDesc != null && String(typeDesc).trim()) return String(typeDesc).trim();
+          const landDes = readAttr(attrs, "LandUseDesignation");
+          return landDes != null && String(landDes).trim()
+            ? String(landDes).trim()
+            : null;
+        })(),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -8390,7 +8432,14 @@ async function lookupSaltLakeUt(
           },
         ],
         acres: acres != null && acres > 0 ? acres : null,
-        landUse: null,
+        landUse: (() => {
+          const propType = readAttr(attrs, "PROP_TYPE");
+          if (propType != null && String(propType).trim()) return String(propType).trim();
+          const propClass = readAttr(attrs, "PROP_CLASS");
+          return propClass != null && String(propClass).trim()
+            ? `Class ${String(propClass).trim()}`
+            : null;
+        })(),
         yearBuilt: null,
         livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
         lastSalePriceUsd: null,
@@ -9173,7 +9222,7 @@ async function lookupNjModiv(
 const CT_CAMA_PARCELS_URL =
   "https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/arcgis/rest/services/Connecticut_CAMA_and_Parcel_Layer_2025/FeatureServer/0/query";
 const CT_CAMA_OUT_FIELDS =
-  "Parcel_ID,Full_Address,Town_Name,Property_City,Assessed_Total,Assessed_Land,Assessed_Building,Appraised_Land,Valuation_Year,Land_Acres";
+  "Parcel_ID,Full_Address,Town_Name,Property_City,Assessed_Total,Assessed_Land,Assessed_Building,Appraised_Land,Valuation_Year,Land_Acres,State_Use,State_Use_Description,Occupancy,Parcel_Type,Zone";
 
 async function queryCtCamaByAddress(
   address: string,
@@ -9275,7 +9324,16 @@ async function lookupCtCama(
           },
         ],
         acres: acres != null && acres > 0 ? acres : null,
-        landUse: null,
+        landUse: (() => {
+          const useDesc = readAttr(attrs, "State_Use_Description");
+          if (useDesc != null && String(useDesc).trim()) return String(useDesc).trim();
+          const occ = readAttr(attrs, "Occupancy");
+          if (occ != null && String(occ).trim()) return String(occ).trim();
+          const stateUse = readAttr(attrs, "State_Use");
+          return stateUse != null && String(stateUse).trim()
+            ? `State use ${String(stateUse).trim()}`
+            : null;
+        })(),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -9302,7 +9360,7 @@ async function lookupCtCama(
 const KENT_DE_PARCELS_URL =
   "https://gis.kentcountyde.gov/server/rest/services/Parcels/Parcels/FeatureServer/0/query";
 const KENT_DE_OUT_FIELDS =
-  "Parent,LOCATION,LOCATIONID,LANDASSESSMENT,IMPROVE,TOTALASSESSMENT,OWNERNAME";
+  "Parent,LOCATION,LOCATIONID,LANDASSESSMENT,IMPROVE,TOTALASSESSMENT,OWNERNAME,PropertyUse,StructureType,StructureDesc";
 
 async function queryKentDeByAddress(
   address: string,
@@ -9392,7 +9450,14 @@ async function lookupKentDe(
           },
         ],
         acres: null,
-        landUse: null,
+        landUse: (() => {
+          const use = readAttr(attrs, "PropertyUse");
+          if (use != null && String(use).trim()) return String(use).trim();
+          const struct = readAttr(attrs, "StructureDesc");
+          return struct != null && String(struct).trim()
+            ? String(struct).trim()
+            : null;
+        })(),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -9402,7 +9467,7 @@ async function lookupKentDe(
         imapUrl: "https://www.co.kent.de.us/Departments/Assessment.aspx",
         imapLabel: idStr ? `Kent DE location ${idStr}` : "Kent County DE Assessment",
         method:
-          "Address (LOCATION) then point query on Kent County Parcels FeatureServer (LANDASSESSMENT / IMPROVE / TOTALASSESSMENT).",
+          "Address (LOCATION) then point query on Kent County Parcels FeatureServer (TOTALASSESSMENT + PropertyUse).",
         disclaimer:
           "Kent County assessments are for tax purposes — not a listing price or appraisal. Confirm with Kent County Assessment.",
       },

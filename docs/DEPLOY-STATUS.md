@@ -2,15 +2,15 @@
 
 | Field | Value |
 |-------|-------|
-| **Status** | `TEMP_PREVIEW_LIVE` — anonymous Vercel temporary deploy smoked + refreshed; durable production still awaiting claim / CLI login (step 99 blocked) |
+| **Status** | `TEMP_EXPIRED_PROD_STALE` — anonymous temp claim window expired (needs `vercel login`); durable prod https://florida-flood-brief.vercel.app is HTTP 200 but **pre–commercial-utilities** (Nashville 305 Broadway still shows HOI teaser, no commercial N/A). Justin Pro upgrade unblocks promote from dashboard. |
 | **Production URL (durable)** | https://florida-flood-brief.vercel.app (older build until redeploy; HTTP 200) |
 | **Temporary preview URL** | https://swift-nickel-dflzm4u.tmp.now |
 | **Claim URL** | https://vercel.com/claim-deployment?code=f3fa6e6c-b0f2-4e69-98c0-4e5639b3f702 |
-| **Temp expiry** | ~10 minutes from last refresh 2026-12-07 ~23:37 America/Toronto (claim to keep; anonymous temp window shortened) |
+| **Temp expiry** | Expired as of 2026-12-07 ~23:50 America/Toronto — `vercel deploy --temporary` requires login |
 | **Deploy branch** | `cursor/commercial-utilities-232d` @ latest push |
 | **Local preview** | http://127.0.0.1:3001 (HTTP 200) |
 | **Verified (local smoke)** | 2026-12-07 ~22:34 America/Toronto — **47/47** markets green |
-| **Verified (temp deploy)** | 2026-12-07 ~23:37 America/Toronto — refreshed same URL; Nashville 305 Broadway report 200 with commercial median/HOI N/A |
+| **Verified (temp deploy)** | 2026-12-07 ~23:50 America/Toronto — temp expired; prod still older build |
 | **Justin notified** | This DEPLOY-STATUS + CONTINUOUS-PLAN step 98/99 |
 
 ## What’s on the ship branch (ready for durable prod)
@@ -43,3 +43,11 @@
 | `npx vercel deploy --temporary` | Same URL https://swift-nickel-dflzm4u.tmp.now READY (expires ~10 min unless claimed) |
 | Claim | https://vercel.com/claim-deployment?code=f3fa6e6c-b0f2-4e69-98c0-4e5639b3f702 |
 | `POST /api/report` 305 Broadway Nashville | HTTP 200 · commercial gate (median/HOI N/A) |
+
+
+## Go-live note — Pro upgrade (2026-12-07 ~23:50 America/Toronto)
+
+- Agent CLI remains **logged out** — cannot `vercel --prod` from this environment.
+- Production URL remains https://florida-flood-brief.vercel.app (ready, older build).
+- Branch `commercial-utilities` is on GitHub at tip matching commercial land-use + provider work.
+- **Justin action:** In Vercel Pro project Deployments, select a Ready build from `commercial-utilities` → **Promote to Production** (or Redeploy Production from that branch). Then smoke Nashville 305 Broadway for commercial median/HOI N/A.

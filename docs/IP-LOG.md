@@ -1914,3 +1914,11 @@ Commercial assessor land use → residential educational median, homeowners insu
 ### Method
 
 High-confidence county→provider tables only. TX competitive electric omitted; Maricopa APS/SRP split omitted. Unknown services render without a provider tag — never guessed.
+
+## 2026-12-07 — More county landUse wiring (Wave 2)
+
+### Adapters
+
+Wired assessor land-use fields for Jackson MO (`landuse_cd_descr`), Polk IA (`ClassDescription`), Douglas NE (`BLDG_DESC`/`CLASS`), Fargo ND (`UseCodeDesc`), Salt Lake UT (`PROP_TYPE`), Montana (`PropType`), Arkansas CAMP (`parceltype`), Kent DE (`PropertyUse`), Connecticut CAMA (`State_Use_Description`).
+
+Remaining null where layer lacks usable class text: Shawnee KS, Minnehaha SD (403), Honolulu, Boone KY, Wyoming, EBR LA (value layer), Hinds MS, VT.
