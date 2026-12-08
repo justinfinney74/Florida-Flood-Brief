@@ -134,12 +134,13 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 | 83 | done | Phase 24l: Mecklenburg County NC TaxParcel_camadata (totmarkval/totalvalue → Assessed Just Value); Cook still blocked; production still awaiting Vercel redeploy |
 | 84 | done | Phase 24m: Multnomah OR Metro RLIS Taxlots (TOTALVAL → Assessed Just Value; COUNTY='M'); Travis TCAD_public lacks value fields; Cook still blocked; production still awaiting Vercel redeploy |
 | 85 | done | Phase 24n: Bexar TX BCAD TotVal + **Hillsborough FL HC_Parcels JUST** live; PR CRIM parcelas connect-timeout from agent (cadastral IDs only / no assessed fields) — queued |
-| 90 | in_progress | **Full parity program:** every market needs assessor + local evac. Systematic deepen of remaining markets after Hillsborough. Skip counsel/secrets/Vercel/Cook-timeout until endpoint recovers |
+| 90 | done | **Full parity program (wave closed at 44/56):** remaining documented-none/VT/AS/MP parked — no active retry scans; do not invent |
 | 91 | done | Parity wave: **CA full parity** — LA County roll (land+imp) + SF Assessor closed roll; CA tsunami evac already live |
-| 92 | in_progress | Parity wave: **VA Alexandria TOT_CYR assessor live** (full parity with VDEM evac); SC assessor still pending (county GIS timeout/no values) |
+| 92 | done | Parity wave: **VA Alexandria TOT_CYR** + SC Charleston ENERGOV — full parity landed earlier |
 | 93 | done | Parity wave: **AL Mobile**, **MS Hinds**, **LA East Baton Rouge** assessors live — all three full parity with coastal/local evac |
-| 94 | in_progress | Parity wave: **VT VCGI** assessor live (evac still none after unblock revisit); **MA/NJ/CT/NY/RI/DE/SC/HI/DC full parity**; ME/NH blocked; next remaining assessor-only + territories |
-| 95 | pending | Parity wave: remaining Midwest/Plains (IL Cook retry, IA/MO/KS/…) |
+| 94 | done | Parity wave: VT assessor live / evac parked; MA/NJ/CT/NY/RI/DE/SC/HI/DC/ME/NH full parity landed |
+| 95 | done | Parity wave Midwest/Plains: **IL/KS/IA/NE/AR** full parity; IN/KY/MT/ND/NM/NV/OK/SD/WV documented-none (parked — no retry) |
+| 97 | in_progress | **App finish:** product polish + disclosures for parked markets using already-wired sources only; timer must not re-hunt documented-nones |
 | 96 | done | Parity wave: **DC OTR assessor + HSEMA block-group route assignment** → full parity (disclosed); PR CRIM retry + GU/VI/AS/MP pending |
 | 88 | done | Four-county audit fixes (Galveston state-token + GIS centroid; MD iMAP explicit fields; Cuyahoga valued-neighbor; Davidson Public SQ) — local 26/26 pass |
 | 89 | done | Always-on plan runner: disk queue + tmux worker + resume hook (`scripts/plan-runner/*`) |
@@ -182,21 +183,22 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Production:** https://florida-flood-brief.vercel.app  
 - **Mandate:** full parity (assessor + local evac) for all **56** — federal-only is incomplete  
 - **Assessor live (50 states + DC):** AK, AL, AR, AZ, CA, CO, CT, DE, FL, GA, **HI (+Honolulu ASMTGIS)**, IA, ID, IN, **KY (+Boone PVA)**, KS, LA, MA, MD, **ME (+GeoLibrary ADB)**, MI, MN, MO, MS, **MT (+DNRC)**, NC, **ND (+Fargo)**, NE, **NH (+Manchester)**, NJ, NM, NV, NY, OH, OK, OR, PA, RI, SC, **SD (+Minnehaha)**, TN, TX, UT, VA, VT, WA, WI, **WV (+Kanawha)**, **WY (+DOR 2026)** + **DC OTR**  
-- **Local evac polygons (39):** AK, AL, **AZ (DEMA Emergency Evacuation Zones)**, CA, **CO (El Paso / Gilpin / San Juan)**, CT, **DC (HSEMA block-group routes)**, DE, FL, GA, **GU (GovGuamGIS tsunami)**, HI, **ID (Boise County)**, LA, MA, MD, **ME (MEMA Know Your Zone)**, **MI (MSP SEOC nuclear EPZ)**, **MN (Arrowhead counties)**, **MO (Callaway EPZ subareas)**, **MP (PCRP tsunami)**, MS, NJ, NY, NC, **OH (Davis-Besse EPZ)**, OR, **PA (PEMA Nuclear EPZ)**, **PR (tsunami desalojo)**, RI, SC, **TN (TEMA SQN/WBN/ORR)**, TX, **UT (Davis/Draper/UFA)**, VA, **VI (USVI_Tsunami)**, WA, **WI (WEM Point Beach EPZ)**, **WY (Washakie)**  
-- **Full parity (both):** AK, AL, **AR**, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **IA**, **ID**, **IL**, **KS**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, **NE**, **NH**, NJ, NY, NC, **OH**, OR, **PA**, **PR**, RI, SC, **TN**, TX, **UT**, VA, **VI**, WA, **WI**, **WY** (44). MP local-evac ✓ · assessor ✗.  
-- **Next:** hard-blocker retry / documented-none revisit if new official FS appears — do not invent  
-- **Blocked/deferred:** **IN/KY/MT/ND/NM/NV/OK/SD/WV documented-none**; Cook IL timeout/404 (DuPage flagship); **AS local-evac documented-none + assessor open** (Manu'a routes≠zones); **MP no property tax / tenure-only parcels** (structural); Shelby TN Cloudflare; Travis no values; **PR SIGEJP geometry download parked**; Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship); **VT parked pending polygons**; counsel 68; Vercel 54; secrets 27  
-- **Persistence:** plan-runner + `real-estate-plan-auto-advance` (timer push; no poll)  
-- **Last updated:** 2026-12-07 ~22:20 America/Toronto · **44**/56 full parity; **12** incomplete; AS/MP reaffirmed blocked  
+- **Local evac polygons (45):** all **44** full-parity markets + **MP** (PCRP tsunami).  
+- **Full parity (both):** AK, AL, **AR**, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **IA**, **ID**, **IL**, **KS**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, **NE**, **NH**, NJ, NY, NC, **OH**, OR, **PA**, **PR**, RI, SC, **TN**, TX, **UT**, VA, **VI**, WA, **WI**, **WY** (44). MP local-evac ✓ · assessor ✗ (no property tax).  
+- **Park rule (clarified):** Never interrupt in-flight searches. After a market is logged documented-none/parked, **do not start new retry scans** of that market. Resume a parked market only if a new public layer is discovered independently (or Justin asks).  
+- **Next:** finish the app from **already-reachable sources only** — product polish, disclosures, wiring of found adapters, deploy/smoke. Timer must **not** re-scan parked documented-nones.  
+- **Blocked/deferred (parked — no active retry):** **IN/KY/MT/ND/NM/NV/OK/SD/WV documented-none**; **VT parked**; **AS** zones/CAMA open but not actively re-scanned; **MP** structural (no property tax); Cook IL timeout (DuPage flagship); counsel 68; Vercel 54; secrets 27  
+- **Persistence:** plan-runner + `real-estate-plan-auto-advance` (app-finish work only; no documented-none re-hunt)  
+- **Last updated:** 2026-12-07 ~22:19 America/Toronto · park = no new retries; in-flight never killed; **44**/56; app-finish queue  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)
 
 **AS, MP** (Cook IL still timeout-blocked; DuPage IL flagship live)
 
-## Local-evac backlog (still `evac: none` or pending)
+## Local-evac backlog (parked — no active retry)
 
-AS, **IN (documented-none)**, **KY (documented-none)**, **MT (documented-none)**, **ND (documented-none)**, **NM (documented-none)**, **NV (documented-none)**, **OK (documented-none)**, **SD (documented-none)**, **VT (parked)**, **WV (documented-none)** (+ revisit if new polygons)
+AS, **IN**, **KY**, **MT**, **ND**, **NM**, **NV**, **OK**, **SD**, **VT**, **WV** — logged documented-none/parked. **Do not start new scans.** Resume only if a new public layer appears independently.
 
 ## Mortgage rates (nationwide)
 

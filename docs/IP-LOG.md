@@ -7,6 +7,10 @@
 
 ---
 
+## 2026-12-07 — Park rule clarified (in-flight never interrupted)
+
+**Policy:** Parking documented-none / VT / exhausted AS·MP hunts means **do not start new retry scans** after the current pass finishes. It does **not** stall, pause, or kill any search already in progress. Auto-advance may only pick up cleanly reachable app-finish work or newly discovered independent sources — not re-scan parked nones.
+
 ## 2026-12-07 — AS + MP hard-blocker deepen · still open
 
 **AS:** ASDOC Manu'a Evacuation app = **routes / shelters / start points only** (polylines/points) — no ASEMA zone polygons. FEMA COP / inundation / USGS pedestrian-time maps ≠ official Know-Your-Zone. No CAMA/value parcel FS on ASDOC. Keep `evac: none`; assessor open.  
