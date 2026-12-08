@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-07 — IN local-evac deepen · documented-none
+
+**Assessor:** Marion live (unchanged).  
+**Local-evac:** IndyGIS public `Evacuation_Areas_2022` / `Indy_EvacuationAreas` (72 polys) is **Flood Response Plan 500-year rescue assistance / inundation** (`FloodSource` creek names; depth-at-structure delineation) — **not** community Know-Your-Zone or nuclear EPZ planning zones. IDHS services folder on `gisdata.in.gov` empty; AGO/IDHS searches found no public EPZ/community zone FeatureServer. Shelters / flood-safe routes / NFHL remain disallowed proxies.  
+**Parity:** IN assessor ✓ · local-evac ✗ (documented-none). Keep `evac: none`.
+
 ## 2026-12-07 — IA local-evac · blocked on TLS (no SSL bypass)
 
 **Assessor:** Polk live (unchanged).  
