@@ -1982,3 +1982,7 @@ No formula change. Commercial occupancy continues to gate educational median, HO
 ### Method
 
 Truly absent land-use fields do not guess occupancy — gate labeled not applicable. Present but ambiguous codes remain `unverified`.
+
+### Smoke
+
+`npx tsx scripts/smoke-56-commercial-residential.ts` — **110/110 pass** (56 markets × commercial/residential; AS/MP no-assessor) at 2026-12-08 ~01:47 America/Toronto on `6906d93`.

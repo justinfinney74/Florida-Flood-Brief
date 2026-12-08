@@ -190,9 +190,9 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Mandate outcome (user cutoff triggered 2026-12-07 ~22:34 America/Toronto):** final verification pass found **no** new clean public community/EPZ/tsunami+assessor sources for the remaining nine. Permanently **documented-none**; **ship at 47/56**. Do not invent.  
 - **Permanently parked (9):** IN, KY, ND, NV, OK, SD, VT (evac); AS (evac + assessor); MP (assessor structural — no property tax; tsunami evac already live).  
 - **Next:** step 99 already `done` / durable prod `LIVE_FULL_SECTIONS` (re-verified 2026-12-08 ~00:37 America/Toronto — Nashville 305 Broadway commercial gates + landUse RESTURANT/CAFETERIA). Step 68 counsel still human-gated. Anonymous temp preview **EXPIRED** (needs Vercel login — do not retry). **Do not re-hunt** parked documented-nones.  
-- **In flight:** nationwide commercial+residential smoke re-run after address + classifier fix (`cursor/landuse-eight-markets-232d` @ `77449db`; missing landUse → `not_applicable`).  
-- **Persistence:** `real-estate-plan-auto-advance` — triage 56-market CR smoke to green; never re-open remaining-9 hunts  
-- **Last updated:** 2026-12-08 ~01:00 America/Toronto · durable prod LIVE · 10 swapped smoke addresses corrected · classifier not_applicable · 110-case smoke re-running  
+- **In flight:** none for CR smoke — **110/110 pass** on `scripts/smoke-56-commercial-residential.ts` (`cursor/landuse-eight-markets-232d` @ `6906d93`).  
+- **Persistence:** `real-estate-plan-auto-advance` — durable prod already LIVE; never re-open remaining-9 hunts  
+- **Last updated:** 2026-12-08 ~01:47 America/Toronto · durable prod LIVE · eight landUse markets wired · CR smoke **110/110**  
 - **Temp preview:** EXPIRED — do not refresh without Vercel login  
 - **Local preview:** http://127.0.0.1:3001  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
