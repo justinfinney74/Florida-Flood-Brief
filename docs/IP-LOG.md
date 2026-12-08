@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-08 — Soft-preview chip: FEMA flood zone label
+
+**Original UI**
+- `src/app/api/report/route.ts` — unifiedSections flood chip label **FEMA flood zone** (was “Flood zone”); still `id: flood` → `#report-section-flood` / FEMA flood zone section.
+
+
 ## 2026-12-08 — Closing cost line labels shortened for two-column UI
 
 **Original code / UI**
