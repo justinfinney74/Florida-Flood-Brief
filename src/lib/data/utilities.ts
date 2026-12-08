@@ -506,16 +506,31 @@ export function classifyAssessorLandUse(
   const u = raw.toUpperCase().replace(/\s+/g, " ");
 
   const residentialHint =
-    /\b(SFR|SFH|SINGLE[-\s]?FAMILY|RESIDENTIAL|RES\b|DUPLEX|TRIPLEX|CONDO|TOWNHOME|TOWNHOUSE|MOBILE|MANUFACTURED|APARTMENT|MULTI[-\s]?FAMILY|VACANT RES|R-?1|R-?2|R-?3|RSF|RMF|RMH|RH)\b/.test(
-      u,
-    );
-  const commercialHint =
-    /\b(COMMERCIAL|RETAIL|STORE|SHOP|OFFICE|INDUSTRIAL|WAREHOUSE|HOTEL|MOTEL|LODGING|INN|RESTAURANT|RESTURANT|CAFETERIA|CAFE|BAR\b|TAVERN|NIGHTCLUB|CLUB|FOOD|LIQUOR|SALOON|PUB\b|BREWERY|WINERY|MALL|SHOPPING|STRIP|BANK|SERVICE STATION|GAS STATION|AUTO|GARAGE|THEATER|THEATRE|HOSPITAL|MEDICAL|CLINIC|CHURCH|SCHOOL|GOVERNMENT|PARKING|MIXED USE|BUSINESS|C&R|COMML)\b/.test(
+    /\b(SFR|SFH|SINGLFAM|SINGLE[-\s]?FAMILY|RESIDENTIAL|RES\b|DUPLEX|TRIPLEX|CONDO|TOWNHOME|TOWNHOUSE|MOBILE|MANUFACTURED|APARTMENT|MULTI[-\s]?FAMILY|MULTIFAM|VACANT RES|R-?1|R-?2|R-?3|RSF|RMF|RMH|RH)\b/.test(
       u,
     ) ||
-    /\b(CG|C-?1|C-?2|C-?3|CBD|CR|CH|IL|IH|I-?1|I-?2|M-?1|M-?2|MU|MXD|B-?1|B-?2|BC|CC|GC|CI)\b/.test(
+    // GA Chatham Property_Use residential letter codes (R1/R3/…)
+    /\bPROPERTY USE R\d*\b/.test(u) ||
+    // AZ Maricopa / ADOR PUC major 01–03 (residential / multi-res)
+    /\bPUC 0[1-3]\d{0,2}\b/.test(u) ||
+    // IL Cook/DuPage residential classes 2xx
+    /\bCLASS 2\d{2}\b/.test(u);
+  const commercialHint =
+    /\b(COMMERCIAL|COMM|RETAIL|STORE|SHOP|OFFICES?|OFFC|INDUSTRIAL|WAREHOUSE|HOTEL|MOTEL|LODGING|INN|HTL|SPCLTY|RESTAURANT|RESTURANT|CAFETERIA|CAFE|BAR\b|TAVERN|NIGHTCLUB|CLUB|FOOD|LIQUOR|SALOON|PUB\b|BREWERY|WINERY|MALL|SHOPPING|STRIP|BANK|SERVICE STATION|GAS STATION|AUTO|GARAGE|THEATER|THEATRE|HOSPITAL|MEDICAL|CLINIC|CHURCH|SCHOOL|GOVERNMENT|EXEMPT|PARKING|MIXED USE|BUSINESS|C&R|COMML)\b/.test(
       u,
-    );
+    ) ||
+    /\b(CG|C-?1|C-?2|C-?3|CBD|CR|CH|IL|IH|I-?1|I-?2|M-?1|M-?2|MU|MXD|B-?1|B-?2|BC|CC|GC|CI|DTE|DTC|DTN)\b/.test(
+      u,
+    ) ||
+    /\b(RMX|CMX|MX)\d*\b/.test(u) ||
+    // GA Chatham Property_Use commercial / industrial / exempt letter codes
+    /\bPROPERTY USE [CIE]\d*\b/.test(u) ||
+    // AZ Maricopa / ADOR PUC lodging 04–06, commercial/industrial 07–89, gov/exempt 90–99
+    /\bPUC 0[4-9]\d{0,2}\b/.test(u) ||
+    /\bPUC [1-9]\d{2,3}\b/.test(u) ||
+    // IL Cook/DuPage commercial 5xx, industrial 6xx, exempt EX
+    /\bCLASS [56]\d{2}\b/.test(u) ||
+    /\bCLASS EX\b/.test(u);
 
   if (residentialHint && !commercialHint) {
     return {
@@ -542,13 +557,13 @@ export function classifyAssessorLandUse(
   ) {
     kind = "restaurant_bar";
     label = "Restaurant / bar / food service";
-  } else if (/\b(HOTEL|MOTEL|LODGING|INN)\b/.test(u)) {
+  } else if (/\b(HOTEL|MOTEL|LODGING|INN|HTL|SPCLTY-?HTL)\b/.test(u)) {
     kind = "lodging";
     label = "Lodging / hotel";
   } else if (/\b(INDUSTRIAL|WAREHOUSE|MANUFACTUR|FACTORY|IL|IH|I-?1|I-?2)\b/.test(u)) {
     kind = "industrial";
     label = "Industrial / warehouse";
-  } else if (/\b(OFFICE|BANK|MEDICAL|CLINIC|HOSPITAL)\b/.test(u)) {
+  } else if (/\b(OFFICES?|OFFC|BANK|MEDICAL|CLINIC|HOSPITAL)\b/.test(u)) {
     kind = "office";
     label = "Office / professional";
   } else if (/\b(RETAIL|STORE|SHOP|MALL|SHOPPING|STRIP)\b/.test(u)) {
@@ -607,7 +622,10 @@ function estimateCommercialUtilities(input: {
   let method: string;
   let sizeNote: string;
 
-  if (buildingSqft != null && buildingSqft > 0) {
+  // Linear $/sqft overstates tower / campus footprints. Cap intensity path at
+  // 40k sq ft; larger footprints use the category planning envelope instead.
+  const LARGE_COMMERCIAL_SQFT = 40_000;
+  if (buildingSqft != null && buildingSqft > 0 && buildingSqft <= LARGE_COMMERCIAL_SQFT) {
     const intensity = COMMERCIAL_SQFT_INTENSITY[use.kind];
     const lowTotal = roundMoney(buildingSqft * intensity.low * scale);
     const highTotal = roundMoney(buildingSqft * intensity.high * scale);
@@ -636,9 +654,11 @@ function estimateCommercialUtilities(input: {
       mk(bases.trash, "Trash / recycling", "trash"),
     ];
     method =
-      "Commercial educational planning bands keyed to assessor land-use (restaurant/bar, retail, office, etc.). Building area unknown — does not fall back to residential single-family EIA averages.";
+      "Commercial educational planning bands keyed to assessor land-use (restaurant/bar, retail, office, etc.). Does not fall back to residential single-family EIA averages.";
     sizeNote =
-      "Building area unknown — using commercial category planning envelope (not residential home defaults). Lot acreage alone is not used as living area.";
+      buildingSqft != null && buildingSqft > LARGE_COMMERCIAL_SQFT
+        ? `Reported building area ${buildingSqft.toLocaleString()} sq ft exceeds the linear educational intensity cap (${LARGE_COMMERCIAL_SQFT.toLocaleString()} sq ft) — using commercial category planning envelope instead of raw $/sqft.`
+        : "Building area unknown — using commercial category planning envelope (not residential home defaults). Lot acreage alone is not used as living area.";
   }
 
   const totalMonthlyLowUsd = lines.reduce((s, l) => s + l.monthlyLowUsd, 0);

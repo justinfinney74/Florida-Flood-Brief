@@ -168,7 +168,7 @@ async function queryMiamiDadeByAddress(
   url.searchParams.set("where", where);
   url.searchParams.set(
     "outFields",
-    "FOLIO,TRUE_SITE_ADDR,TRUE_SITE_CITY,TRUE_SITE_ZIP_CODE,ASSESSED_VAL_CUR,ASSESSED_VAL_PRI,ASSESSED_VAL_2_PRI,CNTY_TAXABLE_VAL_CUR,TOTAL_VAL_CUR,ASSESSMENT_YEAR_CUR,ASSESSMENT_YEAR_PRI,ASSESSMENT_YEAR_2_PRI,YEAR_BUILT",
+    "FOLIO,TRUE_SITE_ADDR,TRUE_SITE_CITY,TRUE_SITE_ZIP_CODE,ASSESSED_VAL_CUR,ASSESSED_VAL_PRI,ASSESSED_VAL_2_PRI,CNTY_TAXABLE_VAL_CUR,TOTAL_VAL_CUR,ASSESSMENT_YEAR_CUR,ASSESSMENT_YEAR_PRI,ASSESSMENT_YEAR_2_PRI,YEAR_BUILT,DOR_DESC,CLUC_CODE_CUR,PRIMARY_ZONE",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "5");
@@ -266,7 +266,16 @@ async function lookupMiamiDade(
         valuationYear: year,
         history,
         acres: null,
-        landUse: null,
+        landUse: (() => {
+          const dor = readAttr(attrs, "DOR_DESC");
+          if (dor != null && String(dor).trim()) return String(dor).trim();
+          const zone = readAttr(attrs, "PRIMARY_ZONE");
+          if (zone != null && String(zone).trim()) return `Zone ${String(zone).trim()}`;
+          const cluc = readAttr(attrs, "CLUC_CODE_CUR");
+          return cluc != null && String(cluc).trim()
+            ? `CLUC ${String(cluc).trim()}`
+            : null;
+        })(),
         yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -278,7 +287,7 @@ async function lookupMiamiDade(
           : "https://www.miamidade.gov/propertysearch/",
         imapLabel: "Miami-Dade Property Appraiser search",
         method:
-          "Address/point query on Miami-Dade MD_Communications PaParcel (multi-year ASSESSED_VAL_* + CNTY_TAXABLE_VAL_CUR).",
+          "Address/point query on Miami-Dade MD_Communications PaParcel (multi-year ASSESSED_VAL_* + CNTY_TAXABLE_VAL_CUR + DOR_DESC land use).",
         disclaimer:
           "Public appraisal roll with multi-year assessed values — not a tax bill. Confirm millage and amounts with the tax collector.",
       },
@@ -1167,25 +1176,42 @@ async function queryPhillyOpaByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `house_number='${parts.num}' AND UPPER(street_name) LIKE '%${stem}%'`;
+  const tokens = parts.name.split(" ").filter(Boolean);
+  const stem =
+    tokens.find((t) => !/^[NSEW]$/.test(t))?.replace(/'/g, "''") || "";
+  if (!stem) return null;
+  const dir = tokens.find((t) => /^[NSEW]$/.test(t));
+  const whereParts = [
+    `house_number='${parts.num.replace(/'/g, "''")}'`,
+    `UPPER(street_name) LIKE '%${stem}%'`,
+  ];
+  if (dir) {
+    whereParts.push(`UPPER(street_direction)='${dir}'`);
+  }
+  const where = whereParts.join(" AND ");
   const url = new URL(
     "https://services.arcgis.com/fLeGjb7u4uXqeF9q/ArcGIS/rest/services/opa_properties_public_pde/FeatureServer/0/query",
   );
   url.searchParams.set("where", where);
   url.searchParams.set(
     "outFields",
-    "parcel_number,location,market_value,sale_price,sale_date,year_built,total_livable_area,taxable_building,taxable_land,zip_code,zoning",
+    "parcel_number,location,market_value,sale_price,sale_date,year_built,total_livable_area,taxable_building,taxable_land,zip_code,zoning,category_code_description",
   );
   url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "market_value DESC");
   url.searchParams.set("f", "json");
   const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
   if (!res.ok) return null;
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
   };
-  return json.features?.[0]?.attributes ?? null;
+  const feats = json.features ?? [];
+  const valued = feats.find((f) => {
+    const v = num(readAttr(f.attributes, "market_value"));
+    return v != null && v > 0;
+  });
+  return valued?.attributes ?? feats[0]?.attributes ?? null;
 }
 
 async function lookupPhillyOpa(
@@ -1248,7 +1274,16 @@ async function lookupPhillyOpa(
           },
         ],
         acres: null,
-        landUse: readAttr(attrs, "zoning") != null ? String(readAttr(attrs, "zoning")) : null,
+        landUse: (() => {
+          const category = readAttr(attrs, "category_code_description");
+          if (category != null && String(category).trim()) {
+            return String(category).trim();
+          }
+          const zoning = readAttr(attrs, "zoning");
+          return zoning != null && String(zoning).trim()
+            ? String(zoning).trim()
+            : null;
+        })(),
         yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
         livingAreaSqft: sqft && sqft > 0 ? sqft : null,
         lastSalePriceUsd: sale && sale > 1 ? sale : null,
@@ -1407,15 +1442,26 @@ async function queryMaricopaByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `PHYSICAL_STREET_NUM='${parts.num}' AND UPPER(PHYSICAL_STREET_NAME) LIKE '%${stem}%'`;
+  const tokens = parts.name.split(" ").filter(Boolean);
+  const stem =
+    tokens.find((t) => !/^[NSEW]$/.test(t))?.replace(/'/g, "''") || "";
+  if (!stem) return null;
+  const dir = tokens.find((t) => /^[NSEW]$/.test(t));
+  const whereParts = [
+    `PHYSICAL_STREET_NUM='${parts.num.replace(/'/g, "''")}'`,
+    `UPPER(PHYSICAL_STREET_NAME) LIKE '%${stem}%'`,
+  ];
+  if (dir) {
+    whereParts.push(`UPPER(PHYSICAL_STREET_DIR)='${dir}'`);
+  }
+  const where = whereParts.join(" AND ");
   const url = new URL(
     "https://gis.mcassessor.maricopa.gov/arcgis/rest/services/Parcels/MapServer/0/query",
   );
   url.searchParams.set("where", where);
   url.searchParams.set(
     "outFields",
-    "APN,APN_DASH,PHYSICAL_ADDRESS,FCV_CUR,FCV_PREV,SALE_PRICE,SALE_DATE,LAND_SIZE,CONST_YEAR,DEED_NUMBER",
+    "APN,APN_DASH,PHYSICAL_ADDRESS,FCV_CUR,FCV_PREV,SALE_PRICE,SALE_DATE,LAND_SIZE,CONST_YEAR,DEED_NUMBER,PUC,CITY_ZONING,LIVING_SPACE",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "5");
@@ -1486,9 +1532,22 @@ async function lookupMaricopa(
           },
         ],
         acres: landSize && landSize > 0 ? landSize : null,
-        landUse: null,
+        landUse: (() => {
+          const pucRaw = readAttr(attrs, "PUC");
+          const puc = pucRaw != null ? String(pucRaw).trim() : "";
+          if (puc) return `PUC ${puc}`;
+          const zoning = readAttr(attrs, "CITY_ZONING");
+          return zoning != null &&
+            String(zoning).trim() &&
+            !/CONTACT LOCAL/i.test(String(zoning))
+            ? String(zoning).trim()
+            : null;
+        })(),
         yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
-        livingAreaSqft: null,
+        livingAreaSqft: (() => {
+          const living = num(readAttr(attrs, "LIVING_SPACE"));
+          return living && living > 0 ? living : null;
+        })(),
         lastSalePriceUsd: sale && sale > 0 ? sale : null,
         lastSaleDate: saleDate != null ? String(saleDate).slice(0, 10) : null,
         deedBook: readAttr(attrs, "DEED_NUMBER") != null ? String(readAttr(attrs, "DEED_NUMBER")) : null,
@@ -1498,7 +1557,7 @@ async function lookupMaricopa(
           : "https://mcassessor.maricopa.gov/",
         imapLabel: "Maricopa County Assessor parcel search",
         method:
-          "Address then point query on public Maricopa Assessor Parcels MapServer (gis.mcassessor.maricopa.gov).",
+          "Address then point query on public Maricopa Assessor Parcels MapServer (gis.mcassessor.maricopa.gov) with PUC land-use.",
         disclaimer:
           "Maricopa full cash value sketch — not a tax bill. Confirm with the Assessor / Treasurer for billing.",
       },
@@ -2816,6 +2875,156 @@ async function lookupFultonGa(
   }
 }
 
+const CHATHAM_GA_PARCELS_URL =
+  "https://pub.sagis.org/arcgis/rest/services/OpenData/Parcels/FeatureServer/27/query";
+const CHATHAM_GA_OUT_FIELDS =
+  "PIN,PropAddress_Full,PropAddress_Num,PropAddress_PreDir,PropAddress_StreetName,PropAddress_StreetType,FairMarketValue,FMV_Land,FMV_Building,Total_Assessment,Property_Use,Land_Use_1,Commercial_Cat,Acres,YearBuilt,Sale_Price,Sale_YY,Sale_MM,Sale_DD";
+
+async function queryChathamGaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter(Boolean);
+  const dir = tokens.find((t) => /^[NSEW]$/.test(t));
+  const stem =
+    tokens.find((t) => !/^[NSEW]$/.test(t))?.replace(/'/g, "''") || "";
+  if (!stem) return null;
+  const whereParts = [
+    `PropAddress_Num='${parts.num.replace(/'/g, "''")}'`,
+    `UPPER(PropAddress_StreetName) LIKE '%${stem}%'`,
+  ];
+  if (dir) {
+    whereParts.push(`UPPER(PropAddress_PreDir)='${dir}'`);
+  }
+  const url = new URL(CHATHAM_GA_PARCELS_URL);
+  url.searchParams.set("where", whereParts.join(" AND "));
+  url.searchParams.set("outFields", CHATHAM_GA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "FairMarketValue DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+function chathamGaLandUse(attrs: Record<string, unknown>): string | null {
+  const propUse = readAttr(attrs, "Property_Use");
+  if (propUse != null && String(propUse).trim()) {
+    return `Property use ${String(propUse).trim()}`;
+  }
+  const cat = readAttr(attrs, "Commercial_Cat");
+  if (cat != null && String(cat).trim()) {
+    const c = String(cat).trim();
+    if (/^RES$/i.test(c)) return "Residential";
+    return `Commercial category ${c}`;
+  }
+  const landUse = readAttr(attrs, "Land_Use_1");
+  return landUse != null && String(landUse).trim()
+    ? String(landUse).trim()
+    : null;
+}
+
+async function lookupChathamGa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Chatham County GA / SAGIS Parcel Digest (OpenData)";
+  try {
+    const attrs =
+      (await queryChathamGaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CHATHAM_GA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Chatham County / Savannah parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const pinStr = pin != null ? String(pin).trim() : null;
+    const situs = readAttr(attrs, "PropAddress_Full");
+    const market = num(readAttr(attrs, "FairMarketValue"));
+    const assessed = num(readAttr(attrs, "Total_Assessment"));
+    const acres = num(readAttr(attrs, "Acres"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const sale = num(readAttr(attrs, "Sale_Price"));
+    const sy = num(readAttr(attrs, "Sale_YY"));
+    const sm = num(readAttr(attrs, "Sale_MM"));
+    const sd = num(readAttr(attrs, "Sale_DD"));
+    const saleDate =
+      sy != null && sm != null && sd != null && sy > 1900
+        ? `${Math.round(sy)}-${String(Math.round(sm)).padStart(2, "0")}-${String(Math.round(sd)).padStart(2, "0")}`
+        : null;
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Chatham",
+        regionCode: "GA",
+        parcelId: pinStr,
+        situsAddress: situs != null ? String(situs).trim() : null,
+        assessedUsd: assessedUsd ?? marketUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: 2025,
+        history: [
+          {
+            year: 2025,
+            assessedUsd: assessedUsd ?? marketUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? "Chatham/SAGIS FairMarketValue (Parcel Digest) — educational Assessed Just Value headline; not a listing price."
+                : "Chatham parcel matched; FairMarketValue unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: chathamGaLandUse(attrs),
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale && sale > 100 ? Math.round(sale) : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: pinStr
+          ? `https://www.chathamcountyga.gov/`
+          : "https://pub.sagis.org/",
+        imapLabel: pinStr
+          ? `Chatham / SAGIS parcel ${pinStr}`
+          : "Chatham County SAGIS Parcel Digest",
+        method:
+          "Address (PropAddress_Num + StreetName) then point query on SAGIS OpenData Parcels FeatureServer/27 Parcel Digest 2025 (FairMarketValue + Property_Use).",
+        disclaimer:
+          "Chatham/SAGIS Parcel Digest values are for tax assessment education — not a listing price, appraisal, or insurance quote. Confirm with the Chatham County Board of Assessors.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Chatham County parcel request failed",
+    };
+  }
+}
+
 const FRANKLIN_OH_PARCELS_URL =
   "https://gis.franklincountyohio.gov/hosting/rest/services/ParcelFeatures/Parcel_Features_WebMercator/FeatureServer/0/query";
 
@@ -3393,7 +3602,7 @@ async function queryWakeByAddress(
   );
   url.searchParams.set(
     "outFields",
-    "PIN_NUM,REID,SITE_ADDRESS,TOTAL_VALUE_ASSD,LAND_VAL,BLDG_VAL,TOTSALPRICE,SALE_DATE,YEAR_BUILT,HEATEDAREA,DEED_ACRES,DEED_BOOK,DEED_PAGE,CITY_DECODE",
+    "PIN_NUM,REID,SITE_ADDRESS,TOTAL_VALUE_ASSD,LAND_VAL,BLDG_VAL,TOTSALPRICE,SALE_DATE,YEAR_BUILT,HEATEDAREA,DEED_ACRES,DEED_BOOK,DEED_PAGE,CITY_DECODE,TYPE_USE_DECODE,LAND_CLASS_DECODE,TYPE_AND_USE,LAND_CLASS",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "1");
@@ -3663,7 +3872,16 @@ async function lookupWake(
           },
         ],
         acres,
-        landUse: null,
+        landUse: (() => {
+          const landClass = readAttr(attrs, "LAND_CLASS_DECODE");
+          if (landClass != null && String(landClass).trim()) {
+            return String(landClass).trim();
+          }
+          const typeUse = readAttr(attrs, "TYPE_USE_DECODE");
+          return typeUse != null && String(typeUse).trim()
+            ? String(typeUse).trim()
+            : null;
+        })(),
         yearBuilt: yearBuilt != null ? Math.round(yearBuilt) : null,
         livingAreaSqft: heated,
         lastSalePriceUsd: sale && sale > 100 ? sale : null,
@@ -3675,7 +3893,7 @@ async function lookupWake(
           : "https://www.wake.gov/departments-government/tax-administration",
         imapLabel: "Wake County Real Estate / Tax Administration",
         method:
-          "Address then point query on Wake Property/Parcels MapServer (SITE_ADDRESS / TOTAL_VALUE_ASSD).",
+          "Address then point query on Wake Property/Parcels MapServer (SITE_ADDRESS / TOTAL_VALUE_ASSD + LAND_CLASS_DECODE).",
         disclaimer:
           "Wake TOTAL_VALUE_ASSD is county assessed value for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with Wake County Tax Administration.",
       },
@@ -3695,7 +3913,7 @@ const CUYAHOGA_PARCELS_TABLE =
   "https://gis.cuyahogacounty.gov/server/rest/services/CCFO/Parcel_Fabric_Taxparcels/FeatureServer/1/query";
 
 const CUYAHOGA_OUT_FIELDS =
-  "parcel_id,par_addr_all,tax_market_total,tax_assessed_total,homestead_assessed_value,homestead_market_value,parcel_year,last_transfer_date,last_sales_amount,parcel_acreage,parcel_owner,certified_tax_total";
+  "parcel_id,par_addr_all,tax_market_total,tax_assessed_total,homestead_assessed_value,homestead_market_value,parcel_year,last_transfer_date,last_sales_amount,parcel_acreage,parcel_owner,certified_tax_total,tax_luc_description,prop_class_desc,zoning_use,total_com_use_area";
 
 function cuyahogaHasValues(attrs: Record<string, unknown> | null | undefined): boolean {
   if (!attrs) return false;
@@ -3925,9 +4143,21 @@ async function lookupCuyahoga(
           },
         ],
         acres,
-        landUse: null,
+        landUse: (() => {
+          const luc = readAttr(attrs, "tax_luc_description");
+          if (luc != null && String(luc).trim()) return String(luc).trim();
+          const zoning = readAttr(attrs, "zoning_use");
+          if (zoning != null && String(zoning).trim()) return String(zoning).trim();
+          const propClass = readAttr(attrs, "prop_class_desc");
+          return propClass != null && String(propClass).trim()
+            ? String(propClass).trim()
+            : null;
+        })(),
         yearBuilt: null,
-        livingAreaSqft: null,
+        livingAreaSqft: (() => {
+          const com = num(readAttr(attrs, "total_com_use_area"));
+          return com && com > 0 ? com : null;
+        })(),
         lastSalePriceUsd: sale && sale > 100 ? sale : null,
         lastSaleDate: saleDate,
         deedBook: null,
@@ -5101,7 +5331,14 @@ async function lookupDuPageIl(
           },
         ],
         acres: acres != null && acres > 0 ? acres : null,
-        landUse: readAttr(attrs, "PROPCLASS") != null ? String(readAttr(attrs, "PROPCLASS")) : null,
+        landUse: (() => {
+          const propClass = readAttr(attrs, "PROPCLASS");
+          if (propClass == null || !String(propClass).trim()) return null;
+          const raw = String(propClass).trim();
+          return /^EX$/i.test(raw) || /^\d{3}$/.test(raw)
+            ? `Class ${raw}`
+            : raw;
+        })(),
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
@@ -5111,9 +5348,9 @@ async function lookupDuPageIl(
         imapUrl: "https://www.dupagecounty.gov/government/departments/supervisor_of_assessments/",
         imapLabel: idStr ? `DuPage PIN ${idStr}` : "DuPage Assessment",
         method:
-          "PROPSTNAME address then point query on AssessmentParcels2024_RealEstateFile2024 (FCVTOTAL).",
+          "PROPSTNAME address then point query on AssessmentParcels2024_RealEstateFile2024 (FCVTOTAL + PROPCLASS).",
         disclaimer:
-          "DuPage FCVTOTAL is fair cash value for assessment — not a listing price or appraisal quote. Confirm with the Supervisor of Assessments. Cook County GIS remains separately blocked.",
+          "DuPage FCVTOTAL is fair cash value for assessment — not a listing price or appraisal quote. Confirm with the Supervisor of Assessments. Cook County Assessor open-data (Socrata) covers City of Chicago when GIS times out.",
       },
     };
   } catch (e) {
@@ -5121,6 +5358,164 @@ async function lookupDuPageIl(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "DuPage County parcel request failed",
+    };
+  }
+}
+
+/** Cook County Assessor open data (Socrata) — gis12 MapServer remains timeout-blocked. */
+const COOK_IL_PARCEL_UNIVERSE_URL =
+  "https://datacatalog.cookcountyil.gov/resource/pabr-t5kh.json";
+const COOK_IL_ASSESSED_VALUES_URL =
+  "https://datacatalog.cookcountyil.gov/resource/uzyt-m557.json";
+
+function cookIlClassLandUse(classCode: string | null | undefined): string | null {
+  if (!classCode?.trim()) return null;
+  const raw = classCode.trim().toUpperCase();
+  return `Class ${raw}`;
+}
+
+async function lookupCookIl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Cook County Assessor Parcel Universe + Assessed Values (Socrata)";
+  try {
+    const delta = 0.00045; // ~50m box around geocode
+    const universeUrl = new URL(COOK_IL_PARCEL_UNIVERSE_URL);
+    universeUrl.searchParams.set(
+      "$select",
+      "pin,class,lat,lon,chicago_community_area_name,township_name,year",
+    );
+    universeUrl.searchParams.set(
+      "$where",
+      `lat between ${lat - delta} and ${lat + delta} and lon between ${lng - delta} and ${lng + delta}`,
+    );
+    universeUrl.searchParams.set("$limit", "12");
+    const universeRes = await fetch(universeUrl.toString(), {
+      next: { revalidate: 86400 },
+    });
+    if (!universeRes.ok) {
+      return {
+        status: "unavailable",
+        source,
+        note: `Cook Assessor Socrata universe HTTP ${universeRes.status}.`,
+      };
+    }
+    const universe = (await universeRes.json()) as Array<{
+      pin?: string;
+      class?: string;
+      lat?: string;
+      lon?: string;
+      chicago_community_area_name?: string;
+      township_name?: string;
+      year?: string;
+    }>;
+    if (!Array.isArray(universe) || universe.length === 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cook County Assessor parcel matched this point (Socrata universe).",
+      };
+    }
+    const scored = universe
+      .map((row) => {
+        const rLat = Number(row.lat);
+        const rLng = Number(row.lon);
+        const dist =
+          Number.isFinite(rLat) && Number.isFinite(rLng)
+            ? (rLat - lat) ** 2 + (rLng - lng) ** 2
+            : Number.POSITIVE_INFINITY;
+        return { row, dist };
+      })
+      .sort((a, b) => a.dist - b.dist);
+    const best = scored[0]?.row;
+    const pin = best?.pin?.trim() || null;
+    if (!pin) {
+      return {
+        status: "unavailable",
+        source,
+        note: "Cook Assessor universe row missing PIN.",
+      };
+    }
+
+    const valuesUrl = new URL(COOK_IL_ASSESSED_VALUES_URL);
+    valuesUrl.searchParams.set("$where", `pin='${pin.replace(/'/g, "''")}'`);
+    valuesUrl.searchParams.set("$order", "year DESC");
+    valuesUrl.searchParams.set("$limit", "1");
+    const valuesRes = await fetch(valuesUrl.toString(), {
+      next: { revalidate: 86400 },
+    });
+    let assessed: number | null = null;
+    let valuationYear: number | null = null;
+    let classCode = best.class ?? null;
+    if (valuesRes.ok) {
+      const values = (await valuesRes.json()) as Array<{
+        year?: string;
+        class?: string;
+        mailed_tot?: string;
+        certified_tot?: string;
+        board_tot?: string;
+      }>;
+      const v = values[0];
+      if (v) {
+        classCode = v.class ?? classCode;
+        valuationYear = num(v.year);
+        assessed =
+          num(v.board_tot) ?? num(v.certified_tot) ?? num(v.mailed_tot);
+      }
+    }
+
+    const market =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cook",
+        regionCode: "IL",
+        parcelId: pin,
+        situsAddress: address.split(",").slice(0, 3).join(",").trim() || null,
+        assessedUsd: market,
+        taxableUsd: market,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: valuationYear != null ? Math.round(valuationYear) : null,
+        history: [
+          {
+            year: valuationYear != null ? Math.round(valuationYear) : null,
+            assessedUsd: market,
+            taxableUsd: market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `Cook Assessor mailed/certified/board total for PIN ${pin} (class ${classCode ?? "—"}) — educational, not a listing price.`
+                : `Cook Assessor PIN ${pin} matched (class ${classCode ?? "—"}); assessed total unavailable or $0 (often exempt).`,
+          },
+        ],
+        acres: null,
+        landUse: cookIlClassLandUse(classCode),
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: `https://www.cookcountyassessor.com/pin/${encodeURIComponent(pin)}`,
+        imapLabel: `Cook County Assessor PIN ${pin}`,
+        method:
+          "Cook Assessor open-data Socrata: nearest Parcel Universe (pabr-t5kh) by lat/lon, then Assessed Values (uzyt-m557) by PIN. gis12 MapServer remains timeout-blocked from this host.",
+        disclaimer:
+          "Cook Assessor open-data assessed totals are for tax assessment — not a listing price or appraisal quote. Confirm with the Cook County Assessor. Class codes drive commercial vs residential educational sketches.",
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Cook County Assessor request failed",
     };
   }
 }
@@ -9656,6 +10051,16 @@ export async function lookupParcelTax(input: {
   }
 
   if (input.regionCode === "IL") {
+    const cookHint =
+      input.address.toUpperCase().includes("CHICAGO") ||
+      /\b606\d{2}\b/.test(input.address) ||
+      (input.lng >= -88.3 &&
+        input.lng <= -87.3 &&
+        input.lat >= 41.4 &&
+        input.lat <= 42.2);
+    if (cookHint) {
+      return lookupCookIl(input.lat, input.lng, input.address);
+    }
     return lookupDuPageIl(input.lat, input.lng, input.address);
   }
 
@@ -9967,6 +10372,21 @@ export async function lookupParcelTax(input: {
         input.lat <= 45.7));
   if (multnomahHint) {
     return lookupMultnomahOr(input.lat, input.lng, input.address);
+  }
+
+  const chathamHint =
+    input.regionCode === "GA" &&
+    (county.includes("CHATHAM") ||
+      addr.includes("SAVANNAH") ||
+      addr.includes("TYBEE") ||
+      addr.includes("POOLER") ||
+      /\b3140[0-9]\b/.test(addr) ||
+      (input.lng >= -81.4 &&
+        input.lng <= -80.8 &&
+        input.lat >= 31.8 &&
+        input.lat <= 32.3));
+  if (chathamHint) {
+    return lookupChathamGa(input.lat, input.lng, input.address);
   }
 
   const fultonHint =

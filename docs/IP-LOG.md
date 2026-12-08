@@ -1864,3 +1864,38 @@ Final verification pass locked nine markets as permanently documented-none. Soft
 ### Smoke
 
 Local 47/47; temp host FL Avenue A + AS Pago Pago HTTP 200 with AS `not published` emptyHints.
+
+## 2026-12-07 — Nationwide commercial land-use gate (median / HOI / closing / utilities)
+
+### Original / adapters
+
+| Path | Role |
+|------|------|
+| `src/lib/data/utilities.ts` | Expanded `classifyAssessorLandUse` for AZ PUC majors, IL class codes, GA Property_Use letters, Philly OFFICES, Wake SINGLFAM/OFFC/COMM, EXEMPT |
+| `src/lib/data/parcel-tax.ts` | Wire landUse: Maricopa PUC, Philly `category_code_description`, Wake LAND_CLASS/TYPE_USE, Cuyahoga luc/zoning, Miami DOR_DESC; new **Chatham/SAGIS** GA digest + **Cook Assessor Socrata** IL; Philly/Maricopa street-stem fix (skip N/S/E/W) |
+| `src/lib/report.ts` | (prior) commercial parcel withholds residential median, HOI, closing; utilities occupancy class |
+
+### Data-sourcing methods
+
+- **Chatham GA:** SAGIS `OpenData/Parcels` FeatureServer/27 Parcel Digest 2025 — `FairMarketValue` + `Property_Use` (R*/C*/I*/E*).
+- **Cook IL:** Assessor open-data Socrata `pabr-t5kh` (universe by lat/lon) + `uzyt-m557` (assessed totals by PIN); gis12 MapServer still timeout-blocked.
+- **Maricopa AZ:** Assessor Parcels MapServer `PUC` (ADOR property use code) → `PUC ####` classifier tokens.
+- **Philly PA:** OPA `category_code_description` preferred over zoning; address query orders by `market_value DESC` and skips lone direction stems.
+
+### Premium / educational sketches
+
+Commercial assessor land use → residential educational median, homeowners insurance estimate, and closing-cost estimate marked **not applicable**; utilities use commercial planning envelopes (prior formula; occupancy gate applied nationwide via adapters).
+
+### Smoke (priority commercial suite)
+
+| Market | Parcel landUse | Gate |
+|--------|----------------|------|
+| TN 305 Broadway | RESTURANT/CAFETERIA | COMMERCIAL-GATE |
+| TN 222 2nd Ave | OFFICE BLDG… | COMMERCIAL-GATE |
+| FL Sarasota Ringling | DTE | COMMERCIAL-GATE |
+| GA Savannah Bay | Property use E1 | COMMERCIAL-GATE |
+| IL Chicago Wacker | Class EX | COMMERCIAL-GATE |
+| AZ Phoenix Washington | PUC 9720 | COMMERCIAL-GATE |
+| PA 1 S Broad | OFFICES | COMMERCIAL-GATE |
+| CO Bannock / TX Marilla / CA Market / SC Meeting | commercial text | COMMERCIAL-GATE |
+| OK Walker (control) | Residential | RESIDENTIAL |
