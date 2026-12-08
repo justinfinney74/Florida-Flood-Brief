@@ -184,10 +184,10 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Assessor live (50 states + DC):** AK, AL, AR, AZ, CA, CO, CT, DE, FL, GA, **HI (+Honolulu ASMTGIS)**, IA, ID, IN, **KY (+Boone PVA)**, KS, LA, MA, MD, **ME (+GeoLibrary ADB)**, MI, MN, MO, MS, **MT (+DNRC)**, NC, **ND (+Fargo)**, NE, **NH (+Manchester)**, NJ, NM, NV, NY, OH, OK, OR, PA, RI, SC, **SD (+Minnehaha)**, TN, TX, UT, VA, VT, WA, WI, **WV (+Kanawha)**, **WY (+DOR 2026)** + **DC OTR**  
 - **Local evac polygons (39):** AK, AL, **AZ (DEMA Emergency Evacuation Zones)**, CA, **CO (El Paso / Gilpin / San Juan)**, CT, **DC (HSEMA block-group routes)**, DE, FL, GA, **GU (GovGuamGIS tsunami)**, HI, **ID (Boise County)**, LA, MA, MD, **ME (MEMA Know Your Zone)**, **MI (MSP SEOC nuclear EPZ)**, **MN (Arrowhead counties)**, **MO (Callaway EPZ subareas)**, **MP (PCRP tsunami)**, MS, NJ, NY, NC, **OH (Davis-Besse EPZ)**, OR, **PA (PEMA Nuclear EPZ)**, **PR (tsunami desalojo)**, RI, SC, **TN (TEMA SQN/WBN/ORR)**, TX, **UT (Davis/Draper/UFA)**, VA, **VI (USVI_Tsunami)**, WA, **WI (WEM Point Beach EPZ)**, **WY (Washakie)**  
 - **Full parity (both):** AK, AL, **AR**, **AZ**, CA, **CO**, CT, **DC**, DE, FL, GA, **GU**, **HI**, **ID**, **IL**, **KS**, LA, MA, MD, **ME**, **MI**, **MN**, **MO**, MS, **NE**, **NH**, NJ, NY, NC, **OH**, OR, **PA**, **PR**, RI, SC, **TN**, TX, **UT**, VA, **VI**, WA, **WI**, **WY** (43). MP local-evac ✓ · assessor ✗.  
-- **Next (one market at a time):** **IN** → KY → MT → ND → NM → NV → OK → SD → VT → WV → AS → MP  
+- **Next (one market at a time):** **AS** → MP  
 - **Blocked/deferred:** **IA local-evac TLS-blocked** on `eoc.iowa.gov` (no SSL bypass; no AGO alternate); **IN/KY/MT/ND/NM/NV/OK/SD/WV documented-none**; Cook IL timeout/404 (DuPage flagship); **AS local-evac documented-none + assessor open**; **MP tenure/lot parcels only**; Shelby TN Cloudflare; Travis no values; **PR SIGEJP geometry download parked**; Sedgwick KS WAF; Fayette/Jefferson KY GIS no values (Boone flagship); **VT parked pending polygons**; counsel 68; Vercel 54; secrets 27  
 - **Persistence:** plan-runner + `real-estate-plan-auto-advance` (timer push; no poll)  
-- **Last updated:** 2026-12-07 ~22:11 America/Toronto · AR ✓; IA TLS-blocked; next **IN**; **43**/56; **13** incomplete  
+- **Last updated:** 2026-12-07 ~22:14 America/Toronto · MT→WV documented-none/parked; next **AS**; **43**/56; **13** incomplete  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market
 
 ## Full-parity backlog (assessor still needed)

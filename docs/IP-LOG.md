@@ -7,6 +7,29 @@
 
 ---
 
+## 2026-12-07 — MT→WV remaining-14 deepen · documented-none
+
+Assessor live where previously wired. No new official community/EPZ FeatureServers under standard TLS:
+
+| State | Finding |
+|-------|---------|
+| **MT** | Routes / wildfire PODs / out-of-state KYZ only |
+| **ND** | Cass MN false positive only |
+| **NM** | Los Alamos routes only; no WIPP EPZ FS |
+| **NV** | Nevada County **CA** Zonehaven only |
+| **OK** | No OEM/community zone FS (EPA incident disallowed) |
+| **SD** | No Sioux Falls/Pennington/SDOEM zone FS |
+| **VT** | Still no VEM/VY polygons — **parked** |
+| **WV** | No Kanawha/WVEM zone FS |
+
+Keep `evac: none`. Do not invent from NFHL/routes/shelters/inundation.
+
+## 2026-12-07 — IN + KY remaining-14 deepen · documented-none
+
+**IN:** Assessor Marion live. No IDHS/Indy/Lake/Porter public community or EPZ FeatureServer (Indy flood-rescue 500-yr still disallowed).  
+**KY:** Assessor Boone live. No KYEM/LOJIC/Paducah public community or EPZ FeatureServer (Applegate Superfund still disallowed).  
+Keep both `evac: none`.
+
 ## 2026-12-07 — IA local-evac · still TLS-blocked (no safe AGO alternate)
 
 **Assessor:** Polk live. **Local-evac:** `eoc.iowa.gov` REP subareas remain the only statewide candidate and still fail standard TLS — **no SSL bypass**. Fresh AGO/geodata search: no public DAEC/QCNS/FCNS or HSEMD zone FeatureServer with valid TLS. Butler KYZ templates still empty. Keep `evac: none` / TLS-blocked.
