@@ -122,7 +122,7 @@ export async function POST(req: Request) {
       },
       {
         id: "closing",
-        label: "Closing costs",
+        label: "Closing Cost Estimate",
         ready:
           report.closingCosts?.status !== "unavailable" &&
           report.closingCosts?.data?.applicableToParcel !== false &&

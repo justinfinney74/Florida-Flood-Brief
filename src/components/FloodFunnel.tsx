@@ -1441,7 +1441,7 @@ function ClosingCostsSection({
     return (
       <Section
         id="report-section-closing"
-        title="Closing costs estimate (educational)"
+        title="Closing Cost Estimate"
         status={closingCosts.status}
         statusText={data?.applicableToParcel === false ? "not applicable" : undefined}
       >
@@ -1464,7 +1464,7 @@ function ClosingCostsSection({
   return (
     <Section
       id="report-section-closing"
-      title="Closing costs estimate (educational)"
+      title="Closing Cost Estimate"
       status={closingCosts.status}
     >
       <p className="text-sm text-[#9bb0b8]">
