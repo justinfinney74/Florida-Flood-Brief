@@ -7,6 +7,10 @@
 
 ---
 
+## 2026-12-07 — WV local-evac deepen · documented-none
+
+**Assessor:** Kanawha live. **Local-evac:** No Kanawha/Charleston/WVEM public community or EPZ zone FeatureServer (prior SC Charleston route false positives remain disallowed). Keep `evac: none`.
+
 ## 2026-12-07 — VT local-evac · still parked
 
 **Assessor:** VCGI live. **Local-evac:** VEM/VCGI AGO re-search — no official Vermont evacuation-zone FeatureServer. Remains **parked** (do not proxy NFHL/dam inundation).
