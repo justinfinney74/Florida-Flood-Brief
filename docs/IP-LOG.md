@@ -7,6 +7,23 @@
 
 ---
 
+## 2026-12-07 — KY→WV remaining-16 revisit · documented-none batch
+
+Re-audited AGO for public community / EPZ planning polygons. Assessors remain live. Keep `evac: none`; do not invent.
+
+| State | Finding |
+|-------|---------|
+| **KY** | EPA Applegate Superfund SIP/evac ≠ community planning zones |
+| **MT** | Routes / Lolo Peak incident only — no community zone FeatureServer |
+| **ND** | Cass County MN false positive only |
+| **NE** | Cooper letter wedges / buffers only — no subarea FeatureServer |
+| **NM** | Los Alamos routes/shelters; Bernalillo CWPP ≠ evacuation zones |
+| **NV** | Nevada County **CA** Genasys false positives only |
+| **OK** | OFS fire warnings / EPA incident only |
+| **SD** | No Sioux Falls / Pennington / Genasys community zone FeatureServer |
+| **VT** | Still no official evacuation polygons (parked) |
+| **WV** | Charleston hits are SC hurricane routes |
+
 ## 2026-12-07 — KS KDEM Wolf Creek EPZ subzones (remaining-16)
 
 ### Original code / data-sourcing
