@@ -1,5 +1,6 @@
 import { fetchArcGisJson, queryArcGisPoint, readAttr } from "./arcgis";
 import type { ParcelTaxRecord, ParcelTaxYear, SourceResult } from "../types";
+import { pickLegalDescription, pickOwnerName } from "./parcel-public-fields";
 import {
   applyDiscoveredTaxBill,
   discoverTaxBill,
@@ -144,6 +145,8 @@ async function lookupSarasota(
           "Point/address query against Sarasota ParcelHosted FeatureServer (JUST/ASSD/TXBL + HYPERLINK).",
         disclaimer:
           "Public appraisal roll — not a tax bill. Annual tax due is set by the tax collector using millage and exemptions; amount not published on this GIS layer. Last sale belongs in Property history when present.",
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -10040,6 +10043,8 @@ async function lookupManatee(
           : "Address then point query on Manatee open General FeatureServer parcels (PRIMARY_ADDRESS / JUSTVAL). Tax bill lookup against the Tax Collector returned no published amount.",
         disclaimer:
           "Manatee JUSTVAL is assessed just value — not a listing price or appraisal. Tax amounts come from the Manatee County Tax Collector when published and are educational, not a payoff quote. Confirm with the Property Appraiser / Tax Collector.",
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
