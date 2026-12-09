@@ -4337,6 +4337,243 @@ async function lookupPuebloCo(
   }
 }
 
+/** Jefferson County CO (Jeffco) Parcel — TOTACTVAL + up to 4 SLSAMT/SLSDT slots. */
+const JEFFCO_CO_PARCELS_URL =
+  "https://services1.arcgis.com/aZEZgA7GEh819dvL/arcgis/rest/services/Parcel/FeatureServer/21/query";
+const JEFFCO_CO_OUT_FIELDS =
+  "PARCELID,AIN,OWNNAM,OWNNAM2,PRPADDRESS,PRPCTYNAM,PRPZIP5,PRPSTRNUM,PRPSTRNAM,PRPSTRTYP,TOTACTVAL,TOTACTLNDV,TOTACTIMPV,ASMASDTOT,VALACT,SLSAMT,SLSDT,SLSAMT2,SLSDT2,SLSAMT3,SLSDT3,SLSAMT4,SLSDT4,DOCNBR,DEDTYP,STTYRBLT,STTBSTAREA,TOTACR,URL";
+
+function jeffcoCoSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  // MMDDYYYY
+  if (/^\d{8}$/.test(s)) {
+    const mm = s.slice(0, 2);
+    const dd = s.slice(2, 4);
+    const yyyy = s.slice(4, 8);
+    const y = Number(yyyy);
+    if (y >= 1950 && y <= 2100) return `${yyyy}-${mm}-${dd}`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  return null;
+}
+
+async function queryJeffcoCoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `PRPSTRNUM='${parts.num.padStart(5, "0")}' AND UPPER(PRPSTRNAM) LIKE '%${stem}%'`;
+  const url = new URL(JEFFCO_CO_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", JEFFCO_CO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (!feats.length) {
+    // try unpadded street number
+    const where2 = `PRPSTRNUM='${parts.num}' AND UPPER(PRPSTRNAM) LIKE '%${stem}%'`;
+    url.searchParams.set("where", where2);
+    const res2 = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res2.ok) return null;
+    const json2 = (await res2.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+    };
+    return json2.features?.[0]?.attributes ?? null;
+  }
+  return feats[0]?.attributes ?? null;
+}
+
+function jeffcoCoSaleSlots(
+  attrs: Record<string, unknown>,
+): Array<{
+  id: string;
+  dateLabel: string | null;
+  amountUsd: number | null;
+  grantor: null;
+  grantee: string | null;
+  deedRef: string | null;
+  source: string;
+}> {
+  const owner = pickOwnerName(attrs) || readAttr(attrs, "OWNNAM");
+  const out: Array<{
+    id: string;
+    dateLabel: string | null;
+    amountUsd: number | null;
+    grantor: null;
+    grantee: string | null;
+    deedRef: string | null;
+    source: string;
+  }> = [];
+  const slots: Array<{ i: number; amt: string; dt: string; doc?: string; typ?: string }> = [
+    { i: 1, amt: "SLSAMT", dt: "SLSDT", doc: "DOCNBR", typ: "DEDTYP" },
+    { i: 2, amt: "SLSAMT2", dt: "SLSDT2" },
+    { i: 3, amt: "SLSAMT3", dt: "SLSDT3" },
+    { i: 4, amt: "SLSAMT4", dt: "SLSDT4" },
+  ];
+  for (const slot of slots) {
+    const amount = num(readAttr(attrs, slot.amt));
+    const dateLabel = jeffcoCoSaleDate(readAttr(attrs, slot.dt));
+    if ((amount == null || amount <= 0) && !dateLabel) continue;
+    const doc = slot.doc ? readAttr(attrs, slot.doc) : null;
+    const typ = slot.typ ? readAttr(attrs, slot.typ) : null;
+    out.push({
+      id: `jeffco-sale-${slot.i}`,
+      dateLabel,
+      amountUsd: amount != null && amount > 0 ? Math.round(amount) : null,
+      grantor: null,
+      grantee: slot.i === 1 && owner != null ? String(owner).trim() : null,
+      deedRef:
+        doc != null && String(doc).trim()
+          ? `${typ != null && String(typ).trim() ? String(typ).trim() + " " : ""}${String(doc).trim()}`
+          : null,
+      source: "Jefferson CO Parcel SLSAMT/SLSDT",
+    });
+  }
+  return out;
+}
+
+async function lookupJeffcoCo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Jefferson County CO Parcel (Jeffco)";
+  try {
+    const attrs =
+      (await queryJeffcoCoByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JEFFCO_CO_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Jefferson County CO parcel matched this address/point.",
+      };
+    }
+    const parcelId =
+      readAttr(attrs, "PARCELID") ?? readAttr(attrs, "AIN");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const market =
+      num(readAttr(attrs, "TOTACTVAL")) ?? num(readAttr(attrs, "VALACT"));
+    const land = num(readAttr(attrs, "TOTACTLNDV"));
+    const impr = num(readAttr(attrs, "TOTACTIMPV"));
+    const assessed = num(readAttr(attrs, "ASMASDTOT"));
+    const owner =
+      pickOwnerName(attrs) ||
+      readAttr(attrs, "OWNNAM") ||
+      readAttr(attrs, "OWNNAM2");
+    const situs =
+      readAttr(attrs, "PRPADDRESS") ||
+      [
+        readAttr(attrs, "PRPSTRNUM"),
+        readAttr(attrs, "PRPSTRNAM"),
+        readAttr(attrs, "PRPSTRTYP"),
+        readAttr(attrs, "PRPCTYNAM"),
+        readAttr(attrs, "PRPZIP5"),
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .map(String)
+        .join(" ");
+    const sales = jeffcoCoSaleSlots(attrs);
+    const last = sales[0];
+    const yearBuilt = num(readAttr(attrs, "STTYRBLT"));
+    const sqft = num(readAttr(attrs, "STTBSTAREA"));
+    const acres = num(readAttr(attrs, "TOTACR"));
+    const imap = readAttr(attrs, "URL");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Jefferson",
+        regionCode: "CO",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs).trim() : null,
+        assessedUsd: assessed ?? market,
+        taxableUsd: assessed ?? market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed ?? market,
+            taxableUsd: assessed ?? market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `Jeffco TOTACTVAL${land != null || impr != null ? ` (land ${land ?? "—"} / imp ${impr ?? "—"})` : ""} — educational Assessed Just Value; not a listing price.`
+                : "Jeffco parcel matched; actual value unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: last?.amountUsd ?? null,
+        lastSaleDate: last?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          imap != null && String(imap).startsWith("http")
+            ? String(imap)
+            : "https://propertysearch.jeffco.us/",
+        imapLabel: "Jefferson County Property Search",
+        method:
+          "Address/point on Jeffco Parcel FeatureServer/21 — TOTACTVAL + up to four SLSAMT/SLSDT sold-history slots.",
+        disclaimer:
+          "Jefferson County CO actual/assessed values and recorded sales are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with Jeffco Assessor.",
+        ownerName: owner != null ? String(owner).trim() : null,
+        legalDescription: null,
+        ownershipHistory: sales.length
+          ? sales
+          : owner != null
+            ? [
+                {
+                  id: "jeffco-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: String(owner).trim(),
+                  deedRef: null,
+                  source: "Jeffco OWNNAM",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Jefferson County CO parcel request failed",
+    };
+  }
+}
+
 /** Boulder County CO CamaView — ParcelPropertyView + ParcelValueView. */
 const BOULDER_CO_PROP_URL =
   "https://maps.bouldercounty.org/arcgis/rest/services/CamaView/ParcelPropertyView/MapServer/0/query";
@@ -31797,6 +32034,31 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.3));
   if (boulderCoHint) {
     return lookupBoulderCo(input.lat, input.lng, input.address);
+  }
+
+  const jeffcoCoHint =
+    input.regionCode === "CO" &&
+    (county.includes("JEFFERSON") ||
+      addr.includes("LAKEWOOD") ||
+      addr.includes("ARVADA") ||
+      addr.includes("WHEAT RIDGE") ||
+      addr.includes("GOLDEN") ||
+      addr.includes("LITTLETON") ||
+      addr.includes("EDGEWATER") ||
+      addr.includes("WESTMINSTER") ||
+      /\b8000[2-5]\b/.test(addr) ||
+      /\b8021[4-5]\b/.test(addr) ||
+      /\b8022[6-8]\b/.test(addr) ||
+      /\b8040[1]\b/.test(addr) ||
+      (input.lng >= -105.4 &&
+        input.lng <= -105.0 &&
+        input.lat >= 39.55 &&
+        input.lat <= 39.95 &&
+        !county.includes("DENVER") &&
+        !county.includes("ARAPAHOE") &&
+        !county.includes("BOULDER")));
+  if (jeffcoCoHint) {
+    return lookupJeffcoCo(input.lat, input.lng, input.address);
   }
 
   const kingHint =

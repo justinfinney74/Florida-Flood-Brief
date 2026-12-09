@@ -3069,3 +3069,16 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Jefferson County CO Jeffco Parcel multi-sale
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJeffcoCo` (TOTACTVAL + SLSAMT/SLSDT ×4) |
+
+### Data-sourcing methods
+- Jeffco Parcel FeatureServer/21 — TOTACTVAL/ASMASDTOT + up to four sale amount/date slots (SLSAMT/SLSDT) + OWNNAM/PRPADDRESS (#3+#4 deepen).
+
+### Premium / scoring
+No formula change.
