@@ -3245,3 +3245,15 @@ No formula change.
 
 ### Data-sourcing methods
 - Dauphin `DC_Parcels` FeatureServer — `land`/`building` + `last_name`/`first_name` + house#/street situs; no sale consideration on layer.
+
+## 2026-12-09 — TX Galveston NAME + DC OWNERNAME/SALEPRICE wiring
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Galveston outFields include `NAME`/`LEGAL`; DC outFields include `OWNERNAME`/`OWNNAME2` + sale rows; NW/SE quadrant ranking |
+| `src/lib/data/parcel-public-fields.ts` | Add `NAME` / `OWNNAME2` to owner key list |
+
+### Data-sourcing methods
+- Galveston city Parcel FS — `NAME` owner (sale amounts not on layer).
+- DC OTR Owner Polygons — `OWNERNAME` + `SALEPRICE`/`SALEDATE`.

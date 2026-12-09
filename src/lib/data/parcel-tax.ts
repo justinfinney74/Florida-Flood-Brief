@@ -809,7 +809,7 @@ async function queryGalvestonByAddress(
   url.searchParams.set("where", where);
   url.searchParams.set(
     "outFields",
-    "XREF,ID,PARID,SITUS,VAL_TOT,VAL_LAND,VAL_IMP,YearBuilt,ACRES,LANDUSE",
+    "XREF,ID,PARID,SITUS,NAME,LEGAL,VAL_TOT,VAL_LAND,VAL_IMP,YearBuilt,ACRES,LANDUSE",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "5");
@@ -862,6 +862,25 @@ async function lookupGalvestonCity(
     const yearBuilt = num(readAttr(attrs, "YearBuilt"));
     const acres = num(readAttr(attrs, "ACRES"));
     const xrefStr = xref != null ? String(xref) : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "NAME") != null
+        ? String(readAttr(attrs, "NAME")).trim() || null
+        : null);
+    const ownershipHistory = owner
+      ? [
+          {
+            id: "galveston-owner",
+            dateLabel: null as string | null,
+            amountUsd: null as number | null,
+            grantor: null as string | null,
+            grantee: owner,
+            deedRef: null as string | null,
+            source:
+              "Galveston Parcel NAME (sale amount/date not published on city GIS layer)",
+          },
+        ]
+      : [];
     return {
       status: "ok",
       source,
@@ -900,11 +919,13 @@ async function lookupGalvestonCity(
         imapUrl: "https://www.galvestoncad.org/",
         imapLabel: "Galveston CAD property search",
         method:
-          "Address/point query on City of Galveston Parcel FeatureServer (VAL_TOT/LAND/IMP CAD-linked attributes).",
+          "Address/point query on City of Galveston Parcel FeatureServer (NAME + VAL_TOT/LAND/IMP); sale amounts not on this extract.",
         disclaimer:
-          "City GIS valuation sketch linked to CAD attributes — not a tax bill. Confirm on Galveston CAD for certified values and taxes.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+          "City GIS valuation sketch linked to CAD attributes — not a tax bill. Confirm on Galveston CAD for certified values, taxes, and deed/sale history.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: [],
       },
     };
   } catch (e) {
@@ -23860,7 +23881,7 @@ async function lookupJeffersonAl(
 const DC_OWNER_POLYGONS_URL =
   "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land_WebMercator/MapServer/40/query";
 const DC_OWNER_OUT_FIELDS =
-  "SSL,PREMISEADD,NEWTOTAL,NEWLAND,NEWIMPR,ASSESSMENT,ANNUALTAX,LANDAREA,PROPTYPE,SALEPRICE,SALEDATE,LOWNUMBER,STREETNAME,QUADRANT";
+  "SSL,PREMISEADD,NEWTOTAL,NEWLAND,NEWIMPR,ASSESSMENT,ANNUALTAX,LANDAREA,PROPTYPE,SALEPRICE,SALEDATE,OWNERNAME,OWNNAME2,DEEDS,LOWNUMBER,STREETNAME,QUADRANT";
 
 async function queryDcByAddress(
   address: string,
@@ -23870,6 +23891,16 @@ async function queryDcByAddress(
   const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
   const stem = (tokens[0] || "").replace(/'/g, "''");
   if (!stem) return null;
+  const addrUpper = address.toUpperCase();
+  const quadrant = /\bNW\b/.test(addrUpper)
+    ? "NW"
+    : /\bNE\b/.test(addrUpper)
+      ? "NE"
+      : /\bSW\b/.test(addrUpper)
+        ? "SW"
+        : /\bSE\b/.test(addrUpper)
+          ? "SE"
+          : null;
   const where = `UPPER(PREMISEADD) LIKE '${parts.num} %${stem}%'`;
   const url = new URL(DC_OWNER_POLYGONS_URL);
   url.searchParams.set("where", where);
@@ -23894,7 +23925,13 @@ async function queryDcByAddress(
   const ranked = [...feats].sort((a, b) => {
     const sa = String(a.attributes.PREMISEADD ?? "").toUpperCase();
     const sb = String(b.attributes.PREMISEADD ?? "").toUpperCase();
-    const score = (s: string) => (s.startsWith(want) && s.includes(stem) ? 0 : 1);
+    const score = (s: string) => {
+      let n = 0;
+      if (!(s.startsWith(want) && s.includes(stem.toUpperCase()))) n += 2;
+      if (quadrant && !s.includes(` ${quadrant} `) && !s.endsWith(` ${quadrant}`))
+        n += 1;
+      return n;
+    };
     return score(sa) - score(sb);
   });
   return ranked[0]?.attributes ?? null;
@@ -23932,9 +23969,51 @@ async function lookupDcAssessor(
     const site = readAttr(attrs, "PREMISEADD");
     const sale = num(readAttr(attrs, "SALEPRICE"));
     const saleDate = readAttr(attrs, "SALEDATE");
+    const lastSalePrice = sale != null && sale > 1000 ? sale : null;
+    const lastSaleDate =
+      saleDate == null
+        ? null
+        : typeof saleDate === "number"
+          ? new Date(saleDate).toISOString().slice(0, 10)
+          : String(saleDate).slice(0, 10);
     const landArea = num(readAttr(attrs, "LANDAREA"));
     const use = readAttr(attrs, "PROPTYPE");
     const idStr = ssl != null ? String(ssl).replace(/\s+/g, " ").trim() : null;
+    const owner1 = readAttr(attrs, "OWNERNAME");
+    const owner2 = readAttr(attrs, "OWNNAME2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [owner1, owner2]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    const sales =
+      lastSalePrice != null || lastSaleDate
+        ? [
+            {
+              id: "dc-otr-sale",
+              dateLabel: lastSaleDate,
+              amountUsd: lastSalePrice,
+              grantor: null as string | null,
+              grantee: owner,
+              deedRef: null as string | null,
+              source: "DC OTR SALEPRICE/SALEDATE + OWNERNAME",
+            },
+          ]
+        : owner
+          ? [
+              {
+                id: "dc-otr-owner",
+                dateLabel: null as string | null,
+                amountUsd: null as number | null,
+                grantor: null as string | null,
+                grantee: owner,
+                deedRef: null as string | null,
+                source: "DC OTR OWNERNAME (no sale amount on this record)",
+              },
+            ]
+          : [];
     return {
       status: "ok",
       source,
@@ -23966,13 +24045,8 @@ async function lookupDcAssessor(
         landUse: use != null ? String(use) : null,
         yearBuilt: null,
         livingAreaSqft: null,
-        lastSalePriceUsd: sale && sale > 1000 ? sale : null,
-        lastSaleDate:
-          saleDate == null
-            ? null
-            : typeof saleDate === "number"
-              ? new Date(saleDate).toISOString().slice(0, 10)
-              : String(saleDate).slice(0, 10),
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate,
         deedBook: null,
         deedPage: null,
         imapUrl: idStr
@@ -23980,11 +24054,15 @@ async function lookupDcAssessor(
           : "https://otr.cfo.dc.gov/",
         imapLabel: idStr ? `DC OTR SSL ${idStr}` : "DC Office of Tax and Revenue",
         method:
-          "Address (PREMISEADD) then point query on DCGIS Owner Polygons (NEWTOTAL / ASSESSMENT).",
+          "Address (PREMISEADD) then point on DCGIS Owner Polygons — OWNERNAME + SALEPRICE/SALEDATE + NEWTOTAL.",
         disclaimer:
           "DC OTR assessed values are for tax purposes — not a listing price or appraisal. Confirm on the Taxpayer Service Center.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter(
+          (s) => s.amountUsd != null || s.dateLabel != null,
+        ),
       },
     };
   } catch (e) {
