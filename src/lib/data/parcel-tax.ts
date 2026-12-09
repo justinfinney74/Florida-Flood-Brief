@@ -6879,6 +6879,335 @@ async function lookupNassauFl(
 }
 
 
+
+/** Marion County FL parcels via Ocala public FeatureServer (countywide coverage). */
+const MARION_PARCELS_URL =
+  "https://gis.ocalafl.org/arcgis/rest/services/Public/Parcels/FeatureServer/0/query";
+const MARION_OUT_FIELDS =
+  "parcel,alt_key,name,situs_1,situs_2,assd_val,tot_val,tot_lnd_va,tot_bld_va,tot_tax_va,tot_taxes,bk1,pg1,mo1,yr1,pr_1,acres,yrblt1,use_sf,pc";
+
+function marionSaleDate(year: unknown, month: unknown): string | null {
+  const y = num(year);
+  if (y == null || y < 1950 || y > 2100) return null;
+  const m = num(month) ?? 1;
+  const mm = Math.min(12, Math.max(1, m));
+  return `${y}-${String(mm).padStart(2, "0")}-01`;
+}
+
+async function queryMarionFlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(situs_1) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(MARION_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MARION_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "tot_val DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupMarionFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Marion County parcels (gis.ocalafl.org Public/Parcels)";
+  try {
+    const attrs =
+      (await queryMarionFlByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MARION_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Marion County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "tot_val"));
+    const assessed = num(readAttr(attrs, "assd_val"));
+    const taxable = num(readAttr(attrs, "tot_tax_va"));
+    const taxes = num(readAttr(attrs, "tot_taxes"));
+    const land = num(readAttr(attrs, "tot_lnd_va"));
+    const bldg = num(readAttr(attrs, "tot_bld_va"));
+    const parcelId =
+      readAttr(attrs, "parcel") != null
+        ? String(readAttr(attrs, "parcel")).trim()
+        : readAttr(attrs, "alt_key") != null
+          ? String(readAttr(attrs, "alt_key")).trim()
+          : null;
+    const situs =
+      readAttr(attrs, "situs_1") != null
+        ? String(readAttr(attrs, "situs_1")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner = pickOwnerName(attrs);
+    const sale = num(readAttr(attrs, "pr_1"));
+    const saleDate = marionSaleDate(readAttr(attrs, "yr1"), readAttr(attrs, "mo1"));
+    const book = readAttr(attrs, "bk1");
+    const page = readAttr(attrs, "pg1");
+    const deedRef =
+      book || page
+        ? `OR ${book != null ? String(book).trim() || "—" : "—"}/${page != null ? String(page).trim() || "—" : "—"}`
+        : null;
+    const transfer =
+      owner || saleDate || (sale != null && sale > 0) || deedRef
+        ? [
+            {
+              id: "marion-last-sale",
+              dateLabel: saleDate,
+              amountUsd: sale != null && sale > 0 ? sale : null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Marion Public/Parcels pr_1 / yr1 / mo1 / bk1 / pg1",
+            },
+          ]
+        : [];
+    const yearBuilt = num(readAttr(attrs, "yrblt1"));
+    const sqft = num(readAttr(attrs, "use_sf"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Marion",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: taxes != null && taxes > 0 ? taxes : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: taxes != null && taxes > 0 ? taxes : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Marion tot_val).`
+                : "Marion tot_val / assd_val — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "acres")),
+        landUse:
+          readAttr(attrs, "pc") != null ? `PC ${String(readAttr(attrs, "pc"))}` : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() || null : null,
+        deedPage: page != null ? String(page).trim() || null : null,
+        imapUrl: "https://www.pa.marion.fl.us/",
+        imapLabel: parcelId
+          ? `Marion Property Appraiser (parcel ${parcelId})`
+          : "Marion County Property Appraiser",
+        method:
+          "Address (situs_1) then point query on Ocala Public/Parcels FeatureServer covering Marion (owner, values, taxes, last sale book/page).",
+        disclaimer:
+          "Marion parcel values/taxes/sale fields are educational public records — not a tax bill or listing price. Confirm on MCPA.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: transfer,
+        priorSaleHistory: transfer,
+        taxPaymentHistory:
+          taxes != null && taxes > 0
+            ? [
+                {
+                  id: "marion-taxes",
+                  year: null,
+                  amountUsd: taxes,
+                  status: "published",
+                  paidDateLabel: null,
+                  source: "Marion Public/Parcels tot_taxes",
+                },
+              ]
+            : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Marion parcel request failed",
+    };
+  }
+}
+
+/** Fort Bend CAD public parcel data (ArcGIS Online). */
+const FORT_BEND_PARCELS_URL =
+  "https://services2.arcgis.com/D4saGHECICkCeoJm/arcgis/rest/services/FBCAD_Public_Data/FeatureServer/0/query";
+const FORT_BEND_OUT_FIELDS =
+  "PROPNUMBER,OWNERNAME,SITUS,SITUSSNO,SITUSPRDIR,SITUSSNM,SITUSSTP,SITUSAPT,TOTALVALUE,LANDVALUE,IMPVALUE,LEGAL,DEEDDATE,DEEDBOOK,DEEDPAGE,YEARBUILT,TOTSQFTLVG,LANDSIZEAC";
+
+function fortBendDeedDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    if (raw < Date.UTC(1950, 0, 1)) return null;
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryFortBendByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `SITUSSNO='${parts.num}' AND UPPER(SITUSSNM) LIKE '%${stem}%'`;
+  const url = new URL(FORT_BEND_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", FORT_BEND_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTALVALUE DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupFortBendTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Fort Bend CAD Public Parcel Data (ArcGIS Online)";
+  try {
+    const attrs =
+      (await queryFortBendByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        FORT_BEND_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Fort Bend CAD parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TOTALVALUE"));
+    const land = num(readAttr(attrs, "LANDVALUE"));
+    const impr = num(readAttr(attrs, "IMPVALUE"));
+    const parcelId =
+      readAttr(attrs, "PROPNUMBER") != null
+        ? String(readAttr(attrs, "PROPNUMBER")).trim()
+        : null;
+    const situs =
+      readAttr(attrs, "SITUS") != null
+        ? String(readAttr(attrs, "SITUS")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner = pickOwnerName(attrs);
+    const legal = pickLegalDescription(attrs);
+    const deedDate = fortBendDeedDate(readAttr(attrs, "DEEDDATE"));
+    const book = readAttr(attrs, "DEEDBOOK");
+    const page = readAttr(attrs, "DEEDPAGE");
+    const deedRef =
+      book || page
+        ? `OR ${book != null ? String(book) : "—"}/${page != null ? String(page) : "—"}`
+        : null;
+    const transfer =
+      owner || deedDate || deedRef
+        ? [
+            {
+              id: "fort-bend-deed",
+              dateLabel: deedDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Fort Bend CAD DEEDDATE / DEEDBOOK / DEEDPAGE",
+            },
+          ]
+        : [];
+    const yearBuilt = num(readAttr(attrs, "YEARBUILT"));
+    const sqft = num(readAttr(attrs, "TOTSQFTLVG"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Fort Bend",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (FBCAD TOTALVALUE).`
+                : "Fort Bend CAD TOTALVALUE — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "LANDSIZEAC")),
+        landUse: null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: book != null ? String(book) : null,
+        deedPage: page != null ? String(page) : null,
+        imapUrl: "https://www.fbcad.org/",
+        imapLabel: parcelId
+          ? `Fort Bend CAD (prop ${parcelId})`
+          : "Fort Bend Central Appraisal District",
+        method:
+          "Address (SITUSSNO + SITUSSNM) then point query on FBCAD_Public_Data (owner, legal, total/land/imp values, deed date/book/page).",
+        disclaimer:
+          "Fort Bend CAD public values and deed fields are educational — not a tax bill or listing price. Sale amount not published on this layer; confirm on FBCAD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: transfer,
+        priorSaleHistory: transfer,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Fort Bend CAD request failed",
+    };
+  }
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -13439,6 +13768,25 @@ async function lookupParcelTaxAdapters(input: {
     return lookupNassauFl(input.lat, input.lng, input.address);
   }
 
+  const marionFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("MARION") ||
+      addr.includes("OCALA") ||
+      addr.includes("BELLEVIEW") ||
+      addr.includes("DUNNELLON") ||
+      addr.includes("SILVER SPRINGS") ||
+      /\b3447[0-9]\b/.test(addr) ||
+      /\b3448[0-9]\b/.test(addr) ||
+      /\b3443[0-9]\b/.test(addr) ||
+      // Marion County approx bbox
+      (input.lng >= -82.55 &&
+        input.lng <= -81.75 &&
+        input.lat >= 28.95 &&
+        input.lat <= 29.55));
+  if (marionFlHint) {
+    return lookupMarionFl(input.lat, input.lng, input.address);
+  }
+
   const miamiDadeHint =
     input.regionCode === "FL" &&
     (county.includes("MIAMI") ||
@@ -13564,6 +13912,24 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 30.85);
     if (williamsonHint) {
       return lookupWilliamsonTx(input.lat, input.lng, input.address);
+    }
+    const fortBendHint =
+      county.includes("FORT BEND") ||
+      county.includes("FT BEND") ||
+      addr.includes("SUGAR LAND") ||
+      addr.includes("MISSOURI CITY") ||
+      addr.includes("ROSENBERG") ||
+      addr.includes("RICHMOND") ||
+      addr.includes("KATY") ||
+      addr.includes("NEEDVILLE") ||
+      /\b774[6-9][0-9]\b/.test(addr) ||
+      // Fort Bend approx bbox (SW of Houston)
+      (input.lng >= -96.05 &&
+        input.lng <= -95.4 &&
+        input.lat >= 29.35 &&
+        input.lat <= 29.75);
+    if (fortBendHint) {
+      return lookupFortBendTx(input.lat, input.lng, input.address);
     }
   }
 

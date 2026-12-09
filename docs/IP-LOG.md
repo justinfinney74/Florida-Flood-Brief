@@ -2221,3 +2221,18 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Marion FL + Fort Bend CAD adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMarionFl` (gis.ocalafl.org Public/Parcels); `lookupFortBendTx` (FBCAD_Public_Data) |
+| `src/lib/data/parcel-public-fields.ts` | `OWNERNAME` / lowercase `name` keys |
+
+### Data-sourcing methods
+- Marion: Ocala public FeatureServer with countywide extent — name, situs, tot_val/assd_val/taxes, last sale pr_1/yr1/mo1/bk1/pg1.
+- Fort Bend: FBCAD_Public_Data — OWNERNAME, LEGAL, TOTALVALUE/LAND/IMP, DEEDDATE/DEEDBOOK/DEEDPAGE (sale amount not published).
+
+### Premium / scoring
+No formula change.
