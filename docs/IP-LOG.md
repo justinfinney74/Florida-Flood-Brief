@@ -2988,3 +2988,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Garfield + Pueblo CO
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGarfieldCo` (SCHOOLACTVALUE + SALEPRICE); `lookupPuebloCo` (Land/Improvements ActualValue + Tax) |
+
+### Data-sourcing methods
+- Garfield County Parcels — SCHOOLACTVALUE/NONSCHOOLACTVALUE + SALEDATE/SALEPRICE + OWNER/PHYSADDRESS.
+- Pueblo County Parcels — LandActualValue+ImprovementsActualValue + assessed + Tax; point-first (situs fields limited).
+
+### Premium / scoring
+No formula change.

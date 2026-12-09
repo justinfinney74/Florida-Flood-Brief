@@ -4042,6 +4042,301 @@ async function lookupArapahoeCo(
   }
 }
 
+/** Garfield County CO parcels — SCHOOLACTVALUE + SALEPRICE/SALEDATE. */
+const GARFIELD_CO_PARCELS_URL =
+  "https://maps.garfield-county.com/arcgis/rest/services/webmaps/parcels/FeatureServer/0/query";
+const GARFIELD_CO_OUT_FIELDS =
+  "PARCELNB,OWNER,PHYSADDRESS,OWNERCITY,OWNERZIP,SCHOOLACTVALUE,NONSCHOOLACTVALUE,LANDACTVALUE,LANDASSESSED,SALEDATE,SALEPRICE,TAXYEAR";
+
+function garfieldCoDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryGarfieldCoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PHYSADDRESS) LIKE '%${parts.num}%${stem}%'`;
+  const url = new URL(GARFIELD_CO_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", GARFIELD_CO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupGarfieldCo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Garfield County CO Parcels (ArcGIS)";
+  try {
+    const attrs =
+      (await queryGarfieldCoByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GARFIELD_CO_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Garfield County parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PARCELNB");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const market =
+      num(readAttr(attrs, "SCHOOLACTVALUE")) ??
+      num(readAttr(attrs, "NONSCHOOLACTVALUE"));
+    const land = num(readAttr(attrs, "LANDACTVALUE"));
+    const assessed = num(readAttr(attrs, "LANDASSESSED"));
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "OWNER");
+    const situs = readAttr(attrs, "PHYSADDRESS");
+    const salePrice = num(readAttr(attrs, "SALEPRICE"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const saleDate = garfieldCoDate(readAttr(attrs, "SALEDATE"));
+    const year = num(readAttr(attrs, "TAXYEAR"));
+    const ownershipHistory =
+      owner != null || lastSalePrice != null || saleDate != null
+        ? [
+            {
+              id: "garfield-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner != null ? String(owner) : null,
+              deedRef: null,
+              source: "Garfield Parcels SALEPRICE/SALEDATE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Garfield",
+        regionCode: "CO",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs) : null,
+        assessedUsd: assessed ?? market,
+        taxableUsd: assessed ?? market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: assessed ?? market,
+            taxableUsd: assessed ?? market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `Garfield SCHOOLACTVALUE${land != null ? ` (land ${Math.round(land)})` : ""} — educational Assessed Just Value; not a listing price.`
+                : "Garfield parcel matched; actual value unavailable.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.garfield-county.com/assessor/",
+        imapLabel: "Garfield County Assessor",
+        method:
+          "Address/point on Garfield County Parcels — SCHOOLACTVALUE + SALEPRICE/SALEDATE deepen.",
+        disclaimer:
+          "Garfield County actual values and recorded sales are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Garfield parcel request failed",
+    };
+  }
+}
+
+/** Pueblo County CO parcels — Land/Improvements ActualValue + Tax. */
+const PUEBLO_CO_PARCELS_URL =
+  "https://services1.arcgis.com/IL17xsvNU5Bmw3RY/arcgis/rest/services/Pueblo_Parcels__082725/FeatureServer/1001/query";
+const PUEBLO_CO_OUT_FIELDS =
+  "PAR_NUM,Owner,OwnerStreetAddress,OwnerCity,OwnerZip,LandActualValue,ImprovementsActualValue,LandAssessedValue,ImprovementsAssessedValue,Tax,TaxDistrict";
+
+async function lookupPuebloCo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Pueblo County CO Parcels (ArcGIS)";
+  try {
+    // Layer lacks reliable situs street fields; prefer point, then owner-address fuzzy.
+    let attrs = await queryArcGisPoint<Record<string, unknown>>(
+      PUEBLO_CO_PARCELS_URL,
+      lat,
+      lng,
+    );
+    if (!attrs) {
+      const parts = parseStreetParts(address);
+      if (parts) {
+        const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+        const where = `UPPER(OwnerStreetAddress) LIKE '%${parts.num}%${stem}%'`;
+        const url = new URL(PUEBLO_CO_PARCELS_URL);
+        url.searchParams.set("where", where);
+        url.searchParams.set("outFields", PUEBLO_CO_OUT_FIELDS);
+        url.searchParams.set("returnGeometry", "false");
+        url.searchParams.set("resultRecordCount", "5");
+        url.searchParams.set("f", "json");
+        const res = await fetch(url.toString(), {
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            features?: Array<{ attributes?: Record<string, unknown> }>;
+          };
+          attrs = json.features?.[0]?.attributes ?? null;
+        }
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Pueblo County parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PAR_NUM");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const land = num(readAttr(attrs, "LandActualValue"));
+    const impr = num(readAttr(attrs, "ImprovementsActualValue"));
+    const market =
+      land != null || impr != null
+        ? Math.round((land ?? 0) + (impr ?? 0))
+        : null;
+    const landAssessed = num(readAttr(attrs, "LandAssessedValue"));
+    const imprAssessed = num(readAttr(attrs, "ImprovementsAssessedValue"));
+    const assessed =
+      landAssessed != null || imprAssessed != null
+        ? Math.round((landAssessed ?? 0) + (imprAssessed ?? 0))
+        : market;
+    const taxAmt = num(readAttr(attrs, "Tax"));
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "Owner");
+    const ownerAddr = readAttr(attrs, "OwnerStreetAddress");
+    const city = readAttr(attrs, "OwnerCity");
+    const zip = readAttr(attrs, "OwnerZip");
+    const situsFull = [ownerAddr, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).trim())
+      .join(", ");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Pueblo",
+        regionCode: "CO",
+        parcelId: parcelIdStr,
+        situsAddress: situsFull || null,
+        assessedUsd: assessed,
+        taxableUsd: assessed,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: taxAmt != null && taxAmt > 0 ? Math.round(taxAmt) : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: assessed,
+            marketOrJustUsd: market,
+            taxAmountUsd: taxAmt != null && taxAmt > 0 ? Math.round(taxAmt) : null,
+            note:
+              market != null
+                ? "Pueblo LandActualValue+ImprovementsActualValue — educational Assessed Just Value; not a listing price."
+                : "Pueblo parcel matched; actual values unavailable.",
+          },
+        ],
+        acres: null,
+        landUse:
+          readAttr(attrs, "TaxDistrict") != null
+            ? String(readAttr(attrs, "TaxDistrict")).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://county.pueblo.org/assessor",
+        imapLabel: "Pueblo County Assessor",
+        method:
+          "Point (preferred) / owner-address on Pueblo_Parcels — actual + assessed land/improvements + Tax.",
+        disclaimer:
+          "Pueblo County actual/assessed values and tax amount are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor. Situs may reflect owner mailing address on this extract.",
+        ownerName: owner != null ? String(owner).trim() : null,
+        legalDescription: null,
+        ownershipHistory:
+          owner != null
+            ? [
+                {
+                  id: "pueblo-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: String(owner).trim(),
+                  deedRef: null,
+                  source: "Pueblo Owner",
+                },
+              ]
+            : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Pueblo parcel request failed",
+    };
+  }
+}
+
 /** Mesa County CO Tax Parcels — TOTVALCUR + SPRICE (Grand Junction). */
 const MESA_CO_PARCELS_URL =
   "https://services1.arcgis.com/6IRzQDYOM6sGbmjI/arcgis/rest/services/Mesa_County_Tax_Parcels/FeatureServer/0/query";
@@ -30635,6 +30930,39 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 39.4));
   if (mesaCoHint) {
     return lookupMesaCo(input.lat, input.lng, input.address);
+  }
+
+  const garfieldCoHint =
+    input.regionCode === "CO" &&
+    (county.includes("GARFIELD") ||
+      addr.includes("GLENWOOD SPRINGS") ||
+      addr.includes("CARBONDALE") ||
+      addr.includes("RIFLE") ||
+      addr.includes("NEW CASTLE") ||
+      addr.includes("SILT") ||
+      /\b8160[1]\b/.test(addr) ||
+      /\b8162[3]\b/.test(addr) ||
+      /\b8165[0]\b/.test(addr) ||
+      (input.lng >= -108.1 &&
+        input.lng <= -107.0 &&
+        input.lat >= 39.35 &&
+        input.lat <= 39.75));
+  if (garfieldCoHint) {
+    return lookupGarfieldCo(input.lat, input.lng, input.address);
+  }
+
+  const puebloCoHint =
+    input.regionCode === "CO" &&
+    (county.includes("PUEBLO") ||
+      addr.includes("PUEBLO") ||
+      /\b8100[1-8]\b/.test(addr) ||
+      /\b8102[3-5]\b/.test(addr) ||
+      (input.lng >= -105.1 &&
+        input.lng <= -104.3 &&
+        input.lat >= 37.95 &&
+        input.lat <= 38.45));
+  if (puebloCoHint) {
+    return lookupPuebloCo(input.lat, input.lng, input.address);
   }
 
   const kingHint =
