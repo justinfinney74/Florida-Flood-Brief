@@ -2818,3 +2818,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — North-Central TX CADs + Charles MD
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCallahan`/`Stephens`/`Young`/`Wilbarger`/`Knox`/`Shackelford`/`Scurry`/`Mitchell` TxCad; `lookupCharlesMd` |
+
+### Data-sourcing methods
+- Callahan (~13k) / Stephens (~13k) / Young (~16k) / Wilbarger (~11k) / Knox (~6k) / Shackelford (~6k) / Scurry (~14k) / Mitchell (~8k) CAD WebServices — market + Deed_Date. Wise public denied; Baylor/Throckmorton token — skipped.
+- Charles County Tax_Parcels (~75k): STRTNUM+STRTNAM → OWNNAME / LEGAL / DR1LIBER-FOLIO; merge MD iMAP NFMTTLVL for assessed (county layer has no assess/sale amount).
+
+### Premium / scoring
+No formula change.
