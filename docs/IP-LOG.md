@@ -3096,3 +3096,16 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Gilpin County CO Legacy Tax Parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGilpinCo` (ttlactval + saleprice/saledate) |
+
+### Data-sourcing methods
+- Gilpin Legacy Tax Parcels — ttlactval/ttlassdval + saleprice/saledate + owner (#3+#4).
+
+### Premium / scoring
+No formula change.

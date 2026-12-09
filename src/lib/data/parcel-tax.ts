@@ -4337,6 +4337,164 @@ async function lookupPuebloCo(
   }
 }
 
+/** Gilpin County CO Legacy Tax Parcels — ttlactval + saleprice/saledate. */
+const GILPIN_CO_PARCELS_URL =
+  "https://gis.gilpincounty.org/server/rest/services/Hosted/Legacy_Tax_Parcels_of_Gilpin_County_Colorado/FeatureServer/0/query";
+const GILPIN_CO_OUT_FIELDS =
+  "parcelid,owner,locaddress,locnum,locstname,loccity,loczip,ttlactval,lndactval,impactval,ttlassdval,saledate,saleprice,calcacre,propdescrip";
+
+function gilpinCoDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryGilpinCoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `locnum='${parts.num}' AND UPPER(locstname) LIKE '%${stem}%'`;
+  const url = new URL(GILPIN_CO_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", GILPIN_CO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupGilpinCo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Gilpin County CO Legacy Tax Parcels";
+  try {
+    const attrs =
+      (await queryGilpinCoByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GILPIN_CO_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Gilpin County parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "parcelid");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const market = num(readAttr(attrs, "ttlactval"));
+    const assessed = num(readAttr(attrs, "ttlassdval"));
+    const land = num(readAttr(attrs, "lndactval"));
+    const impr = num(readAttr(attrs, "impactval"));
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "owner");
+    const situs =
+      readAttr(attrs, "locaddress") ||
+      [
+        readAttr(attrs, "locnum"),
+        readAttr(attrs, "locstname"),
+        readAttr(attrs, "loccity"),
+        readAttr(attrs, "loczip"),
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .map(String)
+        .join(" ");
+    const salePrice = num(readAttr(attrs, "saleprice"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const saleDate = gilpinCoDate(readAttr(attrs, "saledate"));
+    const acres = num(readAttr(attrs, "calcacre"));
+    const landUse = readAttr(attrs, "propdescrip");
+    const ownershipHistory =
+      owner != null || lastSalePrice != null || saleDate != null
+        ? [
+            {
+              id: "gilpin-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner != null ? String(owner) : null,
+              deedRef: null,
+              source: "Gilpin Legacy Tax Parcels saleprice/saledate",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Gilpin",
+        regionCode: "CO",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs).trim() || null : null,
+        assessedUsd: assessed ?? market,
+        taxableUsd: assessed ?? market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed ?? market,
+            taxableUsd: assessed ?? market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `Gilpin ttlactval${land != null || impr != null ? ` (land ${land ?? "—"} / imp ${impr ?? "—"})` : ""} — educational Assessed Just Value; not a listing price.`
+                : "Gilpin parcel matched; actual value unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://gilpincounty.colorado.gov/assessor",
+        imapLabel: "Gilpin County Assessor",
+        method:
+          "Address/point on Gilpin Legacy Tax Parcels — ttlactval + saleprice/saledate deepen.",
+        disclaimer:
+          "Gilpin County actual/assessed values and sales are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Gilpin parcel request failed",
+    };
+  }
+}
+
 /** Adams County CO — parcels (owner/legal) + Property_Sales table (salep/saledt). */
 const ADAMS_CO_PARCELS_URL =
   "https://services3.arcgis.com/4PNQOtAivErR7nbT/arcgis/rest/services/Parcels/FeatureServer/0/query";
@@ -32305,6 +32463,22 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("BOULDER")));
   if (adamsCoHint) {
     return lookupAdamsCo(input.lat, input.lng, input.address);
+  }
+
+  const gilpinCoHint =
+    input.regionCode === "CO" &&
+    (county.includes("GILPIN") ||
+      addr.includes("CENTRAL CITY") ||
+      addr.includes("BLACK HAWK") ||
+      addr.includes("BLACKHAWK") ||
+      /\b8042[7]\b/.test(addr) ||
+      /\b8041[1]\b/.test(addr) ||
+      (input.lng >= -105.6 &&
+        input.lng <= -105.35 &&
+        input.lat >= 39.75 &&
+        input.lat <= 39.95));
+  if (gilpinCoHint) {
+    return lookupGilpinCo(input.lat, input.lng, input.address);
   }
 
   const kingHint =
