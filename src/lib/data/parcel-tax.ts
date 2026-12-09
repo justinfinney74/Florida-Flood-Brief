@@ -3886,6 +3886,162 @@ async function lookupDenver(
   }
 }
 
+/** Arapahoe County CO parcels — TOTALVAL + SALEPRICE/SALEDATE (Denver metro south). */
+const ARAPAHOE_CO_PARCELS_URL =
+  "https://services8.arcgis.com/l2tzdU7MS2RitdZd/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const ARAPAHOE_CO_OUT_FIELDS =
+  "PARCELID,TOTALVAL,IMPVAL,LANDVAL,ASSESSEDVA,TAXABLEVAL,LANDUSE,SALEDATE,SALEPRICE,SITEADDR,OWNER,BLDGSQFT";
+
+function arapahoeCoDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryArapahoeCoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITEADDR) LIKE '%${parts.num}%${stem}%'`;
+  const url = new URL(ARAPAHOE_CO_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ARAPAHOE_CO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupArapahoeCo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Arapahoe County CO Parcels (ArcGIS)";
+  try {
+    const attrs =
+      (await queryArapahoeCoByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ARAPAHOE_CO_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Arapahoe County parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PARCELID");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const total = num(readAttr(attrs, "TOTALVAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const impr = num(readAttr(attrs, "IMPVAL"));
+    const assessed = num(readAttr(attrs, "ASSESSEDVA"));
+    const taxable = num(readAttr(attrs, "TAXABLEVAL"));
+    const market =
+      total != null && total > 0
+        ? total
+        : land != null || impr != null
+          ? Math.round((land ?? 0) + (impr ?? 0))
+          : null;
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "OWNER");
+    const situs = readAttr(attrs, "SITEADDR");
+    const salePrice = num(readAttr(attrs, "SALEPRICE"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const saleDate = arapahoeCoDate(readAttr(attrs, "SALEDATE"));
+    const sqft = num(readAttr(attrs, "BLDGSQFT"));
+    const landUse = readAttr(attrs, "LANDUSE");
+    const ownershipHistory =
+      owner != null || lastSalePrice != null || saleDate != null
+        ? [
+            {
+              id: "arapahoe-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner != null ? String(owner) : null,
+              deedRef: null,
+              source: "Arapahoe Parcels SALEPRICE/SALEDATE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Arapahoe",
+        regionCode: "CO",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs) : null,
+        assessedUsd: assessed ?? market,
+        taxableUsd: taxable ?? assessed ?? market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed ?? market,
+            taxableUsd: taxable ?? assessed ?? market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "Arapahoe TOTALVAL — educational Assessed Just Value; not a listing price."
+                : "Arapahoe parcel matched; TOTALVAL unavailable.",
+          },
+        ],
+        acres: null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.arapahoegov.com/assessor",
+        imapLabel: "Arapahoe County Assessor",
+        method:
+          "Address/point on Arapahoe Parcels — TOTALVAL + SALEPRICE/SALEDATE deepen.",
+        disclaimer:
+          "Arapahoe County assessed/total values and recorded sales are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the Arapahoe County Assessor.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Arapahoe parcel request failed",
+    };
+  }
+}
+
 const CLARK_NV_GISMO_URL =
   "https://maps.clarkcountynv.gov/arcgis/rest/services/GISMO/AssessorMapv2/FeatureServer/1/query";
 const CLARK_NV_AOEXT_URL =
@@ -12491,7 +12647,31 @@ async function lookupFlaglerFl(
       (readAttr(attrs, "Legal") != null
         ? String(readAttr(attrs, "Legal")).trim()
         : null);
-    const sales = flaglerSaleSlots(attrs);
+    let sales = flaglerSaleSlots(attrs);
+    // #4 deepen: merge FL_Parcels SALE_PRC1/2 when local Flagler sale slots are thin
+    if (sales.length < 2) {
+      const flSalesAttrs = await queryFlParcelsSalesByCounty(
+        "Flagler",
+        address,
+        lat,
+        lng,
+      );
+      if (flSalesAttrs) {
+        const fdor = fdorSaleSlots(
+          flSalesAttrs,
+          "Flagler FL_Parcels SALE_PRC1/2 / OR_BOOK",
+        );
+        const seen = new Set(
+          sales.map((s) => `${s.dateLabel ?? ""}|${s.amountUsd ?? ""}`),
+        );
+        for (const s of fdor) {
+          const key = `${s.dateLabel ?? ""}|${s.amountUsd ?? ""}`;
+          if (seen.has(key)) continue;
+          sales.push(s);
+          seen.add(key);
+        }
+      }
+    }
     const last = sales[0];
     const land = num(readAttr(attrs, "mktland"));
     const impr = num(readAttr(attrs, "reg_imprvVal"));
@@ -12548,7 +12728,7 @@ async function lookupFlaglerFl(
           ? `Flagler Property Appraiser (${parcelId})`
           : "Flagler County Property Appraiser",
         method:
-          "Address (situs_num + situs_street) then point query on Flagler_Co_Parcels_gdb (owner, legal, JustVal, three sale slots).",
+          "Address/point on Flagler_Co_Parcels_gdb (JustVal + local sale slots); FL_Parcels SALE_PRC1/2 merge when local sales thin.",
         disclaimer:
           "Flagler PA values and sale fields are educational public records — not a tax bill or listing price. Confirm on Flagler PA.",
         ownerName: owner,
@@ -30116,6 +30296,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 39.92));
   if (denverHint) {
     return lookupDenver(input.lat, input.lng, input.address);
+  }
+
+  const arapahoeHint =
+    input.regionCode === "CO" &&
+    (county.includes("ARAPAHOE") ||
+      addr.includes("AURORA") ||
+      addr.includes("LITTLETON") ||
+      addr.includes("ENGLEWOOD") ||
+      addr.includes("CENTENNIAL") ||
+      addr.includes("SHERIDAN") ||
+      addr.includes("GREENWOOD VILLAGE") ||
+      /\b8001[0-9]\b/.test(addr) ||
+      /\b8011[0-3]\b/.test(addr) ||
+      /\b8012[0-2]\b/.test(addr) ||
+      (input.lng >= -105.05 &&
+        input.lng <= -104.6 &&
+        input.lat >= 39.55 &&
+        input.lat <= 39.75 &&
+        !county.includes("DENVER")));
+  if (arapahoeHint) {
+    return lookupArapahoeCo(input.lat, input.lng, input.address);
   }
 
   const kingHint =

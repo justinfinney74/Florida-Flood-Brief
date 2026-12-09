@@ -2948,3 +2948,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Arapahoe CO + Flagler FL_Parcels sale merge
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupArapahoeCo` (TOTALVAL + SALEPRICE); Flagler merges FL_Parcels SALE_PRC1/2 when local sales thin |
+
+### Data-sourcing methods
+- Arapahoe County CO Parcels — TOTALVAL/LANDVAL/IMPVAL + SALEDATE/SALEPRICE + OWNER (#3+#4).
+- Flagler PA local 3 sale slots; if fewer than 2, merge FDOR FL_Parcels SALE_PRC1/2 / OR_BOOK (#4 deepen).
+
+### Premium / scoring
+No formula change.
