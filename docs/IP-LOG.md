@@ -2658,3 +2658,18 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Bell CAD countywide unlock + Jefferson AL + Marion multi-sale
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBellTxCad` (replaces empty Public mirror routing); `lookupJeffersonAl`; Marion FL_Parcels SALE_PRC deepen |
+
+### Data-sourcing methods
+- BellCADWebService `services7…/EHW2HuuyZNO7DZct` (~169k) market + Deed_Date via `lookupTxCadMarketCounty` — covers Temple/Belton/Killeen/Harker/Nolanville/Salado. Prior `BellCADWebService_Public` remains empty (count 0).
+- Jefferson County AL Basemap Parcels (~409k): Bldg_Number+Street_Name → OWNERNAME / Legal_Desc / AssdValue (sale history not on layer).
+- Marion FL: Ocala Public/Parcels values + FL_Parcels SALE_PRC1/2 multi-sale.
+
+### Premium / scoring
+No formula change.

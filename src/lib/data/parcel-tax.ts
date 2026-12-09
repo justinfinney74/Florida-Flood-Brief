@@ -7984,25 +7984,38 @@ async function lookupMarionFl(
       book || page
         ? `OR ${book != null ? String(book).trim() || "—" : "—"}/${page != null ? String(page).trim() || "—" : "—"}`
         : null;
-    const transfer =
+    const localTransfer =
       owner || saleDate || (sale != null && sale > 0) || deedRef
         ? [
             {
               id: "marion-last-sale",
               dateLabel: saleDate,
               amountUsd: sale != null && sale > 0 ? sale : null,
-              grantor: null,
+              grantor: null as null,
               grantee: owner,
               deedRef,
               source: "Marion Public/Parcels pr_1 / yr1 / mo1 / bk1 / pg1",
             },
           ]
         : [];
+    const flSalesAttrs = await queryFlParcelsSalesByCounty(
+      "Marion",
+      address,
+      lat,
+      lng,
+    );
+    const flSales = flSalesAttrs
+      ? fdorSaleSlots(flSalesAttrs, "Marion FL_Parcels SALE_PRC1/2 / OR_BOOK")
+      : [];
+    const sales = flSales.length ? flSales : localTransfer;
+    const latest = sales[0] ?? null;
     const yearBuilt = num(readAttr(attrs, "yrblt1"));
     const sqft = num(readAttr(attrs, "use_sf"));
     return {
       status: "ok",
-      source,
+      source: flSales.length
+        ? "Marion Public/Parcels + FL_Parcels sale slots (public)"
+        : source,
       data: {
         county: "Marion",
         regionCode: "FL",
@@ -8032,8 +8045,9 @@ async function lookupMarionFl(
           readAttr(attrs, "pc") != null ? `PC ${String(readAttr(attrs, "pc"))}` : null,
         yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
         livingAreaSqft: sqft && sqft > 0 ? sqft : null,
-        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
-        lastSaleDate: saleDate,
+        lastSalePriceUsd:
+          latest?.amountUsd ?? (sale != null && sale > 0 ? sale : null),
+        lastSaleDate: latest?.dateLabel ?? saleDate,
         deedBook: book != null ? String(book).trim() || null : null,
         deedPage: page != null ? String(page).trim() || null : null,
         imapUrl: "https://www.pa.marion.fl.us/",
@@ -8041,13 +8055,29 @@ async function lookupMarionFl(
           ? `Marion Property Appraiser (parcel ${parcelId})`
           : "Marion County Property Appraiser",
         method:
-          "Address (situs_1) then point query on Ocala Public/Parcels FeatureServer covering Marion (owner, values, taxes, last sale book/page).",
+          "Ocala Public/Parcels for owner/values/tax; FL_Parcels SALE_PRC1/2 multi-sale deepen by CountyName=Marion.",
         disclaimer:
-          "Marion parcel values/taxes/sale fields are educational public records — not a tax bill or listing price. Confirm on MCPA.",
+          "Marion values and FL_Parcels sale slots are educational public records — not a tax bill or listing price. Confirm on MCPA.",
         ownerName: owner,
-        legalDescription: pickLegalDescription(attrs),
-        ownershipHistory: transfer,
-        priorSaleHistory: transfer,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (flSalesAttrs ? pickLegalDescription(flSalesAttrs) : null),
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "marion-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Marion Public/Parcels owner",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
         taxPaymentHistory:
           taxes != null && taxes > 0
             ? [
@@ -8061,7 +8091,9 @@ async function lookupMarionFl(
                 },
               ]
             : [],
-        sourceLabel: source,
+        sourceLabel: flSales.length
+          ? "Marion Public/Parcels + FL_Parcels sale slots (public)"
+          : source,
         fetchedAt: new Date().toISOString(),
       },
     };
@@ -12853,6 +12885,29 @@ async function lookupHillTxCad(
   });
 }
 
+/** Bell CAD non-Public WebService (~169k) — Public mirror is empty; unlocks Temple/Belton/Killeen. */
+async function lookupBellTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Bell",
+    queryUrl:
+      "https://services7.arcgis.com/EHW2HuuyZNO7DZct/arcgis/rest/services/BellCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Bell CAD WebService (TX)",
+    imapUrl: "https://www.bellcad.org/",
+    imapLabel: "Bell Central Appraisal District",
+  });
+}
+
 async function queryTarrantByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -14350,6 +14405,169 @@ async function lookupMobileAl(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Mobile AL parcel request failed",
+    };
+  }
+}
+
+/** Jefferson County AL (Birmingham metro) public Basemap Parcels — AssdValue / owner / legal. */
+const JEFFERSON_AL_PARCELS_URL =
+  "https://jccgis.jccal.org/server/rest/services/Basemap/Parcels/MapServer/0/query";
+const JEFFERSON_AL_OUT_FIELDS =
+  "PARCELID,OWNERNAME,Name2,Legal_Desc,Bldg_Number,Street_Name,Street_Type,Street_Dir,ADDR_APR,ZIP,AssdValue,PrevParcelLand,PrevParcelImp,PrevParcelTotal,TotalMHValue,ACRES_APR,GIS_ACRES,Ownership";
+
+async function queryJeffersonAlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `Bldg_Number=${parts.num} AND UPPER(Street_Name) LIKE '%${stem}%'`;
+  const url = new URL(JEFFERSON_AL_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", JEFFERSON_AL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "AssdValue DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  const valued = feats.find((f) => {
+    const v = num(readAttr(f.attributes, "AssdValue"));
+    return v != null && v > 0;
+  });
+  return valued?.attributes ?? feats[0]?.attributes ?? null;
+}
+
+async function lookupJeffersonAl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Jefferson County AL Basemap Parcels (AssdValue)";
+  try {
+    const attrs =
+      (await queryJeffersonAlByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JEFFERSON_AL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Jefferson County AL parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "AssdValue"));
+    const prevTot = num(readAttr(attrs, "PrevParcelTotal"));
+    const market =
+      assessed != null && assessed > 0
+        ? assessed
+        : prevTot != null && prevTot > 0
+          ? prevTot
+          : null;
+    const land = num(readAttr(attrs, "PrevParcelLand"));
+    const impr = num(readAttr(attrs, "PrevParcelImp"));
+    const parcelId =
+      readAttr(attrs, "PARCELID") != null
+        ? String(readAttr(attrs, "PARCELID")).trim()
+        : null;
+    const situs =
+      readAttr(attrs, "ADDR_APR") != null
+        ? `${String(readAttr(attrs, "ADDR_APR")).replace(/\s+/g, " ").trim()}, AL`
+        : (() => {
+            const n = readAttr(attrs, "Bldg_Number");
+            const st = readAttr(attrs, "Street_Name");
+            if (n == null || st == null) return null;
+            const typ = readAttr(attrs, "Street_Type");
+            return `${String(n).trim()} ${String(st).replace(/\s+/g, " ").trim()}${typ != null ? ` ${String(typ).trim()}` : ""}, AL`;
+          })();
+    const owner =
+      pickOwnerName(attrs) ||
+      [readAttr(attrs, "OWNERNAME"), readAttr(attrs, "Name2")]
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "Legal_Desc") != null
+        ? String(readAttr(attrs, "Legal_Desc")).replace(/\s+/g, " ").trim()
+        : null);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Jefferson",
+        regionCode: "AL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · impr $${impr?.toLocaleString() ?? "—"} (Jefferson AssdValue).`
+                : "Jefferson County AssdValue — educational, not a listing price.",
+          },
+        ],
+        acres:
+          num(readAttr(attrs, "ACRES_APR")) ?? num(readAttr(attrs, "GIS_ACRES")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.jccal.org/",
+        imapLabel: parcelId
+          ? `Jefferson AL Assessor (${parcelId})`
+          : "Jefferson County AL Assessor",
+        method:
+          "Address (Bldg_Number + Street_Name) then point query on Jefferson Basemap Parcels (AssdValue / OWNERNAME / Legal_Desc).",
+        disclaimer:
+          "Jefferson AL AssdValue is for tax assessment — not a listing price or appraisal. Sale history not on this layer; confirm with the Jefferson County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: owner
+          ? [
+              {
+                id: "jefferson-al-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Jefferson AL Basemap Parcels OWNERNAME",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Jefferson AL parcel request failed",
     };
   }
 }
@@ -20562,6 +20780,26 @@ async function lookupParcelTaxAdapters(input: {
     return lookupLaCounty(input.lat, input.lng, input.address);
   }
 
+  const jeffersonAlHint =
+    input.regionCode === "AL" &&
+    (county.includes("JEFFERSON") ||
+      addr.includes("BIRMINGHAM") ||
+      addr.includes("HOOVER") ||
+      addr.includes("VESTAVIA") ||
+      addr.includes("HOMEWOOD") ||
+      addr.includes("BESSEMER") ||
+      addr.includes("TRUSSVILLE") ||
+      /\b352[0-9]{2}\b/.test(addr) ||
+      /\b3502[02]\b/.test(addr) ||
+      /\b3506[4]\b/.test(addr) ||
+      (input.lng >= -87.2 &&
+        input.lng <= -86.55 &&
+        input.lat >= 33.25 &&
+        input.lat <= 33.75));
+  if (jeffersonAlHint) {
+    return lookupJeffersonAl(input.lat, input.lng, input.address);
+  }
+
   const mobileAlHint =
     input.regionCode === "AL" &&
     (county.includes("MOBILE") ||
@@ -21876,32 +22114,27 @@ async function lookupParcelTaxAdapters(input: {
     if (tarrantHint) {
       return lookupTarrantTx(input.lat, input.lng, input.address);
     }
-    const harkerHeightsBellHint =
-      addr.includes("HARKER HEIGHTS") ||
-      /\b76548\b/.test(addr) ||
-      (county.includes("BELL") &&
-        addr.includes("HARKER") &&
-        addr.includes("HEIGHTS")) ||
-      (county.includes("BELL") &&
-        input.lng >= -97.72 &&
-        input.lng <= -97.6 &&
-        input.lat >= 31.03 &&
-        input.lat <= 31.12);
-    if (harkerHeightsBellHint) {
-      return lookupHarkerHeightsBellTx(input.lat, input.lng, input.address);
-    }
-    const killeenBellHint =
+    const bellTxHint =
+      county.includes("BELL") ||
+      addr.includes("TEMPLE") ||
+      addr.includes("BELTON") ||
       addr.includes("KILLEEN") ||
-      /\b7654[1-9]\b/.test(addr) ||
-      /\b7654[2]\b/.test(addr) ||
-      (county.includes("BELL") &&
-        (addr.includes("KILLEEN") ||
-          (input.lng >= -97.85 &&
-            input.lng <= -97.55 &&
-            input.lat >= 31.0 &&
-            input.lat <= 31.2)));
-    if (killeenBellHint) {
-      return lookupKilleenTx(input.lat, input.lng, input.address);
+      addr.includes("HARKER HEIGHTS") ||
+      addr.includes("NOLANVILLE") ||
+      addr.includes("SALADO") ||
+      /\b7650[1-5]\b/.test(addr) ||
+      /\b7650[8]\b/.test(addr) ||
+      /\b7651[3]\b/.test(addr) ||
+      /\b7654[0-9]\b/.test(addr) ||
+      /\b7654[8]\b/.test(addr) ||
+      /\b7655[9]\b/.test(addr) ||
+      /\b7657[1]\b/.test(addr) ||
+      (input.lng >= -97.85 &&
+        input.lng <= -97.25 &&
+        input.lat >= 30.9 &&
+        input.lat <= 31.35);
+    if (bellTxHint) {
+      return lookupBellTxCad(input.lat, input.lng, input.address);
     }
     const cleburneJohnsonHint =
       addr.includes("CLEBURNE") ||
