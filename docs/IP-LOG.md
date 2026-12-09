@@ -2429,3 +2429,16 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Reeves / Lampasas / Newton / Delta TX CAD
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupReevesTx`, `lookupLampasasTx`, `lookupNewtonTx`, `lookupDeltaTx` + routing |
+
+### Data-sourcing methods
+- j94FvPaik4etwHFk CAD WebService family (market + Deed_Date).
+
+### Premium / scoring
+No formula change.

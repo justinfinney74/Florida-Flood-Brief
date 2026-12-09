@@ -11462,6 +11462,96 @@ async function lookupSomervellTx(
 }
 
 
+
+async function lookupReevesTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Reeves",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/ReevesCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Reeves CAD WebService",
+    imapUrl: "https://www.reevescad.org/",
+    imapLabel: "Reeves Central Appraisal District",
+  });
+}
+
+async function lookupLampasasTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Lampasas",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/LampasasCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Lampasas CAD WebService",
+    imapUrl: "https://www.lampasascad.org/",
+    imapLabel: "Lampasas Central Appraisal District",
+  });
+}
+
+async function lookupNewtonTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Newton",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/NewtonCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Newton CAD WebService",
+    imapUrl: "https://www.newtoncad.org/",
+    imapLabel: "Newton Central Appraisal District",
+  });
+}
+
+async function lookupDeltaTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Delta",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/DeltaCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Delta CAD WebService",
+    imapUrl: "https://www.deltacad.org/",
+    imapLabel: "Delta Central Appraisal District",
+  });
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -19323,6 +19413,50 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 32.35);
     if (somervellHint) {
       return lookupSomervellTx(input.lat, input.lng, input.address);
+    }
+    const reevesHint =
+      county.includes("REEVES") ||
+      addr.includes("PECOS") ||
+      /\b7977[2]\b/.test(addr) ||
+      (input.lng >= -104.0 &&
+        input.lng <= -103.3 &&
+        input.lat >= 31.2 &&
+        input.lat <= 31.6);
+    if (reevesHint) {
+      return lookupReevesTx(input.lat, input.lng, input.address);
+    }
+    const lampasasHint =
+      county.includes("LAMPASAS") ||
+      addr.includes("LAMPASAS") ||
+      /\b7655[0]\b/.test(addr) ||
+      (input.lng >= -98.35 &&
+        input.lng <= -98.0 &&
+        input.lat >= 31.0 &&
+        input.lat <= 31.35);
+    if (lampasasHint) {
+      return lookupLampasasTx(input.lat, input.lng, input.address);
+    }
+    const newtonTxHint =
+      county.includes("NEWTON") ||
+      (addr.includes("NEWTON") && /\bTX\b/.test(addr)) ||
+      /\b7596[6]\b/.test(addr) ||
+      (input.lng >= -93.9 &&
+        input.lng <= -93.5 &&
+        input.lat >= 30.55 &&
+        input.lat <= 31.1);
+    if (newtonTxHint) {
+      return lookupNewtonTx(input.lat, input.lng, input.address);
+    }
+    const deltaTxHint =
+      county.includes("DELTA") ||
+      (addr.includes("COOPER") && /\bTX\b/.test(addr)) ||
+      /\b7543[2]\b/.test(addr) ||
+      (input.lng >= -95.85 &&
+        input.lng <= -95.5 &&
+        input.lat >= 33.25 &&
+        input.lat <= 33.5);
+    if (deltaTxHint) {
+      return lookupDeltaTx(input.lat, input.lng, input.address);
     }
   }
 
