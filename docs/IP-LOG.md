@@ -2626,3 +2626,21 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — FL_Parcels outFields fix + Volusia/Pasco multi-sale + Cleburne/Comanche/Limestone/Ada
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `FL_PARCELS_OUT_FIELDS` / `fdorOutFieldsForUrl`; `queryFlParcelsSalesByCounty`; Volusia/Pasco SALE_PRC deepen; `lookupCleburneJohnsonTx`; `lookupComancheTxCad`/`lookupLimestoneTxCad`; Ada PRIMOWNER ownershipHistory |
+| `src/lib/data/parcel-public-fields.ts` | `PRIMOWNER` / `SECOWNER` owner keys |
+
+### Data-sourcing methods
+- FL_Parcels statewide extract uses `PARCEL_ID` (not `PARCELNO`); bad outFields caused HTTP 400 and blank sale slots for Seminole/Osceola/etc.
+- Shared `queryFlParcelsSalesByCounty` address-then-point (12s) for Volusia/Pasco/Brevard SALE_PRC1/2 + OR_BOOK.
+- Cleburne CityParcels (~22k): OwnerName / TotalMarketValue / DeedDate / InstrumentNumber — Johnson CAD countywide blank workaround (alongside Joshua).
+- Comanche/Limestone TX CAD WebServices — market + Deed_Date via `lookupTxCadMarketCounty`.
+- Ada County ID ACHD OG_parcelbase2: PRIMOWNER → ownershipHistory (sale history not on layer).
+
+### Premium / scoring
+No formula change.

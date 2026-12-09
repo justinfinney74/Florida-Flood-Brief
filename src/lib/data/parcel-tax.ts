@@ -6291,6 +6291,15 @@ const FDOR_SOUTH_PARCELS_URL =
 /** Statewide FL parcel extract — point queries are fast; attribute filters often time out. */
 const FL_PARCELS_URL =
   "https://services5.arcgis.com/GcvM6vDlR2gM4x31/arcgis/rest/services/FL_Parcels/FeatureServer/0/query";
+/** FL_Parcels schema uses PARCEL_ID (not PARCELNO) — requesting PARCELNO 400s the query. */
+const FL_PARCELS_OUT_FIELDS =
+  "PARCEL_ID,CO_NO,CountyName,OWN_NAME,PHY_ADDR1,PHY_CITY,PHY_ZIPCD,S_LEGAL,LND_VAL,JV,AV_SD,TV_SD,SALE_PRC1,SALE_YR1,SALE_MO1,OR_BOOK1,OR_PAGE1,SALE_PRC2,SALE_YR2,SALE_MO2,OR_BOOK2,OR_PAGE2,ACT_YR_BLT,TOT_LVG_AR,DOR_UC";
+
+function fdorOutFieldsForUrl(queryUrl: string): string {
+  return queryUrl.includes("/FL_Parcels/")
+    ? FL_PARCELS_OUT_FIELDS
+    : FDOR_CADASTRAL_OUT_FIELDS;
+}
 
 function fdorSaleDate(year: unknown, month: unknown): string | null {
   const y = num(year);
@@ -6354,7 +6363,7 @@ async function queryFdorCadastralByAddress(
   queryUrl: string,
   address: string,
   coNo: number | null,
-  opts?: { countyName?: string | null; timeoutMs?: number },
+  opts?: { countyName?: string | null; timeoutMs?: number; outFields?: string },
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
@@ -6369,7 +6378,10 @@ async function queryFdorCadastralByAddress(
   const where = `${filterClause}UPPER(PHY_ADDR1) LIKE '${parts.num} %${stem}%'`;
   const url = new URL(queryUrl);
   url.searchParams.set("where", where);
-  url.searchParams.set("outFields", FDOR_CADASTRAL_OUT_FIELDS);
+  url.searchParams.set(
+    "outFields",
+    opts?.outFields ?? fdorOutFieldsForUrl(queryUrl),
+  );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
   url.searchParams.set("orderByFields", "JV DESC");
@@ -6691,23 +6703,36 @@ async function lookupVolusia(
     const legal = pickLegalDescription(attrs);
     const saleDate = volusiaSaleDate(readAttr(attrs, "LASTSALEDT"));
     const sale = num(readAttr(attrs, "LASTSALEPRICE"));
-    const transfer =
+    const localTransfer =
       owner || saleDate || (sale != null && sale > 0)
         ? [
             {
               id: "volusia-last-sale",
               dateLabel: saleDate,
               amountUsd: sale != null && sale > 0 ? sale : null,
-              grantor: null,
+              grantor: null as null,
               grantee: owner,
-              deedRef: null,
+              deedRef: null as null,
               source: "Volusia Parcel Ownership LASTSALEDT / LASTSALEPRICE",
             },
           ]
         : [];
+    const flSalesAttrs = await queryFlParcelsSalesByCounty(
+      "Volusia",
+      address,
+      lat,
+      lng,
+    );
+    const flSales = flSalesAttrs
+      ? fdorSaleSlots(flSalesAttrs, "Volusia FL_Parcels SALE_PRC1/2 / OR_BOOK")
+      : [];
+    const sales = flSales.length ? flSales : localTransfer;
+    const latest = sales[0] ?? null;
     return {
       status: "ok",
-      source,
+      source: flSales.length
+        ? "Volusia Parcel Ownership + FL_Parcels sale slots (public)"
+        : source,
       data: {
         county: "Volusia",
         regionCode: "FL",
@@ -6739,8 +6764,9 @@ async function lookupVolusia(
             : null,
         yearBuilt: null,
         livingAreaSqft: num(readAttr(attrs, "RES_TOTAL_SFLA")),
-        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
-        lastSaleDate: saleDate,
+        lastSalePriceUsd:
+          latest?.amountUsd ?? (sale != null && sale > 0 ? sale : null),
+        lastSaleDate: latest?.dateLabel ?? saleDate,
         deedBook: null,
         deedPage: null,
         imapUrl: "https://vcpa.vcgov.org/",
@@ -6748,14 +6774,31 @@ async function lookupVolusia(
           ? `Volusia Property Appraiser (PARID ${parcelId})`
           : "Volusia County Property Appraiser",
         method:
-          "Address (ADRNO + ADRSTR) then point query on Volusia Open_Data Parcel Ownership (owner, legal, TOTJUST, last sale).",
+          "Volusia Open_Data Parcel Ownership for owner/TOTJUST; FL_Parcels SALE_PRC1/2 multi-sale deepen by CountyName=Volusia.",
         disclaimer:
-          "Volusia Parcel Ownership values and last-sale fields are educational public records — not a tax bill or listing price. Confirm on VCPA.",
+          "Volusia values and FL_Parcels sale slots are educational public records — not a tax bill or listing price. Confirm on VCPA.",
         ownerName: owner,
-        legalDescription: legal,
-        ownershipHistory: transfer,
-        priorSaleHistory: transfer,
-        sourceLabel: source,
+        legalDescription:
+          legal || (flSalesAttrs ? pickLegalDescription(flSalesAttrs) : null),
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "volusia-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Volusia Parcel Ownership OWNER1",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: flSales.length
+          ? "Volusia Parcel Ownership + FL_Parcels sale slots (public)"
+          : source,
         fetchedAt: new Date().toISOString(),
       },
     };
@@ -6986,23 +7029,36 @@ async function lookupPasco(
       book || page
         ? `OR ${book != null ? String(book) : "—"}/${page != null ? String(page) : "—"}`
         : null;
-    const transfer =
+    const localTransfer =
       owner || saleDate || (sale != null && sale > 0) || deedRef
         ? [
             {
               id: "pasco-last-sale",
               dateLabel: saleDate,
               amountUsd: sale != null && sale > 0 ? sale : null,
-              grantor: null,
+              grantor: null as null,
               grantee: owner,
               deedRef,
               source: "Pasco Parcels SALE_DATE / SALE_AMOUN / SALE_BOOK / SALE_PAGE",
             },
           ]
         : [];
+    const flSalesAttrs = await queryFlParcelsSalesByCounty(
+      "Pasco",
+      address,
+      lat,
+      lng,
+    );
+    const flSales = flSalesAttrs
+      ? fdorSaleSlots(flSalesAttrs, "Pasco FL_Parcels SALE_PRC1/2 / OR_BOOK")
+      : [];
+    const sales = flSales.length ? flSales : localTransfer;
+    const latest = sales[0] ?? null;
     return {
       status: "ok",
-      source,
+      source: flSales.length
+        ? "Pasco Parcels With Assemblage + FL_Parcels sale slots (public)"
+        : source,
       data: {
         county: "Pasco",
         regionCode: "FL",
@@ -7031,8 +7087,9 @@ async function lookupPasco(
         landUse: null,
         yearBuilt: null,
         livingAreaSqft: null,
-        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
-        lastSaleDate: saleDate,
+        lastSalePriceUsd:
+          latest?.amountUsd ?? (sale != null && sale > 0 ? sale : null),
+        lastSaleDate: latest?.dateLabel ?? saleDate,
         deedBook: book != null ? String(book) : null,
         deedPage: page != null ? String(page) : null,
         imapUrl: "https://www.pascopa.com/",
@@ -7040,14 +7097,32 @@ async function lookupPasco(
           ? `Pasco Property Appraiser (parcel ${parcelId})`
           : "Pasco County Property Appraiser",
         method:
-          "Address (SITE_ADDRE) then point query on Pasco_Parcels_With_Assemblage (owner, legal, just/assessed, last sale).",
+          "Pasco_Parcels_With_Assemblage for owner/just; FL_Parcels SALE_PRC1/2 multi-sale deepen by CountyName=Pasco.",
         disclaimer:
-          "Pasco parcel values and sale fields are educational public records — not a tax bill or listing price. Confirm on PASCOPA.",
+          "Pasco values and FL_Parcels sale slots are educational public records — not a tax bill or listing price. Confirm on PASCOPA.",
         ownerName: owner,
-        legalDescription: pickLegalDescription(attrs),
-        ownershipHistory: transfer,
-        priorSaleHistory: transfer,
-        sourceLabel: source,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (flSalesAttrs ? pickLegalDescription(flSalesAttrs) : null),
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "pasco-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Pasco Parcels OWNER_NAME",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: flSales.length
+          ? "Pasco Parcels With Assemblage + FL_Parcels sale slots (public)"
+          : source,
         fetchedAt: new Date().toISOString(),
       },
     };
@@ -7065,10 +7140,6 @@ const BREVARD_PARCELS_URL =
   "https://gis.brevardfl.gov/gissrv/rest/services/Base_Map/Parcel_New_WKID2881/MapServer/5/query";
 const BREVARD_OUT_FIELDS =
   "TaxAcct,PARCEL_ID,OWNER_NAME1,OWNER_NAME2,STREET_NUMBER,STREET_DIRECTION_PREFIX,STREET_NAME,STREET_TYPE,LEGAL_DESC,BLDG_VALUE,LAND_VALUE,HOMESTEAD_VALUE";
-/** FL_Parcels fields present on statewide extract (no PARCELNO). */
-const FL_PARCELS_SALE_OUT_FIELDS =
-  "PARCEL_ID,CountyName,OWN_NAME,PHY_ADDR1,S_LEGAL,JV,SALE_PRC1,SALE_YR1,SALE_MO1,OR_BOOK1,OR_PAGE1,SALE_PRC2,SALE_YR2,SALE_MO2,OR_BOOK2,OR_PAGE2";
-
 async function queryBrevardByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -7091,33 +7162,63 @@ async function queryBrevardByAddress(
   return json.features?.[0]?.attributes ?? null;
 }
 
-async function queryBrevardFlParcelsSales(
+/** Address-then-point FL_Parcels SALE_PRC1/2 deepen for a named county (12s timeout). */
+async function queryFlParcelsSalesByCounty(
+  countyName: string,
   address: string,
+  lat?: number,
+  lng?: number,
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
-  if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `CountyName='Brevard' AND UPPER(PHY_ADDR1) LIKE '${parts.num} %${stem}%'`;
-  const url = new URL(FL_PARCELS_URL);
-  url.searchParams.set("where", where);
-  url.searchParams.set("outFields", FL_PARCELS_SALE_OUT_FIELDS);
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "5");
-  url.searchParams.set("orderByFields", "JV DESC");
-  url.searchParams.set("f", "json");
+  if (parts) {
+    const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+    const where = `CountyName='${countyName.replace(/'/g, "''")}' AND UPPER(PHY_ADDR1) LIKE '${parts.num} %${stem}%'`;
+    const url = new URL(FL_PARCELS_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", FL_PARCELS_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "5");
+    url.searchParams.set("orderByFields", "JV DESC");
+    url.searchParams.set("f", "json");
+    try {
+      const res = await fetch(url.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{ attributes: Record<string, unknown> }>;
+        };
+        const hit = json.features?.[0]?.attributes;
+        if (hit) return hit;
+      }
+    } catch {
+      /* fall through to point */
+    }
+  }
+  if (lat == null || lng == null) return null;
   try {
-    const res = await fetch(url.toString(), {
-      next: { revalidate: 86400 },
-      signal: AbortSignal.timeout(12000),
-    });
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      features?: Array<{ attributes: Record<string, unknown> }>;
-    };
-    return json.features?.[0]?.attributes ?? null;
+    const pt = await queryArcGisPoint<Record<string, unknown>>(
+      FL_PARCELS_URL,
+      lat,
+      lng,
+    );
+    const name = readAttr(pt, "CountyName");
+    return name != null &&
+      String(name).trim().toUpperCase() === countyName.toUpperCase()
+      ? pt
+      : null;
   } catch {
     return null;
   }
+}
+
+async function queryBrevardFlParcelsSales(
+  address: string,
+  lat?: number,
+  lng?: number,
+): Promise<Record<string, unknown> | null> {
+  return queryFlParcelsSalesByCounty("Brevard", address, lat, lng);
 }
 
 async function lookupBrevard(
@@ -7170,19 +7271,7 @@ async function lookupBrevard(
         .filter(Boolean)
         .join("; ") ||
       null;
-    const salesAttrs =
-      (await queryBrevardFlParcelsSales(address)) ||
-      (await queryArcGisPoint<Record<string, unknown>>(
-        FL_PARCELS_URL,
-        lat,
-        lng,
-      ).then((pt) => {
-        const name = readAttr(pt, "CountyName");
-        return name != null &&
-          String(name).trim().toUpperCase() === "BREVARD"
-          ? pt
-          : null;
-      }));
+    const salesAttrs = await queryBrevardFlParcelsSales(address, lat, lng);
     const sales = salesAttrs
       ? fdorSaleSlots(
           salesAttrs,
@@ -12666,6 +12755,50 @@ async function lookupHamiltonTxCad(
   });
 }
 
+async function lookupComancheTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Comanche",
+    queryUrl:
+      "https://services6.arcgis.com/gshWNaFhUNegaQZA/arcgis/rest/services/ComancheCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Comanche CAD WebService (TX)",
+    imapUrl: "https://www.comanchecad.org/",
+    imapLabel: "Comanche Central Appraisal District",
+  });
+}
+
+async function lookupLimestoneTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Limestone",
+    queryUrl:
+      "https://services3.arcgis.com/ApXmrXrf4zi88eKu/arcgis/rest/services/LimestoneCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Limestone CAD WebService (TX)",
+    imapUrl: "https://www.limestonecad.com/",
+    imapLabel: "Limestone Central Appraisal District",
+  });
+}
+
 async function queryTarrantByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -13151,6 +13284,184 @@ async function lookupJoshuaJohnsonTx(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Joshua JCAD parcel request failed",
+    };
+  }
+}
+
+/** Cleburne city publishes Johnson CAD parcel attrs (values + deed) — county CAD blank. */
+const CLEBURNE_JOHNSON_PARCELS_URL =
+  "https://services8.arcgis.com/wA850KJUatPOsOp2/arcgis/rest/services/CityParcels/FeatureServer/0/query";
+const CLEBURNE_JOHNSON_OUT_FIELDS =
+  "AccountNumber,GIS,OwnerName,OwnerName2,SiteAddress,DeedDate,InstrumentNumber,VolumeNumber,PageNumber,DeedChange,Description,Description1,Description2,Description3,LandValue,ImprovementValue,TotalMarketValue,EffectiveAcres,Acres,PrimaryStructureSquareFootage,AppraisalOfficeHyperlink";
+
+async function queryCleburneJohnsonByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SiteAddress) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(CLEBURNE_JOHNSON_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CLEBURNE_JOHNSON_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalMarketValue DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupCleburneJohnsonTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Cleburne CityParcels (Johnson CAD extract — appraised + deed)";
+  try {
+    const attrs =
+      (await queryCleburneJohnsonByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CLEBURNE_JOHNSON_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cleburne / Johnson CAD parcel matched this address/point.",
+      };
+    }
+    const parcelId =
+      readAttr(attrs, "AccountNumber") != null
+        ? String(readAttr(attrs, "AccountNumber")).trim()
+        : readAttr(attrs, "GIS") != null
+          ? String(readAttr(attrs, "GIS")).trim()
+          : null;
+    const situs =
+      readAttr(attrs, "SiteAddress") != null
+        ? String(readAttr(attrs, "SiteAddress")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      [readAttr(attrs, "OwnerName"), readAttr(attrs, "OwnerName2")]
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    const legal =
+      pickLegalDescription(attrs) ||
+      ["Description", "Description1", "Description2", "Description3"]
+        .map((k) => readAttr(attrs, k))
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const land = num(readAttr(attrs, "LandValue"));
+    const impr = num(readAttr(attrs, "ImprovementValue"));
+    const market = num(readAttr(attrs, "TotalMarketValue"));
+    const marketOrNull = market != null && market > 0 ? market : null;
+    const deedMs = num(readAttr(attrs, "DeedDate"));
+    const deedDate =
+      deedMs != null && deedMs > Date.UTC(1950, 0, 1)
+        ? new Date(deedMs).toISOString().slice(0, 10)
+        : null;
+    const instrument =
+      readAttr(attrs, "InstrumentNumber") != null
+        ? String(readAttr(attrs, "InstrumentNumber")).trim()
+        : null;
+    const vol = readAttr(attrs, "VolumeNumber");
+    const page = readAttr(attrs, "PageNumber");
+    const deedRef =
+      instrument ||
+      (vol || page
+        ? `Vol ${vol != null ? String(vol) : "—"}/${page != null ? String(page) : "—"}`
+        : null);
+    const sales =
+      deedDate || deedRef || owner
+        ? [
+            {
+              id: "cleburne-deed",
+              dateLabel: deedDate,
+              amountUsd: null as null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef,
+              source: "Cleburne CityParcels DeedDate / InstrumentNumber",
+            },
+          ]
+        : [];
+    const imap =
+      readAttr(attrs, "AppraisalOfficeHyperlink") != null
+        ? String(readAttr(attrs, "AppraisalOfficeHyperlink")).trim()
+        : "https://www.johnsoncad.com/";
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Johnson",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: marketOrNull,
+        taxableUsd: null,
+        marketOrJustUsd: marketOrNull,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketOrNull,
+            taxableUsd: null,
+            marketOrJustUsd: marketOrNull,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · impr $${impr?.toLocaleString() ?? "—"} (Cleburne TotalMarketValue).`
+                : "Cleburne TotalMarketValue — educational, not a listing price.",
+          },
+        ],
+        acres:
+          num(readAttr(attrs, "Acres")) ??
+          num(readAttr(attrs, "EffectiveAcres")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: num(readAttr(attrs, "PrimaryStructureSquareFootage")),
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: vol != null ? String(vol) : null,
+        deedPage: page != null ? String(page) : null,
+        imapUrl: imap || "https://www.johnsoncad.com/",
+        imapLabel: parcelId
+          ? `Johnson CAD / Cleburne (${parcelId})`
+          : "Johnson Central Appraisal District",
+        method:
+          "Cleburne CityParcels (SiteAddress) — Johnson CAD countywide WebService attrs blank; city extract has TotalMarketValue + DeedDate.",
+        disclaimer:
+          "Johnson CAD values via Cleburne city extract are educational — not a listing price. Confirm on Johnson CAD. Sale amount not on this layer.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: deedDate || deedRef ? sales : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Cleburne Johnson CAD parcel request failed",
     };
   }
 }
@@ -14928,11 +15239,37 @@ async function lookupAdaId(
         imapUrl: "https://adacounty.id.gov/assessor/",
         imapLabel: idStr ? `Ada parcel ${idStr}` : "Ada County Assessor",
         method:
-          "Address (ADDRESS) then valued point query on ACHD OG_parcelbase2 FeatureServer (TOTALVALUE).",
+          "Address (ADDRESS) then valued point query on ACHD OG_parcelbase2 (TOTALVALUE / PRIMOWNER).",
         disclaimer:
-          "Ada TOTALVALUE is for tax assessment — not a listing price or appraisal quote. Confirm with Ada County Assessor.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+          "Ada TOTALVALUE is for tax assessment — not a listing price or appraisal quote. Confirm with Ada County Assessor. Sale history not on this layer.",
+        ownerName:
+          pickOwnerName(attrs) ||
+          (readAttr(attrs, "PRIMOWNER") != null
+            ? String(readAttr(attrs, "PRIMOWNER")).replace(/\s+/g, " ").trim()
+            : null),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: (() => {
+          const owner =
+            pickOwnerName(attrs) ||
+            (readAttr(attrs, "PRIMOWNER") != null
+              ? String(readAttr(attrs, "PRIMOWNER")).replace(/\s+/g, " ").trim()
+              : null);
+          if (!owner) return [];
+          return [
+            {
+              id: "ada-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Ada OG_parcelbase2 PRIMOWNER",
+            },
+          ];
+        })(),
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -21512,6 +21849,18 @@ async function lookupParcelTaxAdapters(input: {
     if (killeenBellHint) {
       return lookupKilleenTx(input.lat, input.lng, input.address);
     }
+    const cleburneJohnsonHint =
+      addr.includes("CLEBURNE") ||
+      /\b7603[13]\b/.test(addr) ||
+      (county.includes("JOHNSON") && addr.includes("CLEBURNE")) ||
+      (county.includes("JOHNSON") &&
+        input.lng >= -97.5 &&
+        input.lng <= -97.3 &&
+        input.lat >= 32.28 &&
+        input.lat <= 32.42);
+    if (cleburneJohnsonHint) {
+      return lookupCleburneJohnsonTx(input.lat, input.lng, input.address);
+    }
     const joshuaJohnsonHint =
       addr.includes("JOSHUA") ||
       (county.includes("JOHNSON") && addr.includes("JOSHUA")) ||
@@ -22109,6 +22458,30 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 31.85);
     if (hamiltonTxHint) {
       return lookupHamiltonTxCad(input.lat, input.lng, input.address);
+    }
+    const comancheTxHint =
+      county.includes("COMANCHE") ||
+      (addr.includes("COMANCHE") && /\bTX\b/.test(addr)) ||
+      /\b76442\b/.test(addr) ||
+      (input.lng >= -98.85 &&
+        input.lng <= -98.4 &&
+        input.lat >= 31.75 &&
+        input.lat <= 32.1);
+    if (comancheTxHint) {
+      return lookupComancheTxCad(input.lat, input.lng, input.address);
+    }
+    const limestoneTxHint =
+      county.includes("LIMESTONE") ||
+      (addr.includes("GROESBECK") && /\bTX\b/.test(addr)) ||
+      (addr.includes("MEXIA") && /\bTX\b/.test(addr)) ||
+      /\b76642\b/.test(addr) ||
+      /\b76667\b/.test(addr) ||
+      (input.lng >= -96.75 &&
+        input.lng <= -96.25 &&
+        input.lat >= 31.4 &&
+        input.lat <= 31.75);
+    if (limestoneTxHint) {
+      return lookupLimestoneTxCad(input.lat, input.lng, input.address);
     }
   }
 
