@@ -2846,3 +2846,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Panhandle CADs + Eastern Shore MD ES_Parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDeafSmith`/`Gray`/`Ochiltree`/`Moore`/`Oldham`/`Hartley`/`Dallam` TxCad; `lookupEasternShoreMd` (JURSCODE map) |
+
+### Data-sourcing methods
+- Deaf Smith (~11k) / Gray (~16k) / Ochiltree (~7k) / Moore (~12k) / Oldham (~4k) / Hartley (~6k) / Dallam (~7k) CAD WebServices — market + Deed_Date. Carson/Roberts token-gated — skipped.
+- Eastern Shore Es_Parcels (~199k): ADDRESS + JURSCODE → NFMTTLVL/Txbl_Val for WORC/SOME/TALB/QUEE/DORC/CARO/KENT (no owner/sale on extract; Wicomico uses dedicated layer).
+
+### Premium / scoring
+No formula change.

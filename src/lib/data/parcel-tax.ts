@@ -1382,6 +1382,174 @@ async function queryBaltimoreCountyMdByAddress(
   return json.features?.[0]?.attributes ?? null;
 }
 
+/** Eastern Shore MD ES_Parcels — assessed values by JURSCODE (prefer over statewide iMAP for shore counties). */
+const ES_MD_PARCELS_URL =
+  "https://services2.arcgis.com/utBig56dGaw25bwu/arcgis/rest/services/Es_Parcels/FeatureServer/17/query";
+const ES_MD_OUT_FIELDS =
+  "JURSCODE,ACCTID,ADDRESS,CITY,ZIPCODE,NFMLNDVL,NFMIMPVL,NFMTTLVL,Txbl_Val,YearBuilt,DESCLU,lu_desc";
+
+const ES_MD_JURS: Record<
+  string,
+  { county: string; codes: string[] }
+> = {
+  caroline: { county: "Caroline", codes: ["CARO"] },
+  dorchester: { county: "Dorchester", codes: ["DORC"] },
+  kent: { county: "Kent", codes: ["KENT"] },
+  "queen anne": { county: "Queen Anne's", codes: ["QUEE"] },
+  somerset: { county: "Somerset", codes: ["SOME"] },
+  talbot: { county: "Talbot", codes: ["TALB"] },
+  worcester: { county: "Worcester", codes: ["WORC"] },
+};
+
+async function queryEsMdByAddress(
+  jursCode: string,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `JURSCODE='${jursCode}' AND UPPER(ADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(ES_MD_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ES_MD_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "NFMTTLVL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupEasternShoreMd(
+  lat: number,
+  lng: number,
+  address: string,
+  countyKey: keyof typeof ES_MD_JURS,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const meta = ES_MD_JURS[countyKey];
+  const jurs = meta.codes[0];
+  const source = `Eastern Shore MD ES_Parcels (${meta.county} / ${jurs})`;
+  try {
+    const attrs =
+      (await queryEsMdByAddress(jurs, address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ES_MD_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: `No ${meta.county} MD ES parcel matched this address/point.`,
+      };
+    }
+    const gotJurs = readAttr(attrs, "JURSCODE");
+    if (
+      gotJurs != null &&
+      !meta.codes.includes(String(gotJurs).trim().toUpperCase())
+    ) {
+      // Point fell outside target county — fall through via unavailable so MD iMAP can try.
+      return {
+        status: "unavailable",
+        source,
+        note: `ES point matched JURSCODE ${String(gotJurs)}, not ${jurs}.`,
+      };
+    }
+    const land = num(readAttr(attrs, "NFMLNDVL"));
+    const impr = num(readAttr(attrs, "NFMIMPVL"));
+    const total = num(readAttr(attrs, "NFMTTLVL"));
+    const taxable = num(readAttr(attrs, "Txbl_Val"));
+    const assessed =
+      total != null && total > 0
+        ? total
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const parcelId =
+      readAttr(attrs, "ACCTID") != null
+        ? String(readAttr(attrs, "ACCTID")).trim()
+        : null;
+    const situs = (() => {
+      const a = readAttr(attrs, "ADDRESS");
+      if (a == null) return null;
+      const city = readAttr(attrs, "CITY");
+      const zip = readAttr(attrs, "ZIPCODE");
+      return `${String(a).replace(/\s+/g, " ").trim()}${city != null ? `, ${String(city).trim()}` : ""}${zip != null ? ` ${String(zip).trim()}` : ""}, MD`;
+    })();
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: meta.county,
+        regionCode: "MD",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improv $${impr?.toLocaleString() ?? "—"} (ES NFM*).`
+                : "Eastern Shore ES_Parcels NFMTTLVL — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          readAttr(attrs, "DESCLU") != null
+            ? String(readAttr(attrs, "DESCLU")).replace(/\s+/g, " ").trim()
+            : readAttr(attrs, "lu_desc") != null
+              ? String(readAttr(attrs, "lu_desc")).replace(/\s+/g, " ").trim()
+              : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://sdat.dat.maryland.gov/",
+        imapLabel: parcelId
+          ? `${meta.county} MD account ${parcelId}`
+          : `${meta.county} County MD Property`,
+        method:
+          "Address (ADDRESS) filtered by JURSCODE on Es_Parcels FeatureServer; no owner/sale on this public extract — confirm on SDAT.",
+        disclaimer:
+          "Eastern Shore MD assessed values are educational public records — not a tax bill or listing price. Owner/sale often require SDAT.",
+        ownerName: null,
+        legalDescription: null,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${meta.county} MD ES parcel request failed`,
+    };
+  }
+}
+
 /** Wicomico County MD Parcels — assessed + transfer/consideration (prefer over statewide iMAP). Owner names often null on public layer. */
 const WICOMICO_MD_PARCELS_URL =
   "https://services6.arcgis.com/Hx8jJ6McXQ0jnqLk/arcgis/rest/services/Parcels1/FeatureServer/12/query";
@@ -16305,6 +16473,160 @@ async function lookupSwisherTxCad(
   });
 }
 
+async function lookupDeafSmithTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Deaf Smith",
+    queryUrl:
+      "https://services8.arcgis.com/PggHKOKuiChUpH94/arcgis/rest/services/DeafSmithCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Deaf Smith CAD WebService (TX)",
+    imapUrl: "https://www.deafsmithcad.org/",
+    imapLabel: "Deaf Smith Central Appraisal District",
+  });
+}
+
+async function lookupGrayTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Gray",
+    queryUrl:
+      "https://services6.arcgis.com/ZBvh25uqWsIRmkWK/arcgis/rest/services/GrayCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Gray CAD WebService (TX)",
+    imapUrl: "https://www.graycad.org/",
+    imapLabel: "Gray Central Appraisal District",
+  });
+}
+
+async function lookupOchiltreeTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Ochiltree",
+    queryUrl:
+      "https://services7.arcgis.com/tzXFuAOuVv9jbvkS/arcgis/rest/services/OchiltreeCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Ochiltree CAD WebService (TX)",
+    imapUrl: "https://www.ochiltreecad.org/",
+    imapLabel: "Ochiltree Central Appraisal District",
+  });
+}
+
+async function lookupMooreTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Moore",
+    queryUrl:
+      "https://services5.arcgis.com/ENPboUyBmARUSE46/arcgis/rest/services/MooreCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Moore CAD WebService (TX)",
+    imapUrl: "https://www.moorecad.org/",
+    imapLabel: "Moore Central Appraisal District",
+  });
+}
+
+async function lookupOldhamTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Oldham",
+    queryUrl:
+      "https://services6.arcgis.com/wE0ehOaljLzej1d7/arcgis/rest/services/OldhamCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Oldham CAD WebService (TX)",
+    imapUrl: "https://www.oldhamcad.org/",
+    imapLabel: "Oldham Central Appraisal District",
+  });
+}
+
+async function lookupHartleyTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Hartley",
+    queryUrl:
+      "https://services6.arcgis.com/9AShvsLksvOzPnzm/arcgis/rest/services/HartleyCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Hartley CAD WebService (TX)",
+    imapUrl: "https://www.hartleycad.org/",
+    imapLabel: "Hartley Central Appraisal District",
+  });
+}
+
+async function lookupDallamTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Dallam",
+    queryUrl:
+      "https://services6.arcgis.com/jwCCs5I7EWDwKVZK/arcgis/rest/services/DallamCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Dallam CAD WebService (TX)",
+    imapUrl: "https://www.dallamcad.org/",
+    imapLabel: "Dallam Central Appraisal District",
+  });
+}
+
 /** Bell CAD non-Public WebService (~169k) — Public mirror is empty; unlocks Temple/Belton/Killeen. */
 async function lookupBellTxCad(
   lat: number,
@@ -24445,6 +24767,37 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "MD") {
+    const easternShoreHint = ((): keyof typeof ES_MD_JURS | null => {
+      if (county.includes("WORCESTER") || addr.includes("OCEAN CITY") || addr.includes("BERLIN") || /\b2181[1-4]\b/.test(addr) || /\b2184[2]\b/.test(addr))
+        return "worcester";
+      if (county.includes("SOMERSET") || addr.includes("PRINCESS ANNE") || addr.includes("CRISFIELD") || /\b2185[3]\b/.test(addr) || /\b2181[7]\b/.test(addr))
+        return "somerset";
+      if (county.includes("TALBOT") || addr.includes("EASTON") || addr.includes("ST MICHAELS") || addr.includes("SAINT MICHAELS") || /\b2160[1]\b/.test(addr) || /\b2166[3]\b/.test(addr))
+        return "talbot";
+      if (county.includes("QUEEN ANNE") || addr.includes("CENTREVILLE") || addr.includes("STEVENSVILLE") || /\b2161[7]\b/.test(addr) || /\b2166[6]\b/.test(addr))
+        return "queen anne";
+      if (county.includes("DORCHESTER") || addr.includes("CAMBRIDGE") || /\b2161[3]\b/.test(addr))
+        return "dorchester";
+      if (county.includes("CAROLINE") || addr.includes("DENTON") || addr.includes("FEDERALSBURG") || /\b2162[9]\b/.test(addr) || /\b2163[2]\b/.test(addr))
+        return "caroline";
+      if (
+        (county.includes("KENT") && !county.includes("KENTUCKY")) ||
+        addr.includes("CHESTERTOWN") ||
+        addr.includes("ROCK HALL") ||
+        /\b2162[0]\b/.test(addr) ||
+        /\b2166[1]\b/.test(addr)
+      )
+        return "kent";
+      return null;
+    })();
+    if (easternShoreHint) {
+      return lookupEasternShoreMd(
+        input.lat,
+        input.lng,
+        input.address,
+        easternShoreHint,
+      );
+    }
     return lookupMarylandImap(input.lat, input.lng, input.address);
   }
 
@@ -27415,6 +27768,83 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.7);
     if (swisherTxHint) {
       return lookupSwisherTxCad(input.lat, input.lng, input.address);
+    }
+    const deafSmithTxHint =
+      county.includes("DEAF SMITH") ||
+      (addr.includes("HEREFORD") && /\bTX\b/.test(addr)) ||
+      /\b79045\b/.test(addr) ||
+      (input.lng >= -102.7 &&
+        input.lng <= -102.25 &&
+        input.lat >= 34.7 &&
+        input.lat <= 35.1);
+    if (deafSmithTxHint) {
+      return lookupDeafSmithTxCad(input.lat, input.lng, input.address);
+    }
+    const grayTxHint =
+      county.includes("GRAY") ||
+      (addr.includes("PAMPA") && /\bTX\b/.test(addr)) ||
+      /\b79065\b/.test(addr) ||
+      (input.lng >= -101.2 &&
+        input.lng <= -100.7 &&
+        input.lat >= 35.3 &&
+        input.lat <= 35.65);
+    if (grayTxHint) {
+      return lookupGrayTxCad(input.lat, input.lng, input.address);
+    }
+    const ochiltreeTxHint =
+      county.includes("OCHILTREE") ||
+      (addr.includes("PERRYTON") && /\bTX\b/.test(addr)) ||
+      /\b79070\b/.test(addr) ||
+      (input.lng >= -101.0 &&
+        input.lng <= -100.5 &&
+        input.lat >= 36.15 &&
+        input.lat <= 36.5);
+    if (ochiltreeTxHint) {
+      return lookupOchiltreeTxCad(input.lat, input.lng, input.address);
+    }
+    const mooreTxHint =
+      county.includes("MOORE") ||
+      (addr.includes("DUMAS") && /\bTX\b/.test(addr)) ||
+      /\b79029\b/.test(addr) ||
+      (input.lng >= -102.15 &&
+        input.lng <= -101.7 &&
+        input.lat >= 35.7 &&
+        input.lat <= 36.05);
+    if (mooreTxHint) {
+      return lookupMooreTxCad(input.lat, input.lng, input.address);
+    }
+    const oldhamTxHint =
+      county.includes("OLDHAM") ||
+      (addr.includes("VEGA") && /\bTX\b/.test(addr)) ||
+      /\b79092\b/.test(addr) ||
+      (input.lng >= -102.6 &&
+        input.lng <= -102.15 &&
+        input.lat >= 35.2 &&
+        input.lat <= 35.55);
+    if (oldhamTxHint) {
+      return lookupOldhamTxCad(input.lat, input.lng, input.address);
+    }
+    const hartleyTxHint =
+      county.includes("HARTLEY") ||
+      (addr.includes("CHANNING") && /\bTX\b/.test(addr)) ||
+      /\b7901[8]\b/.test(addr) ||
+      (input.lng >= -102.7 &&
+        input.lng <= -102.25 &&
+        input.lat >= 35.55 &&
+        input.lat <= 35.95);
+    if (hartleyTxHint) {
+      return lookupHartleyTxCad(input.lat, input.lng, input.address);
+    }
+    const dallamTxHint =
+      county.includes("DALLAM") ||
+      (addr.includes("DALHART") && /\bTX\b/.test(addr)) ||
+      /\b7902[2]\b/.test(addr) ||
+      (input.lng >= -102.9 &&
+        input.lng <= -102.4 &&
+        input.lat >= 36.15 &&
+        input.lat <= 36.5);
+    if (dallamTxHint) {
+      return lookupDallamTxCad(input.lat, input.lng, input.address);
     }
   }
 
