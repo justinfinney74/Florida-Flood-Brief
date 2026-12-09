@@ -1,0 +1,29 @@
+# Standing task queue — VT/DC Evac + HI Assessor (PFC)
+
+**Source of truth for Justin’s standing asks.**  
+When Justin adds work by voice or text, **append it here** immediately. Agents work **down this list in order** without waiting for him to stay on a call or keep the app open. Closing Cursor / ending a call must **not** abandon queued items.
+
+**How agents use this file**
+1. On every wake: read this queue first, then `docs/CONTINUOUS-PLAN.md` for nationwide parity backlog.
+2. Pick the first non-`done` / non-`blocked` item below; mark `in_progress`; execute; update status + notes; commit/push.
+3. Re-arm `real-estate-plan-auto-advance` (once, 60s) while any Justin queue item remains `pending` or `in_progress`.
+4. Do **not** invent new Justin-priority items — only append what he requests (or clarify as a sub-bullet under an existing item).
+5. Nationwide 56-market parity work continues from `CONTINUOUS-PLAN.md` when this queue is idle or only human-gated.
+
+**Status values:** `pending` | `in_progress` | `done` | `blocked`
+
+---
+
+## Justin priority queue
+
+| # | Status | Item | Notes |
+|---|--------|------|-------|
+| 1 | in_progress | **Claude AI chat integration** | Haiku default (`claude-haiku-5-5`), `/api/chat`, `BriefChat` on unlocked report, property/tax/evac grounding, server-only `ANTHROPIC_API_KEY`, session cap (`CHAT_MAX_PER_HOUR`, default 40). Finish: commit/push branch, document env in OPS-CHECKLIST, tell Justin how to set key + test. Do not deploy unless asked. |
+| 2 | pending | **Database wiring for visitor info + deletion endpoint** | Postgres-primary unlock leads; deletion requests / privacy path. Verify end-to-end on Vercel with `DATABASE_URL`; confirm deletion endpoint usable; close gaps if any. |
+| 3 | pending | **Nationwide property tax auto-pull with automatic updates** | Manatee-template tax-bill discovery already scaffolded. Deepen coverage, cache/refresh behavior, and automatic updates so bills stay current without manual re-entry. Public GIS / county portals only. |
+
+---
+
+## Append log (newest last)
+
+- **2026-12-09** — Queue created per Justin. Seeded items 1–3 (chat, visitor DB + deletion, nationwide tax auto-pull).

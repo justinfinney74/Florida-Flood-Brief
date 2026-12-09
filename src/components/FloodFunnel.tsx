@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
+import { BriefChat } from "./BriefChat";
 import { MapPreview } from "./MapPreview";
 import { justin } from "@/lib/justin";
 import {
@@ -615,6 +616,7 @@ function ReportPanel({
           Unlock notification email was sent.
         </p>
       )}
+      <BriefChat report={report} />
       <Section
         id="report-section-flood"
         title="FEMA Flood Zone"

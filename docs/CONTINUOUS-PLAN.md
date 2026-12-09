@@ -1,7 +1,8 @@
 # Continuous plan — Real estate flood app (PFC)
 
 **Owner agent:** Real estate app plan (`bc-01a24b9d-f65c-746b-b133-bf9bf958232d`)  
-**Rule:** Never wait for user input between steps. On every wake, read this file, pick the first non-`done` / non-`blocked` step, execute it, update status here, then either continue the next step in the same turn or re-arm the auto-advance timer before ending. Closing the Cursor app must not stop work — always leave `real-estate-plan-auto-advance` armed while any step remains pending/in_progress.
+**Justin priority queue (source of truth for his asks):** `docs/TASK-QUEUE.md` — process that file **first** on every wake. Append new voice/text asks there; work proceeds without requiring Justin on a call.  
+**Rule:** Never wait for user input between steps. On every wake, read `TASK-QUEUE.md` then this file, pick the first non-`done` / non-`blocked` Justin item or plan step, execute it, update status, then either continue the next step in the same turn or re-arm the auto-advance timer before ending. Closing the Cursor app must not stop work — always leave `real-estate-plan-auto-advance` armed while any Justin queue item or plan step remains pending/in_progress.
 
 ### Standing rule — continuous nationwide upgrade mode (all 56)
 

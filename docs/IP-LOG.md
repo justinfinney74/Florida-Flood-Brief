@@ -7,6 +7,14 @@
 
 ---
 
+## 2026-12-09 — Brief AI chat (Claude Haiku)
+
+**Original UI / code**
+- `src/components/BriefChat.tsx` — collapsible “Ask about this brief” panel on unlocked report.
+- `src/app/api/chat/route.ts` — serverless Claude Messages call; `ANTHROPIC_API_KEY` server-only; default model `claude-haiku-5-5` (`CLAUDE_MODEL` override).
+- `src/lib/chat-context.ts` — grounds replies in address, FEMA, elevation, evacuation/surge, parcel tax/bill, hazards, educational insurance bands.
+- `src/lib/chat-rate-limit.ts` — in-memory per-session hourly cap (`CHAT_MAX_PER_HOUR`, default 40).
+
 ## 2026-12-08 — Unlock leads: Postgres primary + deletion requests
 
 **Original code / data-sourcing**

@@ -26,6 +26,13 @@ Always append to `docs/IP-LOG.md` at meaningful milestones.
 - **Unified address lookup:** one address → flood/evac, multi-hazard bands (hurricane, tornado, wildfire, earthquake, hail, heat, + NRI-mapped others), HOI, mortgage, closing costs, utilities, parcel tax/iMaps, property history, 1031 — no separate tool tabs.
 - **Multi-hazard:** FEMA NRI tract ratings for all 56 markets; hurricane enriched with local evac/surge polygons; each hazard is its own educational band beside flood.
 
+## Standing rule: Justin task queue (source of truth)
+
+- **File:** `docs/TASK-QUEUE.md` — Justin’s standing priority list for VT/DC Evac + HI Assessor / PFC.
+- When Justin adds work by voice or text, **append it there** immediately and keep working down the list.
+- Do **not** wait for him to stay on a call or keep the app open; finish/commit/push queued items independently.
+- On wake: process `TASK-QUEUE.md` first, then continue nationwide parity from `docs/CONTINUOUS-PLAN.md` when the Justin queue is idle or only human-gated.
+
 ## Standing rule: continuous nationwide upgrade mode
 
 After the initial feature set is mapped (unified lookup with mortgage, flood, insurance, 1031, closing costs, utilities, tax/parcel, iMaps, property history), the project stays in **continuous upgrade mode**:

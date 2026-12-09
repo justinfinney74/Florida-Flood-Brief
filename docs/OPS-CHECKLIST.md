@@ -11,6 +11,9 @@ No secrets required for the demo path (memory-token + Census + OSM). Optional up
 | `NEXT_PUBLIC_JUSTIN_EMAIL` | Contact email on unlocked brief | Recommended |
 | `NEXT_PUBLIC_JUSTIN_PHONE` | Contact phone on unlocked brief | Optional |
 | `REPORT_TOKEN_SECRET` | HMAC secret for `reportToken` (set a stable value in Vercel) | Recommended when no DB |
+| `ANTHROPIC_API_KEY` | Claude API for brief chat (`/api/chat`) | Optional — chat shows 503 until set |
+| `CLAUDE_MODEL` | Override model id (default `claude-haiku-5-5`) | Optional |
+| `CHAT_MAX_PER_HOUR` | Per-session chat cap (default `40`) | Optional |
 
 ## Louisiana enablement path
 
