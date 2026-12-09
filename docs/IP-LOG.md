@@ -2804,3 +2804,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Permian CADs + St. Mary's MD
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAndrews`/`Gaines`/`Howard`/`Coke`/`TomGreen`/`Concho`/`Coleman`/`Brown` TxCad; `lookupStMarysMd` |
+
+### Data-sourcing methods
+- Andrews (~11k) / Gaines (~18k) / Howard TX (~21k) / Coke (~8k) / Tom Green (~59k) / Concho (~8k) / Coleman (~12k) / Brown (~31k) CAD WebServices — market + Deed_Date. Glasscock token-gated; McCulloch public mirror denied — skipped.
+- St. Mary's Public/Primary Parcels (~54k): PANumber+PAName → Owners_Name / landvalue+improvevalue / transferdate (MMDDYYYY) / Liber-Folio / SDAT URL (dotted SDE field names).
+
+### Premium / scoring
+No formula change.

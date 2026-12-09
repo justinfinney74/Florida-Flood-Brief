@@ -1382,6 +1382,240 @@ async function queryBaltimoreCountyMdByAddress(
   return json.features?.[0]?.attributes ?? null;
 }
 
+/** St. Mary's County MD Public/Primary Parcels — owner/values/transfer (prefer over statewide iMAP). */
+const ST_MARYS_MD_PARCELS_URL =
+  "https://gis.stmaryscountymd.gov/server/rest/services/Public/Primary/MapServer/0/query";
+const ST_MARYS_MD_OUT_FIELDS = [
+  "SDE.IT_Parcels.ACCTID",
+  "SDE.IT_SDAT.Owners_Name",
+  "SDE.IT_SDAT.ownersname1",
+  "SDE.IT_SDAT.ownersname2",
+  "SDE.IT_SDAT.Legal_Description",
+  "SDE.IT_SDAT.Address",
+  "SDE.IT_SDAT.PANumber",
+  "SDE.IT_SDAT.PADirection",
+  "SDE.IT_SDAT.PAName",
+  "SDE.IT_SDAT.PAType",
+  "SDE.IT_SDAT.PACity",
+  "SDE.IT_SDAT.PAZipCode",
+  "SDE.IT_SDAT.landvalue",
+  "SDE.IT_SDAT.improvevalue",
+  "SDE.IT_SDAT.transferdate",
+  "SDE.IT_SDAT.Liber",
+  "SDE.IT_SDAT.Folio",
+  "SDE.IT_SDAT.YearBuilt",
+  "SDE.IT_SDAT.StructureArea",
+  "SDE.IT_SDAT.LandArea",
+  "SDE.IT_SDAT.LandUse",
+  "SDE.IT_SDAT.sdaturl",
+].join(",");
+
+function stMarysMdAttr(
+  attrs: Record<string, unknown>,
+  short: string,
+): string | number | null {
+  return (
+    readAttr(attrs, `SDE.IT_SDAT.${short}`) ??
+    readAttr(attrs, `SDE.IT_Parcels.${short}`) ??
+    readAttr(attrs, short)
+  );
+}
+
+function stMarysMdSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (/^\d{8}$/.test(s)) {
+    // MMDDYYYY from county SDAT join
+    return `${s.slice(4, 8)}-${s.slice(0, 2)}-${s.slice(2, 4)}`;
+  }
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryStMarysMdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `SDE.IT_SDAT.PANumber='${parts.num}' AND UPPER(SDE.IT_SDAT.PAName) LIKE '%${stem}%'`;
+  const url = new URL(ST_MARYS_MD_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ST_MARYS_MD_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupStMarysMd(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "St. Mary's County MD Parcels (landvalue / transferdate)";
+  try {
+    const attrs =
+      (await queryStMarysMdByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ST_MARYS_MD_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No St. Mary's County MD parcel matched this address/point.",
+      };
+    }
+    const land = num(stMarysMdAttr(attrs, "landvalue"));
+    const impr = num(stMarysMdAttr(attrs, "improvevalue"));
+    const assessed =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const parcelId =
+      stMarysMdAttr(attrs, "ACCTID") != null
+        ? String(stMarysMdAttr(attrs, "ACCTID")).trim()
+        : null;
+    const situs = (() => {
+      const full = stMarysMdAttr(attrs, "Address");
+      const city = stMarysMdAttr(attrs, "PACity");
+      const zip = stMarysMdAttr(attrs, "PAZipCode");
+      if (full != null) {
+        return `${String(full).replace(/\s+/g, " ").trim()}${city != null ? `, ${String(city).trim()}` : ""}${zip != null ? ` ${String(zip).trim()}` : ""}, MD`;
+      }
+      const n = stMarysMdAttr(attrs, "PANumber");
+      const st = stMarysMdAttr(attrs, "PAName");
+      if (n == null || st == null) return null;
+      const dir = stMarysMdAttr(attrs, "PADirection");
+      const typ = stMarysMdAttr(attrs, "PAType");
+      const line = [
+        String(n).trim(),
+        dir != null ? String(dir).trim() : "",
+        String(st).replace(/\s+/g, " ").trim(),
+        typ != null ? String(typ).trim() : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      return `${line}${city != null ? `, ${String(city).trim()}` : ""}${zip != null ? ` ${String(zip).trim()}` : ""}, MD`;
+    })();
+    const owner =
+      (stMarysMdAttr(attrs, "Owners_Name") != null
+        ? String(stMarysMdAttr(attrs, "Owners_Name")).replace(/\s+/g, " ").trim()
+        : null) ||
+      [
+        stMarysMdAttr(attrs, "ownersname1"),
+        stMarysMdAttr(attrs, "ownersname2"),
+      ]
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    const legal =
+      stMarysMdAttr(attrs, "Legal_Description") != null
+        ? String(stMarysMdAttr(attrs, "Legal_Description"))
+            .replace(/\s+/g, " ")
+            .trim()
+        : null;
+    const saleDate = stMarysMdSaleDate(stMarysMdAttr(attrs, "transferdate"));
+    const liber = stMarysMdAttr(attrs, "Liber");
+    const folio = stMarysMdAttr(attrs, "Folio");
+    const deedRef =
+      liber || folio
+        ? `Liber ${liber != null ? String(liber) : "—"}/${folio != null ? String(folio) : "—"}`
+        : null;
+    const sales =
+      saleDate || owner || deedRef
+        ? [
+            {
+              id: "st-marys-md-transfer",
+              dateLabel: saleDate,
+              amountUsd: null as null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef,
+              source: "St. Mary's MD transferdate / Liber-Folio",
+            },
+          ]
+        : [];
+    const yearBuilt = num(stMarysMdAttr(attrs, "YearBuilt"));
+    const sqft = num(stMarysMdAttr(attrs, "StructureArea"));
+    const acres = num(stMarysMdAttr(attrs, "LandArea"));
+    const sdat = stMarysMdAttr(attrs, "sdaturl");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "St. Mary's",
+        regionCode: "MD",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: null,
+        marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: null,
+            marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improv $${impr?.toLocaleString() ?? "—"} (St. Mary's landvalue+improvevalue).`
+                : "St. Mary's County assessed fields — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          stMarysMdAttr(attrs, "LandUse") != null
+            ? String(stMarysMdAttr(attrs, "LandUse")).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: liber != null ? String(liber) : null,
+        deedPage: folio != null ? String(folio) : null,
+        imapUrl:
+          sdat != null && String(sdat).trim()
+            ? String(sdat).trim()
+            : "https://www.stmaryscountymd.gov/",
+        imapLabel: parcelId
+          ? `St. Mary's MD account ${parcelId}`
+          : "St. Mary's County MD Property",
+        method:
+          "Address (PANumber + PAName) then point query on Public/Primary Parcels (owner, values, transfer/deed).",
+        disclaimer:
+          "St. Mary's MD assessed values and transfer fields are educational public records — not a tax bill or listing price. Confirm on SDAT / county.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate ? sales : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "St. Mary's MD parcel request failed",
+    };
+  }
+}
+
 /** Anne Arundel County MD Parcels — owner/transfer/deed; merge MD iMAP for assessed values. */
 const ANNE_ARUNDEL_MD_PARCELS_URL =
   "https://gis.aacounty.org/arcgis/rest/services/OpenData/Planning_OpenData/MapServer/34/query";
@@ -15111,6 +15345,183 @@ async function lookupHudspethTxCad(
   });
 }
 
+async function lookupAndrewsTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Andrews",
+    queryUrl:
+      "https://services7.arcgis.com/ihDsRGnlJz5F4xyl/arcgis/rest/services/AndrewsCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Andrews CAD WebService (TX)",
+    imapUrl: "https://www.andrewscad.org/",
+    imapLabel: "Andrews Central Appraisal District",
+  });
+}
+
+async function lookupGainesTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Gaines",
+    queryUrl:
+      "https://services8.arcgis.com/nHWyvEneKvyPn23C/arcgis/rest/services/GainesCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Gaines CAD WebService (TX)",
+    imapUrl: "https://www.gainescad.org/",
+    imapLabel: "Gaines Central Appraisal District",
+  });
+}
+
+/** Howard County TX CAD (not Howard County MD) — TX region routing only. */
+async function lookupHowardTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Howard",
+    queryUrl:
+      "https://services6.arcgis.com/T3dTslR6IXXsd0JO/arcgis/rest/services/HowardCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Howard CAD WebService (TX)",
+    imapUrl: "https://www.howardcad.org/",
+    imapLabel: "Howard Central Appraisal District (TX)",
+  });
+}
+
+async function lookupCokeTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Coke",
+    queryUrl:
+      "https://services3.arcgis.com/ffBxoPN79nRAYU6E/arcgis/rest/services/CokeCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Coke CAD WebService (TX)",
+    imapUrl: "https://www.cokecad.org/",
+    imapLabel: "Coke Central Appraisal District",
+  });
+}
+
+async function lookupTomGreenTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Tom Green",
+    queryUrl:
+      "https://services5.arcgis.com/3KYdtBnAMnav1mt9/arcgis/rest/services/TomGreenCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Tom Green CAD WebService (TX)",
+    imapUrl: "https://www.tomgreencad.com/",
+    imapLabel: "Tom Green Central Appraisal District",
+  });
+}
+
+async function lookupConchoTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Concho",
+    queryUrl:
+      "https://services7.arcgis.com/fDDjckc5AviunneV/arcgis/rest/services/ConchoCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Concho CAD WebService (TX)",
+    imapUrl: "https://www.conchocad.org/",
+    imapLabel: "Concho Central Appraisal District",
+  });
+}
+
+async function lookupColemanTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Coleman",
+    queryUrl:
+      "https://services3.arcgis.com/OgPvbw2eXM4rhmEX/arcgis/rest/services/ColemanCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Coleman CAD WebService (TX)",
+    imapUrl: "https://www.colemancad.org/",
+    imapLabel: "Coleman Central Appraisal District",
+  });
+}
+
+async function lookupBrownTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Brown",
+    queryUrl:
+      "https://services3.arcgis.com/GDTvqYSV5kJg6ilh/arcgis/rest/services/BrownCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Brown CAD WebService (TX)",
+    imapUrl: "https://www.browncad.org/",
+    imapLabel: "Brown Central Appraisal District",
+  });
+}
+
 /** Bell CAD non-Public WebService (~169k) — Public mirror is empty; unlocks Temple/Belton/Killeen. */
 async function lookupBellTxCad(
   lat: number,
@@ -23153,14 +23564,38 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("FORT WASHINGTON") ||
       addr.includes("SUITLAND") ||
       addr.includes("LANDOVER") ||
-      /\b206[0-9]{2}\b/.test(addr) ||
       /\b207[0-9]{2}\b/.test(addr) ||
       (input.lng >= -77.1 &&
         input.lng <= -76.65 &&
-        input.lat >= 38.6 &&
+        input.lat >= 38.7 &&
         input.lat <= 39.15));
   if (princeGeorgesMdHint) {
     return lookupPrinceGeorgesMd(input.lat, input.lng, input.address);
+  }
+
+  const stMarysMdHint =
+    input.regionCode === "MD" &&
+    (county.includes("ST. MARY") ||
+      county.includes("ST MARY") ||
+      county.includes("SAINT MARY") ||
+      addr.includes("LEONARDTOWN") ||
+      addr.includes("LEXINGTON PARK") ||
+      (addr.includes("CALIFORNIA") && /\bMD\b/.test(addr)) ||
+      addr.includes("GREAT MILLS") ||
+      addr.includes("MECHANICSVILLE") ||
+      /\b2065[0-9]\b/.test(addr) ||
+      /\b2061[89]\b/.test(addr) ||
+      /\b2062[0-9]\b/.test(addr) ||
+      /\b2063[46]\b/.test(addr) ||
+      /\b2067[04]\b/.test(addr) ||
+      /\b2068[06]\b/.test(addr) ||
+      /\b2069[02]\b/.test(addr) ||
+      (input.lng >= -76.85 &&
+        input.lng <= -76.3 &&
+        input.lat >= 38.05 &&
+        input.lat <= 38.55));
+  if (stMarysMdHint) {
+    return lookupStMarysMd(input.lat, input.lng, input.address);
   }
 
   const baltimoreCountyMdHint =
@@ -25875,6 +26310,95 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 31.8);
     if (hudspethTxHint) {
       return lookupHudspethTxCad(input.lat, input.lng, input.address);
+    }
+    const andrewsTxHint =
+      county.includes("ANDREWS") ||
+      (addr.includes("ANDREWS") && /\bTX\b/.test(addr)) ||
+      /\b79714\b/.test(addr) ||
+      (input.lng >= -102.8 &&
+        input.lng <= -102.35 &&
+        input.lat >= 32.15 &&
+        input.lat <= 32.55);
+    if (andrewsTxHint) {
+      return lookupAndrewsTxCad(input.lat, input.lng, input.address);
+    }
+    const gainesTxHint =
+      county.includes("GAINES") ||
+      (addr.includes("SEMINOLE") && /\bTX\b/.test(addr)) ||
+      /\b79360\b/.test(addr) ||
+      (input.lng >= -103.1 &&
+        input.lng <= -102.5 &&
+        input.lat >= 32.55 &&
+        input.lat <= 32.95);
+    if (gainesTxHint) {
+      return lookupGainesTxCad(input.lat, input.lng, input.address);
+    }
+    const howardTxHint =
+      county.includes("HOWARD") ||
+      (addr.includes("BIG SPRING") && /\bTX\b/.test(addr)) ||
+      /\b79720\b/.test(addr) ||
+      (input.lng >= -101.7 &&
+        input.lng <= -101.2 &&
+        input.lat >= 32.1 &&
+        input.lat <= 32.5);
+    if (howardTxHint) {
+      return lookupHowardTxCad(input.lat, input.lng, input.address);
+    }
+    const cokeTxHint =
+      county.includes("COKE") ||
+      (addr.includes("ROBERT LEE") && /\bTX\b/.test(addr)) ||
+      /\b76945\b/.test(addr) ||
+      (input.lng >= -100.7 &&
+        input.lng <= -100.2 &&
+        input.lat >= 31.7 &&
+        input.lat <= 32.05);
+    if (cokeTxHint) {
+      return lookupCokeTxCad(input.lat, input.lng, input.address);
+    }
+    const tomGreenTxHint =
+      county.includes("TOM GREEN") ||
+      county.includes("TOMGREEN") ||
+      (addr.includes("SAN ANGELO") && /\bTX\b/.test(addr)) ||
+      /\b7690[0-9]\b/.test(addr) ||
+      (input.lng >= -100.7 &&
+        input.lng <= -100.2 &&
+        input.lat >= 31.2 &&
+        input.lat <= 31.6);
+    if (tomGreenTxHint) {
+      return lookupTomGreenTxCad(input.lat, input.lng, input.address);
+    }
+    const conchoTxHint =
+      county.includes("CONCHO") ||
+      (addr.includes("PAINT ROCK") && /\bTX\b/.test(addr)) ||
+      /\b76866\b/.test(addr) ||
+      (input.lng >= -100.1 &&
+        input.lng <= -99.65 &&
+        input.lat >= 31.1 &&
+        input.lat <= 31.5);
+    if (conchoTxHint) {
+      return lookupConchoTxCad(input.lat, input.lng, input.address);
+    }
+    const colemanTxHint =
+      county.includes("COLEMAN") ||
+      (addr.includes("COLEMAN") && /\bTX\b/.test(addr)) ||
+      /\b76834\b/.test(addr) ||
+      (input.lng >= -99.65 &&
+        input.lng <= -99.2 &&
+        input.lat >= 31.6 &&
+        input.lat <= 32.05);
+    if (colemanTxHint) {
+      return lookupColemanTxCad(input.lat, input.lng, input.address);
+    }
+    const brownTxHint =
+      county.includes("BROWN") ||
+      (addr.includes("BROWNWOOD") && /\bTX\b/.test(addr)) ||
+      /\b76801\b/.test(addr) ||
+      (input.lng >= -99.2 &&
+        input.lng <= -98.75 &&
+        input.lat >= 31.55 &&
+        input.lat <= 32.0);
+    if (brownTxHint) {
+      return lookupBrownTxCad(input.lat, input.lng, input.address);
     }
   }
 
