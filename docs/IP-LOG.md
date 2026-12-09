@@ -2491,3 +2491,19 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Leon 3yr sales + Charleston history + Salt Lake Assessor
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `queryLeonSalesByParid` + prefer over Parnal slots; Charleston ownership/priorSaleHistory; `querySaltLakeAssessorByAddress` + Assessor-first `lookupSaltLakeUt` |
+| `src/lib/data/parcel-public-fields.ts` | `own_name` |
+
+### Data-sourcing methods
+- Leon: intervector `LCPA_Last3YearsSales_D_WM` layers 0–2 by `SALES_PARID` / `TAXPARCELS_ID` — SALES_PRICE, SALES_SALEDT, OLDOWN/OWN1 grantor/grantee.
+- Charleston: gisccapps ENERGOV/energov_css MapServer/4 — owner fields + SALE_PRICE into ownershipHistory/priorSaleHistory.
+- Salt Lake: apps.saltlakecounty.gov Assessor Parcel_Viewer_external MapServer/5 (ParcelsTaxYear) — HouseNum+StreetName, own_name, total_full_mkt/total_assessed/taxable_value, last_vesting instrument id; AGRC Parcels_SaltLake_LIR fallback (no sale $ on Assessor layer).
+
+### Premium / scoring
+No formula change.

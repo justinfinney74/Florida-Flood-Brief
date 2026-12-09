@@ -7960,27 +7960,19 @@ function leonSaleDate(raw: unknown): string | null {
   return s.slice(0, 10);
 }
 
-function leonSaleSlots(
-  attrs: Record<string, unknown>,
-): Array<{
+type LeonSaleRow = {
   id: string;
   dateLabel: string | null;
   amountUsd: number | null;
-  grantor: null;
+  grantor: string | null;
   grantee: string | null;
   deedRef: string | null;
   source: string;
-}> {
+};
+
+function leonSaleSlots(attrs: Record<string, unknown>): LeonSaleRow[] {
   const owner = pickOwnerName(attrs);
-  const out: Array<{
-    id: string;
-    dateLabel: string | null;
-    amountUsd: number | null;
-    grantor: null;
-    grantee: string | null;
-    deedRef: string | null;
-    source: string;
-  }> = [];
+  const out: LeonSaleRow[] = [];
   for (const i of [1, 2] as const) {
     const price = num(readAttr(attrs, `PRICE_S${i}`));
     const dateLabel = leonSaleDate(readAttr(attrs, `SALEDTE_S${i}`));
@@ -8000,6 +7992,83 @@ function leonSaleSlots(
       source: "Leon County Parnal PRICE_S / SALEDTE_S / BOOK_S / PAGE_S",
     });
   }
+  return out;
+}
+
+const LEON_SALES_MAPSERVER =
+  "https://intervector.leoncountyfl.gov/intervector/rest/services/MapServices/LCPA_Last3YearsSales_D_WM/MapServer";
+
+/** Public Leon PA last-3-years sales by TAXID / SALES_PARID (grantor/grantee). */
+async function queryLeonSalesByParid(parid: string): Promise<LeonSaleRow[]> {
+  const id = parid.replace(/\s+/g, " ").trim();
+  if (!id) return [];
+  const safe = id.replace(/'/g, "''");
+  const where = `SALES_PARID='${safe}' OR TAXPARCELS_ID='${safe}'`;
+  const out: LeonSaleRow[] = [];
+  const seen = new Set<string>();
+  for (const layer of [0, 1, 2]) {
+    try {
+      const url = new URL(`${LEON_SALES_MAPSERVER}/${layer}/query`);
+      url.searchParams.set("where", where);
+      url.searchParams.set(
+        "outFields",
+        "SALES_PARID,SALES_SALEDT,SALES_PRICE,SALES_BOOK,SALES_PAGE,SALES_OLDOWN,SALES_OWN1,SALES_SEQ,TAXPARCELS_ID",
+      );
+      url.searchParams.set("returnGeometry", "false");
+      url.searchParams.set("resultRecordCount", "12");
+      url.searchParams.set("orderByFields", "SALES_SALEDT DESC");
+      url.searchParams.set("f", "json");
+      const res = await fetch(url.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+      };
+      for (const f of json.features ?? []) {
+        const a = f.attributes;
+        const price = num(readAttr(a, "SALES_PRICE"));
+        const dateLabel = leonSaleDate(readAttr(a, "SALES_SALEDT"));
+        const book = readAttr(a, "SALES_BOOK");
+        const page = readAttr(a, "SALES_PAGE");
+        const grantor =
+          readAttr(a, "SALES_OLDOWN") != null
+            ? String(readAttr(a, "SALES_OLDOWN")).replace(/\s+/g, " ").trim()
+            : null;
+        const grantee =
+          readAttr(a, "SALES_OWN1") != null
+            ? String(readAttr(a, "SALES_OWN1")).replace(/\s+/g, " ").trim()
+            : null;
+        const key = `${dateLabel ?? ""}|${price ?? ""}|${book ?? ""}|${page ?? ""}|${grantee ?? ""}`;
+        if (seen.has(key)) continue;
+        if ((price == null || price <= 0) && !dateLabel && !grantor && !grantee) {
+          continue;
+        }
+        seen.add(key);
+        const seq = readAttr(a, "SALES_SEQ");
+        out.push({
+          id: `leon-3yr-${layer}-${seq != null ? String(seq) : out.length}`,
+          dateLabel,
+          amountUsd: price != null && price > 0 ? price : null,
+          grantor: grantor || null,
+          grantee: grantee || null,
+          deedRef:
+            book || page
+              ? `OR ${book != null ? String(book).trim() : "—"}/${page != null ? String(page).trim() : "—"}`
+              : null,
+          source: "Leon LCPA_Last3YearsSales (SALES_PRICE / OLDOWN / OWN1)",
+        });
+      }
+    } catch {
+      // Layer timeout — keep Parnal slots
+    }
+  }
+  out.sort((a, b) => {
+    const da = a.dateLabel ?? "";
+    const db = b.dateLabel ?? "";
+    return db.localeCompare(da);
+  });
   return out;
 }
 
@@ -8057,7 +8126,12 @@ async function lookupLeonFl(
         : null;
     const owner = pickOwnerName(attrs);
     const legal = pickLegalDescription(attrs);
-    const sales = leonSaleSlots(attrs);
+    const parnalSales = leonSaleSlots(attrs);
+    const threeYearSales = parcelId
+      ? await queryLeonSalesByParid(parcelId)
+      : [];
+    // Prefer last-3-years layer (grantor/grantee + more rows); fall back to Parnal slots.
+    const sales = threeYearSales.length > 0 ? threeYearSales : parnalSales;
     const last = sales[0];
     const yearBuilt = num(readAttr(attrs, "YR_BLT"));
     const sqft = num(readAttr(attrs, "BASE_SQ_FT"));
@@ -8095,19 +8169,21 @@ async function lookupLeonFl(
         lastSalePriceUsd: last?.amountUsd ?? null,
         lastSaleDate: last?.dateLabel ?? null,
         deedBook:
-          readAttr(attrs, "BOOK_S1") != null
+          last?.deedRef?.match(/OR\s+([^/]+)/)?.[1]?.trim() ||
+          (readAttr(attrs, "BOOK_S1") != null
             ? String(readAttr(attrs, "BOOK_S1"))
-            : null,
+            : null),
         deedPage:
-          readAttr(attrs, "PAGE_S1") != null
+          last?.deedRef?.match(/\/(.+)$/)?.[1]?.trim() ||
+          (readAttr(attrs, "PAGE_S1") != null
             ? String(readAttr(attrs, "PAGE_S1"))
-            : null,
+            : null),
         imapUrl: "https://www.leonpa.gov/",
         imapLabel: parcelId
           ? `Leon Property Appraiser (TAXID ${parcelId})`
           : "Leon County Property Appraiser",
         method:
-          "Address (SITEADDR) then point query on Leon TLC_OverlayParnal (owner, legal, PYR_MARKET/taxes, two sale slots).",
+          "Address (SITEADDR) on Leon TLC_OverlayParnal; multi-sale deepen via LCPA_Last3YearsSales by TAXID (grantor/grantee).",
         disclaimer:
           "Leon Parnal values, taxes, and sale fields are educational public records — not a tax bill or listing price. Confirm on Leon PA.",
         ownerName: owner,
@@ -16758,6 +16834,35 @@ async function lookupWyomingParcels(
 
 const SALT_LAKE_UT_PARCELS_URL =
   "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_SaltLake_LIR/FeatureServer/0/query";
+const SALT_LAKE_ASSESSOR_URL =
+  "https://apps.saltlakecounty.gov/slcogis/rest/services/Assessor/Parcel_Viewer_external/MapServer/5/query";
+
+async function querySaltLakeAssessorByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(" ").filter((t) => !/^[NSEW]$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''").toUpperCase();
+  if (!stem || stem.length < 2) return null;
+  const where = `HouseNum='${parts.num}' AND UPPER(StreetName) LIKE '${stem}%'`;
+  const url = new URL(SALT_LAKE_ASSESSOR_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "parcel_id,own_name,prop_location,HouseNum,StreetName,StreetType,total_full_mkt,total_assessed,taxable_value,full_mkt_total_land,full_mkt_total_bldg,year_built,total_sq_ft,parcel_acres,tax_year,last_vesting,property_type",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "total_full_mkt DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
 
 async function querySaltLakeUtByAddress(
   address: string,
@@ -16798,11 +16903,139 @@ async function lookupSaltLakeUt(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Salt Lake County UT parcels LIR (TOTAL_MKT_VALUE)";
+  const source =
+    "Salt Lake County Assessor ParcelsTaxYear (+ AGRC LIR fallback)";
   try {
+    const assessorAttrs =
+      (await querySaltLakeAssessorByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SALT_LAKE_ASSESSOR_URL,
+        lat,
+        lng,
+      ));
+    if (assessorAttrs) {
+      const market = num(readAttr(assessorAttrs, "total_full_mkt"));
+      const assessed = num(readAttr(assessorAttrs, "total_assessed"));
+      const taxable = num(readAttr(assessorAttrs, "taxable_value"));
+      const land = num(readAttr(assessorAttrs, "full_mkt_total_land"));
+      const bldg = num(readAttr(assessorAttrs, "full_mkt_total_bldg"));
+      const parcelId =
+        readAttr(assessorAttrs, "parcel_id") != null
+          ? String(readAttr(assessorAttrs, "parcel_id")).trim()
+          : null;
+      const situs =
+        readAttr(assessorAttrs, "prop_location") != null
+          ? String(readAttr(assessorAttrs, "prop_location"))
+              .replace(/\s+/g, " ")
+              .trim()
+          : null;
+      const owner =
+        pickOwnerName(assessorAttrs) ||
+        (readAttr(assessorAttrs, "own_name") != null
+          ? String(readAttr(assessorAttrs, "own_name"))
+              .replace(/\s+/g, " ")
+              .trim()
+          : null);
+      const year = num(readAttr(assessorAttrs, "tax_year"));
+      const yearBuilt = num(readAttr(assessorAttrs, "year_built"));
+      const vestingRaw = readAttr(assessorAttrs, "last_vesting");
+      const vestingRef =
+        vestingRaw != null && String(vestingRaw).trim()
+          ? String(vestingRaw).trim()
+          : null;
+      return {
+        status: "ok",
+        source,
+        data: {
+          county: "Salt Lake",
+          regionCode: "UT",
+          parcelId,
+          situsAddress: situs,
+          assessedUsd:
+            assessed != null && assessed > 0
+              ? assessed
+              : market != null && market > 0
+                ? market
+                : null,
+          taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+          marketOrJustUsd: market != null && market > 0 ? market : null,
+          taxAmountUsd: null,
+          taxAmountEstimated: false,
+          valuationYear: year != null ? Math.round(year) : null,
+          history: [
+            {
+              year: year != null ? Math.round(year) : null,
+              assessedUsd:
+                assessed != null && assessed > 0
+                  ? assessed
+                  : market != null && market > 0
+                    ? market
+                    : null,
+              taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+              marketOrJustUsd: market != null && market > 0 ? market : null,
+              taxAmountUsd: null,
+              note:
+                land != null || bldg != null
+                  ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Salt Lake Assessor).`
+                  : "Salt Lake total_full_mkt / total_assessed — educational, not a listing price.",
+            },
+          ],
+          acres: num(readAttr(assessorAttrs, "parcel_acres")),
+          landUse:
+            readAttr(assessorAttrs, "property_type") != null
+              ? String(readAttr(assessorAttrs, "property_type")).trim()
+              : null,
+          yearBuilt:
+            yearBuilt != null && yearBuilt > 1800
+              ? Math.round(yearBuilt)
+              : null,
+          livingAreaSqft: (() => {
+            const s = num(readAttr(assessorAttrs, "total_sq_ft"));
+            return s != null && s > 0 ? s : null;
+          })(),
+          lastSalePriceUsd: null,
+          lastSaleDate: null,
+          deedBook: null,
+          deedPage: null,
+          imapUrl: "https://slco.org/assessor/",
+          imapLabel: parcelId
+            ? `Salt Lake Assessor (${parcelId})`
+            : "Salt Lake County Assessor",
+          method:
+            "Address (HouseNum + StreetName) on Assessor ParcelsTaxYear; AGRC LIR fallback.",
+          disclaimer:
+            "Salt Lake assessed/market values are educational public records — parcel sale amounts are not on this layer. Confirm on the Salt Lake County Assessor.",
+          ownerName: owner,
+          legalDescription: pickLegalDescription(assessorAttrs),
+          ownershipHistory: owner
+            ? [
+                {
+                  id: "salt-lake-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: vestingRef,
+                  source: vestingRef
+                    ? "Salt Lake own_name / last_vesting (instrument id)"
+                    : "Salt Lake own_name",
+                },
+              ]
+            : [],
+          priorSaleHistory: [],
+          sourceLabel: source,
+          fetchedAt: new Date().toISOString(),
+        },
+      };
+    }
+
     const attrs =
       (await querySaltLakeUtByAddress(address)) ||
-      (await queryArcGisPoint<Record<string, unknown>>(SALT_LAKE_UT_PARCELS_URL, lat, lng));
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SALT_LAKE_UT_PARCELS_URL,
+        lat,
+        lng,
+      ));
     if (!attrs) {
       return {
         status: "unavailable",
@@ -16825,7 +17058,7 @@ async function lookupSaltLakeUt(
         : null;
     return {
       status: "ok",
-      source,
+      source: "Salt Lake County UT parcels LIR (TOTAL_MKT_VALUE)",
       data: {
         county: "Salt Lake",
         regionCode: "UT",
@@ -16853,7 +17086,8 @@ async function lookupSaltLakeUt(
         acres: acres != null && acres > 0 ? acres : null,
         landUse: (() => {
           const propType = readAttr(attrs, "PROP_TYPE");
-          if (propType != null && String(propType).trim()) return String(propType).trim();
+          if (propType != null && String(propType).trim())
+            return String(propType).trim();
           const propClass = readAttr(attrs, "PROP_CLASS");
           return propClass != null && String(propClass).trim()
             ? `Class ${String(propClass).trim()}`
@@ -16866,13 +17100,31 @@ async function lookupSaltLakeUt(
         deedBook: null,
         deedPage: null,
         imapUrl: "https://slco.org/assessor/",
-        imapLabel: idStr ? `Salt Lake parcel ${idStr}` : "Salt Lake County Assessor",
+        imapLabel: idStr
+          ? `Salt Lake parcel ${idStr}`
+          : "Salt Lake County Assessor",
         method:
-          "Address (PARCEL_ADD) then point query on AGRC Parcels_SaltLake_LIR (LAND_MKT_VALUE / TOTAL_MKT_VALUE).",
+          "Assessor ParcelsTaxYear preferred; fallback AGRC Parcels_SaltLake_LIR (TOTAL_MKT_VALUE).",
         disclaimer:
           "Salt Lake TOTAL_MKT_VALUE is for tax assessment — not a listing price or appraisal quote. Confirm with Salt Lake County Assessor.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: pickOwnerName(attrs)
+          ? [
+              {
+                id: "salt-lake-lir-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: pickOwnerName(attrs),
+                deedRef: null,
+                source: "Salt Lake LIR owner fields",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: "Salt Lake County UT parcels LIR (TOTAL_MKT_VALUE)",
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -17106,11 +17358,56 @@ async function lookupCharlestonSc(
         imapUrl: "https://www.charlestoncounty.org/departments/assessor/",
         imapLabel: idStr ? `Charleston PID ${idStr}` : "Charleston County Assessor",
         method:
-          "Point query on gisccapps.charlestoncounty.org ENERGOV/energov_css MapServer/4 (LAND_APPR / IMP_APPR / APPRAISAL).",
+          "Point query on gisccapps.charlestoncounty.org ENERGOV/energov_css MapServer/4 (LAND_APPR / IMP_APPR / APPRAISAL / SALE_PRICE).",
         disclaimer:
           "Charleston APPRAISAL is the county assessor total — not a listing price or appraisal quote. Confirm with Charleston County Assessor.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: (() => {
+          const owner = pickOwnerName(attrs);
+          if (sale != null && sale > 0) {
+            return [
+              {
+                id: "charleston-sale",
+                dateLabel: null,
+                amountUsd: sale,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Charleston ENERGOV SALE_PRICE",
+              },
+            ];
+          }
+          return owner
+            ? [
+                {
+                  id: "charleston-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Charleston ENERGOV owner fields",
+                },
+              ]
+            : [];
+        })(),
+        priorSaleHistory:
+          sale != null && sale > 0
+            ? [
+                {
+                  id: "charleston-prior-sale",
+                  dateLabel: null,
+                  amountUsd: sale,
+                  grantor: null,
+                  grantee: pickOwnerName(attrs),
+                  deedRef: null,
+                  source: "Charleston ENERGOV SALE_PRICE",
+                },
+              ]
+            : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -17241,8 +17538,24 @@ async function lookupEbrLa(
           "Address (PHYSICAL_ADDRESS) then point query on Tax_Parcels_2026; EBR Zoning MapServer ZONING_TYPE for land-use.",
         disclaimer:
           "EBR assessed values are for tax purposes — not a listing price or appraisal. Confirm with the East Baton Rouge Parish Assessor.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: pickOwnerName(attrs)
+          ? [
+              {
+                id: "ebr-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: pickOwnerName(attrs),
+                deedRef: null,
+                source: "EBR Tax Parcels OWNER",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
