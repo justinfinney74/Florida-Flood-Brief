@@ -4495,6 +4495,169 @@ async function lookupGilpinCo(
   }
 }
 
+/** Weld County CO Parcels_open_data — TOTALACT + SALEP/SALEDT + owner/legal. */
+const WELD_CO_PARCELS_URL =
+  "https://services.arcgis.com/ewjSqmSyHJnkfBLL/arcgis/rest/services/Parcels_open_data/FeatureServer/0/query";
+const WELD_CO_OUT_FIELDS =
+  "PARCEL,ACCOUNTNO,NAME,SITUS,STREETNO,STREETDIR,STREETNAME,STREETSUF,LOCCITY,TOTALACT,TOTALASD,LANDACT,IMPACT,SALEP,SALEDT,LEGAL,DEEDTYPE,RECEPTION_,GIS_Acres";
+
+function weldCoDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryWeldCoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `STREETNO='${parts.num}' AND UPPER(STREETNAME) LIKE '%${stem}%'`;
+  const url = new URL(WELD_CO_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", WELD_CO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "TOTALACT DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupWeldCo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Weld County CO Parcels_open_data";
+  try {
+    const attrs =
+      (await queryWeldCoByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(WELD_CO_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Weld County parcel matched this address/point.",
+      };
+    }
+    const parcelId =
+      readAttr(attrs, "PARCEL") ?? readAttr(attrs, "ACCOUNTNO");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const market = num(readAttr(attrs, "TOTALACT"));
+    const assessed = num(readAttr(attrs, "TOTALASD"));
+    const land = num(readAttr(attrs, "LANDACT"));
+    const impr = num(readAttr(attrs, "IMPACT"));
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "NAME");
+    const legal = pickLegalDescription(attrs) || readAttr(attrs, "LEGAL");
+    const situs =
+      readAttr(attrs, "SITUS") ||
+      [
+        readAttr(attrs, "STREETNO"),
+        readAttr(attrs, "STREETDIR"),
+        readAttr(attrs, "STREETNAME"),
+        readAttr(attrs, "STREETSUF"),
+        readAttr(attrs, "LOCCITY"),
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .map(String)
+        .join(" ");
+    const salePrice = num(readAttr(attrs, "SALEP"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const saleDate = weldCoDate(readAttr(attrs, "SALEDT"));
+    const deedType = readAttr(attrs, "DEEDTYPE");
+    const reception = readAttr(attrs, "RECEPTION_");
+    const acres = num(readAttr(attrs, "GIS_Acres"));
+    const deedRef = [deedType, reception]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean)
+      .join(" ") || null;
+    const ownershipHistory =
+      owner != null || lastSalePrice != null || saleDate != null
+        ? [
+            {
+              id: "weld-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner != null ? String(owner) : null,
+              deedRef,
+              source: "Weld Parcels_open_data SALEP/SALEDT",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Weld",
+        regionCode: "CO",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs).trim() || null : null,
+        assessedUsd: assessed ?? market,
+        taxableUsd: assessed ?? market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed ?? market,
+            taxableUsd: assessed ?? market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `Weld TOTALACT${land != null || impr != null ? ` (land ${land ?? "—"} / imp ${impr ?? "—"})` : ""} — educational Assessed Just Value; not a listing price.`
+                : "Weld parcel matched; actual value unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.weld.gov/Government/Departments/Assessor",
+        imapLabel: "Weld County Assessor",
+        method:
+          "Address/point on Weld Parcels_open_data — TOTALACT + SALEP/SALEDT deepen.",
+        disclaimer:
+          "Weld County actual/assessed values and recorded sales are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: legal != null ? String(legal).trim() || null : null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Weld parcel request failed",
+    };
+  }
+}
+
 /** Adams County CO — parcels (owner/legal) + Property_Sales table (salep/saledt). */
 const ADAMS_CO_PARCELS_URL =
   "https://services3.arcgis.com/4PNQOtAivErR7nbT/arcgis/rest/services/Parcels/FeatureServer/0/query";
@@ -22597,6 +22760,168 @@ async function lookupMonroeNy(
   }
 }
 
+/** NYS Tax Parcels Public — statewide FULL_MARKET_VAL + PRIMARY_OWNER (fallback outside NYC/Monroe). */
+const NYS_TAX_PARCELS_URL =
+  "https://services6.arcgis.com/EbVsqZ18sv1kVJ3k/arcgis/rest/services/NYS_Tax_Parcels_Public/FeatureServer/1/query";
+const NYS_TAX_OUT_FIELDS =
+  "COUNTY_NAME,MUNI_NAME,PRINT_KEY,SBL,PARCEL_ADDR,LOC_ST_NBR,LOC_STREET,LOC_ZIP,FULL_MARKET_VAL,TOTAL_AV,LAND_AV,PRIMARY_OWNER,YR_BLT,SQFT_LIVING,ACRES,BOOK,PAGE,ROLL_YR,PROP_CLASS";
+
+async function queryNysTaxByAddress(
+  address: string,
+  countyHint: string | null,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const countyClause =
+    countyHint && countyHint.trim()
+      ? `COUNTY_NAME='${countyHint.replace(/'/g, "''")}' AND `
+      : "";
+  const where = `${countyClause}LOC_ST_NBR='${parts.num}' AND UPPER(LOC_STREET) LIKE '%${stem}%'`;
+  const url = new URL(NYS_TAX_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", NYS_TAX_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "FULL_MARKET_VAL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupNysTaxParcels(
+  lat: number,
+  lng: number,
+  address: string,
+  countyHint: string | null,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "NYS Tax Parcels Public (statewide)";
+  try {
+    const hint =
+      countyHint &&
+      !/NEW YORK|KINGS|QUEENS|BRONX|RICHMOND|MONROE/i.test(countyHint)
+        ? countyHint.replace(/\s+COUNTY$/i, "").trim()
+        : null;
+    const attrs =
+      (await queryNysTaxByAddress(address, hint)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        NYS_TAX_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No NYS Tax Parcel matched this address/point.",
+      };
+    }
+    const countyName = readAttr(attrs, "COUNTY_NAME");
+    const market = num(readAttr(attrs, "FULL_MARKET_VAL"));
+    const assessed = num(readAttr(attrs, "TOTAL_AV"));
+    const land = num(readAttr(attrs, "LAND_AV"));
+    const parcelId =
+      readAttr(attrs, "PRINT_KEY") ?? readAttr(attrs, "SBL");
+    const owner =
+      pickOwnerName(attrs) || readAttr(attrs, "PRIMARY_OWNER");
+    const situs =
+      readAttr(attrs, "PARCEL_ADDR") ||
+      [
+        readAttr(attrs, "LOC_ST_NBR"),
+        readAttr(attrs, "LOC_STREET"),
+        readAttr(attrs, "LOC_ZIP"),
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .map(String)
+        .join(" ");
+    const year = num(readAttr(attrs, "ROLL_YR"));
+    const yearBuilt = num(readAttr(attrs, "YR_BLT"));
+    const living = num(readAttr(attrs, "SQFT_LIVING"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const book = readAttr(attrs, "BOOK");
+    const page = readAttr(attrs, "PAGE");
+    const propClass = readAttr(attrs, "PROP_CLASS");
+    const ownershipHistory = owner
+      ? [
+          {
+            id: "nys-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: String(owner),
+            deedRef:
+              book != null || page != null
+                ? `Book ${book ?? "—"} / Page ${page ?? "—"}`
+                : null,
+            source: "NYS Tax Parcels PRIMARY_OWNER",
+          },
+        ]
+      : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: countyName != null ? String(countyName) : hint || "New York",
+        regionCode: "NY",
+        parcelId: parcelId != null ? String(parcelId).trim() : null,
+        situsAddress: situs != null ? String(situs).trim() || null : null,
+        assessedUsd: assessed ?? market,
+        taxableUsd: assessed ?? market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1990 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1990 ? Math.round(year) : null,
+            assessedUsd: assessed ?? market,
+            taxableUsd: assessed ?? market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `NYS FULL_MARKET_VAL${land != null ? ` (land AV ${land})` : ""} — educational Assessed Just Value; sale amount not on this layer.`
+                : "NYS Tax Parcel matched; market value unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: propClass != null ? `NY prop class ${String(propClass)}` : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: book != null ? String(book) : null,
+        deedPage: page != null ? String(page) : null,
+        imapUrl: "https://www.tax.ny.gov/pit/property/",
+        imapLabel: "NY State property tax resources",
+        method:
+          "Address/point on NYS_Tax_Parcels_Public — FULL_MARKET_VAL + PRIMARY_OWNER statewide fallback (sale amounts not published on this layer).",
+        disclaimer:
+          "NYS Tax Parcels full market / assessed values are for public-record education — not a listing price, appraisal quote, or insurance quote. Sale history is not on this layer; confirm with the local assessor/recorder.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "NYS Tax Parcels request failed",
+    };
+  }
+}
+
 const ALEXANDRIA_VA_PARCELS_URL =
   "https://maps.alexandriava.gov/arcgis/rest/services/alxParcelsWm/MapServer/0/query";
 const ALEXANDRIA_VA_OUT_FIELDS =
@@ -29295,6 +29620,11 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMonroeNy(input.lat, input.lng, input.address);
   }
 
+  // Remaining NY counties — statewide NYS Tax Parcels Public (FULL_MARKET_VAL; no sale $)
+  if (input.regionCode === "NY") {
+    return lookupNysTaxParcels(input.lat, input.lng, input.address, county || null);
+  }
+
   const alexandriaVaHint =
     input.regionCode === "VA" &&
     (county.includes("ALEXANDRIA") ||
@@ -32759,6 +33089,29 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 39.95));
   if (gilpinCoHint) {
     return lookupGilpinCo(input.lat, input.lng, input.address);
+  }
+
+  const weldCoHint =
+    input.regionCode === "CO" &&
+    (county.includes("WELD") ||
+      addr.includes("GREELEY") ||
+      addr.includes("EVANS") ||
+      addr.includes("WINDSOR") ||
+      addr.includes("JOHNSTOWN") ||
+      addr.includes("FIRESTONE") ||
+      addr.includes("FREDERICK") ||
+      addr.includes("DACONO") ||
+      addr.includes("MILLIKEN") ||
+      /\b8063[1-4]\b/.test(addr) ||
+      /\b8055[0]\b/.test(addr) ||
+      /\b8051[3]\b/.test(addr) ||
+      /\b8050[4]\b/.test(addr) ||
+      (input.lng >= -105.05 &&
+        input.lng <= -103.9 &&
+        input.lat >= 40.0 &&
+        input.lat <= 41.0));
+  if (weldCoHint) {
+    return lookupWeldCo(input.lat, input.lng, input.address);
   }
 
   const kingHint =

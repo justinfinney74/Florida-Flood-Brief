@@ -3127,3 +3127,31 @@ No formula change.
 
 ### Original design / UI decisions
 Chat still collapses to a single grounded user turn before Anthropic so roles never go user→user.
+
+## 2026-12-09 — Pierce Tax_Parcels + Clark WA Taxlots
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Pierce Tax_Parcels Land_Value+Improvement_Value; `lookupClarkWa` MktTotVal+SaleAmount |
+
+### Data-sourcing methods
+- Pierce services2 Tax_Parcels (prefer over DNR VALUE extract).
+- Clark TaxlotsforPublicUse — MktTotVal/TaxTotVal + SaleDate/SaleAmount + LegalShort.
+
+### Premium / scoring
+No formula change.
+
+## 2026-12-09 — Weld CO + NYS Tax Parcels statewide
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWeldCo` TOTALACT/SALEP; `lookupNysTaxParcels` FULL_MARKET_VAL statewide NY fallback |
+
+### Data-sourcing methods
+- Weld Parcels_open_data — TOTALACT/TOTALASD + SALEP/SALEDT + NAME/LEGAL (#3+#4).
+- NYS_Tax_Parcels_Public layer 1 — FULL_MARKET_VAL/TOTAL_AV + PRIMARY_OWNER for NY outside NYC/Monroe (sale $ not published; disclosed).
+
+### Premium / scoring
+No formula change.
