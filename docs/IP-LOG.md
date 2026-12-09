@@ -2644,3 +2644,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Hill CAD + Lake FL multi-sale deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHillTxCad` + TX routing; Lake FL `queryFlParcelsSalesByCounty` SALE_PRC deepen |
+
+### Data-sourcing methods
+- HillCADWebService (~39k): market + Deed_Date via shared `lookupTxCadMarketCounty` (Hillsboro/Whitney belt).
+- Lake FL: TaxParcels backdrop values + FL_Parcels SALE_PRC1/2 multi-sale by CountyName=Lake.
+
+### Premium / scoring
+No formula change.

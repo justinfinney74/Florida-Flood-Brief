@@ -126,3 +126,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-09** — Auto-advance: Bastrop/Falls/Coryell TX CAD WebService adapters (market + Deed_Date). Milam CAD token-gated. Temple city GIS unresolved; Johnson still Joshua-only for city extracts.
 - **2026-12-09** — Auto-advance: Brevard multi-sale via FL_Parcels; Maricopa/Denver sale history arrays; Hood/Erath/Bosque/Hamilton TX CAD (Johnson-adjacent belt).
 - **2026-12-09** — Auto-advance: FL_Parcels outFields bugfix (`PARCEL_ID` not `PARCELNO` — 400s broke Seminole/Osceola/etc sale slots); Comanche/Limestone CAD; Ada PRIMOWNER ownershipHistory; Volusia/Pasco FL_Parcels multi-sale deepen; Cleburne CityParcels Johnson workaround (TotalMarketValue + DeedDate; ~22k). Temple still unresolved.
+- **2026-12-09** — Auto-advance: Hill CAD WebService (~39k market + Deed_Date); Lake FL multi-sale via FL_Parcels SALE_PRC1/2.

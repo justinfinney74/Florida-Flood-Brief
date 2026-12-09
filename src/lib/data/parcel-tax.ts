@@ -7572,23 +7572,36 @@ async function lookupLakeFl(
     const saleDate = lakeFlSaleDate(readAttr(attrs, "LastSaleDate"));
     const sale = num(readAttr(attrs, "LastSalePrice"));
     const yearBuilt = num(readAttr(attrs, "YearBuilt"));
-    const transfer =
+    const localTransfer =
       owner || saleDate || (sale != null && sale > 0)
         ? [
             {
               id: "lake-fl-last-sale",
               dateLabel: saleDate,
               amountUsd: sale != null && sale > 0 ? sale : null,
-              grantor: null,
+              grantor: null as null,
               grantee: owner,
-              deedRef: null,
+              deedRef: null as null,
               source: "Lake County FL TaxParcels LastSaleDate / LastSalePrice",
             },
           ]
         : [];
+    const flSalesAttrs = await queryFlParcelsSalesByCounty(
+      "Lake",
+      address,
+      lat,
+      lng,
+    );
+    const flSales = flSalesAttrs
+      ? fdorSaleSlots(flSalesAttrs, "Lake FL_Parcels SALE_PRC1/2 / OR_BOOK")
+      : [];
+    const sales = flSales.length ? flSales : localTransfer;
+    const latest = sales[0] ?? null;
     return {
       status: "ok",
-      source,
+      source: flSales.length
+        ? "Lake County FL Tax Parcels + FL_Parcels sale slots (public)"
+        : source,
       data: {
         county: "Lake",
         regionCode: "FL",
@@ -7620,8 +7633,9 @@ async function lookupLakeFl(
             : null,
         yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
         livingAreaSqft: null,
-        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
-        lastSaleDate: saleDate,
+        lastSalePriceUsd:
+          latest?.amountUsd ?? (sale != null && sale > 0 ? sale : null),
+        lastSaleDate: latest?.dateLabel ?? saleDate,
         deedBook: null,
         deedPage: null,
         imapUrl: "https://www.lakecopropappr.com/",
@@ -7629,13 +7643,29 @@ async function lookupLakeFl(
           ? `Lake County Property Appraiser (parcel ${parcelId})`
           : "Lake County Property Appraiser",
         method:
-          "Address (PropertyAddress) then point query on Lake County TaxParcels backdrop MapServer (owner, just value, last sale/tax).",
+          "Lake TaxParcels backdrop for owner/just/tax; FL_Parcels SALE_PRC1/2 multi-sale deepen by CountyName=Lake.",
         disclaimer:
-          "Lake County tax-parcel values and last-sale/tax fields are educational public records — not a tax bill or listing price. Confirm on the Property Appraiser site.",
+          "Lake County values and FL_Parcels sale slots are educational public records — not a tax bill or listing price. Confirm on the Property Appraiser site.",
         ownerName: owner,
-        legalDescription: pickLegalDescription(attrs),
-        ownershipHistory: transfer,
-        priorSaleHistory: transfer,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (flSalesAttrs ? pickLegalDescription(flSalesAttrs) : null),
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "lake-fl-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Lake County TaxParcels OwnerName",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
         taxPaymentHistory:
           taxAmt != null && taxAmt > 0
             ? [
@@ -7649,7 +7679,9 @@ async function lookupLakeFl(
                 },
               ]
             : [],
-        sourceLabel: source,
+        sourceLabel: flSales.length
+          ? "Lake County FL Tax Parcels + FL_Parcels sale slots (public)"
+          : source,
         fetchedAt: new Date().toISOString(),
       },
     };
@@ -12796,6 +12828,28 @@ async function lookupLimestoneTxCad(
     source: "Limestone CAD WebService (TX)",
     imapUrl: "https://www.limestonecad.com/",
     imapLabel: "Limestone Central Appraisal District",
+  });
+}
+
+async function lookupHillTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Hill",
+    queryUrl:
+      "https://services6.arcgis.com/c1IEzrw0UDP7bzay/arcgis/rest/services/HillCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Hill CAD WebService (TX)",
+    imapUrl: "https://www.hillcad.org/",
+    imapLabel: "Hill Central Appraisal District",
   });
 }
 
@@ -22482,6 +22536,19 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 31.75);
     if (limestoneTxHint) {
       return lookupLimestoneTxCad(input.lat, input.lng, input.address);
+    }
+    const hillTxHint =
+      county.includes("HILL") ||
+      (addr.includes("HILLSBORO") && /\bTX\b/.test(addr)) ||
+      (addr.includes("WHITNEY") && /\bTX\b/.test(addr)) ||
+      /\b76645\b/.test(addr) ||
+      /\b76692\b/.test(addr) ||
+      (input.lng >= -97.4 &&
+        input.lng <= -96.9 &&
+        input.lat >= 31.8 &&
+        input.lat <= 32.2);
+    if (hillTxHint) {
+      return lookupHillTxCad(input.lat, input.lng, input.address);
     }
   }
 
