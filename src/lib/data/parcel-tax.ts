@@ -3319,6 +3319,145 @@ async function lookupOklahomaCounty(
   }
 }
 
+/** Canadian County OK Parcel Data (External) — total_val / taxable (no sale $ on layer). */
+const CANADIAN_OK_PARCELS_URL =
+  "https://services2.arcgis.com/0NjdXxmJp53hZWPd/arcgis/rest/services/ParcelDataService_2_view/FeatureServer/3/query";
+const CANADIAN_OK_OUT_FIELDS =
+  "parcel_id,owners_name,situs,situs_city,situs_zip,land_val,bldg_val,outbldg_val,total_val,taxable_val,total_assess,legal,tax_area_desc";
+
+async function queryCanadianOkByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(situs) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(CANADIAN_OK_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CANADIAN_OK_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "total_val DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupCanadianOk(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Canadian County OK Parcel Data (public)";
+  try {
+    const attrs =
+      (await queryCanadianOkByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CANADIAN_OK_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Canadian County OK parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "parcel_id");
+    const market = num(readAttr(attrs, "total_val"));
+    const taxable = num(readAttr(attrs, "taxable_val"));
+    const assessed = num(readAttr(attrs, "total_assess"));
+    const land = num(readAttr(attrs, "land_val"));
+    const bldg = num(readAttr(attrs, "bldg_val"));
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "owners_name");
+    const legal = pickLegalDescription(attrs) || readAttr(attrs, "legal");
+    const situs = [
+      readAttr(attrs, "situs"),
+      readAttr(attrs, "situs_city"),
+      readAttr(attrs, "situs_zip"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(", ");
+    const landUse = readAttr(attrs, "tax_area_desc");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Canadian",
+        regionCode: "OK",
+        parcelId: parcelId != null ? String(parcelId).trim() : null,
+        situsAddress: situs || null,
+        assessedUsd: assessed ?? market,
+        taxableUsd: taxable && taxable > 0 ? taxable : assessed ?? market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed ?? market,
+            taxableUsd: taxable && taxable > 0 ? taxable : assessed ?? market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `Canadian OK total_val${land != null || bldg != null ? ` (land ${land ?? "—"} / bldg ${bldg ?? "—"})` : ""} — educational Assessed Just Value; sale price not on this layer.`
+                : "Canadian County parcel matched; values unavailable.",
+          },
+        ],
+        acres: null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://canadiancounty.org/173/Assessor",
+        imapLabel: "Canadian County Assessor",
+        method:
+          "Address/point on Canadian Parcel Data (External) — total_val/taxable_val (sale amounts not published).",
+        disclaimer:
+          "Canadian County OK values are for public-record education — not a listing price, appraisal quote, or insurance quote. Sale history is not on this public extract; confirm with the Assessor.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: legal != null ? String(legal).trim() || null : null,
+        ownershipHistory: owner
+          ? [
+              {
+                id: "canadian-ok-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: String(owner),
+                deedRef: null,
+                source: "Canadian OK owners_name",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Canadian OK parcel request failed",
+    };
+  }
+}
+
 async function queryMaricopaByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -22000,6 +22139,166 @@ async function lookupAlleghenyPa(
   }
 }
 
+/** Lancaster County PA Parcels_HUBnew — TOTLASSESS + SALE_PRICE/SALE_DATE. */
+const LANCASTER_PA_PARCELS_URL =
+  "https://services1.arcgis.com/I6XnrlnguPDoEObn/arcgis/rest/services/Parcels_HUBnew/FeatureServer/0/query";
+const LANCASTER_PA_OUT_FIELDS =
+  "ACCOUNT,OWNER_NAME,ADDRESS,STREET_NAME,TOTLASSESS,LANDASSESS,BLDGASSESS,SALE_PRICE,SALE_DATE,DEED_BK_PG,DEED_ACRES,LANDUSECD";
+
+function lancasterPaDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    // YYYYMMDD integer style (e.g. 20200714)
+    if (raw > 19500101 && raw < 21001231) {
+      const s = String(Math.trunc(raw));
+      if (s.length === 8) {
+        return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+      }
+    }
+    if (raw > Date.UTC(1950, 0, 1)) {
+      return new Date(raw).toISOString().slice(0, 10);
+    }
+  }
+  const s = String(raw).trim();
+  if (/^\d{8}$/.test(s)) {
+    return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  }
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryLancasterPaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(ADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(LANCASTER_PA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", LANCASTER_PA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "TOTLASSESS DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupLancasterPa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lancaster County PA Parcels (HUBnew)";
+  try {
+    const attrs =
+      (await queryLancasterPaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LANCASTER_PA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lancaster County PA parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "ACCOUNT");
+    const assessed = num(readAttr(attrs, "TOTLASSESS"));
+    const land = num(readAttr(attrs, "LANDASSESS"));
+    const bldg = num(readAttr(attrs, "BLDGASSESS"));
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "OWNER_NAME");
+    const situs = readAttr(attrs, "ADDRESS");
+    const salePrice = num(readAttr(attrs, "SALE_PRICE"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const saleDate = lancasterPaDate(readAttr(attrs, "SALE_DATE"));
+    const deed = readAttr(attrs, "DEED_BK_PG");
+    const acres = num(readAttr(attrs, "DEED_ACRES"));
+    const landUse = readAttr(attrs, "LANDUSECD");
+    const ownershipHistory =
+      owner != null || lastSalePrice != null || saleDate != null
+        ? [
+            {
+              id: "lancaster-pa-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner != null ? String(owner) : null,
+              deedRef: deed != null ? `Deed ${String(deed)}` : null,
+              source: "Lancaster SALE_PRICE/SALE_DATE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lancaster",
+        regionCode: "PA",
+        parcelId: parcelId != null ? String(parcelId).trim() : null,
+        situsAddress: situs != null ? String(situs).trim() || null : null,
+        assessedUsd: assessed,
+        taxableUsd: assessed,
+        marketOrJustUsd: assessed && assessed > 0 ? assessed : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: assessed,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note:
+              assessed != null
+                ? `Lancaster TOTLASSESS${land != null || bldg != null ? ` (land ${land ?? "—"} / bldg ${bldg ?? "—"})` : ""} — educational Assessed Just Value; not a listing price.`
+                : "Lancaster parcel matched; assessed value unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? `Land use ${String(landUse)}` : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: saleDate,
+        deedBook: deed != null ? String(deed) : null,
+        deedPage: null,
+        imapUrl: "https://www.co.lancaster.pa.us/133/Assessment",
+        imapLabel: "Lancaster County Assessment",
+        method:
+          "Address/point on Lancaster Parcels_HUBnew — TOTLASSESS + SALE_PRICE/SALE_DATE deepen.",
+        disclaimer:
+          "Lancaster County assessed values and recorded sales are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with County Assessment.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Lancaster PA parcel request failed",
+    };
+  }
+}
+
 
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
@@ -33187,6 +33486,26 @@ async function lookupParcelTaxAdapters(input: {
     return lookupDetroit(input.lat, input.lng, input.address);
   }
 
+  const canadianOkHint =
+    input.regionCode === "OK" &&
+    (county.includes("CANADIAN") ||
+      addr.includes("YUKON") ||
+      addr.includes("MUSTANG") ||
+      addr.includes("EL RENO") ||
+      addr.includes("PIEDMONT") ||
+      /\b7309[9]\b/.test(addr) ||
+      /\b7306[4]\b/.test(addr) ||
+      /\b7303[6]\b/.test(addr) ||
+      /\b7307[8]\b/.test(addr) ||
+      (input.lng >= -98.15 &&
+        input.lng <= -97.7 &&
+        input.lat >= 35.35 &&
+        input.lat <= 35.7 &&
+        !county.includes("OKLAHOMA")));
+  if (canadianOkHint) {
+    return lookupCanadianOk(input.lat, input.lng, input.address);
+  }
+
   const oklahomaCountyHint =
     input.regionCode === "OK" &&
     (county.includes("OKLAHOMA") ||
@@ -33800,6 +34119,25 @@ async function lookupParcelTaxAdapters(input: {
       if (byAddr.status === "ok") return byAddr;
       return lookupAllegheny(input.lat, input.lng);
     })();
+  }
+
+  const lancasterPaHint =
+    input.regionCode === "PA" &&
+    (county.includes("LANCASTER") ||
+      addr.includes("LANCASTER") ||
+      addr.includes("LITITZ") ||
+      addr.includes("EPHRATA") ||
+      addr.includes("COLUMBIA") ||
+      addr.includes("MANHEIM") ||
+      /\b1760[0-9]\b/.test(addr) ||
+      /\b1754[0-9]\b/.test(addr) ||
+      /\b1755[0-9]\b/.test(addr) ||
+      (input.lng >= -76.55 &&
+        input.lng <= -75.95 &&
+        input.lat >= 39.85 &&
+        input.lat <= 40.3));
+  if (lancasterPaHint) {
+    return lookupLancasterPa(input.lat, input.lng, input.address);
   }
 
   const hamiltonOhHint =

@@ -3169,3 +3169,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Lancaster PA + Canadian OK
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLancasterPa` TOTLASSESS+SALE_PRICE; `lookupCanadianOk` total_val (no sale $) |
+
+### Data-sourcing methods
+- Lancaster PA Parcels_HUBnew — TOTLASSESS + SALE_PRICE/SALE_DATE (YYYYMMDD) + DEED_BK_PG.
+- Canadian OK Parcel Data External — total_val/taxable_val + owners_name/legal (sale amounts not published).
+
+### Premium / scoring
+No formula change.
