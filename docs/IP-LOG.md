@@ -2521,3 +2521,18 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Fulton/Chatham/Franklin ownership-sale history arrays
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Deepen `lookupFultonGa` Owner ownershipHistory; `lookupChathamGa` Sale_Price history; `lookupFranklinOh` SALEPRICE/SALEDATE history |
+
+### Data-sourcing methods
+- Fulton: Tax_ParcelCurrentDigest Owner (no sale $ on digest).
+- Chatham: SAGIS OpenData Parcels Sale_Price + Sale_YY/MM/DD.
+- Franklin OH: Auditor Parcel_Features SALEPRICE/SALEDATE.
+
+### Premium / scoring
+No formula change.

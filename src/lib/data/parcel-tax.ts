@@ -3129,6 +3129,11 @@ async function lookupFultonGa(
     const year = num(readAttr(attrs, "TaxYear"));
     const acres = num(readAttr(attrs, "LandAcres"));
     const landUse = readAttr(attrs, "LUCode");
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "Owner") != null
+        ? String(readAttr(attrs, "Owner")).replace(/\s+/g, " ").trim()
+        : null);
 
     return {
       status: "ok",
@@ -3173,11 +3178,27 @@ async function lookupFultonGa(
           ? `Fulton Assessor / qPublic (Parcel ${parcelIdStr})`
           : "Fulton County Assessor",
         method:
-          "Address then point query on Fulton Tax_ParcelCurrentDigest MapServer (TotAppr → Assessed Just Value; TotAssess → assessed).",
+          "Address then point query on Fulton Tax_ParcelCurrentDigest MapServer (Owner / TotAppr / TotAssess). Sale amounts not on this digest layer.",
         disclaimer:
           "Fulton appraised (TotAppr) and assessed (TotAssess) values are for tax assessment — not a listing price, appraisal quote, or insurance quote. Confirm with the Fulton County Board of Assessors; published digest year may lag.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: owner
+          ? [
+              {
+                id: "fulton-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Fulton Tax_ParcelCurrentDigest Owner",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -3282,6 +3303,22 @@ async function lookupChathamGa(
     const marketUsd = market != null && market > 0 ? Math.round(market) : null;
     const assessedUsd =
       assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const owner = pickOwnerName(attrs);
+    const saleUsd = sale != null && sale > 100 ? Math.round(sale) : null;
+    const saleRow =
+      saleUsd != null || saleDate
+        ? [
+            {
+              id: "chatham-sale",
+              dateLabel: saleDate,
+              amountUsd: saleUsd,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Chatham/SAGIS Sale_Price / Sale_YY-MM-DD",
+            },
+          ]
+        : [];
 
     return {
       status: "ok",
@@ -3314,7 +3351,7 @@ async function lookupChathamGa(
         landUse: chathamGaLandUse(attrs),
         yearBuilt: yearBuilt && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
         livingAreaSqft: null,
-        lastSalePriceUsd: sale && sale > 100 ? Math.round(sale) : null,
+        lastSalePriceUsd: saleUsd,
         lastSaleDate: saleDate,
         deedBook: null,
         deedPage: null,
@@ -3325,11 +3362,29 @@ async function lookupChathamGa(
           ? `Chatham / SAGIS parcel ${pinStr}`
           : "Chatham County SAGIS Parcel Digest",
         method:
-          "Address (PropAddress_Num + StreetName) then point query on SAGIS OpenData Parcels FeatureServer/27 Parcel Digest 2025 (FairMarketValue + Property_Use).",
+          "Address (PropAddress_Num + StreetName) then point query on SAGIS OpenData Parcels FeatureServer/27 (FairMarketValue + Sale_Price).",
         disclaimer:
           "Chatham/SAGIS Parcel Digest values are for tax assessment education — not a listing price, appraisal, or insurance quote. Confirm with the Chatham County Board of Assessors.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: saleRow.length
+          ? saleRow
+          : owner
+            ? [
+                {
+                  id: "chatham-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Chatham/SAGIS owner fields",
+                },
+              ]
+            : [],
+        priorSaleHistory: saleRow,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -3412,10 +3467,26 @@ async function lookupFranklinOh(
     const sqft = num(readAttr(attrs, "RESFLRAREA"));
     const yearBuilt = num(readAttr(attrs, "RESYRBLT"));
     const landUse = readAttr(attrs, "CLASSDSCRP");
+    const owner = pickOwnerName(attrs);
+    const saleUsd = sale != null && sale > 100 ? sale : null;
     const situsFull =
       situs != null
         ? `${String(situs)}${zip != null ? `, ${String(zip)}` : ""}`
         : null;
+    const saleRow =
+      saleUsd != null || saleDate
+        ? [
+            {
+              id: "franklin-sale",
+              dateLabel: saleDate,
+              amountUsd: saleUsd,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Franklin Auditor SALEPRICE / SALEDATE",
+            },
+          ]
+        : [];
 
     return {
       status: "ok",
@@ -3448,7 +3519,7 @@ async function lookupFranklinOh(
         landUse: landUse != null ? String(landUse) : null,
         yearBuilt: yearBuilt != null ? Math.round(yearBuilt) : null,
         livingAreaSqft: sqft,
-        lastSalePriceUsd: sale && sale > 100 ? sale : null,
+        lastSalePriceUsd: saleUsd,
         lastSaleDate: saleDate,
         deedBook: null,
         deedPage: null,
@@ -3459,11 +3530,29 @@ async function lookupFranklinOh(
           ? `Franklin County Auditor (parcel ${parcelIdStr})`
           : "Franklin County Auditor",
         method:
-          "Address then point query on Franklin Auditor Parcel_Features_WebMercator FeatureServer (SITEADDRESS / TOTVALUEBASE).",
+          "Address then point query on Franklin Auditor Parcel_Features_WebMercator (SITEADDRESS / TOTVALUEBASE / SALEPRICE).",
         disclaimer:
           "Franklin TOTVALUEBASE is auditor market/base total for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with the Franklin County Auditor.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: saleRow.length
+          ? saleRow
+          : owner
+            ? [
+                {
+                  id: "franklin-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Franklin Auditor owner fields",
+                },
+              ]
+            : [],
+        priorSaleHistory: saleRow,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
