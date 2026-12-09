@@ -2297,3 +2297,19 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Seminole/Osceola FL_Parcels + Charlotte + Cameron adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | FDOR helper `preferPoint` / `countyName` / `addressTimeoutMs`; `lookupSeminoleFl`, `lookupOsceolaFl`, `lookupCharlotteFl`, `lookupCameronTx` |
+| `src/lib/data/parcel-public-fields.ts` | `ownersname`, `shortlegal` keys |
+
+### Data-sourcing methods
+- Seminole/Osceola: FL_Parcels FeatureServer — point-first (~2s); CountyName-filtered address capped at 8s (attribute filters otherwise hang).
+- Charlotte: agis CCGIS_Web_Layers2022 Property Ownership — ownersname, shortlegal, totvalue/assessedvalue (outFields=* required).
+- Cameron: CCAD_Parcels_View — owner, legal1, market/assessed, deedDt/volume/page (sale amount not published).
+
+### Premium / scoring
+No formula change.

@@ -5503,6 +5503,9 @@ const DUVAL_PARCELS_URL =
   "https://services1.arcgis.com/NbEF7l0gBsrypoec/arcgis/rest/services/Parcels/FeatureServer/0/query";
 const FDOR_SOUTH_PARCELS_URL =
   "https://services1.arcgis.com/nRHtyn3uE1kyzoYc/arcgis/rest/services/FDORCadastral_SouthDistrict/FeatureServer/0/query";
+/** Statewide FL parcel extract — point queries are fast; attribute filters often time out. */
+const FL_PARCELS_URL =
+  "https://services5.arcgis.com/GcvM6vDlR2gM4x31/arcgis/rest/services/FL_Parcels/FeatureServer/0/query";
 
 function fdorSaleDate(year: unknown, month: unknown): string | null {
   const y = num(year);
@@ -5566,12 +5569,19 @@ async function queryFdorCadastralByAddress(
   queryUrl: string,
   address: string,
   coNo: number | null,
+  opts?: { countyName?: string | null; timeoutMs?: number },
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
   const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const coClause = coNo != null ? `CO_NO=${coNo} AND ` : "";
-  const where = `${coClause}UPPER(PHY_ADDR1) LIKE '${parts.num} %${stem}%'`;
+  const countyName = opts?.countyName?.replace(/'/g, "''");
+  const filterClause =
+    countyName != null && countyName
+      ? `CountyName='${countyName}' AND `
+      : coNo != null
+        ? `CO_NO=${coNo} AND `
+        : "";
+  const where = `${filterClause}UPPER(PHY_ADDR1) LIKE '${parts.num} %${stem}%'`;
   const url = new URL(queryUrl);
   url.searchParams.set("where", where);
   url.searchParams.set("outFields", FDOR_CADASTRAL_OUT_FIELDS);
@@ -5579,7 +5589,13 @@ async function queryFdorCadastralByAddress(
   url.searchParams.set("resultRecordCount", "8");
   url.searchParams.set("orderByFields", "JV DESC");
   url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  const timeoutMs = opts?.timeoutMs;
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    ...(timeoutMs != null
+      ? { signal: AbortSignal.timeout(timeoutMs) }
+      : {}),
+  });
   if (!res.ok) return null;
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
@@ -5597,19 +5613,25 @@ async function lookupFdorCadastralCounty(input: {
   source: string;
   imapUrl: string;
   imapLabel: string;
+  countyName?: string | null;
+  preferPoint?: boolean;
+  addressTimeoutMs?: number;
 }): Promise<SourceResult<ParcelTaxRecord>> {
   try {
-    const attrs =
-      (await queryFdorCadastralByAddress(
-        input.queryUrl,
-        input.address,
-        input.coNo,
-      )) ||
-      (await queryArcGisPoint<Record<string, unknown>>(
+    const byAddress = () =>
+      queryFdorCadastralByAddress(input.queryUrl, input.address, input.coNo, {
+        countyName: input.countyName ?? null,
+        timeoutMs: input.addressTimeoutMs,
+      }).catch(() => null);
+    const byPoint = () =>
+      queryArcGisPoint<Record<string, unknown>>(
         input.queryUrl,
         input.lat,
         input.lng,
-      ));
+      );
+    const attrs = input.preferPoint
+      ? (await byPoint()) || (await byAddress())
+      : (await byAddress()) || (await byPoint());
     if (!attrs) {
       return {
         status: "unavailable",
@@ -5617,7 +5639,7 @@ async function lookupFdorCadastralCounty(input: {
         note: `No ${input.county} cadastral parcel matched this address/point.`,
       };
     }
-    // Optional CO_NO guard when point-fallback lands outside the target county.
+    // Optional CO_NO / CountyName guard when point-fallback lands outside the target county.
     if (input.coNo != null) {
       const got = num(readAttr(attrs, "CO_NO"));
       if (got != null && got !== input.coNo) {
@@ -5625,6 +5647,20 @@ async function lookupFdorCadastralCounty(input: {
           status: "unavailable",
           source: input.source,
           note: `Point matched CO_NO ${got}, not ${input.county} (${input.coNo}).`,
+        };
+      }
+    }
+    if (input.countyName) {
+      const gotName = readAttr(attrs, "CountyName");
+      if (
+        gotName != null &&
+        String(gotName).trim().toUpperCase() !==
+          input.countyName.trim().toUpperCase()
+      ) {
+        return {
+          status: "unavailable",
+          source: input.source,
+          note: `Point matched CountyName ${String(gotName)}, not ${input.county}.`,
         };
       }
     }
@@ -8771,6 +8807,380 @@ async function lookupElPasoTx(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "El Paso parcel request failed",
+    };
+  }
+}
+
+
+
+async function lookupSeminoleFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  // FL_Parcels attribute filters often time out; prefer point then short address try.
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Seminole",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Seminole",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Seminole County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.scpafl.org/",
+    imapLabel: "Seminole County Property Appraiser",
+  });
+}
+
+async function lookupOsceolaFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Osceola",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Osceola",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Osceola County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.property-appraiser.org/osceola/",
+    imapLabel: "Osceola County Property Appraiser",
+  });
+}
+
+/** Charlotte County FL Property Ownership (CCGIS web layers). */
+const CHARLOTTE_PARCELS_URL =
+  "https://agis.charlottecountyfl.gov/arcgis/rest/services/Essentials/CCGIS_Web_Layers2022/MapServer/17/query";
+
+async function queryCharlotteFlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `streetnumber='${parts.num}' AND UPPER(propertyaddress) LIKE '%${stem}%'`;
+  const url = new URL(CHARLOTTE_PARCELS_URL);
+  url.searchParams.set("where", where);
+  // Layer rejects curated outFields lists; use *.
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "totvalue DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupCharlotteFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Charlotte County Property Ownership (agis CCGIS_Web_Layers2022)";
+  try {
+    const attrs =
+      (await queryCharlotteFlByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CHARLOTTE_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Charlotte County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "totvalue"));
+    const assessed = num(readAttr(attrs, "assessedvalue"));
+    const land = num(readAttr(attrs, "totlandvalue"));
+    const bldg = num(readAttr(attrs, "totbuildvalue"));
+    const priorJv = num(readAttr(attrs, "prioryearcertjv"));
+    const parcelId =
+      readAttr(attrs, "ACCOUNT") != null
+        ? String(readAttr(attrs, "ACCOUNT")).trim()
+        : null;
+    const situs =
+      (readAttr(attrs, "FullPropertyAddress") != null
+        ? String(readAttr(attrs, "FullPropertyAddress")).replace(/\s+/g, " ").trim()
+        : null) ||
+      [
+        readAttr(attrs, "streetnumber"),
+        readAttr(attrs, "propertyaddress"),
+        readAttr(attrs, "city"),
+      ]
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "ownersname") != null
+        ? String(readAttr(attrs, "ownersname")).replace(/\s+/g, " ").trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "shortlegal") != null
+        ? String(readAttr(attrs, "shortlegal")).trim()
+        : null);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Charlotte",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              priorJv != null
+                ? `Prior-year cert JV $${priorJv.toLocaleString()}. Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Charlotte totvalue).`
+                : land != null || bldg != null
+                  ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Charlotte totvalue).`
+                  : "Charlotte totvalue / assessedvalue — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          readAttr(attrs, "landuse") != null
+            ? String(readAttr(attrs, "landuse")).replace(/\s+/g, " ").trim() ||
+              null
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.ccappraiser.com/",
+        imapLabel: parcelId
+          ? `Charlotte County Property Appraiser (${parcelId})`
+          : "Charlotte County Property Appraiser",
+        method:
+          "Address (streetnumber + propertyaddress) then point query on Charlotte Property Ownership layer (owner, legal, totvalue).",
+        disclaimer:
+          "Charlotte ownership-layer values are educational public records — sale history is not published on this layer. Confirm on Charlotte PA.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: owner
+          ? [
+              {
+                id: "charlotte-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Charlotte Property Ownership ownersname",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Charlotte parcel request failed",
+    };
+  }
+}
+
+/** Cameron CAD TX public parcels (CCAD_Parcels_View). */
+const CAMERON_CAD_URL =
+  "https://services2.arcgis.com/6oaLMZEZlktbQpyi/arcgis/rest/services/CCAD_Parcels_View/FeatureServer/0/query";
+const CAMERON_OUT_FIELDS =
+  "pID,geoID,owner,legal1,market,assessed,appraised,situsNo,sitStr,situsDispl,sitCity,sitZip,deedDt,deedRecDt,deedType,volume,page,docNum,yrBuilt,lvgArea,acres";
+
+function cameronDeedDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  return s.slice(0, 10);
+}
+
+async function queryCameronByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `situsNo='${parts.num}' AND UPPER(situsDispl) LIKE '%${stem}%'`;
+  const url = new URL(CAMERON_CAD_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CAMERON_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "market DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupCameronTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Cameron CAD parcels (CCAD_Parcels_View public)";
+  try {
+    const attrs =
+      (await queryCameronByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(CAMERON_CAD_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cameron CAD parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "market"));
+    const assessed = num(readAttr(attrs, "assessed"));
+    const appraised = num(readAttr(attrs, "appraised"));
+    const marketOrNull = market != null && market > 0 ? market : appraised;
+    const parcelIdRaw = readAttr(attrs, "geoID") ?? readAttr(attrs, "pID");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const situs =
+      readAttr(attrs, "situsDispl") != null
+        ? String(readAttr(attrs, "situsDispl")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "owner") != null
+        ? String(readAttr(attrs, "owner")).replace(/\s+/g, " ").trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "legal1") != null
+        ? String(readAttr(attrs, "legal1")).trim()
+        : null);
+    const deedDate = cameronDeedDate(readAttr(attrs, "deedDt"));
+    const vol = readAttr(attrs, "volume");
+    const page = readAttr(attrs, "page");
+    const docNum = readAttr(attrs, "docNum");
+    const deedRef =
+      vol != null || page != null
+        ? `Vol ${vol != null ? String(vol).trim() : "—"} / Pg ${page != null ? String(page).trim() : "—"}`
+        : docNum != null && String(docNum).trim()
+          ? String(docNum).trim()
+          : null;
+    const sales =
+      deedDate || deedRef
+        ? [
+            {
+              id: "cameron-deed",
+              dateLabel: deedDate,
+              amountUsd: null as number | null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef,
+              source: "Cameron CAD deedDt / volume / page (sale amount not published)",
+            },
+          ]
+        : [];
+    const yearBuilt = num(readAttr(attrs, "yrBuilt"));
+    const sqft = num(readAttr(attrs, "lvgArea"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cameron",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : marketOrNull,
+        taxableUsd: null,
+        marketOrJustUsd: marketOrNull != null && marketOrNull > 0 ? marketOrNull : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : marketOrNull,
+            taxableUsd: null,
+            marketOrJustUsd: marketOrNull != null && marketOrNull > 0 ? marketOrNull : null,
+            taxAmountUsd: null,
+            note: "Cameron CAD market / assessed — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "acres")),
+        landUse: null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: vol != null ? String(vol).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.cameroncad.org/",
+        imapLabel: parcelId
+          ? `Cameron CAD (${parcelId})`
+          : "Cameron Central Appraisal District",
+        method:
+          "Address (situsNo + situsDispl) then point query on CCAD_Parcels_View (owner, legal, market/assessed, deed date).",
+        disclaimer:
+          "Cameron CAD values and deed dates are educational public records — sale amounts are not published on this layer. Confirm on Cameron CAD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "cameron-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Cameron CAD owner",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Cameron CAD request failed",
     };
   }
 }
@@ -15447,6 +15857,62 @@ async function lookupParcelTaxAdapters(input: {
     return lookupBayFl(input.lat, input.lng, input.address);
   }
 
+  const seminoleFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("SEMINOLE") ||
+      addr.includes("SANFORD") ||
+      addr.includes("LAKE MARY") ||
+      addr.includes("ALTAMONTE SPRINGS") ||
+      addr.includes("CASSELBERRY") ||
+      addr.includes("WINTER SPRINGS") ||
+      addr.includes("OVIEDO") ||
+      /\b327[0-9]{2}\b/.test(addr) ||
+      // Seminole County approx bbox
+      (input.lng >= -81.5 &&
+        input.lng <= -81.05 &&
+        input.lat >= 28.6 &&
+        input.lat <= 28.9));
+  if (seminoleFlHint) {
+    return lookupSeminoleFl(input.lat, input.lng, input.address);
+  }
+
+  const osceolaFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("OSCEOLA") ||
+      addr.includes("KISSIMMEE") ||
+      addr.includes("ST CLOUD") ||
+      addr.includes("SAINT CLOUD") ||
+      addr.includes("CELEBRATION") ||
+      /\b3474[0-9]\b/.test(addr) ||
+      /\b3475[0-9]\b/.test(addr) ||
+      /\b3476[0-9]\b/.test(addr) ||
+      // Osceola County approx bbox
+      (input.lng >= -81.55 &&
+        input.lng <= -80.85 &&
+        input.lat >= 27.85 &&
+        input.lat <= 28.45));
+  if (osceolaFlHint) {
+    return lookupOsceolaFl(input.lat, input.lng, input.address);
+  }
+
+  const charlotteFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("CHARLOTTE") ||
+      addr.includes("PUNTA GORDA") ||
+      addr.includes("PORT CHARLOTTE") ||
+      addr.includes("ENGLEWOOD") ||
+      /\b3394[0-9]\b/.test(addr) ||
+      /\b3395[0-9]\b/.test(addr) ||
+      /\b3398[0-9]\b/.test(addr) ||
+      // Charlotte County approx bbox
+      (input.lng >= -82.35 &&
+        input.lng <= -81.85 &&
+        input.lat >= 26.75 &&
+        input.lat <= 27.1));
+  if (charlotteFlHint) {
+    return lookupCharlotteFl(input.lat, input.lng, input.address);
+  }
+
   const miamiDadeHint =
     input.regionCode === "FL" &&
     (county.includes("MIAMI") ||
@@ -15651,6 +16117,24 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 32.05);
     if (elPasoHint) {
       return lookupElPasoTx(input.lat, input.lng, input.address);
+    }
+    const cameronHint =
+      county.includes("CAMERON") ||
+      addr.includes("BROWNSVILLE") ||
+      addr.includes("HARLINGEN") ||
+      addr.includes("SAN BENITO") ||
+      addr.includes("SOUTH PADRE") ||
+      /\b7852[0-9]\b/.test(addr) ||
+      /\b7855[0-9]\b/.test(addr) ||
+      /\b7857[0-9]\b/.test(addr) ||
+      /\b7858[0-9]\b/.test(addr) ||
+      // Cameron County approx bbox
+      (input.lng >= -97.85 &&
+        input.lng <= -97.15 &&
+        input.lat >= 25.85 &&
+        input.lat <= 26.35);
+    if (cameronHint) {
+      return lookupCameronTx(input.lat, input.lng, input.address);
     }
   }
 

@@ -42,6 +42,7 @@ const OWNER_KEYS = [
   "file_as_name",
   "A2OWNAME",
   "NAMEREAL",
+  "ownersname",
 ] as const;
 
 const LEGAL_KEYS = [
@@ -57,6 +58,7 @@ const LEGAL_KEYS = [
   "LEGAL2",
   "LEGAL_LINE_1",
   "LEGALINE1",
+  "shortlegal",
   "DESLEGAL",
   "PROP_DESC",
   "PROPERTY_DESCRIPTION",
