@@ -2416,3 +2416,16 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Polk / Shelby / Tyler / Uvalde / Somervell TX CAD
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPolkTxCad`, `lookupShelbyTx`, `lookupTylerTx`, `lookupUvaldeTx`, `lookupSomervellTx` + routing |
+
+### Data-sourcing methods
+- Same j94FvPaik4etwHFk CAD WebService schema: file_as_name, market/land/imprv, Deed_Date/Volume/Page, situs_*.
+
+### Premium / scoring
+No formula change.

@@ -11350,6 +11350,118 @@ async function lookupHuntTx(
 }
 
 
+
+async function lookupPolkTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Polk",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/PolkCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Polk CAD WebService (TX)",
+    imapUrl: "https://www.polkcad.org/",
+    imapLabel: "Polk Central Appraisal District (TX)",
+  });
+}
+
+async function lookupShelbyTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Shelby",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/ShelbyCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Shelby CAD WebService",
+    imapUrl: "https://www.shelbycad.org/",
+    imapLabel: "Shelby Central Appraisal District",
+  });
+}
+
+async function lookupTylerTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Tyler",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/TylerCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Tyler CAD WebService",
+    imapUrl: "https://www.tylercad.org/",
+    imapLabel: "Tyler Central Appraisal District",
+  });
+}
+
+async function lookupUvaldeTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Uvalde",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/UvaldeCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Uvalde CAD WebService",
+    imapUrl: "https://www.uvaldecad.org/",
+    imapLabel: "Uvalde Central Appraisal District",
+  });
+}
+
+async function lookupSomervellTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Somervell",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/SomervellCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Somervell CAD WebService",
+    imapUrl: "https://www.somervellcad.org/",
+    imapLabel: "Somervell Central Appraisal District",
+  });
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -19152,6 +19264,65 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 33.3);
     if (huntHint) {
       return lookupHuntTx(input.lat, input.lng, input.address);
+    }
+    const polkTxHint =
+      county.includes("POLK") ||
+      addr.includes("LIVINGSTON") ||
+      addr.includes("CORRIGAN") ||
+      /\b7735[1]\b/.test(addr) ||
+      /\b7593[9]\b/.test(addr) ||
+      (input.lng >= -95.1 &&
+        input.lng <= -94.5 &&
+        input.lat >= 30.55 &&
+        input.lat <= 31.1);
+    if (polkTxHint) {
+      return lookupPolkTxCad(input.lat, input.lng, input.address);
+    }
+    const shelbyHint =
+      county.includes("SHELBY") ||
+      (addr.includes("CENTER") && /\bTX\b/.test(addr)) ||
+      addr.includes("TIMPSON") ||
+      /\b7593[5]\b/.test(addr) ||
+      /\b7597[5]\b/.test(addr) ||
+      (input.lng >= -94.45 &&
+        input.lng <= -94.0 &&
+        input.lat >= 31.6 &&
+        input.lat <= 31.95);
+    if (shelbyHint) {
+      return lookupShelbyTx(input.lat, input.lng, input.address);
+    }
+    const tylerTxHint =
+      county.includes("TYLER") ||
+      addr.includes("WOODVILLE") ||
+      /\b7597[9]\b/.test(addr) ||
+      (input.lng >= -94.6 &&
+        input.lng <= -94.15 &&
+        input.lat >= 30.55 &&
+        input.lat <= 30.95);
+    if (tylerTxHint) {
+      return lookupTylerTx(input.lat, input.lng, input.address);
+    }
+    const uvaldeHint =
+      county.includes("UVALDE") ||
+      addr.includes("UVALDE") ||
+      /\b7880[1-2]\b/.test(addr) ||
+      (input.lng >= -100.1 &&
+        input.lng <= -99.5 &&
+        input.lat >= 29.0 &&
+        input.lat <= 29.4);
+    if (uvaldeHint) {
+      return lookupUvaldeTx(input.lat, input.lng, input.address);
+    }
+    const somervellHint =
+      county.includes("SOMERVELL") ||
+      addr.includes("GLEN ROSE") ||
+      /\b7604[3]\b/.test(addr) ||
+      (input.lng >= -97.9 &&
+        input.lng <= -97.6 &&
+        input.lat >= 32.1 &&
+        input.lat <= 32.35);
+    if (somervellHint) {
+      return lookupSomervellTx(input.lat, input.lng, input.address);
     }
   }
 
