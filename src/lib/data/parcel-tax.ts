@@ -25506,6 +25506,10 @@ const UT_LIR_COUNTY_SLUGS: Record<string, string> = {
   DAGGETT: "Daggett",
   CARBON: "Carbon",
   KANE: "Kane",
+  UINTAH: "Uintah",
+  EMERY: "Emery",
+  PIUTE: "Piute",
+  SEVIER: "Sevier",
 };
 
 function utahLirQueryUrl(slug: string): string {
