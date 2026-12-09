@@ -2594,3 +2594,19 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Bastrop / Falls / Coryell TX CAD WebServices
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBastropTxCad`, `lookupFallsTxCad`, `lookupCoryellTxCad` + TX routing (Bell-adjacent Central TX) |
+
+### Data-sourcing methods
+- BastropCADWebService (~66k) market + Deed_Date via shared `lookupTxCadMarketCounty`.
+- FallsCADWebService (~19k) market (+ Deed_Date when present).
+- CoryellCADWebService (~32k) market + Deed_Date (Copperas Cove / Gatesville / Bell-adjacent).
+- Milam CAD skipped this pass (token-gated public mirror).
+
+### Premium / scoring
+No formula change.

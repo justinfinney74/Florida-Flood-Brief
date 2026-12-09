@@ -12368,6 +12368,72 @@ async function lookupBurlesonTxCad(
   });
 }
 
+async function lookupBastropTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Bastrop",
+    queryUrl:
+      "https://services.arcgis.com/aS4XD9PgZha28y8P/arcgis/rest/services/BastropCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Bastrop CAD WebService (TX)",
+    imapUrl: "https://www.bastropcad.org/",
+    imapLabel: "Bastrop Central Appraisal District",
+  });
+}
+
+async function lookupFallsTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Falls",
+    queryUrl:
+      "https://services7.arcgis.com/imOmRN2vd4Vxuep1/arcgis/rest/services/FallsCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Falls CAD WebService (TX)",
+    imapUrl: "https://www.fallscad.com/",
+    imapLabel: "Falls Central Appraisal District",
+  });
+}
+
+async function lookupCoryellTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Coryell",
+    queryUrl:
+      "https://services3.arcgis.com/qmqVEYNCt8dhXqHl/arcgis/rest/services/CoryellCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Coryell CAD WebService (TX)",
+    imapUrl: "https://www.coryellcad.org/",
+    imapLabel: "Coryell Central Appraisal District",
+  });
+}
+
 async function queryTarrantByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -21726,6 +21792,45 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 30.65);
     if (burlesonTxHint) {
       return lookupBurlesonTxCad(input.lat, input.lng, input.address);
+    }
+    const bastropTxHint =
+      county.includes("BASTROP") ||
+      (addr.includes("BASTROP") && /\bTX\b/.test(addr)) ||
+      (addr.includes("ELGIN") && /\bTX\b/.test(addr)) ||
+      (addr.includes("SMITHVILLE") && /\bTX\b/.test(addr)) ||
+      /\b78602\b/.test(addr) ||
+      /\b78621\b/.test(addr) ||
+      /\b78957\b/.test(addr) ||
+      (input.lng >= -97.55 &&
+        input.lng <= -97.05 &&
+        input.lat >= 29.95 &&
+        input.lat <= 30.35);
+    if (bastropTxHint) {
+      return lookupBastropTxCad(input.lat, input.lng, input.address);
+    }
+    const fallsTxHint =
+      county.includes("FALLS") ||
+      (addr.includes("MARLIN") && /\bTX\b/.test(addr)) ||
+      /\b76661\b/.test(addr) ||
+      (input.lng >= -97.15 &&
+        input.lng <= -96.7 &&
+        input.lat >= 31.05 &&
+        input.lat <= 31.4);
+    if (fallsTxHint) {
+      return lookupFallsTxCad(input.lat, input.lng, input.address);
+    }
+    const coryellTxHint =
+      county.includes("CORYELL") ||
+      addr.includes("COPPERAS COVE") ||
+      addr.includes("GATESVILLE") ||
+      /\b76522\b/.test(addr) ||
+      /\b76528\b/.test(addr) ||
+      (input.lng >= -98.05 &&
+        input.lng <= -97.55 &&
+        input.lat >= 31.15 &&
+        input.lat <= 31.55);
+    if (coryellTxHint) {
+      return lookupCoryellTxCad(input.lat, input.lng, input.address);
     }
   }
 
