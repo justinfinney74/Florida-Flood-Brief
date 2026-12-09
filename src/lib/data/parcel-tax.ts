@@ -6080,6 +6080,450 @@ async function lookupCollinTx(
 }
 
 
+
+/** Pasco County public parcels assemblage (owner/just/sale; no MLS). */
+const PASCO_PARCELS_URL =
+  "https://services5.arcgis.com/mCjnd0SqezpuhWXd/arcgis/rest/services/Pasco_Parcels_With_Assemblage/FeatureServer/0/query";
+const PASCO_OUT_FIELDS =
+  "PARCEL_ID,PARCEL,OWNER_NAME,OWNER_NA_1,SITE_ADDRE,SITE_CITY,SITE_ZIP,JUST_VALUE,ASSD_VAL_C,TAXABLE_VA,LAND_VALUE,SALE_BOOK,SALE_PAGE,SALE_AMOUN,SALE_DATE,LEGAL_DESC";
+
+function pascoSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    if (raw < Date.UTC(1950, 0, 1)) return null;
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryPascoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITE_ADDRE) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(PASCO_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", PASCO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "JUST_VALUE DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupPasco(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Pasco County Parcels With Assemblage (public ArcGIS Online)";
+  try {
+    const attrs =
+      (await queryPascoByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(PASCO_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Pasco County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "JUST_VALUE"));
+    const assessed = num(readAttr(attrs, "ASSD_VAL_C"));
+    const taxable = num(readAttr(attrs, "TAXABLE_VA"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const parcelId =
+      readAttr(attrs, "PARCEL_ID") != null
+        ? String(readAttr(attrs, "PARCEL_ID")).trim()
+        : readAttr(attrs, "PARCEL") != null
+          ? String(readAttr(attrs, "PARCEL")).trim()
+          : null;
+    const situs =
+      readAttr(attrs, "SITE_ADDRE") != null
+        ? String(readAttr(attrs, "SITE_ADDRE")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      [readAttr(attrs, "OWNER_NAME"), readAttr(attrs, "OWNER_NA_1")]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    const saleDate = pascoSaleDate(readAttr(attrs, "SALE_DATE"));
+    const sale = num(readAttr(attrs, "SALE_AMOUN"));
+    const book = readAttr(attrs, "SALE_BOOK");
+    const page = readAttr(attrs, "SALE_PAGE");
+    const deedRef =
+      book || page
+        ? `OR ${book != null ? String(book) : "—"}/${page != null ? String(page) : "—"}`
+        : null;
+    const transfer =
+      owner || saleDate || (sale != null && sale > 0) || deedRef
+        ? [
+            {
+              id: "pasco-last-sale",
+              dateLabel: saleDate,
+              amountUsd: sale != null && sale > 0 ? sale : null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Pasco Parcels SALE_DATE / SALE_AMOUN / SALE_BOOK / SALE_PAGE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Pasco",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land $${land.toLocaleString()} · just $${market?.toLocaleString() ?? "—"} (Pasco JUST_VALUE).`
+                : "Pasco JUST_VALUE / assessed / taxable — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book) : null,
+        deedPage: page != null ? String(page) : null,
+        imapUrl: "https://www.pascopa.com/",
+        imapLabel: parcelId
+          ? `Pasco Property Appraiser (parcel ${parcelId})`
+          : "Pasco County Property Appraiser",
+        method:
+          "Address (SITE_ADDRE) then point query on Pasco_Parcels_With_Assemblage (owner, legal, just/assessed, last sale).",
+        disclaimer:
+          "Pasco parcel values and sale fields are educational public records — not a tax bill or listing price. Confirm on PASCOPA.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: transfer,
+        priorSaleHistory: transfer,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Pasco parcel request failed",
+    };
+  }
+}
+
+/** Brevard County Parcel Property (gis.brevardfl.gov) — public PA fields, no MLS. */
+const BREVARD_PARCELS_URL =
+  "https://gis.brevardfl.gov/gissrv/rest/services/Base_Map/Parcel_New_WKID2881/MapServer/5/query";
+const BREVARD_OUT_FIELDS =
+  "TaxAcct,PARCEL_ID,OWNER_NAME1,OWNER_NAME2,STREET_NUMBER,STREET_DIRECTION_PREFIX,STREET_NAME,STREET_TYPE,LEGAL_DESC,BLDG_VALUE,LAND_VALUE,HOMESTEAD_VALUE";
+
+async function queryBrevardByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `STREET_NUMBER='${parts.num}' AND UPPER(STREET_NAME) LIKE '%${stem}%'`;
+  const url = new URL(BREVARD_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BREVARD_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "BLDG_VALUE DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupBrevard(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Brevard County Parcel Property (gis.brevardfl.gov)";
+  try {
+    const attrs =
+      (await queryBrevardByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BREVARD_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Brevard County parcel matched this address/point.",
+      };
+    }
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "BLDG_VALUE"));
+    const market =
+      land != null || bldg != null ? (land ?? 0) + (bldg ?? 0) : null;
+    const marketOrNull = market != null && market > 0 ? market : null;
+    const taxAcct = readAttr(attrs, "TaxAcct");
+    const parcelId =
+      taxAcct != null
+        ? String(taxAcct).trim()
+        : readAttr(attrs, "PARCEL_ID") != null
+          ? String(readAttr(attrs, "PARCEL_ID")).trim()
+          : null;
+    const situs = [
+      readAttr(attrs, "STREET_NUMBER"),
+      readAttr(attrs, "STREET_DIRECTION_PREFIX"),
+      readAttr(attrs, "STREET_NAME"),
+      readAttr(attrs, "STREET_TYPE"),
+    ]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean)
+      .join(" ") || null;
+    const owner =
+      pickOwnerName(attrs) ||
+      [readAttr(attrs, "OWNER_NAME1"), readAttr(attrs, "OWNER_NAME2")]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Brevard",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: marketOrNull,
+        taxableUsd: null,
+        marketOrJustUsd: marketOrNull,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketOrNull,
+            taxableUsd: null,
+            marketOrJustUsd: marketOrNull,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Brevard Parcel Property).`
+                : "Brevard land/building values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.bcpao.us/",
+        imapLabel: parcelId
+          ? `Brevard Property Appraiser (acct ${parcelId})`
+          : "Brevard County Property Appraiser",
+        method:
+          "Address (STREET_NUMBER + STREET_NAME) then point query on Brevard Parcel Property MapServer (owner, legal, land/building values).",
+        disclaimer:
+          "Brevard Parcel Property values are educational public records — not a tax bill or listing price. Sale history not on this layer; confirm on BCPAO.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: owner
+          ? [
+              {
+                id: "brevard-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Brevard Parcel Property OWNER_NAME1/2",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Brevard parcel request failed",
+    };
+  }
+}
+
+/** Denton County CAD parcels (gis.dentoncounty.com) — public CAD values, no MLS. */
+const DENTON_CAD_URL =
+  "https://gis.dentoncounty.com/arcgis/rest/services/CAD/MapServer/0/query";
+const DENTON_OUT_FIELDS =
+  "prop_id,owner_name,situs,situs_num,situs_street,legal_desc,cert_mkt_val,cert_appr_val,cert_asses_val,main_imprv_val,legal_acreage,property_url,prop_val_yr,yr_blt";
+
+async function queryDentonByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `situs_num='${parts.num}' AND UPPER(situs_street) LIKE '%${stem}%'`;
+  const url = new URL(DENTON_CAD_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", DENTON_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "cert_mkt_val DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupDentonTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Denton County CAD Parcels (gis.dentoncounty.com)";
+  try {
+    const attrs =
+      (await queryDentonByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(DENTON_CAD_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Denton County CAD parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "cert_mkt_val"));
+    const appraised = num(readAttr(attrs, "cert_appr_val"));
+    const assessed = num(readAttr(attrs, "cert_asses_val"));
+    const impr = num(readAttr(attrs, "main_imprv_val"));
+    const propId = readAttr(attrs, "prop_id");
+    const parcelId = propId != null ? String(propId).trim() : null;
+    const situs =
+      readAttr(attrs, "situs") != null
+        ? String(readAttr(attrs, "situs")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner = pickOwnerName(attrs);
+    const legal = pickLegalDescription(attrs);
+    const year = num(readAttr(attrs, "prop_val_yr"));
+    const yearBuilt = num(readAttr(attrs, "yr_blt"));
+    const propUrl = readAttr(attrs, "property_url");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Denton",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : appraised ?? market,
+        taxableUsd: null,
+        marketOrJustUsd: market ?? appraised ?? assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year && year > 1990 ? year : null,
+        history: [
+          {
+            year: year && year > 1990 ? year : null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : appraised ?? market,
+            taxableUsd: null,
+            marketOrJustUsd: market ?? appraised ?? assessed,
+            taxAmountUsd: null,
+            note:
+              impr != null
+                ? `Improvements $${impr.toLocaleString()} · certified market $${market?.toLocaleString() ?? "—"} (Denton CAD).`
+                : "Denton CAD certified market/appraised/assessed — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "legal_acreage")),
+        landUse: null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          propUrl != null && String(propUrl).trim()
+            ? String(propUrl).trim()
+            : "https://www.dentoncad.com/",
+        imapLabel: parcelId
+          ? `Denton CAD (prop ${parcelId})`
+          : "Denton Central Appraisal District",
+        method:
+          "Address (situs_num + situs_street) then point query on Denton County CAD MapServer (owner, legal, certified market/appraised/assessed).",
+        disclaimer:
+          "Denton CAD certified values are educational public records — not a tax bill. Sale price not published on this layer; confirm on Denton CAD / Prodigy.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: owner
+          ? [
+              {
+                id: "denton-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Denton CAD owner_name",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Denton CAD request failed",
+    };
+  }
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -12566,6 +13010,44 @@ async function lookupParcelTaxAdapters(input: {
     return lookupVolusia(input.lat, input.lng, input.address);
   }
 
+  const pascoHint =
+    input.regionCode === "FL" &&
+    (county.includes("PASCO") ||
+      addr.includes("NEW PORT RICHEY") ||
+      addr.includes("PORT RICHEY") ||
+      addr.includes("ZEPHYRHILLS") ||
+      addr.includes("DADE CITY") ||
+      addr.includes("LAND O LAKES") ||
+      addr.includes("HOLIDAY") ||
+      /\b346[0-9]{2}\b/.test(addr) ||
+      // Pasco County approx bbox
+      (input.lng >= -82.85 &&
+        input.lng <= -82.05 &&
+        input.lat >= 28.15 &&
+        input.lat <= 28.5));
+  if (pascoHint) {
+    return lookupPasco(input.lat, input.lng, input.address);
+  }
+
+  const brevardHint =
+    input.regionCode === "FL" &&
+    (county.includes("BREVARD") ||
+      addr.includes("MELBOURNE") ||
+      addr.includes("PALM BAY") ||
+      addr.includes("TITUSVILLE") ||
+      addr.includes("COCOA") ||
+      addr.includes("MERRITT ISLAND") ||
+      addr.includes("CAPE CANAVERAL") ||
+      /\b329[0-9]{2}\b/.test(addr) ||
+      // Brevard County approx bbox
+      (input.lng >= -80.9 &&
+        input.lng <= -80.4 &&
+        input.lat >= 27.8 &&
+        input.lat <= 28.85));
+  if (brevardHint) {
+    return lookupBrevard(input.lat, input.lng, input.address);
+  }
+
   const miamiDadeHint =
     input.regionCode === "FL" &&
     (county.includes("MIAMI") ||
@@ -12659,6 +13141,22 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 33.35);
     if (collinHint) {
       return lookupCollinTx(input.lat, input.lng, input.address);
+    }
+    const dentonHint =
+      county.includes("DENTON") ||
+      addr.includes("DENTON") ||
+      addr.includes("LEWISVILLE") ||
+      addr.includes("FLOWER MOUND") ||
+      addr.includes("HIGHLAND VILLAGE") ||
+      addr.includes("CORINTH") ||
+      addr.includes("ARGYLE") ||
+      // Denton County approx bbox (avoid overlapping Collin/Dallas cores)
+      (input.lng >= -97.4 &&
+        input.lng <= -96.85 &&
+        input.lat >= 33.0 &&
+        input.lat <= 33.45);
+    if (dentonHint) {
+      return lookupDentonTx(input.lat, input.lng, input.address);
     }
   }
 

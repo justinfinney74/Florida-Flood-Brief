@@ -2191,3 +2191,18 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Pasco, Brevard, and Denton CAD adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPasco` (Pasco_Parcels_With_Assemblage); `lookupBrevard` (Parcel Property MapServer/5); `lookupDentonTx` (Denton County CAD MapServer) |
+
+### Data-sourcing methods
+- Pasco: public ArcGIS Online assemblage — OWNER_NAME, LEGAL_DESC, JUST_VALUE/ASSD_VAL_C/TAXABLE_VA, SALE_DATE/SALE_AMOUN/SALE_BOOK/SALE_PAGE.
+- Brevard: gis.brevardfl.gov Parcel Property — OWNER_NAME1/2, LEGAL_DESC, LAND_VALUE+BLDG_VALUE (sale history not on layer).
+- Denton: gis.dentoncounty.com CAD — owner_name, legal_desc, cert_mkt_val/cert_appr_val/cert_asses_val, property_url to Prodigy detail.
+
+### Premium / scoring
+No formula change.
