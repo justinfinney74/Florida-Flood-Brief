@@ -1382,6 +1382,257 @@ async function queryBaltimoreCountyMdByAddress(
   return json.features?.[0]?.attributes ?? null;
 }
 
+/** Anne Arundel County MD Parcels — owner/transfer/deed; merge MD iMAP for assessed values. */
+const ANNE_ARUNDEL_MD_PARCELS_URL =
+  "https://gis.aacounty.org/arcgis/rest/services/OpenData/Planning_OpenData/MapServer/34/query";
+const ANNE_ARUNDEL_MD_OUT_FIELDS =
+  "ASST_ACCOUNT_NO,ASST_FIRST_OWNER,ASST_SECND_OWNER,ASST_HOUSE_NO,ASST_STREET_DIR,ASST_STREET_NAME,ASST_STREET_TYPE,ASST_POST_OFFICE,ASST_ZIP_CODE,PROP_DESC_DES1,PROP_DESC_DES2,PROP_DESC_DES3,ASST_TRANSFER_DATE,ASST_DEED_REF_1,ASST_DEED_REF_2,ASST_YR_BUILT,ASST_USE_CODE,ASST_PROP_SIZE,ASST_PROP_SIZE_TYP";
+
+function anneArundelMdSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryAnneArundelMdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `ASST_HOUSE_NO=${parts.num} AND UPPER(ASST_STREET_NAME) LIKE '%${stem}%'`;
+  const url = new URL(ANNE_ARUNDEL_MD_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ANNE_ARUNDEL_MD_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupAnneArundelMd(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Anne Arundel County MD Parcels + MD iMAP values";
+  try {
+    const aaAttrs =
+      (await queryAnneArundelMdByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ANNE_ARUNDEL_MD_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const imapAttrs =
+      (await queryMarylandImapByAddress(address)) ||
+      (await queryMarylandImapPoint(lat, lng));
+    if (!aaAttrs && !imapAttrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Anne Arundel County MD parcel matched this address/point.",
+      };
+    }
+    const assessed = imapAttrs ? num(readAttr(imapAttrs, "NFMTTLVL")) : null;
+    const land = imapAttrs ? num(readAttr(imapAttrs, "NFMLNDVL")) : null;
+    const impr = imapAttrs ? num(readAttr(imapAttrs, "NFMIMPVL")) : null;
+    const parcelId = (() => {
+      if (aaAttrs && readAttr(aaAttrs, "ASST_ACCOUNT_NO") != null) {
+        return String(readAttr(aaAttrs, "ASST_ACCOUNT_NO")).trim();
+      }
+      if (imapAttrs && readAttr(imapAttrs, "ACCTID") != null) {
+        return String(readAttr(imapAttrs, "ACCTID")).trim();
+      }
+      return null;
+    })();
+    const situs = (() => {
+      if (aaAttrs) {
+        const n = readAttr(aaAttrs, "ASST_HOUSE_NO");
+        const st = readAttr(aaAttrs, "ASST_STREET_NAME");
+        if (n != null && st != null) {
+          const dir = readAttr(aaAttrs, "ASST_STREET_DIR");
+          const typ = readAttr(aaAttrs, "ASST_STREET_TYPE");
+          const city = readAttr(aaAttrs, "ASST_POST_OFFICE");
+          const zip = readAttr(aaAttrs, "ASST_ZIP_CODE");
+          const line = [
+            String(n).trim(),
+            dir != null ? String(dir).trim() : "",
+            String(st).replace(/\s+/g, " ").trim(),
+            typ != null ? String(typ).trim() : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          return `${line}${city != null ? `, ${String(city).trim()}` : ""}${zip != null ? ` ${String(zip).trim()}` : ""}, MD`;
+        }
+      }
+      if (imapAttrs) {
+        const addressLine = [
+          readAttr(imapAttrs, "ADDRESS"),
+          readAttr(imapAttrs, "CITY"),
+          readAttr(imapAttrs, "ZIPCODE"),
+        ]
+          .filter((x) => x != null && String(x).trim())
+          .join(", ");
+        return addressLine || null;
+      }
+      return null;
+    })();
+    const owner = (() => {
+      if (aaAttrs) {
+        const a = [
+          readAttr(aaAttrs, "ASST_FIRST_OWNER"),
+          readAttr(aaAttrs, "ASST_SECND_OWNER"),
+        ]
+          .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+          .filter(Boolean)
+          .join("; ");
+        if (a) return a;
+      }
+      return imapAttrs ? pickOwnerName(imapAttrs) : null;
+    })();
+    const legal = (() => {
+      if (aaAttrs) {
+        const desc = [
+          readAttr(aaAttrs, "PROP_DESC_DES1"),
+          readAttr(aaAttrs, "PROP_DESC_DES2"),
+          readAttr(aaAttrs, "PROP_DESC_DES3"),
+        ]
+          .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+          .filter(Boolean)
+          .join("; ");
+        if (desc) return desc;
+      }
+      return imapAttrs ? pickLegalDescription(imapAttrs) : null;
+    })();
+    const saleDate = aaAttrs
+      ? anneArundelMdSaleDate(readAttr(aaAttrs, "ASST_TRANSFER_DATE"))
+      : null;
+    const deed1 = aaAttrs ? num(readAttr(aaAttrs, "ASST_DEED_REF_1")) : null;
+    const deed2 = aaAttrs ? num(readAttr(aaAttrs, "ASST_DEED_REF_2")) : null;
+    const deedRef =
+      deed1 != null && deed1 > 0
+        ? deed2 != null && deed2 > 0
+          ? `Deed ${deed1}/${deed2}`
+          : `Deed ${deed1}`
+        : imapAttrs && readAttr(imapAttrs, "DR1LIBER") != null
+          ? `Liber ${String(readAttr(imapAttrs, "DR1LIBER"))}/${
+              readAttr(imapAttrs, "DR1FOLIO") != null
+                ? String(readAttr(imapAttrs, "DR1FOLIO"))
+                : "—"
+            }`
+          : null;
+    const sales =
+      saleDate || owner || deedRef
+        ? [
+            {
+              id: "anne-arundel-md-transfer",
+              dateLabel: saleDate,
+              amountUsd: null as null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef,
+              source: "Anne Arundel ASST_TRANSFER_DATE / ASST_DEED_REF",
+            },
+          ]
+        : [];
+    const yearBuiltRaw = aaAttrs
+      ? num(readAttr(aaAttrs, "ASST_YR_BUILT"))
+      : imapAttrs
+        ? num(readAttr(imapAttrs, "YEARBLT"))
+        : null;
+    const sdat = imapAttrs ? readAttr(imapAttrs, "SDATWEBADR") : null;
+    const usedAa = Boolean(aaAttrs);
+    const usedImap = Boolean(imapAttrs);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Anne Arundel",
+        regionCode: "MD",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed,
+        taxableUsd: null,
+        marketOrJustUsd: assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: null,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improv $${impr?.toLocaleString() ?? "—"} (MD iMAP NFM*).`
+                : assessed != null
+                  ? "MD iMAP total value (NFMTTLVL)."
+                  : "Anne Arundel owner/transfer from county parcels; assessed value unavailable on this layer.",
+          },
+        ],
+        acres: null,
+        landUse:
+          aaAttrs && readAttr(aaAttrs, "ASST_USE_CODE") != null
+            ? String(readAttr(aaAttrs, "ASST_USE_CODE")).trim()
+            : imapAttrs && readAttr(imapAttrs, "DESCLU") != null
+              ? String(readAttr(imapAttrs, "DESCLU"))
+              : null,
+        yearBuilt:
+          yearBuiltRaw != null && yearBuiltRaw > 1800 ? yearBuiltRaw : null,
+        livingAreaSqft:
+          imapAttrs && num(readAttr(imapAttrs, "SQFTSTRC"))
+            ? num(readAttr(imapAttrs, "SQFTSTRC"))
+            : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: deed1 != null && deed1 > 0 ? String(deed1) : null,
+        deedPage: deed2 != null && deed2 > 0 ? String(deed2) : null,
+        imapUrl:
+          sdat != null && String(sdat).trim()
+            ? String(sdat).trim()
+            : "https://www.aacounty.org/",
+        imapLabel: parcelId
+          ? `Anne Arundel MD account ${parcelId}`
+          : "Anne Arundel County MD Property",
+        method:
+          "Anne Arundel Planning_OpenData Parcels for owner/transfer/deed; MD iMAP for assessed values when available.",
+        disclaimer:
+          "Anne Arundel / MD iMAP public records are educational — not a tax bill or listing price. Confirm on SDAT / county.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate ? sales : [],
+        sourceLabel: usedAa && usedImap
+          ? source
+          : usedAa
+            ? "Anne Arundel County MD Parcels (owner/transfer)"
+            : "MD iMAP Property Data (Anne Arundel fallback)",
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Anne Arundel MD parcel request failed",
+    };
+  }
+}
+
 async function lookupBaltimoreCountyMd(
   lat: number,
   lng: number,
@@ -14684,6 +14935,182 @@ async function lookupMillsTxCad(
   });
 }
 
+async function lookupMasonTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Mason",
+    queryUrl:
+      "https://services5.arcgis.com/AKlIcTAXzzKLNWkD/arcgis/rest/services/MasonCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Mason CAD WebService (TX)",
+    imapUrl: "https://www.masoncad.org/",
+    imapLabel: "Mason Central Appraisal District",
+  });
+}
+
+async function lookupKimbleTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Kimble",
+    queryUrl:
+      "https://services.arcgis.com/DNlZo36viNjkzTpZ/arcgis/rest/services/KimbleCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Kimble CAD WebService (TX)",
+    imapUrl: "https://www.kimblecad.org/",
+    imapLabel: "Kimble Central Appraisal District",
+  });
+}
+
+async function lookupSchleicherTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Schleicher",
+    queryUrl:
+      "https://services.arcgis.com/ygP2nTN7mgjm8uRV/arcgis/rest/services/SchleicherCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Schleicher CAD WebService (TX)",
+    imapUrl: "https://www.schleichercad.org/",
+    imapLabel: "Schleicher Central Appraisal District",
+  });
+}
+
+async function lookupSuttonTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Sutton",
+    queryUrl:
+      "https://services5.arcgis.com/lNDBBxMu9YPq0R2u/arcgis/rest/services/SuttonCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Sutton CAD WebService (TX)",
+    imapUrl: "https://www.suttoncad.org/",
+    imapLabel: "Sutton Central Appraisal District",
+  });
+}
+
+async function lookupTerrellTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Terrell",
+    queryUrl:
+      "https://services3.arcgis.com/g3gXc91BCpz3M4tF/arcgis/rest/services/TerrellCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Terrell CAD WebService (TX)",
+    imapUrl: "https://www.terrellcad.org/",
+    imapLabel: "Terrell Central Appraisal District",
+  });
+}
+
+async function lookupBrewsterTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Brewster",
+    queryUrl:
+      "https://services6.arcgis.com/rQ0f7V2sPSbAKMbv/arcgis/rest/services/BrewsterCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Brewster CAD WebService (TX)",
+    imapUrl: "https://www.brewstercad.com/",
+    imapLabel: "Brewster Central Appraisal District",
+  });
+}
+
+async function lookupPresidioTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Presidio",
+    queryUrl:
+      "https://services3.arcgis.com/olwlVbUZZ1LTljgD/arcgis/rest/services/PresidioCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Presidio CAD WebService (TX)",
+    imapUrl: "https://www.presidiocad.org/",
+    imapLabel: "Presidio Central Appraisal District",
+  });
+}
+
+async function lookupHudspethTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Hudspeth",
+    queryUrl:
+      "https://services6.arcgis.com/TCoMB3SwAXtBwSdM/arcgis/rest/services/HudspethCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Hudspeth CAD WebService (TX)",
+    imapUrl: "https://www.hudspethcad.org/",
+    imapLabel: "Hudspeth Central Appraisal District",
+  });
+}
+
 /** Bell CAD non-Public WebService (~169k) — Public mirror is empty; unlocks Temple/Belton/Killeen. */
 async function lookupBellTxCad(
   lat: number,
@@ -22692,6 +23119,27 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMontgomeryMd(input.lat, input.lng, input.address);
   }
 
+  const anneArundelMdHint =
+    input.regionCode === "MD" &&
+    (county.includes("ANNE ARUNDEL") ||
+      county.includes("ANNEARUNDEL") ||
+      addr.includes("ANNAPOLIS") ||
+      addr.includes("GLEN BURNIE") ||
+      addr.includes("SEVERNA PARK") ||
+      addr.includes("PASADENA") ||
+      addr.includes("CROFTON") ||
+      addr.includes("ODENTON") ||
+      addr.includes("EDGEWATER") ||
+      addr.includes("ARNOLD") ||
+      /\b214[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -76.85 &&
+        input.lng <= -76.4 &&
+        input.lat >= 38.7 &&
+        input.lat <= 39.15));
+  if (anneArundelMdHint) {
+    return lookupAnneArundelMd(input.lat, input.lng, input.address);
+  }
+
   const princeGeorgesMdHint =
     input.regionCode === "MD" &&
     (county.includes("PRINCE GEORGE") ||
@@ -25335,6 +25783,98 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 31.7);
     if (millsTxHint) {
       return lookupMillsTxCad(input.lat, input.lng, input.address);
+    }
+    const masonTxHint =
+      county.includes("MASON") ||
+      (addr.includes("MASON") && /\bTX\b/.test(addr)) ||
+      /\b76856\b/.test(addr) ||
+      (input.lng >= -99.4 &&
+        input.lng <= -99.0 &&
+        input.lat >= 30.55 &&
+        input.lat <= 30.9);
+    if (masonTxHint) {
+      return lookupMasonTxCad(input.lat, input.lng, input.address);
+    }
+    const kimbleTxHint =
+      county.includes("KIMBLE") ||
+      (addr.includes("JUNCTION") && /\bTX\b/.test(addr)) ||
+      /\b76849\b/.test(addr) ||
+      (input.lng >= -100.0 &&
+        input.lng <= -99.5 &&
+        input.lat >= 30.3 &&
+        input.lat <= 30.65);
+    if (kimbleTxHint) {
+      return lookupKimbleTxCad(input.lat, input.lng, input.address);
+    }
+    const schleicherTxHint =
+      county.includes("SCHLEICHER") ||
+      (addr.includes("ELDORADO") && /\bTX\b/.test(addr)) ||
+      /\b76936\b/.test(addr) ||
+      (input.lng >= -100.7 &&
+        input.lng <= -100.2 &&
+        input.lat >= 30.7 &&
+        input.lat <= 31.1);
+    if (schleicherTxHint) {
+      return lookupSchleicherTxCad(input.lat, input.lng, input.address);
+    }
+    const suttonTxHint =
+      county.includes("SUTTON") ||
+      (addr.includes("SONORA") && /\bTX\b/.test(addr)) ||
+      /\b76950\b/.test(addr) ||
+      (input.lng >= -100.8 &&
+        input.lng <= -100.3 &&
+        input.lat >= 30.35 &&
+        input.lat <= 30.7);
+    if (suttonTxHint) {
+      return lookupSuttonTxCad(input.lat, input.lng, input.address);
+    }
+    const terrellTxHint =
+      county.includes("TERRELL") ||
+      (addr.includes("SANDERSON") && /\bTX\b/.test(addr)) ||
+      /\b79848\b/.test(addr) ||
+      (input.lng >= -102.4 &&
+        input.lng <= -101.7 &&
+        input.lat >= 29.8 &&
+        input.lat <= 30.4);
+    if (terrellTxHint) {
+      return lookupTerrellTxCad(input.lat, input.lng, input.address);
+    }
+    const brewsterTxHint =
+      county.includes("BREWSTER") ||
+      (addr.includes("ALPINE") && /\bTX\b/.test(addr)) ||
+      (addr.includes("MARATHON") && /\bTX\b/.test(addr)) ||
+      /\b79830\b/.test(addr) ||
+      /\b79842\b/.test(addr) ||
+      (input.lng >= -103.8 &&
+        input.lng <= -102.8 &&
+        input.lat >= 29.2 &&
+        input.lat <= 30.5);
+    if (brewsterTxHint) {
+      return lookupBrewsterTxCad(input.lat, input.lng, input.address);
+    }
+    const presidioTxHint =
+      county.includes("PRESIDIO") ||
+      (addr.includes("MARFA") && /\bTX\b/.test(addr)) ||
+      (addr.includes("PRESIDIO") && /\bTX\b/.test(addr)) ||
+      /\b79843\b/.test(addr) ||
+      /\b79845\b/.test(addr) ||
+      (input.lng >= -104.7 &&
+        input.lng <= -103.7 &&
+        input.lat >= 29.4 &&
+        input.lat <= 30.4);
+    if (presidioTxHint) {
+      return lookupPresidioTxCad(input.lat, input.lng, input.address);
+    }
+    const hudspethTxHint =
+      county.includes("HUDSPETH") ||
+      (addr.includes("SIERRA BLANCA") && /\bTX\b/.test(addr)) ||
+      /\b79851\b/.test(addr) ||
+      (input.lng >= -105.6 &&
+        input.lng <= -104.7 &&
+        input.lat >= 30.7 &&
+        input.lat <= 31.8);
+    if (hudspethTxHint) {
+      return lookupHudspethTxCad(input.lat, input.lng, input.address);
     }
   }
 

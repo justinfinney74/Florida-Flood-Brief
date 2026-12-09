@@ -2790,3 +2790,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — West TX CADs + Anne Arundel MD merge
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMason`/`Kimble`/`Schleicher`/`Sutton`/`Terrell`/`Brewster`/`Presidio`/`Hudspeth` TxCad; `lookupAnneArundelMd` |
+
+### Data-sourcing methods
+- Mason (~9k) / Kimble (~10k) / Schleicher (~6k) / Sutton (~6k) / Terrell (~6k) / Brewster (~20k) / Presidio (~19k) / Hudspeth (~24k) CAD WebServices — market + Deed_Date. Winkler token-gated — skipped.
+- Anne Arundel Planning_OpenData Parcels (~268k): ASST_HOUSE_NO+STREET → owner / ASST_TRANSFER_DATE / ASST_DEED_REF; merge MD iMAP NFMTTLVL for assessed values (county layer has no assess fields).
+
+### Premium / scoring
+No formula change.
