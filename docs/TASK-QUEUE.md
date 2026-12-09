@@ -21,9 +21,11 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 | 1 | in_progress | **Claude AI chat integration** | Code on branch `cursor/claude-chat-haiku-232d` (commit `30b4514`): Haiku (`claude-haiku-5-5`), `/api/chat`, `BriefChat`, grounding, server-only key, session cap. Remaining: Justin sets `ANTHROPIC_API_KEY` on Vercel (optional `CLAUDE_MODEL`, `CHAT_MAX_PER_HOUR`); merge/deploy when he wants; smoke unlocked brief chat. |
 | 2 | pending | **Database wiring for visitor info + deletion endpoint** | Postgres-primary unlock leads; deletion requests / privacy path. Verify end-to-end on Vercel with `DATABASE_URL`; confirm deletion endpoint usable; close gaps if any. |
 | 3 | pending | **Nationwide property tax auto-pull with automatic updates** | Manatee-template tax-bill discovery already scaffolded. Deepen coverage, cache/refresh behavior, and automatic updates so bills stay current without manual re-entry. Public GIS / county portals only. |
+| 4 | pending | **Property sold-history auto-pull (nationwide)** | Automatically pull **sold / sale history** from every available public source — county recorder/assessor deed & transfer records, public MLS/listing archives where freely accessible, auction and tax-sale notices, and other public sale records — nationwide, with the same auto-update / refresh approach as the tax pull. Disclose gaps; no paid parcel APIs unless Justin reopens them. |
 
 ---
 
 ## Append log (newest last)
 
 - **2026-12-09** — Queue created per Justin. Seeded items 1–3 (chat, visitor DB + deletion, nationwide tax auto-pull).
+- **2026-12-09** — Appended item 4: property sold-history auto-pull from all available public sources (county, MLS/public listings, sale records), nationwide + auto-update like tax.
