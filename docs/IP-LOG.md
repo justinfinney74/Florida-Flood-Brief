@@ -3235,3 +3235,13 @@ No formula change.
 
 ### Original design / UI decisions
 - Prior Sale History must not render empty when ownership or last-sale signals exist (nationwide binding rule).
+
+## 2026-12-09 — Dauphin County PA DC_Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDauphinPa` + Harrisburg/Hershey routing — land+building assessed, owner/situs; disclose sale-amount gap |
+
+### Data-sourcing methods
+- Dauphin `DC_Parcels` FeatureServer — `land`/`building` + `last_name`/`first_name` + house#/street situs; no sale consideration on layer.

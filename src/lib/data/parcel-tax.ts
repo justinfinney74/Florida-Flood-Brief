@@ -23025,6 +23025,209 @@ async function lookupLehighPa(
   }
 }
 
+/** Dauphin County PA DC_Parcels — land+building assessed; owner; sale amounts not on layer. */
+const DAUPHIN_PA_PARCELS_URL =
+  "https://services2.arcgis.com/EEtiX55QzkHKYQKY/arcgis/rest/services/DC_Parcels/FeatureServer/0/query";
+const DAUPHIN_PA_OUT_FIELDS =
+  "PID,CAMA_PID,UPI,MUNICIPALI,REFERENCE,land,building,house_numb,prefix_dir,street_nam,street_suf,post_direc,acres,last_name,first_name,middle_ini,suffix,py_used_co";
+
+function dauphinOwnerName(attrs: Record<string, unknown>): string | null {
+  const last = readAttr(attrs, "last_name");
+  const first = readAttr(attrs, "first_name");
+  const mid = readAttr(attrs, "middle_ini");
+  const suffix = readAttr(attrs, "suffix");
+  const parts = [
+    last != null ? String(last).trim() : "",
+    first != null ? String(first).trim() : "",
+    mid != null ? String(mid).trim() : "",
+    suffix != null ? String(suffix).trim() : "",
+  ].filter(Boolean);
+  if (!parts.length) return pickOwnerName(attrs);
+  // Org names sit in last_name alone; people are LAST FIRST M.
+  if (!first) return parts[0] || null;
+  return `${parts[0]} ${parts.slice(1).join(" ")}`.trim();
+}
+
+function dauphinSitus(attrs: Record<string, unknown>): string | null {
+  const numPart = readAttr(attrs, "house_numb");
+  const dir = readAttr(attrs, "prefix_dir");
+  const street = readAttr(attrs, "street_nam");
+  const suf = readAttr(attrs, "street_suf");
+  const post = readAttr(attrs, "post_direc");
+  const bits = [
+    numPart != null && String(numPart).trim() && String(numPart).trim() !== "0"
+      ? String(numPart).trim()
+      : "",
+    dir != null && String(dir).trim() && String(dir).trim() !== "0"
+      ? String(dir).trim()
+      : "",
+    street != null ? String(street).trim() : "",
+    suf != null && String(suf).trim() && String(suf).trim() !== "0"
+      ? String(suf).trim()
+      : "",
+    post != null && String(post).trim() && String(post).trim() !== "0"
+      ? String(post).trim()
+      : "",
+  ].filter(Boolean);
+  return bits.length ? bits.join(" ") : null;
+}
+
+async function queryDauphinPaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `house_numb='${parts.num.replace(/'/g, "''")}' AND UPPER(street_nam) LIKE '%${stem}%'`;
+  const url = new URL(DAUPHIN_PA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", DAUPHIN_PA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "building DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? [])
+    .map((f) => f.attributes)
+    .filter((a): a is Record<string, unknown> => Boolean(a));
+  if (!feats.length) return null;
+  // Prefer Harrisburg / higher improvement value when address LIKE hits multiple munis.
+  const ranked = [...feats].sort((a, b) => {
+    const muniA = String(readAttr(a, "MUNICIPALI") ?? "").toUpperCase();
+    const muniB = String(readAttr(b, "MUNICIPALI") ?? "").toUpperCase();
+    const score = (m: string) => (m.includes("HARRISBURG") ? 0 : 1);
+    const s = score(muniA) - score(muniB);
+    if (s !== 0) return s;
+    return (num(readAttr(b, "building")) ?? 0) - (num(readAttr(a, "building")) ?? 0);
+  });
+  return ranked[0] ?? null;
+}
+
+async function lookupDauphinPa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Dauphin County PA DC_Parcels";
+  try {
+    const attrs =
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DAUPHIN_PA_PARCELS_URL,
+        lat,
+        lng,
+      )) || (await queryDauphinPaByAddress(address));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Dauphin County PA parcel matched this address/point.",
+      };
+    }
+    const land = num(readAttr(attrs, "land"));
+    const bldg = num(readAttr(attrs, "building"));
+    const market =
+      land != null || bldg != null ? (land ?? 0) + (bldg ?? 0) : null;
+    const marketOrNull = market != null && market > 0 ? market : null;
+    const owner = dauphinOwnerName(attrs);
+    const situs = dauphinSitus(attrs);
+    const parcelId =
+      readAttr(attrs, "PID") ??
+      readAttr(attrs, "CAMA_PID") ??
+      readAttr(attrs, "UPI");
+    const ref = readAttr(attrs, "REFERENCE");
+    const deedRef =
+      ref != null && String(ref).trim() && String(ref).trim() !== " "
+        ? String(ref).trim()
+        : null;
+    const ownershipHistory =
+      owner || deedRef
+        ? [
+            {
+              id: "dauphin-pa-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source:
+                "Dauphin DC_Parcels owner (sale amount/date not published on this layer)",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Dauphin",
+        regionCode: "PA",
+        parcelId: parcelId != null ? String(parcelId).trim() : null,
+        situsAddress: situs,
+        assessedUsd: marketOrNull,
+        taxableUsd: marketOrNull,
+        marketOrJustUsd: marketOrNull,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketOrNull,
+            taxableUsd: marketOrNull,
+            marketOrJustUsd: marketOrNull,
+            taxAmountUsd: null,
+            note:
+              marketOrNull != null
+                ? `Dauphin land ${land ?? "—"} + building ${bldg ?? "—"} — educational Assessed Just Value; sale history not on DC_Parcels.`
+                : "Dauphin parcel matched; values unavailable.",
+          },
+        ],
+        acres: (() => {
+          const a = num(readAttr(attrs, "acres"));
+          return a != null && a > 0 ? a : null;
+        })(),
+        landUse: (() => {
+          const u = readAttr(attrs, "py_used_co");
+          return u != null && String(u).trim()
+            ? `Use code ${String(u).trim()}`
+            : null;
+        })(),
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.dauphincounty.gov/government/departments/tax-assessment",
+        imapLabel: "Dauphin County Tax Assessment",
+        method:
+          "Point-first Dauphin DC_Parcels — land+building assessed + owner/situs; sale amounts not published on this extract.",
+        disclaimer:
+          "Dauphin County assessed values are for public-record education — not a listing price, appraisal quote, or insurance quote. Prior sale amounts are not published on DC_Parcels; confirm transfers with the Recorder of Deeds / Tax Assessment.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        // Honest empty prior sales — layer has no SALE_AMT / deed consideration.
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Dauphin PA parcel request failed",
+    };
+  }
+}
+
 
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
@@ -34902,6 +35105,28 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("LANCASTER")));
   if (berksPaHint) {
     return lookupBerksPa(input.lat, input.lng, input.address);
+  }
+
+  const dauphinPaHint =
+    input.regionCode === "PA" &&
+    (county.includes("DAUPHIN") ||
+      addr.includes("HARRISBURG") ||
+      addr.includes("HERSHEY") ||
+      addr.includes("MIDDLETOWN") ||
+      addr.includes("HUMMELSTOWN") ||
+      /\b1710[0-9]\b/.test(addr) ||
+      /\b1711[0-3]\b/.test(addr) ||
+      /\b1703[3-6]\b/.test(addr) ||
+      /\b1705[7-8]\b/.test(addr) ||
+      (input.lng >= -77.05 &&
+        input.lng <= -76.55 &&
+        input.lat >= 40.15 &&
+        input.lat <= 40.55 &&
+        !county.includes("CUMBERLAND") &&
+        !county.includes("YORK") &&
+        !county.includes("LANCASTER")));
+  if (dauphinPaHint) {
+    return lookupDauphinPa(input.lat, input.lng, input.address);
   }
 
   const cumberlandPaHint =
