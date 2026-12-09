@@ -108,13 +108,14 @@ export function itemizeParcelTaxRecord(tax: ParcelTaxRecord): ParcelTaxRecord {
             : []),
         ];
 
-  // Prior sales: keep adapter rows, then always union ownership + last-sale so
-  // state adapters that hardcode priorSaleHistory: [] still render sales.
+  // Prior sales: keep adapter rows, then union ownership + last-sale so state
+  // adapters that hardcode priorSaleHistory: [] still render sales — but only
+  // rows with a price and/or date (party-only owner stubs stay under ownership).
   const priorSaleHistory = mergeTransfers(
     tax.priorSaleHistory,
     ownershipHistory,
     fromLastSale,
-  );
+  ).filter((t) => t.amountUsd != null || t.dateLabel != null);
 
   return {
     ...tax,
