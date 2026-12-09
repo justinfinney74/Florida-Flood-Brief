@@ -4317,7 +4317,7 @@ async function lookupCuyahoga(
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
-  "FOLIO,PIN,JUST,LAND,BLDG,ASD_VAL,TAX_VAL,HEAT_AR,ACREAGE,str,str_num,S_AMT,ACT,SITE_ADDR,TYPE";
+  "FOLIO,PIN,JUST,LAND,BLDG,ASD_VAL,TAX_VAL,HEAT_AR,ACREAGE,str,str_num,S_AMT,ACT,SITE_ADDR,TYPE,OWNER,LEGAL1,LEGAL2,LEGAL3,LEGAL4";
 
 async function queryHillsboroughByAddress(
   address: string,
@@ -4423,8 +4423,36 @@ async function lookupHillsborough(
           "Address (str_num + str) then point query on maps.hillsboroughcounty.org InfoLayers/HC_Parcels (JUST / ASD_VAL).",
         disclaimer:
           "Hillsborough JUST is the county Property Appraiser market/just value — not a listing price or tax bill. Confirm on HCPA for certified values.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory:
+          sale || pickOwnerName(attrs)
+            ? [
+                {
+                  id: "hillsborough-last-sale",
+                  dateLabel: null,
+                  amountUsd: sale && sale > 1000 ? sale : null,
+                  grantor: null,
+                  grantee: pickOwnerName(attrs),
+                  deedRef: null,
+                  source: "Hillsborough HC_Parcels OWNER / S_AMT public fields",
+                },
+              ]
+            : [],
+        priorSaleHistory:
+          sale && sale > 1000
+            ? [
+                {
+                  id: "hillsborough-prior-sale",
+                  dateLabel: null,
+                  amountUsd: sale,
+                  grantor: null,
+                  grantee: pickOwnerName(attrs),
+                  deedRef: null,
+                  source: "Hillsborough HC_Parcels S_AMT",
+                },
+              ]
+            : [],
       },
     };
   } catch (e) {
