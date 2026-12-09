@@ -2507,3 +2507,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Nashville + Multnomah ownership/sale history arrays
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Deepen `lookupNashvilleDavidson` (Owner/OwnDate/SalePrice/OwnInstr → ownershipHistory/priorSaleHistory); deepen `lookupMultnomahOr` SALEPRICE/SALEDATE history arrays |
+
+### Data-sourcing methods
+- Nashville: Metro Cadastral/Parcels Ownership — Owner, OwnDate, SalePrice, OwnInstr/PropInstr.
+- Multnomah: Oregon Metro RLIS Taxlots_(Public) COUNTY=M — SALEPRICE/SALEDATE + existing TOTALVAL/ASSESSVAL.
+
+### Premium / scoring
+No formula change.

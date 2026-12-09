@@ -1889,8 +1889,41 @@ async function lookupNashvilleDavidson(
       .filter((x) => x != null && String(x).trim())
       .join(", ");
     const sale = num(readAttr(attrs, "SalePrice"));
-    const acres = num(readAttr(attrs, "Acres"));
+    const acres = num(readAttr(attrs, "Acres")) ?? num(readAttr(attrs, "DeededAcreage"));
     const assessMs = num(readAttr(attrs, "AssessDate"));
+    const ownDateMs = num(readAttr(attrs, "OwnDate"));
+    const propDateMs = num(readAttr(attrs, "PropDate"));
+    const ownDateLabel =
+      ownDateMs != null && ownDateMs > 0
+        ? new Date(ownDateMs).toISOString().slice(0, 10)
+        : propDateMs != null && propDateMs > 0
+          ? new Date(propDateMs).toISOString().slice(0, 10)
+          : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "Owner") != null
+        ? String(readAttr(attrs, "Owner")).replace(/\s+/g, " ").trim()
+        : null);
+    const deedRef =
+      readAttr(attrs, "OwnInstr") != null
+        ? String(readAttr(attrs, "OwnInstr")).replace(/\s+/g, " ").trim()
+        : readAttr(attrs, "PropInstr") != null
+          ? String(readAttr(attrs, "PropInstr")).replace(/\s+/g, " ").trim()
+          : null;
+    const saleRow =
+      (sale != null && sale > 0) || ownDateLabel || deedRef
+        ? [
+            {
+              id: "nashville-sale",
+              dateLabel: ownDateLabel,
+              amountUsd: sale != null && sale > 0 ? sale : null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Metro Nashville Owner / SalePrice / OwnInstr",
+            },
+          ]
+        : [];
     return {
       status: "ok",
       source,
@@ -1929,17 +1962,35 @@ async function lookupNashvilleDavidson(
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: sale && sale > 0 ? sale : null,
-        lastSaleDate: null,
+        lastSaleDate: ownDateLabel,
         deedBook: null,
         deedPage: null,
         imapUrl: "https://www.nashville.gov/departments/assessor",
         imapLabel: "Metro Nashville Assessor",
         method:
-          "Address then point query on public Metro Nashville Cadastral/Parcels MapServer (PropAddr / TotlAppr); civic Square/Plaza names supported.",
+          "Address then point query on Metro Nashville Cadastral/Parcels (Owner / OwnDate / SalePrice / OwnInstr / TotlAppr).",
         disclaimer:
           "Davidson County appraisal sketch — not a tax bill. Confirm with Metro Nashville Assessor for billing.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: saleRow.length
+          ? saleRow
+          : owner
+            ? [
+                {
+                  id: "nashville-owner",
+                  dateLabel: ownDateLabel,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef,
+                  source: "Metro Nashville Owner / OwnInstr",
+                },
+              ]
+            : [],
+        priorSaleHistory: saleRow,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -2733,10 +2784,29 @@ async function lookupMultnomahOr(
     const landUse = readAttr(attrs, "LANDUSE");
     const sale = num(readAttr(attrs, "SALEPRICE"));
     const saleDateRaw = readAttr(attrs, "SALEDATE");
+    const saleDate =
+      saleDateRaw != null && String(saleDateRaw).trim()
+        ? String(saleDateRaw).trim()
+        : null;
+    const owner = pickOwnerName(attrs);
     const situsFull = [situs, city, zip]
       .filter((x) => x != null && String(x).trim())
       .map(String)
       .join(", ");
+    const saleRow =
+      (sale != null && sale > 100) || saleDate
+        ? [
+            {
+              id: "multnomah-sale",
+              dateLabel: saleDate,
+              amountUsd: sale != null && sale > 100 ? Math.round(sale) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Metro RLIS SALEPRICE / SALEDATE",
+            },
+          ]
+        : [];
 
     return {
       status: "ok",
@@ -2771,10 +2841,7 @@ async function lookupMultnomahOr(
           yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
         livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
         lastSalePriceUsd: sale != null && sale > 100 ? Math.round(sale) : null,
-        lastSaleDate:
-          saleDateRaw != null && String(saleDateRaw).trim()
-            ? String(saleDateRaw).trim()
-            : null,
+        lastSaleDate: saleDate,
         deedBook: null,
         deedPage: null,
         imapUrl: situs
@@ -2784,11 +2851,29 @@ async function lookupMultnomahOr(
           ? `PortlandMaps / Multnomah A&T (TLID ${tlidStr})`
           : "Multnomah County Assessment & Taxation",
         method:
-          "Address then point query on Oregon Metro RLIS Taxlots_(Public) FeatureServer filtered COUNTY='M' (TOTALVAL → Assessed Just Value).",
+          "Address then point query on Oregon Metro RLIS Taxlots_(Public) FeatureServer filtered COUNTY='M' (TOTALVAL / SALEPRICE / SALEDATE).",
         disclaimer:
           "Oregon Metro TOTALVAL/ASSESSVAL are assessment figures — not a listing price, appraisal quote, or insurance quote. Confirm with Multnomah County Assessment & Taxation.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: saleRow.length
+          ? saleRow
+          : owner
+            ? [
+                {
+                  id: "multnomah-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Metro RLIS owner fields",
+                },
+              ]
+            : [],
+        priorSaleHistory: saleRow,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
