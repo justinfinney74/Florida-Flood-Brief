@@ -23,6 +23,10 @@ const UA =
 const ORANGE_FL_ALL_SALES_URL =
   "https://vgispublic.ocpafl.org/server/rest/services/Webmap/SALES/MapServer/5/query";
 
+/** Palm Beach County PAO — public PARCEL_SALES_PAPA (no MLS). */
+const PALM_BEACH_SALES_URL =
+  "https://gis.pbcgov.org/arcgis/rest/services/Parcels/PARCEL_SALES_PAPA/MapServer/12/query";
+
 export type SaleHistoryDiscovery = {
   events: PropertyHistoryEvent[];
   officialRecordsUrl: string | null;
@@ -152,6 +156,65 @@ async function fetchOrangeFlAllSales(
   }
 }
 
+async function fetchPalmBeachSales(
+  parcelId: string | null | undefined,
+): Promise<PropertyHistoryEvent[]> {
+  const pid = parcelId?.trim();
+  if (!pid) return [];
+  try {
+    const safe = pid.replace(/'/g, "''");
+    const url = new URL(PALM_BEACH_SALES_URL);
+    url.searchParams.set("where", `PARCEL_NUMBER='${safe}'`);
+    url.searchParams.set(
+      "outFields",
+      "PARCEL_NUMBER,OWNER_NAME1,OWNER_NAME2,SALE_DATE,BOOK,PAGE,PRICE,INSTRUMENT,SALEKEY",
+    );
+    url.searchParams.set("orderByFields", "SALE_DATE DESC");
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "25");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), {
+      headers: { "user-agent": UA, accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const out: PropertyHistoryEvent[] = [];
+    for (const f of json.features ?? []) {
+      const a = f.attributes;
+      const rawPrice = readAttr(a, "PRICE");
+      const amt =
+        typeof rawPrice === "number"
+          ? rawPrice
+          : Number(String(rawPrice ?? "").replace(/[$,]/g, "")) || null;
+      const book = readAttr(a, "BOOK");
+      const page = readAttr(a, "PAGE");
+      const parties = [readAttr(a, "OWNER_NAME1"), readAttr(a, "OWNER_NAME2")]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join("; ");
+      out.push({
+        id: `palm-beach-sale-${readAttr(a, "SALEKEY") ?? out.length}`,
+        kind: "sale",
+        dateLabel: saleDateLabel(readAttr(a, "SALE_DATE")),
+        priceUsd: amt && amt > 0 ? amt : null,
+        parties: parties || null,
+        deedRef:
+          book || page
+            ? `OR ${book != null ? String(book) : "—"}/${page != null ? String(page) : "—"}`
+            : null,
+        detail:
+          "Palm Beach PAO public PARCEL_SALES_PAPA layer (sale date, price, deed book/page).",
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 function eventsFromParcelTax(tax: ParcelTaxRecord | null | undefined): PropertyHistoryEvent[] {
   if (!tax) return [];
   if (!tax.lastSalePriceUsd && !tax.lastSaleDate) return [];
@@ -237,6 +300,24 @@ export async function discoverSaleHistory(input: {
       }
     } else {
       sourcesTried.push("orange-fl-all-sales:empty");
+    }
+  }
+
+  if (input.regionCode === "FL" && county.includes("palm beach")) {
+    const pbcSales = await fetchPalmBeachSales(input.parcelTax?.parcelId);
+    if (pbcSales.length) {
+      sourcesTried.push(`palm-beach-fl-sales:${pbcSales.length}`);
+      for (const e of pbcSales) {
+        if (
+          !events.some(
+            (x) => x.dateLabel === e.dateLabel && x.priceUsd === e.priceUsd,
+          )
+        ) {
+          events.push(e);
+        }
+      }
+    } else {
+      sourcesTried.push("palm-beach-fl-sales:empty");
     }
   }
 

@@ -2112,3 +2112,18 @@ Truly absent land-use fields do not guess occupancy — gate labeled not applica
 - Soft-preview “Prepared from this one search” chips numbered and linked to matching unlocked brief sections via `report-section-*` anchors + smooth scroll.
 - Paths: `src/components/FloodFunnel.tsx` (chip strip + Section `id` anchors for flood, evac, hazard bands, hoi, mortgage, utilities, closing, exchange1031, listing, parcelTax, propertyHistory).
 
+## 2026-12-09 — Palm Beach PAO public parcel + sales adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPalmBeach` via gis.pbcgov.org `Parcels/PARCEL_INFO` (owner, legal, TOTAL_MARKET/ASSESSED_VAL, last sale BOOK/PAGE/PRICE) |
+| `src/lib/data/sale-history-discovery.ts` | `fetchPalmBeachSales` on `Parcels/PARCEL_SALES_PAPA` (public PA sales; MLS excluded) |
+| `src/lib/data/parcel-public-fields.ts` | OWNER_NAME1 / OWNER_NAME2 / NAME_LINE_1 keys |
+
+### Data-sourcing methods
+- Palm Beach County PAO ArcGIS REST: address (`STREET_NUMBER` + `STREET_NAME`) then point intersect; sales by `PARCEL_NUMBER`.
+- Broward BCPA `gisweb.bcpa.net` INTERNAL Owner Name / Sales layers probed: joined `a_BCPA_INFO.*` attrs null on public query; SALES_23 rejects pagination — documented roadblock, no adapter yet.
+
+### Premium / scoring
+No formula change.

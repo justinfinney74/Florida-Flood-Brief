@@ -4478,6 +4478,197 @@ async function lookupHillsborough(
   }
 }
 
+/** Palm Beach County PAO — public PARCEL_INFO + last-sale fields (no MLS). */
+const PALM_BEACH_PARCEL_INFO_URL =
+  "https://gis.pbcgov.org/arcgis/rest/services/Parcels/PARCEL_INFO/MapServer/4/query";
+const PALM_BEACH_OUT_FIELDS =
+  "PARCEL_NUMBER,OWNER_NAME1,OWNER_NAME2,SITE_ADDR_STR,STREET_NUMBER,STREET_NAME,SALE_DATE,BOOK,PAGE,PRICE,INSTRUMENT,TOTAL_MARKET,ASSESSED_VAL,TOTAL_TAXABLE,LAND_MARKET,IMPRV_MRKT,LEGAL1,LEGAL2,LEGAL3,PROPERTY_USE,ACRES";
+
+function palmBeachSaleDateLabel(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryPalmBeachByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `STREET_NUMBER='${parts.num}' AND UPPER(STREET_NAME) LIKE '%${stem}%'`;
+  const url = new URL(PALM_BEACH_PARCEL_INFO_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", PALM_BEACH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_MARKET DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (feats.length === 0) return null;
+  const want = `${parts.num} ${stem}`.toUpperCase();
+  const ranked = [...feats].sort((a, b) => {
+    const sa = String(a.attributes.SITE_ADDR_STR ?? "")
+      .toUpperCase()
+      .replace(/\s+/g, " ");
+    const sb = String(b.attributes.SITE_ADDR_STR ?? "")
+      .toUpperCase()
+      .replace(/\s+/g, " ");
+    return (sa.startsWith(want) ? 0 : 1) - (sb.startsWith(want) ? 0 : 1);
+  });
+  return ranked[0]?.attributes ?? null;
+}
+
+async function lookupPalmBeach(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Palm Beach County PAO PARCEL_INFO (gis.pbcgov.org)";
+  try {
+    let attrs =
+      (await queryPalmBeachByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PALM_BEACH_PARCEL_INFO_URL,
+        lat,
+        lng,
+      ));
+    // Point intersects can return many condo units — prefer a valued situs match.
+    if (attrs && !readAttr(attrs, "PARCEL_NUMBER")) {
+      attrs = null;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Palm Beach County PAO parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TOTAL_MARKET"));
+    const assessed = num(readAttr(attrs, "ASSESSED_VAL"));
+    const taxable = num(readAttr(attrs, "TOTAL_TAXABLE"));
+    const land = num(readAttr(attrs, "LAND_MARKET"));
+    const impr = num(readAttr(attrs, "IMPRV_MRKT"));
+    const parcelId =
+      readAttr(attrs, "PARCEL_NUMBER") != null
+        ? String(readAttr(attrs, "PARCEL_NUMBER")).trim()
+        : null;
+    const situs =
+      readAttr(attrs, "SITE_ADDR_STR") != null
+        ? String(readAttr(attrs, "SITE_ADDR_STR")).replace(/\s+/g, " ").trim()
+        : null;
+    const sale = num(readAttr(attrs, "PRICE"));
+    const saleDate = palmBeachSaleDateLabel(readAttr(attrs, "SALE_DATE"));
+    const book = readAttr(attrs, "BOOK");
+    const page = readAttr(attrs, "PAGE");
+    const deedRef =
+      book || page
+        ? `OR ${book != null ? String(book) : "—"}/${page != null ? String(page) : "—"}`
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      [
+        readAttr(attrs, "OWNER_NAME1"),
+        readAttr(attrs, "OWNER_NAME2"),
+      ]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    const legal =
+      pickLegalDescription(attrs) ||
+      [readAttr(attrs, "LEGAL1"), readAttr(attrs, "LEGAL2"), readAttr(attrs, "LEGAL3")]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const transfer =
+      owner || sale || saleDate
+        ? [
+            {
+              id: "palm-beach-last-sale",
+              dateLabel: saleDate,
+              amountUsd: sale && sale > 0 ? sale : null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Palm Beach PAO PARCEL_INFO SALE_DATE / PRICE / BOOK / PAGE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Palm Beach",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market != null && market > 0 ? market : assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market != null && market > 0 ? market : assessed,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (PAPA TOTAL_MARKET / ASSESSED_VAL).`
+                : "Palm Beach PAO TOTAL_MARKET / ASSESSED_VAL — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "ACRES")),
+        landUse:
+          readAttr(attrs, "PROPERTY_USE") != null
+            ? String(readAttr(attrs, "PROPERTY_USE"))
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale && sale > 0 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book) : null,
+        deedPage: page != null ? String(page) : null,
+        imapUrl: parcelId
+          ? `https://www.pbcgov.org/papa/`
+          : "https://www.pbcgov.org/papa/",
+        imapLabel: parcelId
+          ? `Palm Beach Property Appraiser (parcel ${parcelId})`
+          : "Palm Beach County Property Appraiser",
+        method:
+          "Address (STREET_NUMBER + STREET_NAME) then point query on gis.pbcgov.org Parcels/PARCEL_INFO (owner, legal, last sale, values).",
+        disclaimer:
+          "Palm Beach PAO values and last-sale fields are educational public records — not a tax bill or listing price. Confirm on PAPA for certified values.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: transfer,
+        priorSaleHistory: transfer,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Palm Beach parcel request failed",
+    };
+  }
+}
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -10454,6 +10645,26 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 28.2));
   if (hillsboroughHint) {
     return lookupHillsborough(input.lat, input.lng, input.address);
+  }
+
+  const palmBeachHint =
+    input.regionCode === "FL" &&
+    (county.includes("PALM BEACH") ||
+      county.includes("PALM BEACH COUNTY") ||
+      addr.includes("WEST PALM BEACH") ||
+      addr.includes("BOCA RATON") ||
+      addr.includes("DELRAY BEACH") ||
+      addr.includes("BOYNTON BEACH") ||
+      addr.includes("JUPITER") ||
+      addr.includes("PALM BEACH") ||
+      /\b334[0-9]{2}\b/.test(addr) ||
+      // Palm Beach County approx bbox
+      (input.lng >= -80.45 &&
+        input.lng <= -80.0 &&
+        input.lat >= 26.3 &&
+        input.lat <= 26.98));
+  if (palmBeachHint) {
+    return lookupPalmBeach(input.lat, input.lng, input.address);
   }
 
   const sarasotaHint =

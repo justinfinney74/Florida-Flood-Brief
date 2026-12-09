@@ -8,6 +8,7 @@ import { readAttr } from "./arcgis";
 const OWNER_KEYS = [
   "OWNER",
   "OWNER_NAME",
+  "OWNER_NAME1",
   "OWNERNAME",
   "OWN_NAME",
   "OWNERNME",
@@ -23,6 +24,7 @@ const OWNER_KEYS = [
   "GRANTEE_1",
   "D_OWNER",
   "OWN_NAME1",
+  "NAME_LINE_1",
   "NAM",
   "NAME",
   "OWNERNME1",
@@ -67,10 +69,14 @@ export function pickOwnerName(attrs: Record<string, unknown> | null | undefined)
     if (v && v.length >= 2 && !/^\d+$/.test(v)) return v;
   }
   const o1 = asCleanString(
-    readAttr(attrs, "OWNER1") ?? readAttr(attrs, "OWN1") ?? readAttr(attrs, "OWNER"),
+    readAttr(attrs, "OWNER1") ??
+      readAttr(attrs, "OWNER_NAME1") ??
+      readAttr(attrs, "OWN1") ??
+      readAttr(attrs, "OWNER"),
   );
   const o2 = asCleanString(
     readAttr(attrs, "OWNER2") ??
+      readAttr(attrs, "OWNER_NAME2") ??
       readAttr(attrs, "OWN2") ??
       readAttr(attrs, "SECONDARY_OWNER"),
   );
