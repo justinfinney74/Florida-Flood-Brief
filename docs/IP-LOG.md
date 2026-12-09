@@ -3155,3 +3155,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Broomfield CO + Routt CO parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBroomfieldCo` FINALACTUALVALUE+SALEPRICE; `lookupRouttCo` land/imps+salePrice |
+
+### Data-sourcing methods
+- Broomfield Parcels — FINALACTUALVALUE/FINALTAXABLEVALUE + SALEPRICE/SALEDATE + OWNERNAME/LEGALSUMMARY.
+- Routt Parcels — totalLandValue+totalImpsValue + salePrice/saleDate + ownCareOf (~16k valued).
+
+### Premium / scoring
+No formula change.

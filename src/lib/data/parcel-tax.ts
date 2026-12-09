@@ -4658,6 +4658,320 @@ async function lookupWeldCo(
   }
 }
 
+/** City & County of Broomfield CO parcels — FINALACTUALVALUE + SALEPRICE/SALEDATE. */
+const BROOMFIELD_CO_PARCELS_URL =
+  "https://services.arcgis.com/jIL9msH9OI208GCb/arcgis/rest/services/City%20and%20County%20of%20Broomfield%20Parcels/FeatureServer/0/query";
+const BROOMFIELD_CO_OUT_FIELDS =
+  "PARCELNUMBER,OWNERNAME,SITUS_FULL_ADDRESS,SITUS_ADDRESS_NUMBER,SITUS_STREET_NAME,FINALACTUALVALUE,FINALTAXABLEVALUE,LANDACTUAL,IMPROVEMENTSASSESSED,SALEPRICE,SALEDATE,SALEDOCUMENTTYPE,SALEDOCUMENTNUMBER,TAXYEAR,PARCELSIZE,LEGALSUMMARY";
+
+function broomfieldCoDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryBroomfieldCoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `SITUS_ADDRESS_NUMBER=${parts.num} AND UPPER(SITUS_STREET_NAME) LIKE '%${stem}%'`;
+  const url = new URL(BROOMFIELD_CO_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BROOMFIELD_CO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "FINALACTUALVALUE DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupBroomfieldCo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "City and County of Broomfield CO Parcels";
+  try {
+    const attrs =
+      (await queryBroomfieldCoByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BROOMFIELD_CO_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Broomfield parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PARCELNUMBER");
+    const market = num(readAttr(attrs, "FINALACTUALVALUE"));
+    const taxable = num(readAttr(attrs, "FINALTAXABLEVALUE"));
+    const land = num(readAttr(attrs, "LANDACTUAL"));
+    const impr = num(readAttr(attrs, "IMPROVEMENTSASSESSED"));
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "OWNERNAME");
+    const legal =
+      pickLegalDescription(attrs) || readAttr(attrs, "LEGALSUMMARY");
+    const situs = readAttr(attrs, "SITUS_FULL_ADDRESS");
+    const salePrice = num(readAttr(attrs, "SALEPRICE"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const saleDate = broomfieldCoDate(readAttr(attrs, "SALEDATE"));
+    const year = num(readAttr(attrs, "TAXYEAR"));
+    const sqft = num(readAttr(attrs, "PARCELSIZE"));
+    const deedRef = [
+      readAttr(attrs, "SALEDOCUMENTTYPE"),
+      readAttr(attrs, "SALEDOCUMENTNUMBER"),
+    ]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean)
+      .join(" ") || null;
+    const ownershipHistory =
+      owner != null || lastSalePrice != null || saleDate != null
+        ? [
+            {
+              id: "broomfield-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner != null ? String(owner) : null,
+              deedRef,
+              source: "Broomfield SALEPRICE/SALEDATE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Broomfield",
+        regionCode: "CO",
+        parcelId: parcelId != null ? String(parcelId).trim() : null,
+        situsAddress: situs != null ? String(situs).trim() || null : null,
+        assessedUsd: market,
+        taxableUsd: taxable && taxable > 0 ? taxable : market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1990 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1990 ? Math.round(year) : null,
+            assessedUsd: market,
+            taxableUsd: taxable && taxable > 0 ? taxable : market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `Broomfield FINALACTUALVALUE${land != null || impr != null ? ` (land ${land ?? "—"} / imp assessed ${impr ?? "—"})` : ""} — educational Assessed Just Value; vintage may lag TAXYEAR.`
+                : "Broomfield parcel matched; actual value unavailable.",
+          },
+        ],
+        acres: sqft != null && sqft > 0 ? sqft / 43560 : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.broomfield.org/259/Assessor",
+        imapLabel: "Broomfield Assessor",
+        method:
+          "Address/point on Broomfield Parcels — FINALACTUALVALUE + SALEPRICE/SALEDATE deepen.",
+        disclaimer:
+          "Broomfield actual/taxable values and recorded sales are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the Assessor (layer TAXYEAR may lag).",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: legal != null ? String(legal).trim() || null : null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Broomfield parcel request failed",
+    };
+  }
+}
+
+/** Routt County CO Parcels — land/imps value + salePrice/saleDate. */
+const ROUTT_CO_PARCELS_URL =
+  "https://services6.arcgis.com/VxFGFP4XeHMTNgVs/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const ROUTT_CO_OUT_FIELDS =
+  "PIN,locAddress,theAddress,totalLandValue,totalImpsValue,totalLandAssessed,totalImpsAssessed,saleDate,salePrice,deedType,ownCareOf,OWNERSHIP";
+
+function routtCoDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryRouttCoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(locAddress) LIKE '%${parts.num}%${stem}%' OR UPPER(theAddress) LIKE '%${parts.num}%${stem}%'`;
+  const url = new URL(ROUTT_CO_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ROUTT_CO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupRouttCo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Routt County CO Parcels";
+  try {
+    const attrs =
+      (await queryRouttCoByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ROUTT_CO_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Routt County parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PIN");
+    const land = num(readAttr(attrs, "totalLandValue"));
+    const impr = num(readAttr(attrs, "totalImpsValue"));
+    const landA = num(readAttr(attrs, "totalLandAssessed"));
+    const imprA = num(readAttr(attrs, "totalImpsAssessed"));
+    const market =
+      land != null || impr != null
+        ? Math.round((land ?? 0) + (impr ?? 0))
+        : null;
+    const assessed =
+      landA != null || imprA != null
+        ? Math.round((landA ?? 0) + (imprA ?? 0))
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      readAttr(attrs, "ownCareOf");
+    const situs =
+      readAttr(attrs, "locAddress") || readAttr(attrs, "theAddress");
+    const salePrice = num(readAttr(attrs, "salePrice"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const saleDate = routtCoDate(readAttr(attrs, "saleDate"));
+    const deedType = readAttr(attrs, "deedType");
+    const ownershipHistory =
+      owner != null || lastSalePrice != null || saleDate != null
+        ? [
+            {
+              id: "routt-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner != null ? String(owner) : null,
+              deedRef: deedType != null ? String(deedType) : null,
+              source: "Routt salePrice/saleDate",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Routt",
+        regionCode: "CO",
+        parcelId: parcelId != null ? String(parcelId).trim() : null,
+        situsAddress: situs != null ? String(situs).trim() || null : null,
+        assessedUsd: assessed ?? market,
+        taxableUsd: assessed ?? market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed ?? market,
+            taxableUsd: assessed ?? market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `Routt land+imps value (land ${land ?? "—"} / imps ${impr ?? "—"}) — educational Assessed Just Value; not a listing price.`
+                : "Routt parcel matched; values unavailable.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.routt.co.us/149/Assessor",
+        imapLabel: "Routt County Assessor",
+        method:
+          "Address/point on Routt Parcels — totalLandValue+totalImpsValue + salePrice/saleDate deepen.",
+        disclaimer:
+          "Routt County land/improvement values and recorded sales are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Routt parcel request failed",
+    };
+  }
+}
+
 /** Adams County CO — parcels (owner/legal) + Property_Sales table (salep/saledt). */
 const ADAMS_CO_PARCELS_URL =
   "https://services3.arcgis.com/4PNQOtAivErR7nbT/arcgis/rest/services/Parcels/FeatureServer/0/query";
@@ -33112,6 +33426,41 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.0));
   if (weldCoHint) {
     return lookupWeldCo(input.lat, input.lng, input.address);
+  }
+
+  const broomfieldCoHint =
+    input.regionCode === "CO" &&
+    (county.includes("BROOMFIELD") ||
+      addr.includes("BROOMFIELD") ||
+      /\b8002[0-3]\b/.test(addr) ||
+      /\b8003[8]\b/.test(addr) ||
+      (input.lng >= -105.15 &&
+        input.lng <= -104.95 &&
+        input.lat >= 39.88 &&
+        input.lat <= 40.0 &&
+        !county.includes("ADAMS") &&
+        !county.includes("JEFFERSON") &&
+        !county.includes("BOULDER") &&
+        !county.includes("WELD")));
+  if (broomfieldCoHint) {
+    return lookupBroomfieldCo(input.lat, input.lng, input.address);
+  }
+
+  const routtCoHint =
+    input.regionCode === "CO" &&
+    (county.includes("ROUTT") ||
+      addr.includes("STEAMBOAT") ||
+      addr.includes("HAYDEN") ||
+      addr.includes("OAK CREEK") ||
+      /\b8048[7]\b/.test(addr) ||
+      /\b8046[7]\b/.test(addr) ||
+      /\b8042[8]\b/.test(addr) ||
+      (input.lng >= -107.2 &&
+        input.lng <= -106.7 &&
+        input.lat >= 40.2 &&
+        input.lat <= 40.85));
+  if (routtCoHint) {
+    return lookupRouttCo(input.lat, input.lng, input.address);
   }
 
   const kingHint =
