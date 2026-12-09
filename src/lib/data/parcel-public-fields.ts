@@ -14,6 +14,7 @@ const OWNER_KEYS = [
   "OWNERNME",
   "OwnerName",
   "owner_name",
+  "NAME1",
   "OWN1",
   "OWNER1",
   "TRUE_OWNER1",

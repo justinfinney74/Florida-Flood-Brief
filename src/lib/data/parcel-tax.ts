@@ -322,18 +322,27 @@ async function lookupMiamiDade(
         })(),
         yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
         livingAreaSqft: null,
-        lastSalePriceUsd: null,
+        lastSalePriceUsd: (() => {
+          const p = num(readAttr(attrs, "PRICE_1"));
+          return p != null && p > 0 ? p : null;
+        })(),
         lastSaleDate: null,
-        deedBook: null,
-        deedPage: null,
+        deedBook:
+          readAttr(attrs, "OR_BK_1") != null
+            ? String(readAttr(attrs, "OR_BK_1"))
+            : null,
+        deedPage:
+          readAttr(attrs, "OR_PG_1") != null
+            ? String(readAttr(attrs, "OR_PG_1"))
+            : null,
         imapUrl: folioStr
           ? `https://www.miamidade.gov/Apps/PA/propertysearch/#/?folio=${encodeURIComponent(folioStr)}`
           : "https://www.miamidade.gov/propertysearch/",
         imapLabel: "Miami-Dade Property Appraiser search",
         method:
-          "Address/point query on Miami-Dade MD_Communications PaParcel (multi-year ASSESSED_VAL_* + CNTY_TAXABLE_VAL_CUR + DOR_DESC land use).",
+          "Address/point query on Miami-Dade MD_Communications PaParcel (multi-year values + GRANTOR/GRANTEE/PRICE/OR book-page transfer slots).",
         disclaimer:
-          "Public appraisal roll with multi-year assessed values — not a tax bill. Confirm millage and amounts with the tax collector.",
+          "Public appraisal roll with multi-year assessed values and recorded transfer slots — not a tax bill. Confirm millage and amounts with the tax collector.",
         ownerName: pickOwnerName(attrs),
         legalDescription: pickLegalDescription(attrs),
         ownershipHistory: (() => {
@@ -349,15 +358,29 @@ async function lookupMiamiDade(
           for (const i of [1, 2, 3] as const) {
             const grantor = readAttr(attrs, `GRANTOR_${i}`);
             const grantee = readAttr(attrs, `GRANTEE_${i}`);
-            if (grantor == null && grantee == null) continue;
+            const price = num(readAttr(attrs, `PRICE_${i}`));
+            const book = readAttr(attrs, `OR_BK_${i}`);
+            const page = readAttr(attrs, `OR_PG_${i}`);
+            if (
+              grantor == null &&
+              grantee == null &&
+              (price == null || price <= 0) &&
+              book == null
+            ) {
+              continue;
+            }
             rows.push({
               id: `miami-dade-transfer-${i}`,
               dateLabel: null,
-              amountUsd: null,
+              amountUsd: price != null && price > 0 ? price : null,
               grantor: grantor != null ? String(grantor) : null,
               grantee: grantee != null ? String(grantee) : null,
-              deedRef: null,
-              source: "Miami-Dade PaParcel GRANTOR_/GRANTEE_ public fields",
+              deedRef:
+                book || page
+                  ? `OR ${book != null ? String(book) : "—"}/${page != null ? String(page) : "—"}`
+                  : null,
+              source:
+                "Miami-Dade PaParcel GRANTOR_/GRANTEE_/PRICE_/OR_BK_/OR_PG_ public fields",
             });
           }
           if (!rows.length && pickOwnerName(attrs)) {
@@ -373,6 +396,40 @@ async function lookupMiamiDade(
           }
           return rows;
         })(),
+        priorSaleHistory: (() => {
+          const rows: Array<{
+            id: string;
+            dateLabel: string | null;
+            amountUsd: number | null;
+            grantor: string | null;
+            grantee: string | null;
+            deedRef: string | null;
+            source: string;
+          }> = [];
+          for (const i of [1, 2, 3] as const) {
+            const price = num(readAttr(attrs, `PRICE_${i}`));
+            if (price == null || price <= 0) continue;
+            const grantor = readAttr(attrs, `GRANTOR_${i}`);
+            const grantee = readAttr(attrs, `GRANTEE_${i}`);
+            const book = readAttr(attrs, `OR_BK_${i}`);
+            const page = readAttr(attrs, `OR_PG_${i}`);
+            rows.push({
+              id: `miami-dade-sale-${i}`,
+              dateLabel: null,
+              amountUsd: price,
+              grantor: grantor != null ? String(grantor) : null,
+              grantee: grantee != null ? String(grantee) : null,
+              deedRef:
+                book || page
+                  ? `OR ${book != null ? String(book) : "—"}/${page != null ? String(page) : "—"}`
+                  : null,
+              source: "Miami-Dade PaParcel PRICE_/OR book-page public fields",
+            });
+          }
+          return rows;
+        })(),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -5227,6 +5284,211 @@ async function lookupTravis(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Travis TCAD request failed",
+    };
+  }
+}
+
+
+
+/** Orange County FL Property Appraiser — Dynamic_Parcels polygon layer (no MLS). */
+const ORANGE_FL_PARCELS_URL =
+  "https://vgispublic.ocpafl.org/server/rest/services/DYNAMIC/Dynamic_Parcels/MapServer/3/query";
+const ORANGE_FL_OUT_FIELDS =
+  "PARCEL,NAME1,NAME2,SITUS,LAND_MKT,BLDG_MKT,TAXABLE,TAXES,PYJUST_VALUE,PYASSESSED_VALUE,PYTAXABLE_VALUE,SALE_DATE,SALE_ADJ_VALUE,CITY_SITUS,ZIP_SITUS,LAND_DOR_CODE,BLDG_DOR_CODE,DEEDED_SQFT";
+
+function orangeFlSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    // OCPA uses epoch 0 / year-1900 sentinels for missing sales
+    if (raw < Date.UTC(1950, 0, 1)) return null;
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryOrangeFlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITUS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(ORANGE_FL_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ORANGE_FL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "LAND_MKT DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (!feats.length) return null;
+  const want = `${parts.num} ${stem}`.toUpperCase();
+  const ranked = [...feats].sort((a, b) => {
+    const sa = String(a.attributes.SITUS ?? "")
+      .toUpperCase()
+      .replace(/\s+/g, " ");
+    const sb = String(b.attributes.SITUS ?? "")
+      .toUpperCase()
+      .replace(/\s+/g, " ");
+    return (sa.startsWith(want) ? 0 : 1) - (sb.startsWith(want) ? 0 : 1);
+  });
+  return ranked[0]?.attributes ?? null;
+}
+
+async function lookupOrangeFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Orange County FL OCPA Dynamic_Parcels (vgispublic.ocpafl.org)";
+  try {
+    const attrs =
+      (await queryOrangeFlByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ORANGE_FL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Orange County FL parcel matched this address/point.",
+      };
+    }
+    const land = num(readAttr(attrs, "LAND_MKT"));
+    const bldg = num(readAttr(attrs, "BLDG_MKT"));
+    const marketSum =
+      land != null || bldg != null ? (land ?? 0) + (bldg ?? 0) : null;
+    const pyJust = num(readAttr(attrs, "PYJUST_VALUE"));
+    const market =
+      marketSum != null && marketSum > 0
+        ? marketSum
+        : pyJust != null && pyJust > 0
+          ? pyJust
+          : null;
+    const taxable = num(readAttr(attrs, "TAXABLE"));
+    const taxes = num(readAttr(attrs, "TAXES"));
+    const assessed = num(readAttr(attrs, "PYASSESSED_VALUE"));
+    const parcelId =
+      readAttr(attrs, "PARCEL") != null
+        ? String(readAttr(attrs, "PARCEL")).trim()
+        : null;
+    const situs =
+      readAttr(attrs, "SITUS") != null
+        ? String(readAttr(attrs, "SITUS")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      [readAttr(attrs, "NAME1"), readAttr(attrs, "NAME2")]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    const saleDate = orangeFlSaleDate(readAttr(attrs, "SALE_DATE"));
+    const sale = num(readAttr(attrs, "SALE_ADJ_VALUE"));
+    const transfer =
+      owner || saleDate || (sale != null && sale > 0)
+        ? [
+            {
+              id: "orange-fl-last-sale",
+              dateLabel: saleDate,
+              amountUsd: sale != null && sale > 0 ? sale : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Orange County FL OCPA SALE_DATE / SALE_ADJ_VALUE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Orange",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: taxes != null && taxes > 0 ? taxes : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: taxes != null && taxes > 0 ? taxes : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (OCPA LAND_MKT/BLDG_MKT)${
+                    taxes != null && taxes > 0
+                      ? ` · taxes $${taxes.toLocaleString()}`
+                      : ""
+                  }.`
+                : "Orange County FL OCPA just/taxable/tax fields — educational, not a quote.",
+          },
+        ],
+        acres: null,
+        landUse:
+          readAttr(attrs, "LAND_DOR_CODE") != null
+            ? `DOR ${String(readAttr(attrs, "LAND_DOR_CODE"))}`
+            : readAttr(attrs, "BLDG_DOR_CODE") != null
+              ? `DOR ${String(readAttr(attrs, "BLDG_DOR_CODE"))}`
+              : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: parcelId
+          ? `https://www.ocpafl.org/`
+          : "https://www.ocpafl.org/",
+        imapLabel: parcelId
+          ? `Orange County Property Appraiser (parcel ${parcelId})`
+          : "Orange County FL Property Appraiser",
+        method:
+          "Address (SITUS) then point query on vgispublic.ocpafl.org DYNAMIC/Dynamic_Parcels (owner, LAND_MKT/BLDG_MKT, TAXES, last sale).",
+        disclaimer:
+          "Orange County FL OCPA values and last-sale fields are educational public records — not a tax bill or listing price. Confirm on OCPA. Multi-sale All Sales layer also used in sold-history discovery.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: transfer,
+        priorSaleHistory: transfer,
+        taxPaymentHistory:
+          taxes != null && taxes > 0
+            ? [
+                {
+                  id: "orange-fl-taxes",
+                  year: null,
+                  amountUsd: taxes,
+                  status: "published",
+                  paidDateLabel: null,
+                  source: "Orange County FL OCPA TAXES field",
+                },
+              ]
+            : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Orange County FL parcel request failed",
     };
   }
 }
@@ -11625,6 +11887,25 @@ async function lookupParcelTaxAdapters(input: {
 
   if (input.regionCode === "VT") {
     return lookupVtParcels(input.lat, input.lng, input.address);
+  }
+
+  const orangeFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("ORANGE") ||
+      addr.includes("ORLANDO") ||
+      addr.includes("WINTER PARK") ||
+      addr.includes("APOPKA") ||
+      addr.includes("OCOEE") ||
+      addr.includes("WINTER GARDEN") ||
+      /\b328[0-9]{2}\b/.test(addr) ||
+      /\b327[0-9]{2}\b/.test(addr) ||
+      // Orange County FL / Orlando metro approx
+      (input.lng >= -81.65 &&
+        input.lng <= -81.15 &&
+        input.lat >= 28.35 &&
+        input.lat <= 28.75));
+  if (orangeFlHint) {
+    return lookupOrangeFl(input.lat, input.lng, input.address);
   }
 
   const miamiDadeHint =

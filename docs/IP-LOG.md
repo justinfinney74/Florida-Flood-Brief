@@ -2144,3 +2144,19 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Orange FL OCPA + Miami-Dade transfer deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOrangeFl` on OCPA `DYNAMIC/Dynamic_Parcels`; Miami-Dade `PRICE_*` / `OR_BK_*` / `OR_PG_*` wired into last sale + ownership/priorSaleHistory |
+| `src/lib/data/parcel-public-fields.ts` | `NAME1` owner key |
+
+### Data-sourcing methods
+- Orange County FL: vgispublic.ocpafl.org Dynamic_Parcels polygon — NAME1/2, LAND_MKT/BLDG_MKT, TAXABLE/TAXES, SALE_DATE/SALE_ADJ_VALUE (sentinel dates <1950 ignored). Complements existing All Sales MapServer used by sale-history discovery.
+- Miami-Dade: existing PaParcel layer deepened to surface recorded transfer prices and official-records book/page (slots 1–3).
+- Duval roadblock: Florida_Statewide_Cadastral FeatureServer queries timed out (>30s) from this environment; COJ parcel polygons lack owner/sale CAMA fields.
+
+### Premium / scoring
+No formula change.
