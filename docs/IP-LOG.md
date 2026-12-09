@@ -2371,3 +2371,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Comal TX adapter + Hays ownership deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupComalTx`; Hays supplement query on HAYS_PARCELS for PrevOwnerN/Book/Page |
+
+### Data-sourcing methods
+- Comal: ArcGIS Online Comal_County_Parcels layer 40 — OWNER_NAME, LEGAL_DESC, MKT/LAND/IMP, DATE_ACQ (YYYYMM).
+- Hays: keep HaysCADWebService1 values; enrich ownership history from HAYS_PARCELS PrevOwnerN + Book/Page.
+
+### Premium / scoring
+No formula change.

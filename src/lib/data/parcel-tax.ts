@@ -7906,6 +7906,9 @@ const HAYS_CAD_URL =
   "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/HaysCADWebService1/FeatureServer/0/query";
 const HAYS_OUT_FIELDS =
   "prop_id,prop_id_text,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,legal_acreage";
+/** Supplemental Hays ownership/deed refs (PrevOwnerN / Book / Page). */
+const HAYS_OWNERSHIP_URL =
+  "https://services7.arcgis.com/Q6vsXnxTnYcWB7qg/arcgis/rest/services/HAYS_PARCELS/FeatureServer/0/query";
 
 async function queryHaysByAddress(
   address: string,
@@ -7929,12 +7932,51 @@ async function queryHaysByAddress(
   return json.features?.[0]?.attributes ?? null;
 }
 
+async function queryHaysOwnershipSupplement(
+  parcelId: string | null,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const url = new URL(HAYS_OWNERSHIP_URL);
+  if (parcelId) {
+    url.searchParams.set("where", `PropertyID=${Number(parcelId) || 0} OR CADID='${parcelId.replace(/'/g, "''")}'`);
+  } else {
+    const parts = parseStreetParts(address);
+    if (!parts) return null;
+    const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+    url.searchParams.set(
+      "where",
+      `UPPER(Address1) LIKE '${parts.num} %${stem}%'`,
+    );
+  }
+  url.searchParams.set(
+    "outFields",
+    "PropertyID,OwnerName,PrevOwnerN,Book,Page,Address1,CADID",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "3");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function lookupHaysTx(
   lat: number,
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Hays CAD parcels (HaysCADWebService1 public)";
+  const source =
+    "Hays CAD parcels (HaysCADWebService1 + HAYS_PARCELS ownership)";
   try {
     const attrs =
       (await queryHaysByAddress(address)) ||
@@ -7981,6 +8023,53 @@ async function lookupHaysTx(
         .filter(Boolean)
         .join(" ") ||
       null;
+    const ownershipExtra = await queryHaysOwnershipSupplement(parcelId, address);
+    const prevOwner =
+      ownershipExtra && readAttr(ownershipExtra, "PrevOwnerN") != null
+        ? String(readAttr(ownershipExtra, "PrevOwnerN")).replace(/\s+/g, " ").trim()
+        : null;
+    const book =
+      ownershipExtra && readAttr(ownershipExtra, "Book") != null
+        ? String(readAttr(ownershipExtra, "Book")).trim()
+        : null;
+    const page =
+      ownershipExtra && readAttr(ownershipExtra, "Page") != null
+        ? String(readAttr(ownershipExtra, "Page")).trim()
+        : null;
+    const ownershipHistory: Array<{
+      id: string;
+      dateLabel: string | null;
+      amountUsd: number | null;
+      grantor: string | null;
+      grantee: string | null;
+      deedRef: string | null;
+      source: string;
+    }> = [];
+    if (owner) {
+      ownershipHistory.push({
+        id: "hays-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: prevOwner || null,
+        grantee: owner,
+        deedRef:
+          book || page
+            ? `Book ${book || "—"} / Page ${page || "—"}`
+            : null,
+        source: "Hays CAD file_as_name (+ HAYS_PARCELS PrevOwnerN/Book/Page)",
+      });
+    }
+    if (prevOwner && prevOwner.toUpperCase() !== (owner || "").toUpperCase()) {
+      ownershipHistory.push({
+        id: "hays-prev-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: prevOwner,
+        deedRef: null,
+        source: "Hays HAYS_PARCELS PrevOwnerN",
+      });
+    }
     return {
       status: "ok",
       source,
@@ -8014,31 +8103,19 @@ async function lookupHaysTx(
         livingAreaSqft: null,
         lastSalePriceUsd: null,
         lastSaleDate: null,
-        deedBook: null,
-        deedPage: null,
+        deedBook: book || null,
+        deedPage: page || null,
         imapUrl: "https://www.hayscad.com/",
         imapLabel: parcelId
           ? `Hays CAD (prop ${parcelId})`
           : "Hays Central Appraisal District",
         method:
-          "Address (situs_num + situs_street) then point query on HaysCADWebService1 (owner, legal, market/land/imprv).",
+          "HaysCADWebService1 for values; HAYS_PARCELS supplement for PrevOwnerN/Book/Page.",
         disclaimer:
-          "Hays CAD values are educational public records — not a tax bill. Sale history not published on this layer; confirm on Hays CAD.",
+          "Hays CAD values and prior-owner fields are educational public records — sale amounts not published on these layers. Confirm on Hays CAD.",
         ownerName: owner,
         legalDescription: legal,
-        ownershipHistory: owner
-          ? [
-              {
-                id: "hays-owner",
-                dateLabel: null,
-                amountUsd: null,
-                grantor: null,
-                grantee: owner,
-                deedRef: null,
-                source: "Hays CAD file_as_name",
-              },
-            ]
-          : [],
+        ownershipHistory,
         priorSaleHistory: [],
         sourceLabel: source,
         fetchedAt: new Date().toISOString(),
@@ -10290,6 +10367,185 @@ async function lookupBrazoriaTx(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Brazoria parcel request failed",
+    };
+  }
+}
+
+
+
+/** Comal County TX parcels (ArcGIS Online Comal_County_Parcels). */
+const COMAL_PARCELS_URL =
+  "https://services6.arcgis.com/eNPJk90aMrXNOKF8/arcgis/rest/services/Comal_County_Parcels/FeatureServer/40/query";
+const COMAL_OUT_FIELDS =
+  "PROP_ID,GEO_ID,OWNER_NAME,LEGAL_DESC,LAND_VALUE,IMP_VALUE,MKT_VALUE,SITUS_ADDR,SITUS_NUM,SITUS_STRE,SITUS_ST_1,SITUS_ST_2,SITUS_CITY,SITUS_ZIP,DATE_ACQ,YEAR_BUILT,GIS_AREA,TAX_YEAR";
+
+function comalAcqDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const s = String(Math.trunc(raw));
+    if (s.length === 6) {
+      const yyyy = Number(s.slice(0, 4));
+      const mm = Number(s.slice(4, 6));
+      if (yyyy >= 1950 && yyyy <= 2100 && mm >= 1 && mm <= 12) {
+        return `${yyyy}-${String(mm).padStart(2, "0")}-01`;
+      }
+    }
+  }
+  const s = String(raw).trim();
+  if (/^\d{6}$/.test(s)) {
+    const yyyy = Number(s.slice(0, 4));
+    const mm = Number(s.slice(4, 6));
+    if (yyyy >= 1950 && yyyy <= 2100 && mm >= 1 && mm <= 12) {
+      return `${yyyy}-${String(mm).padStart(2, "0")}-01`;
+    }
+  }
+  return null;
+}
+
+async function queryComalByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `SITUS_NUM='${parts.num}' AND UPPER(SITUS_ST_1) LIKE '%${stem}%'`;
+  const url = new URL(COMAL_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", COMAL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MKT_VALUE DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupComalTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Comal County parcels (ArcGIS Online Comal_County_Parcels)";
+  try {
+    const attrs =
+      (await queryComalByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(COMAL_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Comal County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "MKT_VALUE"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const impr = num(readAttr(attrs, "IMP_VALUE"));
+    const parcelIdRaw = readAttr(attrs, "PROP_ID") ?? readAttr(attrs, "GEO_ID");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const situs =
+      readAttr(attrs, "SITUS_ADDR") != null
+        ? String(readAttr(attrs, "SITUS_ADDR")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "OWNER_NAME") != null
+        ? String(readAttr(attrs, "OWNER_NAME")).trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LEGAL_DESC") != null
+        ? String(readAttr(attrs, "LEGAL_DESC")).trim()
+        : null);
+    const saleDate = comalAcqDate(readAttr(attrs, "DATE_ACQ"));
+    const sales = saleDate
+      ? [
+          {
+            id: "comal-acq",
+            dateLabel: saleDate,
+            amountUsd: null as number | null,
+            grantor: null as null,
+            grantee: owner,
+            deedRef: null as string | null,
+            source: "Comal DATE_ACQ (sale amount not published)",
+          },
+        ]
+      : [];
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const taxYear = num(readAttr(attrs, "TAX_YEAR"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Comal",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: taxYear && taxYear > 1900 ? taxYear : null,
+        history: [
+          {
+            year: taxYear && taxYear > 1900 ? taxYear : null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Comal MKT_VALUE).`
+                : "Comal MKT_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "GIS_AREA")),
+        landUse: null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.comalcad.org/",
+        imapLabel: parcelId
+          ? `Comal CAD (prop ${parcelId})`
+          : "Comal Central Appraisal District",
+        method:
+          "Address (SITUS_NUM + SITUS_ST_1) then point query on Comal_County_Parcels (owner, legal, MKT_VALUE, DATE_ACQ).",
+        disclaimer:
+          "Comal values and acquisition month are educational public records — sale amounts not published on this layer. Confirm on Comal CAD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "comal-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Comal OWNER_NAME",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Comal parcel request failed",
     };
   }
 }
@@ -17835,6 +18091,22 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 30.2);
     if (haysHint) {
       return lookupHaysTx(input.lat, input.lng, input.address);
+    }
+    const comalHint =
+      county.includes("COMAL") ||
+      addr.includes("NEW BRAUNFELS") ||
+      addr.includes("CANYON LAKE") ||
+      addr.includes("BULVERDE") ||
+      /\b7813[0-3]\b/.test(addr) ||
+      /\b7816[3]\b/.test(addr) ||
+      /\b7807[0]\b/.test(addr) ||
+      // Comal County approx bbox (between San Antonio and Austin)
+      (input.lng >= -98.45 &&
+        input.lng <= -98.0 &&
+        input.lat >= 29.6 &&
+        input.lat <= 29.95);
+    if (comalHint) {
+      return lookupComalTx(input.lat, input.lng, input.address);
     }
     const hidalgoHint =
       county.includes("HIDALGO") ||
