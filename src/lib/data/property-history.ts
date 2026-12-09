@@ -1,78 +1,67 @@
 import type { ParcelTaxRecord, PropertyHistory, SourceResult } from "../types";
+import { discoverSaleHistory } from "./sale-history-discovery";
 
 /**
  * Property history (sales / transfers) — separate from assessor tax rolls.
- * v1: derive last recorded sale from county parcel GIS when present.
- * Multi-sale MLS / MapWise / clerk APIs are later plan steps (env keys).
+ * Auto-discovery (TASK-QUEUE #4): county PA GIS, official records portals,
+ * optional public MLS history — refreshed on every report lookup.
  */
 
-export function buildPropertyHistory(input: {
+export async function buildPropertyHistory(input: {
   regionCode: string;
   parcelTax?: SourceResult<ParcelTaxRecord> | null;
-}): SourceResult<PropertyHistory> {
-  const tax = input.parcelTax?.data;
-  const events = [];
+}): Promise<SourceResult<PropertyHistory>> {
+  const tax = input.parcelTax?.data ?? null;
+  const discovered = await discoverSaleHistory({
+    regionCode: input.regionCode,
+    county: tax?.county ?? null,
+    parcelTax: tax,
+    situsAddress: tax?.situsAddress ?? null,
+  });
 
-  if (tax?.lastSalePriceUsd || tax?.lastSaleDate) {
-    const deedRef =
-      tax.deedBook || tax.deedPage
-        ? `OR ${tax.deedBook ?? "—"}/${tax.deedPage ?? "—"}`
-        : null;
-    events.push({
-      id: "last-sale",
-      kind: "sale" as const,
-      dateLabel: tax.lastSaleDate,
-      priceUsd: tax.lastSalePriceUsd,
-      parties: null,
-      deedRef,
-      detail:
-        "Last sale amount/date from county property appraiser GIS (not a full ownership chain).",
-    });
-  }
+  const events = discovered.events;
+  const limitations = [
+    "Full multi-sale chains need county sales layers, official records, public MLS feeds, or (later, if Justin reopens) paid deed APIs.",
+    "Assessor last-sale ≠ complete ownership timeline; related-party sales can distort price.",
+    "See docs/PROPERTY-HISTORY-RESEARCH.md.",
+    `Sources tried: ${discovered.sourcesTried.join("; ")}`,
+  ];
 
   if (events.length === 0) {
     return {
       status: "unavailable",
-      source: "Property history",
+      source: "Sale history auto-discovery",
       note:
         input.parcelTax?.status === "skipped" || input.parcelTax?.status === "unavailable"
-          ? "No county sale-history adapter for this market yet (tax roll may still show assessed values separately)."
-          : "Assessor GIS did not include a usable last-sale amount/date for this parcel.",
+          ? "No county sale-history hit yet for this market (tax roll may still show assessed values separately). Official-records link probed when possible."
+          : "Assessor GIS did not include a usable last-sale amount/date; official-records / MLS probes also empty for this lookup.",
       data: {
         regionCode: input.regionCode,
         county: tax?.county ?? null,
         parcelId: tax?.parcelId ?? null,
         events: [],
-        officialRecordsUrl: tax?.imapUrl ?? null,
-        method: "County PA last-sale fields when present on parcel tax query.",
+        officialRecordsUrl: discovered.officialRecordsUrl,
+        method: discovered.method,
         disclaimer:
           "Not a title commitment or abstract of title. Verify transfers with the clerk of court / closing attorney.",
-        limitations: [
-          "Full multi-sale chains need county sales layers, official records, MLS contracts, or paid deed APIs.",
-          "See docs/PROPERTY-HISTORY-RESEARCH.md.",
-        ],
+        limitations,
       },
     };
   }
 
   return {
     status: "ok",
-    source: "County PA GIS last-sale fields (via parcel tax adapter)",
+    source: "Sale history auto-discovery (county PA + public records)",
     data: {
       regionCode: input.regionCode,
       county: tax?.county ?? null,
       parcelId: tax?.parcelId ?? null,
       events,
-      officialRecordsUrl: tax?.imapUrl ?? null,
-      method:
-        "Extracted last recorded sale from the same county parcel GIS used for assessor values — kept in a separate Property history section.",
+      officialRecordsUrl: discovered.officialRecordsUrl,
+      method: discovered.method,
       disclaimer:
         "Educational public-record sketch — not a title search. Related-party or unqualified sales can distort price. Confirm with official records / title.",
-      limitations: [
-        "Typically last sale only on this adapter — not complete ownership timeline.",
-        "MLS list/withdraw/price-change history requires licensed MLS feed (optional later).",
-        "Paid statewide sale APIs (e.g. MapWise) optional behind env keys.",
-      ],
+      limitations,
     },
   };
 }

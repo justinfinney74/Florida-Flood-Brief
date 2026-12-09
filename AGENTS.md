@@ -32,6 +32,7 @@ Always append to `docs/IP-LOG.md` at meaningful milestones.
 - When Justin adds work by voice or text, **append it there** immediately and keep working down the list.
 - Do **not** wait for him to stay on a call or keep the app open; finish/commit/push queued items independently.
 - On wake: process `TASK-QUEUE.md` first, then continue nationwide parity from `docs/CONTINUOUS-PLAN.md` when the Justin queue is idle or only human-gated.
+- **Roadblocks:** keep trying workarounds repeatedly; if still stuck after persistent attempts, document what was tried and why it failed in `TASK-QUEUE.md`, then move to the next queued item (applies to chat, tax auto-pull, and every other item).
 
 ## Standing rule: continuous nationwide upgrade mode
 

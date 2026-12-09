@@ -1,8 +1,14 @@
 /**
- * Nationwide tax-bill auto-discovery.
+ * Nationwide tax-bill auto-discovery (TASK-QUEUE #3).
  *
  * Template: Manatee County Tax Collector ptaxweb (secure.taxcollector.com) —
  * POST account/parcel id, parse Amount Paid + Due for the latest tax year.
+ *
+ * Taxes tab requirement (every searched address nationwide): itemized legal
+ * description, current owner, full ownership history (every transfer w/ dates
+ * + amounts), tax payment history, and prior sale history — from public county
+ * recorder/assessor records. This module owns bill/payment discovery; ownership
+ * and legal/owner fields come from PA GIS adapters + parcel-tax-itemize.
  *
  * For every market we:
  *  1. Build candidate official tax-collector URL patterns from county + state

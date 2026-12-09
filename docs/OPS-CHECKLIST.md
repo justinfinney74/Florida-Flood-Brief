@@ -15,6 +15,20 @@ No secrets required for the demo path (memory-token + Census + OSM). Optional up
 | `CLAUDE_MODEL` | Override model id (default `claude-haiku-5-5`) | Optional |
 | `CHAT_MAX_PER_HOUR` | Per-session chat cap (default `40`) | Optional |
 
+## How to test Claude brief chat
+
+1. Set `ANTHROPIC_API_KEY` in Vercel (project `florida-flood-brief`) — never put it in client code. Optional: `CLAUDE_MODEL` (default `claude-haiku-5-5`), `CHAT_MAX_PER_HOUR` (default `40`).
+2. Deploy/merge branch `cursor/claude-chat-haiku-232d` (or cherry-pick chat files) to the host you want to test.
+3. Run an address → unlock the brief → open **Ask about this brief**.
+4. Ask something grounded (e.g. “What is the FEMA zone and tax bill?”). Reply should cite page data only.
+5. Without the key, `/api/chat` returns **503**. Hit the session cap → **429**.
+
+## Visitor DB + privacy deletion
+
+- With `DATABASE_URL`: unlock writes `leads` + `searches` (Postgres primary); cold starts recover via upsert + `reportToken`.
+- Deletion: `/privacy` form → `POST /api/privacy/delete` → deletes matching leads, clears `lead_id` on searches, inserts `deletion_requests` audit (migration `002_deletion_requests.sql`).
+- Without `DATABASE_URL`: memory-token path; deletion clears in-process memory only.
+
 ## Louisiana enablement path
 
 1. Keep `src/lib/regions/louisiana.ts` `enabled: false` until a parish/coastal **polygon** evacuation (or surge) layer is selected.

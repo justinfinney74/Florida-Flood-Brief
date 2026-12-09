@@ -46,6 +46,8 @@ export function buildChatGrounding(report: RiskReport): string {
   const tax = report.parcelTax?.data;
   if (tax) {
     lines.push(`County / parcel tax: ${tax.county}${tax.parcelId ? `; parcel ${tax.parcelId}` : ""}`);
+    if (tax.ownerName) lines.push(`Current owner: ${tax.ownerName}`);
+    if (tax.legalDescription) lines.push(`Legal description: ${tax.legalDescription}`);
     if (tax.marketOrJustUsd != null) {
       lines.push(`Assessed Just Value: $${Math.round(tax.marketOrJustUsd).toLocaleString()}`);
     }
@@ -60,6 +62,36 @@ export function buildChatGrounding(report: RiskReport): string {
       );
     } else {
       lines.push("Annual tax bill: not published by county on this lookup");
+    }
+    if (tax.ownershipHistory?.length) {
+      lines.push("Ownership / transfer history:");
+      for (const t of tax.ownershipHistory.slice(0, 12)) {
+        lines.push(
+          `- ${t.dateLabel ?? "date n/a"} · ${
+            t.amountUsd != null ? `$${Math.round(t.amountUsd).toLocaleString()}` : "amount n/a"
+          }${t.grantee ? ` · to ${t.grantee}` : ""}${t.deedRef ? ` · ${t.deedRef}` : ""}`,
+        );
+      }
+    }
+    if (tax.taxPaymentHistory?.length) {
+      lines.push("Tax payment history:");
+      for (const p of tax.taxPaymentHistory.slice(0, 12)) {
+        lines.push(
+          `- ${p.year ?? "year n/a"} · ${
+            p.amountUsd != null ? `$${Math.round(p.amountUsd).toLocaleString()}` : "amount n/a"
+          }${p.status ? ` · ${p.status}` : ""}`,
+        );
+      }
+    }
+    if (tax.priorSaleHistory?.length) {
+      lines.push("Prior sale history:");
+      for (const s of tax.priorSaleHistory.slice(0, 12)) {
+        lines.push(
+          `- ${s.dateLabel ?? "date n/a"} · ${
+            s.amountUsd != null ? `$${Math.round(s.amountUsd).toLocaleString()}` : "amount n/a"
+          }`,
+        );
+      }
     }
     if (tax.imapUrl) lines.push(`iMap: ${tax.imapUrl}`);
   } else if (report.parcelTax) {

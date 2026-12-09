@@ -1358,6 +1358,15 @@ function ParcelTaxSection({
       )}
       <div className="mt-3 space-y-2 text-sm text-[#9bb0b8]">
         <p>
+          <span className="text-[#e8dcc8]">Current owner: </span>
+          {data.ownerName?.trim() || "not published by county on this lookup"}
+        </p>
+        <p>
+          <span className="text-[#e8dcc8]">Legal description: </span>
+          {data.legalDescription?.trim() ||
+            "not published by county on this lookup"}
+        </p>
+        <p>
           <span className="text-[#e8dcc8]">
             {priceLine("Assessed", data.assessedUsd, county, "—")}
           </span>
@@ -1387,6 +1396,86 @@ function ParcelTaxSection({
           </span>
         </p>
       </div>
+
+      <div className="mt-4 space-y-3 text-sm">
+        <div>
+          <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+            Ownership history
+          </p>
+          {(data.ownershipHistory?.length ?? 0) === 0 ? (
+            <p className="mt-1 text-[#9bb0b8]">
+              Full transfer chain not published by county on this lookup
+              (recorder/assessor).
+            </p>
+          ) : (
+            <ul className="mt-1 space-y-1 text-[#9bb0b8]">
+              {data.ownershipHistory!.map((t) => (
+                <li key={t.id}>
+                  <span className="text-[#e8dcc8]">
+                    {t.dateLabel ?? "date n/a"}
+                    {t.amountUsd != null
+                      ? ` · $${Math.round(t.amountUsd).toLocaleString()}`
+                      : " · amount n/a"}
+                  </span>
+                  {t.grantee ? ` · to ${t.grantee}` : ""}
+                  {t.grantor ? ` · from ${t.grantor}` : ""}
+                  {t.deedRef ? ` · ${t.deedRef}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div>
+          <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+            Tax payment history
+          </p>
+          {(data.taxPaymentHistory?.length ?? 0) === 0 ? (
+            <p className="mt-1 text-[#9bb0b8]">
+              Tax payment history not published by county on this lookup.
+            </p>
+          ) : (
+            <ul className="mt-1 space-y-1 text-[#9bb0b8]">
+              {data.taxPaymentHistory!.map((p) => (
+                <li key={p.id}>
+                  <span className="text-[#e8dcc8]">
+                    {p.year ?? "year n/a"}
+                    {p.amountUsd != null
+                      ? ` · $${Math.round(p.amountUsd).toLocaleString()}`
+                      : " · amount n/a"}
+                  </span>
+                  {p.status ? ` · ${p.status}` : ""}
+                  {p.paidDateLabel ? ` · paid ${p.paidDateLabel}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div>
+          <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+            Prior sale history
+          </p>
+          {(data.priorSaleHistory?.length ?? 0) === 0 ? (
+            <p className="mt-1 text-[#9bb0b8]">
+              Prior sale history not published by county on this lookup.
+            </p>
+          ) : (
+            <ul className="mt-1 space-y-1 text-[#9bb0b8]">
+              {data.priorSaleHistory!.map((s) => (
+                <li key={`sale-${s.id}`}>
+                  <span className="text-[#e8dcc8]">
+                    {s.dateLabel ?? "date n/a"}
+                    {s.amountUsd != null
+                      ? ` · $${Math.round(s.amountUsd).toLocaleString()}`
+                      : " · amount n/a"}
+                  </span>
+                  {s.deedRef ? ` · ${s.deedRef}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+
       {data.imapUrl && (
         <p className="mt-3 text-sm">
           <a

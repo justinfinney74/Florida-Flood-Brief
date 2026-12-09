@@ -228,6 +228,27 @@ export type ParcelTaxYear = {
   note?: string;
 };
 
+/** One ownership / deed transfer from public recorder or assessor sales layers. */
+export type ParcelOwnershipTransfer = {
+  id: string;
+  dateLabel: string | null;
+  amountUsd: number | null;
+  grantor: string | null;
+  grantee: string | null;
+  deedRef: string | null;
+  source: string;
+};
+
+/** One tax payment / bill year from collector or assessor rolls. */
+export type ParcelTaxPayment = {
+  id: string;
+  year: number | null;
+  amountUsd: number | null;
+  status: string | null;
+  paidDateLabel: string | null;
+  source: string;
+};
+
 export type ParcelTaxRecord = {
   county: string;
   regionCode: string;
@@ -253,6 +274,18 @@ export type ParcelTaxRecord = {
   imapLabel: string;
   method: string;
   disclaimer: string;
+  /**
+   * Itemized taxes-tab fields (TASK-QUEUE #3) — every nationwide address.
+   * Filled from public county recorder/assessor when published; null/empty → disclose.
+   */
+  legalDescription?: string | null;
+  ownerName?: string | null;
+  /** Full ownership / transfer chain (every known transfer with dates + amounts). */
+  ownershipHistory?: ParcelOwnershipTransfer[];
+  /** Tax payment / bill history (years paid / due). */
+  taxPaymentHistory?: ParcelTaxPayment[];
+  /** Prior sale history (may overlap ownershipHistory; kept for taxes-tab clarity). */
+  priorSaleHistory?: ParcelOwnershipTransfer[];
 };
 
 export type UtilityLine = {

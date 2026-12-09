@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-09 — Taxes tab itemized nationwide requirement (TASK-QUEUE #3)
+
+**Product / UI**
+- Taxes tab must show, for **any** searched address nationwide: legal description, current owner name, full ownership history (every transfer with dates + amounts), tax payment history, prior sale history — from public county recorder/assessor (not Bradenton Beach–only).
+- `ParcelTaxRecord` extended; `itemizeParcelTaxRecord` normalizes adapter output; `ParcelTaxSection` renders itemized blocks with disclose-when-missing.
+
 ## 2026-12-09 — Brief AI chat (Claude Haiku)
 
 **Original UI / code**

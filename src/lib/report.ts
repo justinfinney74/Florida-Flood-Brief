@@ -9,6 +9,7 @@ import { buildResaleInsight } from "./data/insights";
 import { lookupListingDetails } from "./data/listing";
 import { buildMortgageContext } from "./data/mortgage";
 import { lookupParcelTax } from "./data/parcel-tax";
+import { itemizeParcelTaxRecord } from "./data/parcel-tax-itemize";
 import { buildPropertyHistory } from "./data/property-history";
 import { estimatePremium } from "./data/premium";
 import { buildMultiHazardAssessment } from "./data/hazards";
@@ -185,13 +186,19 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
   });
   // Prefer the caller's street line for assessor address queries — Nominatim
   // display_name can rename the city (e.g. Galveston → League City) and break situs LIKE.
-  const parcelTax = await lookupParcelTax({
+  let parcelTax = await lookupParcelTax({
     lat: geocode.lat,
     lng: geocode.lng,
     address,
     regionCode,
     countyHint: geocode.city,
   });
+  if (parcelTax.data) {
+    parcelTax = {
+      ...parcelTax,
+      data: itemizeParcelTaxRecord(parcelTax.data),
+    };
+  }
   const landUse = parcelTax.data?.landUse ?? null;
   const occupancy = classifyAssessorLandUse(landUse);
   const commercialParcel = occupancy.occupancy === "commercial";
@@ -364,7 +371,7 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
       hazards.data?.county ??
       null,
   });
-  const propertyHistory = buildPropertyHistory({ regionCode, parcelTax });
+  const propertyHistory = await buildPropertyHistory({ regionCode, parcelTax });
 
   return {
     geocode,
