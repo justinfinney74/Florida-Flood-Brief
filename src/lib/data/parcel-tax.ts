@@ -14002,6 +14002,8 @@ const COOK_IL_PARCEL_UNIVERSE_URL =
   "https://datacatalog.cookcountyil.gov/resource/pabr-t5kh.json";
 const COOK_IL_ASSESSED_VALUES_URL =
   "https://datacatalog.cookcountyil.gov/resource/uzyt-m557.json";
+const COOK_IL_PARCEL_SALES_URL =
+  "https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv.json";
 
 function cookIlClassLandUse(classCode: string | null | undefined): string | null {
   if (!classCode?.trim()) return null;
@@ -14009,12 +14011,79 @@ function cookIlClassLandUse(classCode: string | null | undefined): string | null
   return `Class ${raw}`;
 }
 
+type CookSaleRow = {
+  id: string;
+  dateLabel: string | null;
+  amountUsd: number | null;
+  grantor: string | null;
+  grantee: string | null;
+  deedRef: string | null;
+  source: string;
+};
+
+async function queryCookIlSalesByPin(pin: string): Promise<CookSaleRow[]> {
+  const url = new URL(COOK_IL_PARCEL_SALES_URL);
+  url.searchParams.set("$where", `pin='${pin.replace(/'/g, "''")}'`);
+  url.searchParams.set("$order", "sale_date DESC");
+  url.searchParams.set("$limit", "12");
+  url.searchParams.set(
+    "$select",
+    "pin,sale_date,sale_price,seller_name,buyer_name,doc_no,deed_type,is_multisale,num_parcels_sale,row_id",
+  );
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return [];
+  const rows = (await res.json()) as Array<{
+    sale_date?: string;
+    sale_price?: string;
+    seller_name?: string;
+    buyer_name?: string;
+    doc_no?: string;
+    deed_type?: string;
+    is_multisale?: boolean;
+    num_parcels_sale?: string;
+    row_id?: string;
+  }>;
+  if (!Array.isArray(rows)) return [];
+  const out: CookSaleRow[] = [];
+  for (const row of rows) {
+    const amount = num(row.sale_price);
+    // Multi-parcel sales can inflate amount; keep but note in deedRef.
+    const multi =
+      row.is_multisale === true ||
+      (num(row.num_parcels_sale) != null && (num(row.num_parcels_sale) as number) > 1);
+    const dateLabel = row.sale_date
+      ? String(row.sale_date).slice(0, 10)
+      : null;
+    const grantor = row.seller_name?.replace(/\s+/g, " ").trim() || null;
+    const grantee = row.buyer_name?.replace(/\s+/g, " ").trim() || null;
+    const deedParts = [
+      row.doc_no ? `Doc ${row.doc_no.trim()}` : null,
+      row.deed_type ? String(row.deed_type).trim() : null,
+      multi ? "multi-parcel sale" : null,
+    ].filter(Boolean);
+    if (!dateLabel && !(amount != null && amount > 0) && !grantor && !grantee) {
+      continue;
+    }
+    out.push({
+      id: `cook-sale-${row.row_id ?? out.length}`,
+      dateLabel,
+      amountUsd: amount != null && amount > 0 ? Math.round(amount) : null,
+      grantor,
+      grantee,
+      deedRef: deedParts.length ? deedParts.join(" · ") : null,
+      source: "Cook Assessor Parcel Sales (wvhk-k5uv)",
+    });
+  }
+  return out;
+}
+
 async function lookupCookIl(
   lat: number,
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Cook County Assessor Parcel Universe + Assessed Values (Socrata)";
+  const source =
+    "Cook County Assessor Parcel Universe + Assessed Values + Parcel Sales (Socrata)";
   try {
     const delta = 0.00045; // ~50m box around geocode
     const universeUrl = new URL(COOK_IL_PARCEL_UNIVERSE_URL);
@@ -14101,6 +14170,13 @@ async function lookupCookIl(
       }
     }
 
+    const sales = await queryCookIlSalesByPin(pin);
+    const latest = sales[0] ?? null;
+    const owner =
+      pickOwnerName(best as Record<string, unknown>) ||
+      latest?.grantee ||
+      null;
+
     const market =
       assessed != null && assessed > 0 ? Math.round(assessed) : null;
     return {
@@ -14134,18 +14210,36 @@ async function lookupCookIl(
         landUse: cookIlClassLandUse(classCode),
         yearBuilt: null,
         livingAreaSqft: null,
-        lastSalePriceUsd: null,
-        lastSaleDate: null,
+        lastSalePriceUsd: latest?.amountUsd ?? null,
+        lastSaleDate: latest?.dateLabel ?? null,
         deedBook: null,
         deedPage: null,
         imapUrl: `https://www.cookcountyassessor.com/pin/${encodeURIComponent(pin)}`,
         imapLabel: `Cook County Assessor PIN ${pin}`,
         method:
-          "Cook Assessor open-data Socrata: nearest Parcel Universe (pabr-t5kh) by lat/lon, then Assessed Values (uzyt-m557) by PIN. gis12 MapServer remains timeout-blocked from this host.",
+          "Cook Assessor Socrata: Parcel Universe (pabr-t5kh) by lat/lon, Assessed Values (uzyt-m557) by PIN, Parcel Sales (wvhk-k5uv) multi-sale seller/buyer.",
         disclaimer:
-          "Cook Assessor open-data assessed totals are for tax assessment — not a listing price or appraisal quote. Confirm with the Cook County Assessor. Class codes drive commercial vs residential educational sketches.",
-      ownerName: pickOwnerName(best as Record<string, unknown>),
-      legalDescription: pickLegalDescription(best as Record<string, unknown>),
+          "Cook Assessor open-data assessed totals and parcel sales are for tax/public-record education — not a listing price or appraisal quote. Confirm with the Cook County Assessor. Multi-parcel sale amounts may cover more than one PIN.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(best as Record<string, unknown>),
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "cook-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Cook Assessor parcel fields",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {

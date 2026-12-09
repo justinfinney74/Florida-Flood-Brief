@@ -2550,3 +2550,16 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Cook IL Assessor Parcel Sales multi-history
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `queryCookIlSalesByPin` via Socrata wvhk-k5uv; deepen `lookupCookIl` ownershipHistory/priorSaleHistory |
+
+### Data-sourcing methods
+- Cook: datacatalog.cookcountyil.gov Assessor Parcel Sales (wvhk-k5uv) by PIN — sale_date/sale_price/seller_name/buyer_name/doc_no; joins existing Parcel Universe + Assessed Values.
+
+### Premium / scoring
+No formula change.
