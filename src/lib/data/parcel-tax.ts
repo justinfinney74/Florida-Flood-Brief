@@ -21226,6 +21226,144 @@ async function queryArkansasCampByAddress(
   return valued?.attributes ?? feats[0]?.attributes ?? null;
 }
 
+/** Benton County AR parcels — ASSESS_VAL / TOTAL_VAL / owner (NW Arkansas). */
+const BENTON_AR_PARCELS_URL =
+  "https://services1.arcgis.com/G4bYaaas92zuKaUR/arcgis/rest/services/Benton_County_Parcels/FeatureServer/0/query";
+const BENTON_AR_OUT_FIELDS =
+  "PARCELID,OW_NAME,OW_ADD,PH_ADD,ASSESS_VAL,IMP_VAL,LAND_VAL,TOTAL_VAL,GIS_EST_ACREAGE,SUBDIVNAME,TYPE_";
+
+async function queryBentonArByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PH_ADD) LIKE '%${parts.num}%${stem}%'`;
+  const url = new URL(BENTON_AR_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BENTON_AR_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupBentonAr(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Benton County AR Parcels (ArcGIS)";
+  try {
+    const attrs =
+      (await queryBentonArByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BENTON_AR_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Benton County AR parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PARCELID");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const assessed = num(readAttr(attrs, "ASSESS_VAL"));
+    const land = num(readAttr(attrs, "LAND_VAL"));
+    const impr = num(readAttr(attrs, "IMP_VAL"));
+    const total = num(readAttr(attrs, "TOTAL_VAL"));
+    const market =
+      total != null && total > 0
+        ? total
+        : land != null || impr != null
+          ? Math.round((land ?? 0) + (impr ?? 0))
+          : assessed;
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "OW_NAME");
+    const situs = readAttr(attrs, "PH_ADD");
+    const acres = num(readAttr(attrs, "GIS_EST_ACREAGE"));
+    const landUse = readAttr(attrs, "TYPE_") || readAttr(attrs, "SUBDIVNAME");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Benton",
+        regionCode: "AR",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs) : null,
+        assessedUsd: assessed ?? market,
+        taxableUsd: assessed ?? market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed ?? market,
+            taxableUsd: assessed ?? market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "Benton AR TOTAL_VAL/ASSESS_VAL — educational Assessed Just Value; not a listing price."
+                : "Benton AR parcel matched; values unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.bentoncountyar.gov/assessor/",
+        imapLabel: "Benton County Assessor",
+        method:
+          "Address/point on Benton_County_Parcels — ASSESS_VAL/TOTAL_VAL market deepen.",
+        disclaimer:
+          "Benton County AR assessed/total values are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: null,
+        ownershipHistory:
+          owner != null
+            ? [
+                {
+                  id: "benton-ar-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: String(owner),
+                  deedRef: null,
+                  source: "Benton AR OW_NAME",
+                },
+              ]
+            : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Benton AR parcel request failed",
+    };
+  }
+}
+
 async function lookupArkansasCamp(
   lat: number,
   lng: number,
@@ -21884,6 +22022,147 @@ async function queryShawneeKsByAddress(
       return v != null && v > 0;
     })?.attributes ?? feats[0]?.attributes ?? null
   );
+}
+
+/** Sedgwick County KS parcels — TotVal / LandVal / ImprVal + SaleYR (Wichita). */
+const SEDGWICK_KS_PARCELS_URL =
+  "https://services9.arcgis.com/TuMyQVg8YRPEnbjv/arcgis/rest/services/Sedgwick_County_Parcels_2021/FeatureServer/0/query";
+const SEDGWICK_KS_OUT_FIELDS =
+  "Owner,Prop_Addr,LandVal,ImprVal,TotVal,SaleYR,SaleTypeDs,SaleValCD,TaxUnit";
+
+async function querySedgwickKsByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(Prop_Addr) LIKE '%${parts.num}%${stem}%'`;
+  const url = new URL(SEDGWICK_KS_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", SEDGWICK_KS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupSedgwickKs(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Sedgwick County KS Parcels (ArcGIS)";
+  try {
+    const attrs =
+      (await querySedgwickKsByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SEDGWICK_KS_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Sedgwick County KS parcel matched this address/point.",
+      };
+    }
+    const land = num(readAttr(attrs, "LandVal"));
+    const impr = num(readAttr(attrs, "ImprVal"));
+    const total = num(readAttr(attrs, "TotVal"));
+    const market =
+      total != null && total > 0
+        ? total
+        : land != null || impr != null
+          ? Math.round((land ?? 0) + (impr ?? 0))
+          : null;
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "Owner");
+    const situs = readAttr(attrs, "Prop_Addr");
+    const saleYr = num(readAttr(attrs, "SaleYR"));
+    const saleType = readAttr(attrs, "SaleTypeDs");
+    const saleDate =
+      saleYr != null && saleYr >= 1950 && saleYr <= 2100
+        ? `${Math.round(saleYr)}-01-01`
+        : null;
+    const ownershipHistory =
+      owner != null || saleDate != null
+        ? [
+            {
+              id: "sedgwick-sale",
+              dateLabel: saleDate,
+              amountUsd: null as number | null,
+              grantor: null,
+              grantee: owner != null ? String(owner) : null,
+              deedRef: saleType != null ? String(saleType) : null,
+              source: "Sedgwick KS SaleYR/SaleTypeDs (price code not published as USD)",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Sedgwick",
+        regionCode: "KS",
+        parcelId: null,
+        situsAddress: situs != null ? String(situs).trim() || null : null,
+        assessedUsd: market,
+        taxableUsd: market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "Sedgwick KS TotVal — educational Assessed Just Value; not a listing price."
+                : "Sedgwick parcel matched; TotVal unavailable.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.sedgwickcounty.org/appraiser/",
+        imapLabel: "Sedgwick County Appraiser",
+        method:
+          "Address/point on Sedgwick_County_Parcels_2021 — TotVal + SaleYR sold-history deepen.",
+        disclaimer:
+          "Sedgwick County KS assessed values and sale-year fields are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county appraiser.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Sedgwick KS parcel request failed",
+    };
+  }
 }
 
 async function lookupShawneeKs(
@@ -26675,6 +26954,23 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "AR") {
+    const bentonArHint =
+      county.includes("BENTON") ||
+      addr.includes("BENTONVILLE") ||
+      addr.includes("ROGERS") ||
+      addr.includes("BELLA VISTA") ||
+      addr.includes("SILOAM SPRINGS") ||
+      addr.includes("CENTERTON") ||
+      /\b7271[2]\b/.test(addr) ||
+      /\b7275[68]\b/.test(addr) ||
+      /\b7271[45]\b/.test(addr) ||
+      (input.lng >= -94.62 &&
+        input.lng <= -93.9 &&
+        input.lat >= 36.1 &&
+        input.lat <= 36.5);
+    if (bentonArHint) {
+      return lookupBentonAr(input.lat, input.lng, input.address);
+    }
     return lookupArkansasCamp(input.lat, input.lng, input.address);
   }
 
@@ -26698,6 +26994,23 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "KS") {
+    const sedgwickKsHint =
+      county.includes("SEDGWICK") ||
+      addr.includes("WICHITA") ||
+      addr.includes("DERBY") ||
+      addr.includes("HAYSVILLE") ||
+      addr.includes("GODDARD") ||
+      addr.includes("MAIZE") ||
+      /\b6720[0-9]\b/.test(addr) ||
+      /\b6721[0-9]\b/.test(addr) ||
+      /\b6703[7]\b/.test(addr) ||
+      (input.lng >= -97.75 &&
+        input.lng <= -97.05 &&
+        input.lat >= 37.45 &&
+        input.lat <= 37.9);
+    if (sedgwickKsHint) {
+      return lookupSedgwickKs(input.lat, input.lng, input.address);
+    }
     return lookupShawneeKs(input.lat, input.lng, input.address);
   }
 

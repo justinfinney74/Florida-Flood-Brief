@@ -2934,3 +2934,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Benton AR + Sedgwick KS
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBentonAr` (ASSESS_VAL/TOTAL_VAL); `lookupSedgwickKs` (TotVal + SaleYR) |
+
+### Data-sourcing methods
+- Benton County AR Parcels — owner/ASSESS_VAL/LAND_VAL/IMP_VAL/TOTAL_VAL (NW Arkansas; preferred over statewide CAMP when Benton hinted).
+- Sedgwick County KS Parcels_2021 — TotVal/LandVal/ImprVal + SaleYR/SaleTypeDs (sale USD not published).
+
+### Premium / scoring
+No formula change.
