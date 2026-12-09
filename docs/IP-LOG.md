@@ -2268,3 +2268,16 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Hidalgo TX RGV911 parcel adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHidalgoTx` on RGV911_Web_Apps_MIL1/MapServer/7 |
+
+### Data-sourcing methods
+- Hidalgo: public RGV911 Hidalgo Parcels — file_as_name, legal_desc, situs, market, deed_dt/deed_num (sale amount not published; disclosed).
+
+### Premium / scoring
+No formula change.

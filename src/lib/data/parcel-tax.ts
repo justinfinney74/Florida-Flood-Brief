@@ -8018,6 +8018,192 @@ async function lookupHaysTx(
 }
 
 
+
+/** Hidalgo County TX parcels via RGV911 public MapServer (CAD fields). */
+const HIDALGO_PARCELS_URL =
+  "https://gis.rgv911.org/server/rest/services/RGV911_Web_Apps_MIL1/MapServer/7/query";
+const HIDALGO_OUT_FIELDS =
+  "prop_id,file_as_name,legal_desc,situs,market,assessed_val,land_val,imp_val,deed_dt,deed_num,yr_blt,imp_sqft,land_acres";
+
+function hidalgoDeedDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    if (raw < Date.UTC(1950, 0, 1)) return null;
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  // MM/DD/YYYY
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) {
+    const mm = Number(m[1]);
+    const dd = Number(m[2]);
+    const yyyy = Number(m[3]);
+    if (yyyy >= 1950 && yyyy <= 2100 && mm >= 1 && mm <= 12) {
+      return `${yyyy}-${String(mm).padStart(2, "0")}-${String(Math.min(28, Math.max(1, dd))).padStart(2, "0")}`;
+    }
+  }
+  return s.slice(0, 10);
+}
+
+async function queryHidalgoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(situs) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(HIDALGO_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", HIDALGO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "market DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupHidalgoTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Hidalgo County parcels (RGV911 public MapServer CAD fields)";
+  try {
+    const attrs =
+      (await queryHidalgoByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HIDALGO_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hidalgo County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "market"));
+    const assessed = num(readAttr(attrs, "assessed_val"));
+    const land = num(readAttr(attrs, "land_val"));
+    const impr = num(readAttr(attrs, "imp_val"));
+    const marketOrNull = market != null && market > 0 ? market : null;
+    const assessedOrNull =
+      assessed != null && assessed > 0 ? assessed : marketOrNull;
+    const propId = readAttr(attrs, "prop_id");
+    const parcelId = propId != null ? String(propId).trim() : null;
+    const situs =
+      readAttr(attrs, "situs") != null
+        ? String(readAttr(attrs, "situs")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "file_as_name") != null
+        ? String(readAttr(attrs, "file_as_name")).trim()
+        : null);
+    const legal = pickLegalDescription(attrs);
+    const deedDate = hidalgoDeedDate(readAttr(attrs, "deed_dt"));
+    const deedNum = readAttr(attrs, "deed_num");
+    const sales =
+      deedDate || deedNum != null
+        ? [
+            {
+              id: "hidalgo-deed",
+              dateLabel: deedDate,
+              amountUsd: null as number | null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef:
+                deedNum != null && String(deedNum).trim()
+                  ? String(deedNum).trim()
+                  : null,
+              source: "Hidalgo RGV911 deed_dt / deed_num (amount not published)",
+            },
+          ]
+        : [];
+    const yearBuilt = num(readAttr(attrs, "yr_blt"));
+    const sqft = num(readAttr(attrs, "imp_sqft"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hidalgo",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessedOrNull,
+        taxableUsd: null,
+        marketOrJustUsd: marketOrNull,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessedOrNull,
+            taxableUsd: null,
+            marketOrJustUsd: marketOrNull,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Hidalgo market).`
+                : "Hidalgo CAD market value via RGV911 — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "land_acres")),
+        landUse: null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.hidalgocad.org/",
+        imapLabel: parcelId
+          ? `Hidalgo CAD (prop ${parcelId})`
+          : "Hidalgo Central Appraisal District",
+        method:
+          "Address (situs) then point query on RGV911 Hidalgo Parcels (owner, legal, market, deed date).",
+        disclaimer:
+          "Hidalgo values and deed dates are educational public records — sale amounts are not published on this layer. Confirm on Hidalgo CAD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "hidalgo-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Hidalgo RGV911 file_as_name",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Hidalgo parcel request failed",
+    };
+  }
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -14828,6 +15014,23 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 30.2);
     if (haysHint) {
       return lookupHaysTx(input.lat, input.lng, input.address);
+    }
+    const hidalgoHint =
+      county.includes("HIDALGO") ||
+      addr.includes("MCALLEN") ||
+      addr.includes("EDINBURG") ||
+      addr.includes("MISSION") ||
+      addr.includes("PHARR") ||
+      addr.includes("WESLACO") ||
+      addr.includes("SAN JUAN") ||
+      /\b785[0-9]{2}\b/.test(addr) ||
+      // Hidalgo County approx bbox (Lower Rio Grande Valley)
+      (input.lng >= -98.6 &&
+        input.lng <= -97.85 &&
+        input.lat >= 26.0 &&
+        input.lat <= 26.65);
+    if (hidalgoHint) {
+      return lookupHidalgoTx(input.lat, input.lng, input.address);
     }
   }
 
