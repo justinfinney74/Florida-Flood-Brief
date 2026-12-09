@@ -10366,10 +10366,30 @@ async function lookupMeckNc(
           "Address then point query on Mecklenburg TaxParcel_camadata FeatureServer (totmarkval/totalvalue → Assessed Just Value).",
         disclaimer:
           "Mecklenburg CAMA total/market values are for tax assessment — not a listing price, appraisal quote, or insurance quote. Confirm with the Mecklenburg County Assessor.",
-        ownerName: pickOwnerName(attrs),
+        ownerName:
+          pickOwnerName(attrs) ||
+          (readAttr(attrs, "ownername") != null
+            ? String(readAttr(attrs, "ownername")).trim() || null
+            : null) ||
+          (readAttr(attrs, "ownname") != null
+            ? String(readAttr(attrs, "ownname")).trim() || null
+            : null) ||
+          (readAttr(attrs, "owner") != null
+            ? String(readAttr(attrs, "owner")).trim() || null
+            : null),
         legalDescription: pickLegalDescription(attrs),
         ownershipHistory: (() => {
-          const owner = pickOwnerName(attrs);
+          const owner =
+            pickOwnerName(attrs) ||
+            (readAttr(attrs, "ownername") != null
+              ? String(readAttr(attrs, "ownername")).trim() || null
+              : null) ||
+            (readAttr(attrs, "ownname") != null
+              ? String(readAttr(attrs, "ownname")).trim() || null
+              : null) ||
+            (readAttr(attrs, "owner") != null
+              ? String(readAttr(attrs, "owner")).trim() || null
+              : null);
           const deedRef =
             deedBook != null || deedPage != null
               ? `OR ${deedBook != null ? String(deedBook) : "—"}/${deedPage != null ? String(deedPage) : "—"}`
@@ -10402,7 +10422,17 @@ async function lookupMeckNc(
             : [];
         })(),
         priorSaleHistory: (() => {
-          const owner = pickOwnerName(attrs);
+          const owner =
+            pickOwnerName(attrs) ||
+            (readAttr(attrs, "ownername") != null
+              ? String(readAttr(attrs, "ownername")).trim() || null
+              : null) ||
+            (readAttr(attrs, "ownname") != null
+              ? String(readAttr(attrs, "ownname")).trim() || null
+              : null) ||
+            (readAttr(attrs, "owner") != null
+              ? String(readAttr(attrs, "owner")).trim() || null
+              : null);
           if ((sale != null && sale > 100) || saleDate) {
             return [
               {
@@ -23577,7 +23607,7 @@ const MOBILE_AL_PARCELS_URL =
 const MOBILE_AL_ADDRESS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/Address_Points_MS/MapServer/0/query";
 const MOBILE_AL_PARCEL_FIELDS =
-  "parcel,ptext,keyx,land_value,structs_value,feature_value,fmkt_value,improv_value,yr_built,sq_feet,landuse,mail_addr1,streetno,streetname";
+  "parcel,ptext,keyx,name,land_value,structs_value,feature_value,fmkt_value,improv_value,yr_built,sq_feet,landuse,mail_addr1,streetno,streetname,yr_sale,legal1,legal2,legal3,legal4";
 
 async function queryMobileAlByAddress(
   address: string,
@@ -23699,29 +23729,66 @@ async function lookupMobileAl(
         imapUrl: "https://maps.cityofmobile.org/",
         imapLabel: idStr ? `Mobile parcel ${idStr}` : "City of Mobile GIS",
         method:
-          "Address_Points_MS (hsn+roadname→keyx) joined to EG_Data_MS Parcels; point fallback. Values: fmkt_value or land+improv.",
+          "Address_Points_MS (hsn+roadname→keyx) joined to EG_Data_MS Parcels (name/legal/yr_sale); point fallback. Values: fmkt_value or land+improv.",
         disclaimer:
-          "Mobile parcel values are county/city assessment sketches for tax purposes — not a listing price or appraisal. Sale amounts not published on this EG extract — confirm with Mobile County Revenue.",
-        ownerName: pickOwnerName(attrs),
-        legalDescription: pickLegalDescription(attrs),
+          "Mobile parcel values are county/city assessment sketches for tax purposes — not a listing price or appraisal. Sale consideration often absent on EG — confirm with Mobile County Revenue.",
+        ownerName:
+          pickOwnerName(attrs) ||
+          (readAttr(attrs, "name") != null
+            ? String(readAttr(attrs, "name")).trim() || null
+            : null),
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          ["legal1", "legal2", "legal3", "legal4"]
+            .map((k) => readAttr(attrs, k))
+            .map((x) => (x != null ? String(x).trim() : ""))
+            .filter(Boolean)
+            .join(" ") ||
+          null,
         ownershipHistory: (() => {
-          const owner = pickOwnerName(attrs);
-          return owner
-            ? [
-                {
-                  id: "mobile-al-owner",
-                  dateLabel: null,
-                  amountUsd: null,
-                  grantor: null,
-                  grantee: owner,
-                  deedRef: null,
-                  source:
-                    "Mobile EG parcels owner (sale amount/date not on this layer)",
-                },
-              ]
-            : [];
+          const owner =
+            pickOwnerName(attrs) ||
+            (readAttr(attrs, "name") != null
+              ? String(readAttr(attrs, "name")).trim() || null
+              : null);
+          const yr = num(readAttr(attrs, "yr_sale"));
+          const dateLabel =
+            yr != null && yr > 1900 && yr < 2100 ? `${Math.round(yr)}-01-01` : null;
+          if (!owner && !dateLabel) return [];
+          return [
+            {
+              id: "mobile-al-owner",
+              dateLabel,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: dateLabel
+                ? "Mobile EG name + yr_sale (sale amount not published)"
+                : "Mobile EG name (sale amount not published)",
+            },
+          ];
         })(),
-        priorSaleHistory: [],
+        priorSaleHistory: (() => {
+          const yr = num(readAttr(attrs, "yr_sale"));
+          if (yr == null || yr <= 1900 || yr >= 2100) return [];
+          const owner =
+            pickOwnerName(attrs) ||
+            (readAttr(attrs, "name") != null
+              ? String(readAttr(attrs, "name")).trim() || null
+              : null);
+          return [
+            {
+              id: "mobile-al-sale-year",
+              dateLabel: `${Math.round(yr)}-01-01`,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Mobile EG yr_sale (consideration not published)",
+            },
+          ];
+        })(),
       },
     };
   } catch (e) {
