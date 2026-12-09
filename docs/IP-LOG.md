@@ -2920,3 +2920,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — WA statewide FIPS fallback + Clackamas OR
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWaCurrentParcelsFips` (statewide Current_Parcels by FIPS); `lookupClackamasOr` (Taxlots_CMap SALE_PRICE/DOC_DATE) |
+
+### Data-sourcing methods
+- WA remaining counties: FIPS-filtered Current_Parcels VALUE_LAND+VALUE_BLDG (Cowlitz/Lewis/Whatcom/Yakima/etc. when dedicated adapters miss).
+- Clackamas OR Taxlots_CMap — ASSESSEDVAL/LANDVAL/BLDGVAL + SALE_PRICE/DOC_DATE sold-history deepen.
+
+### Premium / scoring
+No formula change.

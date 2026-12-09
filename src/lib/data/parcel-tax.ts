@@ -4894,6 +4894,196 @@ async function lookupPierceWa(
   });
 }
 
+/** Statewide WA Current_Parcels extract — FIPS-filtered VALUE_LAND+VALUE_BLDG for counties without a dedicated adapter. */
+const WA_CURRENT_PARCELS_URL =
+  "https://services.arcgis.com/jsIt88o09Q0r1j8h/arcgis/rest/services/Current_Parcels/FeatureServer/0/query";
+
+const WA_COUNTY_FIPS: Record<string, string> = {
+  ADAMS: "001",
+  ASOTIN: "003",
+  BENTON: "005",
+  CHELAN: "007",
+  CLALLAM: "009",
+  CLARK: "011",
+  COLUMBIA: "013",
+  COWLITZ: "015",
+  DOUGLAS: "017",
+  FERRY: "019",
+  FRANKLIN: "021",
+  GARFIELD: "023",
+  GRANT: "025",
+  "GRAYS HARBOR": "027",
+  ISLAND: "029",
+  JEFFERSON: "031",
+  KING: "033",
+  KITSAP: "035",
+  KITTITAS: "037",
+  KLICKITAT: "039",
+  LEWIS: "041",
+  LINCOLN: "043",
+  MASON: "045",
+  OKANOGAN: "047",
+  PACIFIC: "049",
+  "PEND OREILLE": "051",
+  PIERCE: "053",
+  "SAN JUAN": "055",
+  SKAGIT: "057",
+  SKAMANIA: "059",
+  SNOHOMISH: "061",
+  SPOKANE: "063",
+  STEVENS: "065",
+  THURSTON: "067",
+  WAHKIAKUM: "069",
+  "WALLA WALLA": "071",
+  WHATCOM: "073",
+  WHITMAN: "075",
+  YAKIMA: "077",
+};
+
+function waFipsFromCounty(county: string): string | null {
+  const c = county.toUpperCase().replace(/ COUNTY$/, "").trim();
+  if (WA_COUNTY_FIPS[c]) return WA_COUNTY_FIPS[c];
+  for (const [name, fips] of Object.entries(WA_COUNTY_FIPS)) {
+    if (c.includes(name) || name.includes(c)) return fips;
+  }
+  return null;
+}
+
+async function lookupWaCurrentParcelsFips(
+  lat: number,
+  lng: number,
+  address: string,
+  countyHint: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const fips = waFipsFromCounty(countyHint);
+  const countyLabel =
+    Object.entries(WA_COUNTY_FIPS).find(([, v]) => v === fips)?.[0] ??
+    (countyHint || "Washington");
+  const source = `WA Current_Parcels (FIPS ${fips ?? "unknown"})`;
+  try {
+    let attrs: Record<string, unknown> | null = null;
+    const parts = parseStreetParts(address);
+    if (parts && fips) {
+      const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+      const where = `FIPS_NR='${fips}' AND UPPER(SITUS_ADDRESS) LIKE '%${parts.num}%${stem}%'`;
+      const url = new URL(WA_CURRENT_PARCELS_URL);
+      url.searchParams.set("where", where);
+      url.searchParams.set("outFields", WA_VALUE_PARCEL_OUT_FIELDS);
+      url.searchParams.set("returnGeometry", "false");
+      url.searchParams.set("resultRecordCount", "5");
+      url.searchParams.set("f", "json");
+      const res = await fetch(url.toString(), {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{ attributes?: Record<string, unknown> }>;
+        };
+        attrs = json.features?.[0]?.attributes ?? null;
+      }
+    }
+    if (!attrs) {
+      attrs = await queryArcGisPoint<Record<string, unknown>>(
+        WA_CURRENT_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (attrs && fips) {
+        const got = String(readAttr(attrs, "FIPS_NR") ?? "").padStart(3, "0");
+        if (got && got !== fips) {
+          // Point hit outside intended county — still usable if values present
+        }
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No WA Current_Parcels feature matched this address/point.",
+      };
+    }
+    const parcelId =
+      readAttr(attrs, "PARCEL_ID_NR") ?? readAttr(attrs, "ORIG_PARCEL_ID");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const land = num(readAttr(attrs, "VALUE_LAND"));
+    const bldg = num(readAttr(attrs, "VALUE_BLDG"));
+    const market =
+      land != null || bldg != null
+        ? Math.round((land ?? 0) + (bldg ?? 0))
+        : null;
+    const situs = readAttr(attrs, "SITUS_ADDRESS");
+    const dataLink = readAttr(attrs, "DATA_LINK");
+    const prettyCounty = countyLabel
+      .toLowerCase()
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: prettyCounty,
+        regionCode: "WA",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs) : null,
+        assessedUsd: market && market > 0 ? market : null,
+        taxableUsd: market && market > 0 ? market : null,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market && market > 0 ? market : null,
+            taxableUsd: market && market > 0 ? market : null,
+            marketOrJustUsd: market && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              market != null && market > 0
+                ? "WA Current_Parcels VALUE_LAND+VALUE_BLDG — educational Assessed Just Value; not a listing price."
+                : "WA Current_Parcels matched; values unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse:
+          readAttr(attrs, "LANDUSE_CD") != null
+            ? String(readAttr(attrs, "LANDUSE_CD"))
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          dataLink != null && String(dataLink).startsWith("http")
+            ? String(dataLink)
+            : "https://dor.wa.gov/",
+        imapLabel: "WA parcel DATA_LINK / DOR",
+        method:
+          "FIPS-filtered address/point on statewide Current_Parcels — VALUE_LAND+VALUE_BLDG market deepen for remaining WA counties.",
+        disclaimer:
+          "Washington statewide parcel extract assessed land+building values are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: null,
+        legalDescription: null,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "WA Current_Parcels request failed",
+    };
+  }
+}
+
 /** Skagit County WA Tax Parcels — assessed/market + SaleDate/SalePrice (sold-history deepen). */
 const SKAGIT_WA_PARCELS_URL =
   "https://geo.skagitcountywa.gov/server/rest/services/PortalServiceLayers/Tax_Parcels/MapServer/0/query";
@@ -5053,6 +5243,190 @@ async function lookupSkagitWa(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Skagit parcel request failed",
+    };
+  }
+}
+
+/** Clackamas County OR Taxlots_CMap — assessed/land/bldg + SALE_PRICE/DOC_DATE. */
+const CLACKAMAS_OR_TAXLOTS_URL =
+  "https://services3.arcgis.com/I2eWXOndpF9m8oKC/arcgis/rest/services/Taxlots_CMap/FeatureServer/0/query";
+const CLACKAMAS_OR_OUT_FIELDS =
+  "PARCEL_NUMBER,TLNO,SITUS,SITUS_CITY,SITUS_ZIP,ASSESSEDVAL,BLDGVAL,LANDVAL,TOTALVAL,YR_ASSESSED,SALE_PRICE,DOC_DATE,DOC_NUMBER,DOC_TYPE,YEARBLT,LIVING_AREA,MAPACRES,LANDCLASS";
+
+function clackamasOrDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  return s.slice(0, 10);
+}
+
+async function queryClackamasOrByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITUS) LIKE '%${parts.num}%${stem}%'`;
+  const url = new URL(CLACKAMAS_OR_TAXLOTS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CLACKAMAS_OR_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (!feats.length) return null;
+  const hit =
+    feats.find((f) => {
+      const a = String(f.attributes?.SITUS ?? "").toUpperCase();
+      return a.includes(parts.num) && a.includes(stem);
+    }) || feats[0];
+  return hit?.attributes ?? null;
+}
+
+async function lookupClackamasOr(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Clackamas County OR Taxlots_CMap";
+  try {
+    const attrs =
+      (await queryClackamasOrByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CLACKAMAS_OR_TAXLOTS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Clackamas taxlot matched this address/point.",
+      };
+    }
+    const parcelId =
+      readAttr(attrs, "PARCEL_NUMBER") ?? readAttr(attrs, "TLNO");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const assessed = num(readAttr(attrs, "ASSESSEDVAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const bldg = num(readAttr(attrs, "BLDGVAL"));
+    const total = num(readAttr(attrs, "TOTALVAL"));
+    const market =
+      total != null && total > 0
+        ? total
+        : land != null || bldg != null
+          ? Math.round((land ?? 0) + (bldg ?? 0))
+          : assessed;
+    const situs = readAttr(attrs, "SITUS");
+    const city = readAttr(attrs, "SITUS_CITY");
+    const zip = readAttr(attrs, "SITUS_ZIP");
+    const situsFull = [situs, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(", ");
+    const salePrice = num(readAttr(attrs, "SALE_PRICE"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const saleDate = clackamasOrDate(readAttr(attrs, "DOC_DATE"));
+    const docNum = readAttr(attrs, "DOC_NUMBER");
+    const docType = readAttr(attrs, "DOC_TYPE");
+    const yearBuilt = num(readAttr(attrs, "YEARBLT"));
+    const living = num(readAttr(attrs, "LIVING_AREA"));
+    const acres = num(readAttr(attrs, "MAPACRES"));
+    const landUse = readAttr(attrs, "LANDCLASS");
+    const yearAssessed = num(readAttr(attrs, "YR_ASSESSED"));
+    const ownershipHistory =
+      lastSalePrice != null || saleDate != null
+        ? [
+            {
+              id: "clackamas-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: null,
+              deedRef:
+                docNum != null
+                  ? `${docType != null ? String(docType) + " " : ""}${docNum}`
+                  : docType != null
+                    ? String(docType)
+                    : null,
+              source: "Clackamas Taxlots_CMap SALE_PRICE/DOC_DATE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Clackamas",
+        regionCode: "OR",
+        parcelId: parcelIdStr,
+        situsAddress: situsFull || null,
+        assessedUsd: assessed ?? market,
+        taxableUsd: assessed ?? market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          yearAssessed != null && yearAssessed > 1900
+            ? Math.round(yearAssessed)
+            : null,
+        history: [
+          {
+            year:
+              yearAssessed != null && yearAssessed > 1900
+                ? Math.round(yearAssessed)
+                : null,
+            assessedUsd: assessed ?? market,
+            taxableUsd: assessed ?? market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "Clackamas ASSESSEDVAL/TOTALVAL — educational Assessed Just Value; not a listing price."
+                : "Clackamas taxlot matched; values unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.clackamas.us/assessmenttaxation",
+        imapLabel: "Clackamas Assessment & Taxation",
+        method:
+          "Address/point on Taxlots_CMap — assessed/land/bldg + SALE_PRICE/DOC_DATE sold-history deepen.",
+        disclaimer:
+          "Clackamas County assessed values and recorded document sale fields are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with Clackamas Assessment & Taxation.",
+        ownerName: null,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Clackamas taxlot request failed",
     };
   }
 }
@@ -29603,6 +29977,11 @@ async function lookupParcelTaxAdapters(input: {
     return lookupSkagitWa(input.lat, input.lng, input.address);
   }
 
+  // Remaining WA counties — statewide Current_Parcels extract by FIPS (VALUE_LAND+VALUE_BLDG)
+  if (input.regionCode === "WA") {
+    return lookupWaCurrentParcelsFips(input.lat, input.lng, input.address, county);
+  }
+
   // Marion OR (Salem) — distinct from Marion IN (Indianapolis); Metro RLIS does not cover Salem
   const marionOrHint =
     input.regionCode === "OR" &&
@@ -29617,6 +29996,30 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 45.15));
   if (marionOrHint) {
     return lookupMarionOr(input.lat, input.lng, input.address);
+  }
+
+  const clackamasOrHint =
+    input.regionCode === "OR" &&
+    (county.includes("CLACKAMAS") ||
+      addr.includes("OREGON CITY") ||
+      addr.includes("MILWAUKIE") ||
+      addr.includes("LAKE OSWEGO") ||
+      addr.includes("WEST LINN") ||
+      addr.includes("HAPPY VALLEY") ||
+      addr.includes("CANBY") ||
+      addr.includes("MOLALLA") ||
+      addr.includes("SANDY") ||
+      /\b9704[5]\b/.test(addr) ||
+      /\b9701[5]\b/.test(addr) ||
+      /\b9703[45]\b/.test(addr) ||
+      /\b9706[78]\b/.test(addr) ||
+      /\b9708[6]\b/.test(addr) ||
+      (input.lng >= -122.85 &&
+        input.lng <= -121.9 &&
+        input.lat >= 45.0 &&
+        input.lat <= 45.45));
+  if (clackamasOrHint) {
+    return lookupClackamasOr(input.lat, input.lng, input.address);
   }
 
   const multnomahHint =
