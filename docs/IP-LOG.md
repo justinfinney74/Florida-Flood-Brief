@@ -2732,3 +2732,18 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Coastal/Hill Country CADs + Montgomery MD sales
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMatagorda`/`Calhoun`/`Wilson`/`Atascosa`/`Bandera`/`Kendall` TxCad; `lookupMontgomeryMd` (before MD iMAP) |
+
+### Data-sourcing methods
+- Matagorda (~37k) / Calhoun (~23k) / Wilson (~29k) / Atascosa (~35k) / Bandera (~33k) / Kendall (~32k) CAD WebServices — market + Deed_Date.
+- Jackson CAD probed: market null countywide — skipped.
+- Montgomery County MD Parcels (~282k): PREMISE_ADDR → OWNERS_NAME / LAND_ASSMT+IMPROV_ASSMT / SALES_PRICE / TRANSFER_DATE / LIBER-FOLIO (preferred over statewide iMAP for this county).
+
+### Premium / scoring
+No formula change.

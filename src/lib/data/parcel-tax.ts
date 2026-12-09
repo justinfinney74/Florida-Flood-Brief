@@ -1131,6 +1131,188 @@ async function queryMarylandImapByAddress(
   return ranked[0]?.attributes ?? null;
 }
 
+/** Montgomery County MD parcels — assessed + sale (prefer over statewide iMAP). */
+const MONTGOMERY_MD_PARCELS_URL =
+  "https://services7.arcgis.com/oAewSvIrZvtBAjYs/arcgis/rest/services/Montgomery_Parcels/FeatureServer/0/query";
+const MONTGOMERY_MD_OUT_FIELDS =
+  "ACCT,OWNERS_NAME,LEGAL_DESC,PREMISE_ADDR_HOUSENO,PREMISE_ADDR_DIRECTION,PREMISE_ADDR_STREET,PREMISE_ADDR_STREET_TYPE,PREMISE_ADDR_CITY,PREMISE_ADDR_ZIP,LAND_ASSMT,IMPROV_ASSMT,PREF_ASSMT,SALES_PRICE,TRANSFER_DATE,PARCEL_NO,LIBER,FOLIO,AZCODE_NAME";
+
+function montgomeryMdSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryMontgomeryMdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `PREMISE_ADDR_HOUSENO='${parts.num}' AND UPPER(PREMISE_ADDR_STREET) LIKE '%${stem}%'`;
+  const url = new URL(MONTGOMERY_MD_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MONTGOMERY_MD_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "IMPROV_ASSMT DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupMontgomeryMd(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Montgomery County MD Parcels (LAND_ASSMT / SALES_PRICE)";
+  try {
+    const attrs =
+      (await queryMontgomeryMdByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MONTGOMERY_MD_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Montgomery County MD parcel matched this address/point.",
+      };
+    }
+    const land = num(readAttr(attrs, "LAND_ASSMT"));
+    const impr = num(readAttr(attrs, "IMPROV_ASSMT"));
+    const assessed =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const market = assessed != null && assessed > 0 ? assessed : null;
+    const parcelId =
+      readAttr(attrs, "ACCT") != null
+        ? String(readAttr(attrs, "ACCT")).trim()
+        : readAttr(attrs, "PARCEL_NO") != null
+          ? String(readAttr(attrs, "PARCEL_NO")).trim()
+          : null;
+    const situs = (() => {
+      const n = readAttr(attrs, "PREMISE_ADDR_HOUSENO");
+      const st = readAttr(attrs, "PREMISE_ADDR_STREET");
+      if (n == null || st == null) return null;
+      const dir = readAttr(attrs, "PREMISE_ADDR_DIRECTION");
+      const typ = readAttr(attrs, "PREMISE_ADDR_STREET_TYPE");
+      const city = readAttr(attrs, "PREMISE_ADDR_CITY");
+      const zip = readAttr(attrs, "PREMISE_ADDR_ZIP");
+      const line = [
+        String(n).trim(),
+        dir != null ? String(dir).trim() : "",
+        String(st).replace(/\s+/g, " ").trim(),
+        typ != null ? String(typ).trim() : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      return `${line}${city != null ? `, ${String(city).trim()}` : ""}${zip != null ? ` ${String(zip).trim()}` : ""}, MD`;
+    })();
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "OWNERS_NAME") != null
+        ? String(readAttr(attrs, "OWNERS_NAME")).replace(/\s+/g, " ").trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LEGAL_DESC") != null
+        ? String(readAttr(attrs, "LEGAL_DESC")).replace(/\s+/g, " ").trim()
+        : null);
+    const saleDate = montgomeryMdSaleDate(readAttr(attrs, "TRANSFER_DATE"));
+    const sale = num(readAttr(attrs, "SALES_PRICE"));
+    const liber = readAttr(attrs, "LIBER");
+    const folio = readAttr(attrs, "FOLIO");
+    const deedRef =
+      liber || folio
+        ? `Liber ${liber != null ? String(liber) : "—"}/${folio != null ? String(folio) : "—"}`
+        : null;
+    const sales =
+      saleDate || (sale != null && sale > 0) || owner
+        ? [
+            {
+              id: "montgomery-md-sale",
+              dateLabel: saleDate,
+              amountUsd: sale != null && sale > 0 ? sale : null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef,
+              source: "Montgomery MD TRANSFER_DATE / SALES_PRICE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Montgomery",
+        regionCode: "MD",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improv $${impr?.toLocaleString() ?? "—"} (Montgomery LAND_ASSMT+IMPROV_ASSMT).`
+                : "Montgomery MD assessed total — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          readAttr(attrs, "AZCODE_NAME") != null
+            ? String(readAttr(attrs, "AZCODE_NAME")).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: liber != null ? String(liber) : null,
+        deedPage: folio != null ? String(folio) : null,
+        imapUrl: "https://www.montgomerycountymd.gov/",
+        imapLabel: parcelId
+          ? `Montgomery MD parcel ${parcelId}`
+          : "Montgomery County MD Property",
+        method:
+          "Address (PREMISE_ADDR_HOUSENO + STREET) then point query on Montgomery_Parcels (owner, assessed, sale/transfer).",
+        disclaimer:
+          "Montgomery MD assessed values and sales are educational public records — not a tax bill or listing price. Confirm on SDAT / county.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate || (sale != null && sale > 0) ? sales : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Montgomery MD parcel request failed",
+    };
+  }
+}
+
 async function lookupMarylandImap(
   lat: number,
   lng: number,
@@ -13602,6 +13784,138 @@ async function lookupWallerTxCad(
   });
 }
 
+async function lookupMatagordaTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Matagorda",
+    queryUrl:
+      "https://services7.arcgis.com/pOoGFPnvGO2DVZ5T/arcgis/rest/services/MatagordaCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Matagorda CAD WebService (TX)",
+    imapUrl: "https://www.matagordacad.org/",
+    imapLabel: "Matagorda Central Appraisal District",
+  });
+}
+
+async function lookupCalhounTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Calhoun",
+    queryUrl:
+      "https://services6.arcgis.com/nEraHEKblzwMBYQ3/arcgis/rest/services/CalhounCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Calhoun CAD WebService (TX)",
+    imapUrl: "https://www.calhouncad.org/",
+    imapLabel: "Calhoun Central Appraisal District",
+  });
+}
+
+async function lookupWilsonTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Wilson",
+    queryUrl:
+      "https://services6.arcgis.com/k8X7ZqKHDjdLxW50/arcgis/rest/services/WilsonCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Wilson CAD WebService (TX)",
+    imapUrl: "https://www.wilson-cad.org/",
+    imapLabel: "Wilson Central Appraisal District",
+  });
+}
+
+async function lookupAtascosaTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Atascosa",
+    queryUrl:
+      "https://services8.arcgis.com/q1dyPay4QViMab9g/arcgis/rest/services/AtascosaCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Atascosa CAD WebService (TX)",
+    imapUrl: "https://www.atascosacad.com/",
+    imapLabel: "Atascosa Central Appraisal District",
+  });
+}
+
+async function lookupBanderaTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Bandera",
+    queryUrl:
+      "https://services7.arcgis.com/ZbeB5GO8asJXJb2R/arcgis/rest/services/BanderaCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Bandera CAD WebService (TX)",
+    imapUrl: "https://www.banderacad.com/",
+    imapLabel: "Bandera Central Appraisal District",
+  });
+}
+
+async function lookupKendallTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Kendall",
+    queryUrl:
+      "https://services9.arcgis.com/AugxDVA2CqlsdRYC/arcgis/rest/services/KendallCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Kendall CAD WebService (TX)",
+    imapUrl: "https://www.kendallcad.org/",
+    imapLabel: "Kendall Central Appraisal District",
+  });
+}
+
 /** Bell CAD non-Public WebService (~169k) — Public mirror is empty; unlocks Temple/Belton/Killeen. */
 async function lookupBellTxCad(
   lat: number,
@@ -21591,6 +21905,25 @@ async function lookupParcelTaxAdapters(input: {
     return lookupSarasota(input.lat, input.lng, input.address);
   }
 
+  const montgomeryMdHint =
+    input.regionCode === "MD" &&
+    (county.includes("MONTGOMERY") ||
+      addr.includes("ROCKVILLE") ||
+      addr.includes("BETHESDA") ||
+      addr.includes("SILVER SPRING") ||
+      addr.includes("GERMANTOWN") ||
+      addr.includes("GAITHERSBURG") ||
+      addr.includes("POTOMAC") ||
+      /\b208[0-9]{2}\b/.test(addr) ||
+      /\b209[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -77.55 &&
+        input.lng <= -76.9 &&
+        input.lat >= 38.9 &&
+        input.lat <= 39.35));
+  if (montgomeryMdHint) {
+    return lookupMontgomeryMd(input.lat, input.lng, input.address);
+  }
+
   if (input.regionCode === "MD") {
     return lookupMarylandImap(input.lat, input.lng, input.address);
   }
@@ -23935,6 +24268,74 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 30.25);
     if (wallerTxHint) {
       return lookupWallerTxCad(input.lat, input.lng, input.address);
+    }
+    const matagordaTxHint =
+      county.includes("MATAGORDA") ||
+      (addr.includes("BAY CITY") && /\bTX\b/.test(addr)) ||
+      /\b77414\b/.test(addr) ||
+      (input.lng >= -96.3 &&
+        input.lng <= -95.7 &&
+        input.lat >= 28.55 &&
+        input.lat <= 29.05);
+    if (matagordaTxHint) {
+      return lookupMatagordaTxCad(input.lat, input.lng, input.address);
+    }
+    const calhounTxHint =
+      county.includes("CALHOUN") ||
+      (addr.includes("PORT LAVACA") && /\bTX\b/.test(addr)) ||
+      /\b77979\b/.test(addr) ||
+      (input.lng >= -96.8 &&
+        input.lng <= -96.4 &&
+        input.lat >= 28.35 &&
+        input.lat <= 28.7);
+    if (calhounTxHint) {
+      return lookupCalhounTxCad(input.lat, input.lng, input.address);
+    }
+    const wilsonTxHint =
+      county.includes("WILSON") ||
+      (addr.includes("FLORESVILLE") && /\bTX\b/.test(addr)) ||
+      /\b78114\b/.test(addr) ||
+      (input.lng >= -98.3 &&
+        input.lng <= -97.85 &&
+        input.lat >= 28.95 &&
+        input.lat <= 29.3);
+    if (wilsonTxHint) {
+      return lookupWilsonTxCad(input.lat, input.lng, input.address);
+    }
+    const atascosaTxHint =
+      county.includes("ATASCOSA") ||
+      (addr.includes("JOURDANTON") && /\bTX\b/.test(addr)) ||
+      (addr.includes("PLEASANTON") && /\bTX\b/.test(addr)) ||
+      /\b78026\b/.test(addr) ||
+      /\b78064\b/.test(addr) ||
+      (input.lng >= -98.75 &&
+        input.lng <= -98.3 &&
+        input.lat >= 28.7 &&
+        input.lat <= 29.1);
+    if (atascosaTxHint) {
+      return lookupAtascosaTxCad(input.lat, input.lng, input.address);
+    }
+    const banderaTxHint =
+      county.includes("BANDERA") ||
+      (addr.includes("BANDERA") && /\bTX\b/.test(addr)) ||
+      /\b78003\b/.test(addr) ||
+      (input.lng >= -99.3 &&
+        input.lng <= -98.85 &&
+        input.lat >= 29.55 &&
+        input.lat <= 29.9);
+    if (banderaTxHint) {
+      return lookupBanderaTxCad(input.lat, input.lng, input.address);
+    }
+    const kendallTxHint =
+      county.includes("KENDALL") ||
+      (addr.includes("BOERNE") && /\bTX\b/.test(addr)) ||
+      /\b78006\b/.test(addr) ||
+      (input.lng >= -98.9 &&
+        input.lng <= -98.55 &&
+        input.lat >= 29.7 &&
+        input.lat <= 30.0);
+    if (kendallTxHint) {
+      return lookupKendallTxCad(input.lat, input.lng, input.address);
     }
   }
 
