@@ -10984,6 +10984,372 @@ async function lookupEllisTx(
 }
 
 
+
+async function lookupNuecesTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Nueces County Parcels (ArcGIS Online) + NuecesCADWebService fallback";
+  const parcelsUrl =
+    "https://services.arcgis.com/QiFO0pStAs0GCOKW/arcgis/rest/services/Nueces_County_Parcels/FeatureServer/0/query";
+  const cadUrl =
+    "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/NuecesCADWebService/FeatureServer/0/query";
+  try {
+    const parts = parseStreetParts(address);
+    let attrs: Record<string, unknown> | null = null;
+    if (parts) {
+      const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+      const where = `UPPER(situs_disp) LIKE '${parts.num} %${stem}%'`;
+      const url = new URL(parcelsUrl);
+      url.searchParams.set("where", where);
+      url.searchParams.set(
+        "outFields",
+        "PROP_ID,file_as_na,legal_desc,market,assessed_v,sl_price,sl_dt,situs_disp,deed_num,legal_acre,prop_val_y",
+      );
+      url.searchParams.set("returnGeometry", "false");
+      url.searchParams.set("resultRecordCount", "8");
+      url.searchParams.set("orderByFields", "market DESC");
+      url.searchParams.set("f", "json");
+      const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{ attributes: Record<string, unknown> }>;
+        };
+        attrs = json.features?.[0]?.attributes ?? null;
+      }
+    }
+    if (!attrs) {
+      attrs =
+        (await queryArcGisPoint<Record<string, unknown>>(parcelsUrl, lat, lng)) ||
+        null;
+    }
+    // Fallback to standard CAD webservice when County_Parcels misses.
+    if (!attrs) {
+      return lookupTxCadMarketCounty({
+        lat,
+        lng,
+        address,
+        county: "Nueces",
+        queryUrl: cadUrl,
+        outFields:
+          "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+        streetField: "situs_street",
+        ownerField: "file_as_name",
+        source: "NuecesCADWebService (public)",
+        imapUrl: "https://www.nuecescad.net/",
+        imapLabel: "Nueces Central Appraisal District",
+      });
+    }
+    const market = num(readAttr(attrs, "market"));
+    const assessed = num(readAttr(attrs, "assessed_v"));
+    const saleRaw = num(readAttr(attrs, "sl_price"));
+    // Multi-parcel portfolio sales can be orders of magnitude above single-parcel market.
+    const saleAmount =
+      saleRaw != null &&
+      saleRaw > 100 &&
+      (market == null || market <= 0 || saleRaw <= market * 20)
+        ? saleRaw
+        : null;
+    const saleDate = txCadDeedDate(readAttr(attrs, "sl_dt"));
+    const parcelId =
+      readAttr(attrs, "PROP_ID") != null
+        ? String(readAttr(attrs, "PROP_ID")).trim()
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "file_as_na") != null
+        ? String(readAttr(attrs, "file_as_na")).replace(/\s+/g, " ").trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "legal_desc") != null
+        ? String(readAttr(attrs, "legal_desc")).trim()
+        : null);
+    const situs =
+      readAttr(attrs, "situs_disp") != null
+        ? String(readAttr(attrs, "situs_disp")).replace(/\s+/g, " ").trim()
+        : null;
+    const deedNum = readAttr(attrs, "deed_num");
+    const sales =
+      saleDate || saleAmount != null || deedNum != null
+        ? [
+            {
+              id: "nueces-sale",
+              dateLabel: saleDate,
+              amountUsd: saleAmount,
+              grantor: null as null,
+              grantee: owner,
+              deedRef:
+                deedNum != null && String(deedNum).trim()
+                  ? String(deedNum).trim()
+                  : null,
+              source:
+                saleAmount == null && saleRaw != null && saleRaw > 0
+                  ? "Nueces sl_price/sl_dt (amount looks multi-parcel; date retained)"
+                  : "Nueces County Parcels sl_price / sl_dt / deed_num",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Nueces",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessed != null && assessed > 0
+            ? assessed
+            : market != null && market > 0
+              ? market
+              : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: num(readAttr(attrs, "prop_val_y")),
+        history: [
+          {
+            year: num(readAttr(attrs, "prop_val_y")),
+            assessedUsd:
+              assessed != null && assessed > 0
+                ? assessed
+                : market != null && market > 0
+                  ? market
+                  : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note: "Nueces market/assessed — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "legal_acre")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleAmount,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.nuecescad.net/",
+        imapLabel: parcelId
+          ? `Nueces CAD (prop ${parcelId})`
+          : "Nueces Central Appraisal District",
+        method:
+          "Address on Nueces_County_Parcels (situs_disp, market, sl_price/sl_dt); CAD WebService fallback.",
+        disclaimer:
+          "Nueces values and sale fields are educational public records — some sl_price rows are multi-parcel. Confirm on Nueces CAD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "nueces-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Nueces file_as_na",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Nueces parcel request failed",
+    };
+  }
+}
+
+async function lookupKlebergTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Kleberg",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/KlebergCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Kleberg CAD WebService",
+    imapUrl: "https://www.klebergcad.org/",
+    imapLabel: "Kleberg Central Appraisal District",
+  });
+}
+
+async function lookupGreggTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Gregg",
+    queryUrl:
+      "https://services7.arcgis.com/GGLRLGImTaR7VQAH/arcgis/rest/services/GreggCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Gregg CAD WebService",
+    imapUrl: "https://www.gcad.org/",
+    imapLabel: "Gregg Central Appraisal District",
+  });
+}
+
+async function lookupMidlandTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Midland",
+    queryUrl:
+      "https://services5.arcgis.com/1pOc2HE5GDuzMESK/arcgis/rest/services/MidlandCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Midland CAD WebService",
+    imapUrl: "https://www.midlandcad.org/",
+    imapLabel: "Midland Central Appraisal District",
+  });
+}
+
+async function lookupMedinaTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Medina",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/MedinaCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Medina CAD WebService",
+    imapUrl: "https://www.medinacad.org/",
+    imapLabel: "Medina Central Appraisal District",
+  });
+}
+
+async function lookupKerrTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Kerr",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/KerrCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Kerr CAD WebService",
+    imapUrl: "https://www.kerrcad.org/",
+    imapLabel: "Kerr Central Appraisal District",
+  });
+}
+
+async function lookupWhartonTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Wharton",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/WhartonCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Wharton CAD WebService",
+    imapUrl: "https://www.whartoncad.net/",
+    imapLabel: "Wharton Central Appraisal District",
+  });
+}
+
+async function lookupParkerTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Parker",
+    queryUrl:
+      "https://services.arcgis.com/79g1H99xInKSRRK3/arcgis/rest/services/ParkerCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Parker CAD WebService",
+    imapUrl: "https://www.parkercad.org/",
+    imapLabel: "Parker Central Appraisal District",
+  });
+}
+
+async function lookupHuntTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Hunt",
+    queryUrl:
+      "https://services3.arcgis.com/GIIiqmeq0npieHV9/arcgis/rest/services/HuntCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Hunt CAD WebService",
+    imapUrl: "https://www.hunt-cad.org/",
+    imapLabel: "Hunt Central Appraisal District",
+  });
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -18664,6 +19030,128 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 32.55);
     if (ellisHint) {
       return lookupEllisTx(input.lat, input.lng, input.address);
+    }
+    const klebergHint =
+      county.includes("KLEBERG") ||
+      addr.includes("KINGSVILLE") ||
+      addr.includes("RIVIERA") ||
+      /\b7836[3]\b/.test(addr) ||
+      /\b7837[9]\b/.test(addr) ||
+      (input.lng >= -98.05 &&
+        input.lng <= -97.4 &&
+        input.lat >= 27.3 &&
+        input.lat <= 27.6);
+    if (klebergHint) {
+      return lookupKlebergTx(input.lat, input.lng, input.address);
+    }
+    const nuecesHint =
+      county.includes("NUECES") ||
+      addr.includes("CORPUS CHRISTI") ||
+      addr.includes("PORT ARANSAS") ||
+      addr.includes("ROBSTOWN") ||
+      addr.includes("FLOUR BLUFF") ||
+      /\b784[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -97.75 &&
+        input.lng <= -97.15 &&
+        input.lat >= 27.55 &&
+        input.lat <= 27.95);
+    if (nuecesHint) {
+      return lookupNuecesTx(input.lat, input.lng, input.address);
+    }
+    const greggHint =
+      county.includes("GREGG") ||
+      addr.includes("LONGVIEW") ||
+      addr.includes("KILGORE") ||
+      addr.includes("GLADEWATER") ||
+      /\b7560[1-7]\b/.test(addr) ||
+      /\b7566[2]\b/.test(addr) ||
+      (input.lng >= -94.95 &&
+        input.lng <= -94.6 &&
+        input.lat >= 32.35 &&
+        input.lat <= 32.6);
+    if (greggHint) {
+      return lookupGreggTx(input.lat, input.lng, input.address);
+    }
+    const midlandHint =
+      county.includes("MIDLAND") ||
+      addr.includes("MIDLAND") ||
+      /\b7970[1-7]\b/.test(addr) ||
+      (input.lng >= -102.25 &&
+        input.lng <= -101.85 &&
+        input.lat >= 31.85 &&
+        input.lat <= 32.1);
+    if (midlandHint) {
+      return lookupMidlandTx(input.lat, input.lng, input.address);
+    }
+    const medinaHint =
+      county.includes("MEDINA") ||
+      addr.includes("HONDO") ||
+      addr.includes("CASTROVILLE") ||
+      addr.includes("DEVINE") ||
+      /\b7886[1]\b/.test(addr) ||
+      /\b7800[9]\b/.test(addr) ||
+      /\b7801[6]\b/.test(addr) ||
+      (input.lng >= -99.4 &&
+        input.lng <= -98.7 &&
+        input.lat >= 29.1 &&
+        input.lat <= 29.55);
+    if (medinaHint) {
+      return lookupMedinaTx(input.lat, input.lng, input.address);
+    }
+    const kerrHint =
+      county.includes("KERR") ||
+      addr.includes("KERRVILLE") ||
+      addr.includes("INGRAM") ||
+      /\b7802[8]\b/.test(addr) ||
+      /\b7802[5]\b/.test(addr) ||
+      (input.lng >= -99.45 &&
+        input.lng <= -99.0 &&
+        input.lat >= 29.85 &&
+        input.lat <= 30.15);
+    if (kerrHint) {
+      return lookupKerrTx(input.lat, input.lng, input.address);
+    }
+    const whartonHint =
+      county.includes("WHARTON") ||
+      addr.includes("WHARTON") ||
+      addr.includes("EL CAMPO") ||
+      /\b7748[8]\b/.test(addr) ||
+      /\b7743[7]\b/.test(addr) ||
+      (input.lng >= -96.5 &&
+        input.lng <= -96.0 &&
+        input.lat >= 29.1 &&
+        input.lat <= 29.5);
+    if (whartonHint) {
+      return lookupWhartonTx(input.lat, input.lng, input.address);
+    }
+    const parkerHint =
+      county.includes("PARKER") ||
+      addr.includes("WEATHERFORD") ||
+      addr.includes("ALEDO") ||
+      addr.includes("SPRINGTOWN") ||
+      /\b7608[6-8]\b/.test(addr) ||
+      /\b7600[8]\b/.test(addr) ||
+      (input.lng >= -98.05 &&
+        input.lng <= -97.55 &&
+        input.lat >= 32.55 &&
+        input.lat <= 32.95);
+    if (parkerHint) {
+      return lookupParkerTx(input.lat, input.lng, input.address);
+    }
+    const huntHint =
+      county.includes("HUNT") ||
+      addr.includes("GREENVILLE") ||
+      addr.includes("COMMERCE") ||
+      addr.includes("QUINLAN") ||
+      /\b7540[1-2]\b/.test(addr) ||
+      /\b7542[8]\b/.test(addr) ||
+      /\b7547[4]\b/.test(addr) ||
+      (input.lng >= -96.35 &&
+        input.lng <= -95.85 &&
+        input.lat >= 32.9 &&
+        input.lat <= 33.3);
+    if (huntHint) {
+      return lookupHuntTx(input.lat, input.lng, input.address);
     }
   }
 

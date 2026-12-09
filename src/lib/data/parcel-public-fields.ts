@@ -40,6 +40,7 @@ const OWNER_KEYS = [
   "MAIL_NAME",
   "MAILNAME",
   "file_as_name",
+  "file_as_na",
   "A2OWNAME",
   "NAMEREAL",
   "ownersname",

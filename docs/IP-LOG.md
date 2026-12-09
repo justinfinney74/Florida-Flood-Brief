@@ -2399,3 +2399,20 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Nueces unlock + TX CAD county batch
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupNuecesTx`; `lookupGreggTx`, `lookupMidlandTx`, `lookupParkerTx`, `lookupHuntTx`, `lookupKlebergTx`, `lookupMedinaTx`, `lookupKerrTx`, `lookupWhartonTx`; TX routing |
+| `src/lib/data/parcel-public-fields.ts` | Added `file_as_na` owner key |
+
+### Data-sourcing methods
+- Nueces primary: ArcGIS Online `Nueces_County_Parcels` — situs_disp address, market/assessed_v, sl_price/sl_dt/deed_num (suppress amount when >20× market as multi-parcel). Fallback: `NuecesCADWebService`.
+- Gregg/Midland/Parker/Hunt: county CAD WebService FeatureServers (file_as_name/market/Deed_Date).
+- Kleberg/Medina/Kerr/Wharton: j94FvPaik4etwHFk CAD WebService family (same schema).
+- Roadblocks: BellCADWebService_Public count=0; JohnsonCADWebService geometry-only blank attrs — not shipped.
+
+### Premium / scoring
+No formula change.
