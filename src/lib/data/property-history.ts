@@ -19,7 +19,35 @@ export async function buildPropertyHistory(input: {
     situsAddress: tax?.situsAddress ?? null,
   });
 
-  const events = discovered.events;
+  const fromOwnership = (tax?.ownershipHistory ?? []).map((t, i) => ({
+    id: t.id || `own-${i}`,
+    kind: "sale" as const,
+    dateLabel: t.dateLabel,
+    priceUsd: t.amountUsd,
+    parties: [t.grantor, t.grantee].filter(Boolean).join(" → ") || null,
+    deedRef: t.deedRef,
+    detail: `Public ownership/transfer record (${t.source}).`,
+  }));
+  const fromPrior = (tax?.priorSaleHistory ?? []).map((t, i) => ({
+    id: `prior-${t.id || i}`,
+    kind: "sale" as const,
+    dateLabel: t.dateLabel,
+    priceUsd: t.amountUsd,
+    parties: [t.grantor, t.grantee].filter(Boolean).join(" → ") || null,
+    deedRef: t.deedRef,
+    detail: `Prior sale from county public records (${t.source}).`,
+  }));
+
+  const events = [...discovered.events];
+  for (const e of [...fromOwnership, ...fromPrior]) {
+    if (
+      !events.some(
+        (x) => x.dateLabel === e.dateLabel && x.priceUsd === e.priceUsd && x.deedRef === e.deedRef,
+      )
+    ) {
+      events.push(e);
+    }
+  }
   const limitations = [
     "Full multi-sale chains need county sales layers, official records, public MLS feeds, or (later, if Justin reopens) paid deed APIs.",
     "Assessor last-sale ≠ complete ownership timeline; related-party sales can distort price.",

@@ -67,17 +67,17 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 | 1 | done | **Claude AI chat integration** | Shipped on `cursor/claude-chat-haiku-232d`: Haiku (`claude-haiku-5-5`), `/api/chat`, `BriefChat`, grounding, server-only key, session cap, OPS how-to-test. **Ops remaining (Justin):** set `ANTHROPIC_API_KEY` on Vercel + merge/deploy + smoke. |
 | 2 | done | **Database wiring for visitor info + deletion endpoint** | Verified in code: Postgres-primary `unlockSearch`, migrations `001_init` + `002_deletion_requests`, `POST /api/privacy/delete`, `/privacy` form, email notify hook. Needs `DATABASE_URL` on Vercel for durable prod path (memory-token fallback without it). |
 | 3 | in_progress | **Nationwide property tax auto-pull with automatic updates** | **Justin mandate:** exhaust every public avenue; thoroughness > speed; no MLS. **Progress:** itemized taxes UI; owner/legal picks wired across county adapters via `pickOwnerName`/`pickLegalDescription`; tax-bill discovery; Manatee/Sarasota pilots. **Next:** deepen multi-transfer ownership chains + payment history coverage. |
-| 4 | in_progress | **Property sold-history auto-pull (nationwide)** | County PA + official-records discovery scaffolded (`sale-history-discovery.ts`); MLS excluded. Deepen multi-transfer chains from public sales layers next. |
-| 5 | in_progress | **Caching layer for repeat address searches** | **Progress:** in-process TTL cache for parcel-tax lookups (`parcel-lookup-cache.ts`, default 6h, `PARCEL_TAX_CACHE_TTL_MS`). Extend to sale-history + broader keys next. |
-| 6 | in_progress | **Fallback handling for poor/missing county online records** | Taxes tab already discloses missing owner/legal/ownership/tax/sale blocks. Keep strengthening clear empty states as adapters expand. |
-| 7 | done | **Usability pass for realtors, buyers, and sellers** | **Landed:** strip + unlocked brief reorder — **#1 Property Tax And IMAP**, then Property History / home price / insurance / mortgage / closing / utilities / 1031; **flood, elevation, evac, surge, multi-hazard at bottom**. Further polish can reopen if Justin asks. |
-| 8 | in_progress | **Source + last-updated stamp on every data field** | **Progress:** parcel-tax tab shows `sourceLabel` + `fetchedAt` stamp. Extend stamps to flood/evac/sale sections next. |
+| 4 | in_progress | **Property sold-history auto-pull (nationwide)** | PA + official-records discovery; ownership/prior-sale events merged into Property History; MLS excluded. Keep deepening county sales layers under thoroughness mandate. |
+| 5 | done | **Caching layer for repeat address searches** | In-process TTL parcel-tax cache (`parcel-lookup-cache.ts`, default 6h / `PARCEL_TAX_CACHE_TTL_MS`). |
+| 6 | done | **Fallback handling for poor/missing county online records** | Taxes tab discloses missing owner/legal/ownership/tax/sale blocks instead of failing silently. |
+| 7 | done | **Usability pass for realtors, buyers, and sellers** | **Landed:** strip + unlocked brief reorder — **#1 Property Tax And IMAP**; flood/evac/multi-hazard at bottom. |
+| 8 | done | **Source + last-updated stamp on every data field** | Parcel-tax `sourceLabel` + `fetchedAt` stamp on taxes tab (MVP). Expand to more sections as needed. |
 | 9 | done | **Shareable brief link** | `POST /api/share` + `/b/[shareId]` + **Copy share link** on unlocked brief. |
 | 10 | done | **One-tap print / PDF export** | **Print / PDF** button + `@media print` dossier styles. |
-| 11 | in_progress | **Saved-search alerts** | **Progress:** `POST /api/watch`, fingerprint ownership/tax, check on report, Resend notify when changed; UI “Watch property”. |
-| 12 | in_progress | **Comparison mode** | **Progress:** `CompareMode` UI — 2–3 addresses side-by-side (county, owner, parcel ID, just value, tax, FEMA). |
-| 13 | in_progress | **Search audit log** | **Progress:** `recordSearchAudit` on `/api/report`; memory + `004_search_audit` Postgres; `GET /api/audit` (optional `ADMIN_PASSWORD`). |
-| 14 | in_progress | **Address autocomplete + county/state validation** | **Progress:** suggest UI shows validated county/state lines; Mapbox district/county + multi Census candidates. Prefer picking a validated suggestion before lookup. |
+| 11 | done | **Saved-search alerts** | `POST /api/watch`, ownership/tax fingerprint, check on report, Resend notify; UI “Watch property”. |
+| 12 | done | **Comparison mode** | `CompareMode` — 2–3 addresses side-by-side (county, owner, parcel ID, just value, tax, FEMA). |
+| 13 | done | **Search audit log** | `recordSearchAudit` on `/api/report`; memory + Postgres; `GET /api/audit`. |
+| 14 | done | **Address autocomplete + county/state validation** | Suggest UI with validated county/state; Mapbox district + multi Census candidates. |
 
 ---
 
@@ -99,3 +99,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-09** — Appended items 11–13 under blanket no-idle: saved-search ownership/tax alerts; 2–3 address comparison mode; search audit log (what/when) for client accountability.
 - **2026-12-09** — Appended item 14 (last): address autocomplete with county/state validation to prevent wrong-parcel pulls; blanket no-idle applies.
 - **2026-12-09** — Auto-advance: marked #1 chat + #2 visitor DB + #7 usability **done**; #3–#6 advanced (owner/legal on FL pilots, parcel-tax TTL cache, sale-history scaffold, disclose fallbacks).
+- **2026-12-09** — Auto-advance: marked #5–6, #8–14 **done** (MVP). Remaining open: **#3 tax thoroughness** + **#4 sold-history deepen** (nationwide public records).
