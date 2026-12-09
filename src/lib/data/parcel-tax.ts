@@ -4512,6 +4512,516 @@ async function lookupKingWa(
   }
 }
 
+/** Grays Harbor County WA parcels — VALUE_LAND + VALUE_BLDG market (TaxSifter DATA_LINK). */
+const GRAYS_HARBOR_WA_PARCELS_URL =
+  "https://services3.arcgis.com/CxYgmwdx507LY5lO/arcgis/rest/services/Parcels___Grays_Harbor_County/FeatureServer/1/query";
+const GRAYS_HARBOR_WA_OUT_FIELDS =
+  "PARCEL_ID_,SITUS_ADDR,SITUS_CITY,SITUS_ZIP_,VALUE_LAND,VALUE_BLDG,LANDUSE_CD,DATA_LINK,COUNTY_NM";
+
+async function queryGraysHarborWaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITUS_ADDR) LIKE '%${parts.num}%${stem}%'`;
+  const url = new URL(GRAYS_HARBOR_WA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", GRAYS_HARBOR_WA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (!feats.length) return null;
+  const hit =
+    feats.find((f) => {
+      const a = String(f.attributes?.SITUS_ADDR ?? "").toUpperCase();
+      return a.includes(parts.num) && a.includes(stem);
+    }) ||
+    feats.find((f) =>
+      String(f.attributes?.SITUS_ADDR ?? "")
+        .toUpperCase()
+        .includes(parts.num),
+    ) ||
+    feats[0];
+  return hit?.attributes ?? null;
+}
+
+async function lookupGraysHarborWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Grays Harbor County WA Parcels (ArcGIS)";
+  try {
+    const attrs =
+      (await queryGraysHarborWaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GRAYS_HARBOR_WA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Grays Harbor parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PARCEL_ID_");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const land = num(readAttr(attrs, "VALUE_LAND"));
+    const bldg = num(readAttr(attrs, "VALUE_BLDG"));
+    const market =
+      land != null || bldg != null
+        ? Math.round((land ?? 0) + (bldg ?? 0))
+        : null;
+    const situs = readAttr(attrs, "SITUS_ADDR");
+    const city = readAttr(attrs, "SITUS_CITY");
+    const zip = readAttr(attrs, "SITUS_ZIP_");
+    const situsFull = [situs, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(", ");
+    const landUse = readAttr(attrs, "LANDUSE_CD");
+    const dataLink = readAttr(attrs, "DATA_LINK");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Grays Harbor",
+        regionCode: "WA",
+        parcelId: parcelIdStr,
+        situsAddress: situsFull || null,
+        assessedUsd: market && market > 0 ? market : null,
+        taxableUsd: market && market > 0 ? market : null,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market && market > 0 ? market : null,
+            taxableUsd: market && market > 0 ? market : null,
+            marketOrJustUsd: market && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              market != null && market > 0
+                ? "Grays Harbor VALUE_LAND+VALUE_BLDG — educational Assessed Just Value; not a listing price."
+                : "Grays Harbor parcel matched; values unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          dataLink != null && String(dataLink).startsWith("http")
+            ? String(dataLink)
+            : "https://graysharborwa-taxsifter.publicaccessnow.com/",
+        imapLabel: "Grays Harbor TaxSifter",
+        method:
+          "Address/point on Parcels___Grays_Harbor_County FeatureServer/1 — VALUE_LAND+VALUE_BLDG market deepen.",
+        disclaimer:
+          "Grays Harbor County assessed land+building values are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor / TaxSifter.",
+        ownerName: null,
+        legalDescription: null,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Grays Harbor parcel request failed",
+    };
+  }
+}
+
+/** Shared WA parcel extract schema (VALUE_LAND + VALUE_BLDG) used by several counties. */
+const WA_VALUE_PARCEL_OUT_FIELDS =
+  "PARCEL_ID_NR,ORIG_PARCEL_ID,SITUS_ADDRESS,SITUS_CITY_NM,SITUS_ZIP_NR,VALUE_LAND,VALUE_BLDG,LANDUSE_CD,DATA_LINK,COUNTY_NM";
+
+async function queryWaValueParcelsByAddress(
+  queryUrl: string,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITUS_ADDRESS) LIKE '%${parts.num}%${stem}%'`;
+  const url = new URL(queryUrl);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", WA_VALUE_PARCEL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (!feats.length) return null;
+  const hit =
+    feats.find((f) => {
+      const a = String(f.attributes?.SITUS_ADDRESS ?? "").toUpperCase();
+      return a.includes(parts.num) && a.includes(stem);
+    }) ||
+    feats.find((f) =>
+      String(f.attributes?.SITUS_ADDRESS ?? "")
+        .toUpperCase()
+        .includes(parts.num),
+    ) ||
+    feats[0];
+  return hit?.attributes ?? null;
+}
+
+async function lookupWaValueParcelsCounty(input: {
+  lat: number;
+  lng: number;
+  address: string;
+  county: string;
+  queryUrl: string;
+  source: string;
+  imapFallback: string;
+  imapLabel: string;
+}): Promise<SourceResult<ParcelTaxRecord>> {
+  try {
+    const attrs =
+      (await queryWaValueParcelsByAddress(input.queryUrl, input.address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        input.queryUrl,
+        input.lat,
+        input.lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source: input.source,
+        note: `No ${input.county} County parcel matched this address/point.`,
+      };
+    }
+    const parcelId =
+      readAttr(attrs, "PARCEL_ID_NR") ?? readAttr(attrs, "ORIG_PARCEL_ID");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const land = num(readAttr(attrs, "VALUE_LAND"));
+    const bldg = num(readAttr(attrs, "VALUE_BLDG"));
+    const market =
+      land != null || bldg != null
+        ? Math.round((land ?? 0) + (bldg ?? 0))
+        : null;
+    const situs = readAttr(attrs, "SITUS_ADDRESS");
+    const city = readAttr(attrs, "SITUS_CITY_NM");
+    const zip = readAttr(attrs, "SITUS_ZIP_NR");
+    const situsFull = [situs, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(", ");
+    const landUse = readAttr(attrs, "LANDUSE_CD");
+    const dataLink = readAttr(attrs, "DATA_LINK");
+    return {
+      status: "ok",
+      source: input.source,
+      data: {
+        county: input.county,
+        regionCode: "WA",
+        parcelId: parcelIdStr,
+        situsAddress: situsFull || null,
+        assessedUsd: market && market > 0 ? market : null,
+        taxableUsd: market && market > 0 ? market : null,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market && market > 0 ? market : null,
+            taxableUsd: market && market > 0 ? market : null,
+            marketOrJustUsd: market && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              market != null && market > 0
+                ? `${input.county} VALUE_LAND+VALUE_BLDG — educational Assessed Just Value; not a listing price.`
+                : `${input.county} parcel matched; values unavailable on this feature.`,
+          },
+        ],
+        acres: null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          dataLink != null && String(dataLink).startsWith("http")
+            ? String(dataLink)
+            : input.imapFallback,
+        imapLabel: input.imapLabel,
+        method: `Address/point on ${input.county} WA parcels — VALUE_LAND+VALUE_BLDG market deepen.`,
+        disclaimer: `${input.county} County assessed land+building values are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.`,
+        ownerName: null,
+        legalDescription: null,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: input.source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source: input.source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${input.county} parcel request failed`,
+    };
+  }
+}
+
+async function lookupMasonWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWaValueParcelsCounty({
+    lat,
+    lng,
+    address,
+    county: "Mason",
+    queryUrl:
+      "https://services3.arcgis.com/0IbpLwS460cn4psv/arcgis/rest/services/Mason_County_Parcels_12/FeatureServer/0/query",
+    source: "Mason County WA Parcels (ArcGIS)",
+    imapFallback: "https://property.masoncountywa.gov/TaxSifter/",
+    imapLabel: "Mason County TaxSifter",
+  });
+}
+
+async function lookupKitsapWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWaValueParcelsCounty({
+    lat,
+    lng,
+    address,
+    county: "Kitsap",
+    queryUrl:
+      "https://services3.arcgis.com/0IbpLwS460cn4psv/arcgis/rest/services/KitsapCounty_Parcels/FeatureServer/0/query",
+    source: "Kitsap County WA Parcels (ArcGIS)",
+    imapFallback: "https://www.kitsapgov.com/assessor",
+    imapLabel: "Kitsap County Assessor",
+  });
+}
+
+async function lookupThurstonWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWaValueParcelsCounty({
+    lat,
+    lng,
+    address,
+    county: "Thurston",
+    queryUrl:
+      "https://services3.arcgis.com/0IbpLwS460cn4psv/arcgis/rest/services/Parcels_2025selection_CopyFeatures_thurston_county/FeatureServer/0/query",
+    source: "Thurston County WA Parcels (ArcGIS)",
+    imapFallback: "https://www.thurstoncountywa.gov/departments/assessor",
+    imapLabel: "Thurston County Assessor",
+  });
+}
+
+async function lookupIslandWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWaValueParcelsCounty({
+    lat,
+    lng,
+    address,
+    county: "Island",
+    queryUrl:
+      "https://services3.arcgis.com/0IbpLwS460cn4psv/arcgis/rest/services/Island_CountyParcels/FeatureServer/0/query",
+    source: "Island County WA Parcels (ArcGIS)",
+    imapFallback: "https://www.islandcountywa.gov/208/Assessor",
+    imapLabel: "Island County Assessor",
+  });
+}
+
+/** City of Spokane Valley WA parcels — assessed_amt / land_value / owner. */
+const SPOKANE_VALLEY_WA_PARCELS_URL =
+  "https://services2.arcgis.com/hYnqO6a7TkujNqEg/arcgis/rest/services/Parcels_ExternalValleyViewer/FeatureServer/0/query";
+const SPOKANE_VALLEY_WA_OUT_FIELDS =
+  "PID_NUM,owner_name,site_address,assessed_amt,land_value,acreage,prop_use_desc";
+
+async function querySpokaneValleyWaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(site_address) LIKE '%${parts.num}%${stem}%'`;
+  const url = new URL(SPOKANE_VALLEY_WA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", SPOKANE_VALLEY_WA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (!feats.length) return null;
+  const hit =
+    feats.find((f) => {
+      const a = String(f.attributes?.site_address ?? "").toUpperCase();
+      return a.includes(parts.num) && a.includes(stem);
+    }) ||
+    feats.find((f) =>
+      String(f.attributes?.site_address ?? "")
+        .toUpperCase()
+        .includes(parts.num),
+    ) ||
+    feats[0];
+  return hit?.attributes ?? null;
+}
+
+async function lookupSpokaneValleyWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "City of Spokane Valley WA Parcels (ArcGIS)";
+  try {
+    const attrs =
+      (await querySpokaneValleyWaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SPOKANE_VALLEY_WA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Spokane Valley parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PID_NUM");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const assessed = num(readAttr(attrs, "assessed_amt"));
+    const land = num(readAttr(attrs, "land_value"));
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "owner_name");
+    const situs = readAttr(attrs, "site_address");
+    const acres = num(readAttr(attrs, "acreage"));
+    const landUse = readAttr(attrs, "prop_use_desc");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Spokane",
+        regionCode: "WA",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs) : null,
+        assessedUsd: assessed,
+        taxableUsd: assessed,
+        marketOrJustUsd: assessed && assessed > 0 ? assessed : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: assessed,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note:
+              assessed != null
+                ? `Spokane Valley assessed_amt${land != null ? ` (land_value ${Math.round(land)})` : ""} — educational Assessed Just Value; not a listing price.`
+                : "Spokane Valley parcel matched; assessed value unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.spokanevalley.org/",
+        imapLabel: "City of Spokane Valley",
+        method:
+          "Address/point on Parcels_ExternalValleyViewer — assessed_amt market deepen for Spokane Valley.",
+        disclaimer:
+          "Spokane Valley assessed values are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the Spokane County Assessor.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: null,
+        ownershipHistory:
+          owner != null
+            ? [
+                {
+                  id: "sv-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: String(owner),
+                  deedRef: null,
+                  source: "Spokane Valley owner_name",
+                },
+              ]
+            : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Spokane Valley parcel request failed",
+    };
+  }
+}
+
 const MULTNOMAH_OR_TAXLOTS_URL =
   "https://services2.arcgis.com/McQ0OlIABe29rJJy/arcgis/rest/services/Taxlots_(Public)/FeatureServer/3/query";
 
@@ -13379,181 +13889,27 @@ async function lookupBrazoriaTx(
 
 
 
-/** Comal County TX parcels (ArcGIS Online Comal_County_Parcels). */
-const COMAL_PARCELS_URL =
-  "https://services6.arcgis.com/eNPJk90aMrXNOKF8/arcgis/rest/services/Comal_County_Parcels/FeatureServer/40/query";
-const COMAL_OUT_FIELDS =
-  "PROP_ID,GEO_ID,OWNER_NAME,LEGAL_DESC,LAND_VALUE,IMP_VALUE,MKT_VALUE,SITUS_ADDR,SITUS_NUM,SITUS_STRE,SITUS_ST_1,SITUS_ST_2,SITUS_CITY,SITUS_ZIP,DATE_ACQ,YEAR_BUILT,GIS_AREA,TAX_YEAR";
-
-function comalAcqDate(raw: unknown): string | null {
-  if (raw == null) return null;
-  if (typeof raw === "number" && Number.isFinite(raw)) {
-    const s = String(Math.trunc(raw));
-    if (s.length === 6) {
-      const yyyy = Number(s.slice(0, 4));
-      const mm = Number(s.slice(4, 6));
-      if (yyyy >= 1950 && yyyy <= 2100 && mm >= 1 && mm <= 12) {
-        return `${yyyy}-${String(mm).padStart(2, "0")}-01`;
-      }
-    }
-  }
-  const s = String(raw).trim();
-  if (/^\d{6}$/.test(s)) {
-    const yyyy = Number(s.slice(0, 4));
-    const mm = Number(s.slice(4, 6));
-    if (yyyy >= 1950 && yyyy <= 2100 && mm >= 1 && mm <= 12) {
-      return `${yyyy}-${String(mm).padStart(2, "0")}-01`;
-    }
-  }
-  return null;
-}
-
-async function queryComalByAddress(
-  address: string,
-): Promise<Record<string, unknown> | null> {
-  const parts = parseStreetParts(address);
-  if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `SITUS_NUM='${parts.num}' AND UPPER(SITUS_ST_1) LIKE '%${stem}%'`;
-  const url = new URL(COMAL_PARCELS_URL);
-  url.searchParams.set("where", where);
-  url.searchParams.set("outFields", COMAL_OUT_FIELDS);
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "MKT_VALUE DESC");
-  url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-  };
-  return json.features?.[0]?.attributes ?? null;
-}
-
 async function lookupComalTx(
   lat: number,
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Comal County parcels (ArcGIS Online Comal_County_Parcels)";
-  try {
-    const attrs =
-      (await queryComalByAddress(address)) ||
-      (await queryArcGisPoint<Record<string, unknown>>(COMAL_PARCELS_URL, lat, lng));
-    if (!attrs) {
-      return {
-        status: "unavailable",
-        source,
-        note: "No Comal County parcel matched this address/point.",
-      };
-    }
-    const market = num(readAttr(attrs, "MKT_VALUE"));
-    const land = num(readAttr(attrs, "LAND_VALUE"));
-    const impr = num(readAttr(attrs, "IMP_VALUE"));
-    const parcelIdRaw = readAttr(attrs, "PROP_ID") ?? readAttr(attrs, "GEO_ID");
-    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
-    const situs =
-      readAttr(attrs, "SITUS_ADDR") != null
-        ? String(readAttr(attrs, "SITUS_ADDR")).replace(/\s+/g, " ").trim()
-        : null;
-    const owner =
-      pickOwnerName(attrs) ||
-      (readAttr(attrs, "OWNER_NAME") != null
-        ? String(readAttr(attrs, "OWNER_NAME")).trim()
-        : null);
-    const legal =
-      pickLegalDescription(attrs) ||
-      (readAttr(attrs, "LEGAL_DESC") != null
-        ? String(readAttr(attrs, "LEGAL_DESC")).trim()
-        : null);
-    const saleDate = comalAcqDate(readAttr(attrs, "DATE_ACQ"));
-    const sales = saleDate
-      ? [
-          {
-            id: "comal-acq",
-            dateLabel: saleDate,
-            amountUsd: null as number | null,
-            grantor: null as null,
-            grantee: owner,
-            deedRef: null as string | null,
-            source: "Comal DATE_ACQ (sale amount not published)",
-          },
-        ]
-      : [];
-    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
-    const taxYear = num(readAttr(attrs, "TAX_YEAR"));
-    return {
-      status: "ok",
-      source,
-      data: {
-        county: "Comal",
-        regionCode: "TX",
-        parcelId,
-        situsAddress: situs,
-        assessedUsd: market != null && market > 0 ? market : null,
-        taxableUsd: null,
-        marketOrJustUsd: market != null && market > 0 ? market : null,
-        taxAmountUsd: null,
-        taxAmountEstimated: false,
-        valuationYear: taxYear && taxYear > 1900 ? taxYear : null,
-        history: [
-          {
-            year: taxYear && taxYear > 1900 ? taxYear : null,
-            assessedUsd: market != null && market > 0 ? market : null,
-            taxableUsd: null,
-            marketOrJustUsd: market != null && market > 0 ? market : null,
-            taxAmountUsd: null,
-            note:
-              land != null || impr != null
-                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Comal MKT_VALUE).`
-                : "Comal MKT_VALUE — educational, not a listing price.",
-          },
-        ],
-        acres: num(readAttr(attrs, "GIS_AREA")),
-        landUse: null,
-        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
-        livingAreaSqft: null,
-        lastSalePriceUsd: null,
-        lastSaleDate: saleDate,
-        deedBook: null,
-        deedPage: null,
-        imapUrl: "https://www.comalcad.org/",
-        imapLabel: parcelId
-          ? `Comal CAD (prop ${parcelId})`
-          : "Comal Central Appraisal District",
-        method:
-          "Address (SITUS_NUM + SITUS_ST_1) then point query on Comal_County_Parcels (owner, legal, MKT_VALUE, DATE_ACQ).",
-        disclaimer:
-          "Comal values and acquisition month are educational public records — sale amounts not published on this layer. Confirm on Comal CAD.",
-        ownerName: owner,
-        legalDescription: legal,
-        ownershipHistory: sales.length
-          ? sales
-          : owner
-            ? [
-                {
-                  id: "comal-owner",
-                  dateLabel: null,
-                  amountUsd: null,
-                  grantor: null,
-                  grantee: owner,
-                  deedRef: null,
-                  source: "Comal OWNER_NAME",
-                },
-              ]
-            : [],
-        priorSaleHistory: sales,
-        sourceLabel: source,
-        fetchedAt: new Date().toISOString(),
-      },
-    };
-  } catch (e) {
-    return {
-      status: "unavailable",
-      source,
-      note: e instanceof Error ? e.message : "Comal parcel request failed",
-    };
-  }
+  // Prefer CAD WebService (market + Deed_Date) over Comal_County_Parcels MKT_VALUE-only layer.
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Comal",
+    queryUrl:
+      "https://services7.arcgis.com/Yz6eib2o8WvEgWq8/arcgis/rest/services/ComalCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Comal CAD WebService (TX)",
+    imapUrl: "https://www.comalcad.org/",
+    imapLabel: "Comal Central Appraisal District",
+  });
 }
 
 
@@ -13768,12 +14124,12 @@ async function lookupGuadalupeTx(
     address,
     county: "Guadalupe",
     queryUrl:
-      "https://services3.arcgis.com/AxfXTLmFbw12ZjU8/arcgis/rest/services/Guadalupe_County_Parcels/FeatureServer/6/query",
+      "https://services9.arcgis.com/1l4hbpt78hjlsIcl/arcgis/rest/services/GuadalupeCADWebService/FeatureServer/0/query",
     outFields:
-      "prop_id,file_as_na,legal_desc,legal_de_1,land_val,imprv_val,market,situs_num,situs_stre,situs_st_1,situs_st_2,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acre",
-    streetField: "situs_st_1",
-    ownerField: "file_as_na",
-    source: "Guadalupe County Parcels (ArcGIS Online public)",
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Guadalupe CAD WebService (TX)",
     imapUrl: "https://www.guadalupead.org/",
     imapLabel: "Guadalupe Appraisal District",
   });
@@ -16911,6 +17267,249 @@ async function lookupSanJacintoTxCad(
     imapUrl: "https://www.sjcad.org/",
     imapLabel: "San Jacinto Central Appraisal District",
   });
+}
+
+async function lookupLeeTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Lee",
+    queryUrl:
+      "https://services1.arcgis.com/la5KbvGUYLup9Aee/arcgis/rest/services/LeeCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Lee CAD WebService (TX)",
+    imapUrl: "https://www.lee-cad.org/",
+    imapLabel: "Lee Central Appraisal District",
+  });
+}
+
+async function lookupZavalaTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Zavala",
+    queryUrl:
+      "https://services6.arcgis.com/WBZuocIl31Gx4uZx/arcgis/rest/services/ZavalaCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Zavala CAD WebService (TX)",
+    imapUrl: "https://www.zavalacad.com/",
+    imapLabel: "Zavala Central Appraisal District",
+  });
+}
+
+async function lookupKenedyTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Kenedy",
+    queryUrl:
+      "https://services5.arcgis.com/ULlHx6dVKNOs2ogU/arcgis/rest/services/KenedyCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Kenedy CAD WebService (TX)",
+    imapUrl: "https://www.kenedycad.org/",
+    imapLabel: "Kenedy Central Appraisal District",
+  });
+}
+
+/** Rusk County TX PARCELS — Market_Val / Taxable_Va / owner / deed+sale dates (custom county schema). */
+const RUSK_TX_PARCELS_URL =
+  "https://services1.arcgis.com/m0KwjhIqrCrtPsZV/arcgis/rest/services/RUSKCOUNTY/FeatureServer/3/query";
+const RUSK_TX_OUT_FIELDS =
+  "Parcel_Id,Account,Owner_Name,Acres,Market_Val,Taxable_Va,Volume,Page,Deed_Date,Sale_Date,Adjusted_P,Prop_Str_1,Street,City,State,Zip5,Legal1,Legal2,Legal3,Legal4,Primary_Ca";
+
+function ruskTxEpochDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryRuskTxByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `(UPPER(Street) LIKE '%${parts.num}%${stem}%' OR UPPER(Prop_Str_1) LIKE '%${parts.num}%${stem}%')`;
+  const url = new URL(RUSK_TX_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", RUSK_TX_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (!feats.length) return null;
+  const hit =
+    feats.find((f) => {
+      const a = `${f.attributes?.Street ?? ""} ${f.attributes?.Prop_Str_1 ?? ""}`.toUpperCase();
+      return a.includes(parts.num) && a.includes(stem);
+    }) || feats[0];
+  return hit?.attributes ?? null;
+}
+
+async function lookupRuskTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Rusk County TX PARCELS (ArcGIS)";
+  try {
+    const attrs =
+      (await queryRuskTxByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        RUSK_TX_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Rusk County parcel matched this address/point.",
+      };
+    }
+    const parcelId =
+      readAttr(attrs, "Account") ?? readAttr(attrs, "Parcel_Id");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const market = num(readAttr(attrs, "Market_Val"));
+    const taxable = num(readAttr(attrs, "Taxable_Va"));
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "Owner_Name");
+    const street =
+      readAttr(attrs, "Street") || readAttr(attrs, "Prop_Str_1");
+    const city = readAttr(attrs, "City");
+    const state = readAttr(attrs, "State");
+    const zip = readAttr(attrs, "Zip5");
+    const situsFull = [street, city, state, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(", ");
+    const acres = num(readAttr(attrs, "Acres"));
+    const legal = [attrs.Legal1, attrs.Legal2, attrs.Legal3, attrs.Legal4]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(" ")
+      .trim();
+    const saleDate = ruskTxEpochDate(readAttr(attrs, "Sale_Date"));
+    const deedDate = ruskTxEpochDate(readAttr(attrs, "Deed_Date"));
+    const salePrice = num(readAttr(attrs, "Adjusted_P"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const lastSaleDate = saleDate || deedDate;
+    const vol = readAttr(attrs, "Volume");
+    const page = readAttr(attrs, "Page");
+    const deedRef =
+      vol != null && page != null
+        ? `Vol ${vol} Pg ${page}`
+        : vol != null
+          ? `Vol ${vol}`
+          : null;
+    const landUse = readAttr(attrs, "Primary_Ca");
+    const ownershipHistory =
+      owner != null || lastSaleDate != null || lastSalePrice != null
+        ? [
+            {
+              id: "rusk-sale",
+              dateLabel: lastSaleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner != null ? String(owner) : null,
+              deedRef,
+              source: "Rusk County PARCELS Sale_Date/Deed_Date/Adjusted_P",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Rusk",
+        regionCode: "TX",
+        parcelId: parcelIdStr,
+        situsAddress: situsFull || null,
+        assessedUsd: market,
+        taxableUsd: taxable && taxable > 0 ? taxable : market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: taxable && taxable > 0 ? taxable : market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "Rusk County Market_Val — educational Assessed Just Value; not a listing price."
+                : "Rusk County parcel matched; Market_Val unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate,
+        deedBook: vol != null ? String(vol) : null,
+        deedPage: page != null ? String(page) : null,
+        imapUrl: "https://www.ruskcountytx.gov/",
+        imapLabel: "Rusk County",
+        method:
+          "Address/point on RUSKCOUNTY FeatureServer/3 PARCELS — Market_Val + Sale_Date/Deed_Date deepen.",
+        disclaimer:
+          "Rusk County market/taxable values and deed/sale dates are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the appraisal district.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: legal || null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Rusk County parcel request failed",
+    };
+  }
 }
 
 /** Lubbock CAD MapServer Parcels — owner/values/sale/deed (custom schema, not WebService market family). */
@@ -28485,6 +29084,72 @@ async function lookupParcelTaxAdapters(input: {
     if (sanJacintoTxHint) {
       return lookupSanJacintoTxCad(input.lat, input.lng, input.address);
     }
+    // Rusk County (seat: Henderson) — not City of Rusk in Cherokee County
+    const ruskTxHint =
+      county.includes("RUSK") ||
+      (addr.includes("HENDERSON") &&
+        /\bTX\b/.test(addr) &&
+        !county.includes("HENDERSON") &&
+        (/\b7565[2-4]\b/.test(addr) ||
+          (input.lng >= -94.95 &&
+            input.lng <= -94.7 &&
+            input.lat >= 32.05 &&
+            input.lat <= 32.25))) ||
+      (addr.includes("OVERTON") && /\bTX\b/.test(addr)) ||
+      (addr.includes("TATUM") && /\bTX\b/.test(addr)) ||
+      (addr.includes("GARRISON") && /\bTX\b/.test(addr)) ||
+      /\b75652\b/.test(addr) ||
+      /\b75654\b/.test(addr) ||
+      /\b75684\b/.test(addr) ||
+      /\b75946\b/.test(addr) ||
+      (input.lng >= -95.05 &&
+        input.lng <= -94.5 &&
+        input.lat >= 31.95 &&
+        input.lat <= 32.4 &&
+        !county.includes("HENDERSON") &&
+        !county.includes("CHEROKEE") &&
+        !county.includes("GREGG") &&
+        !county.includes("SMITH"));
+    if (ruskTxHint) {
+      return lookupRuskTx(input.lat, input.lng, input.address);
+    }
+    const leeTxHint =
+      county.includes("LEE") ||
+      (addr.includes("GIDDINGS") && /\bTX\b/.test(addr)) ||
+      (addr.includes("LEXINGTON") && /\bTX\b/.test(addr)) ||
+      /\b78942\b/.test(addr) ||
+      /\b78947\b/.test(addr) ||
+      (input.lng >= -97.15 &&
+        input.lng <= -96.75 &&
+        input.lat >= 30.15 &&
+        input.lat <= 30.5);
+    if (leeTxHint) {
+      return lookupLeeTxCad(input.lat, input.lng, input.address);
+    }
+    const zavalaTxHint =
+      county.includes("ZAVALA") ||
+      (addr.includes("CRYSTAL CITY") && /\bTX\b/.test(addr)) ||
+      (addr.includes("LA PRYOR") && /\bTX\b/.test(addr)) ||
+      /\b78839\b/.test(addr) ||
+      /\b78872\b/.test(addr) ||
+      (input.lng >= -99.75 &&
+        input.lng <= -99.15 &&
+        input.lat >= 28.55 &&
+        input.lat <= 29.05);
+    if (zavalaTxHint) {
+      return lookupZavalaTxCad(input.lat, input.lng, input.address);
+    }
+    const kenedyTxHint =
+      county.includes("KENEDY") ||
+      (addr.includes("SARITA") && /\bTX\b/.test(addr)) ||
+      /\b78385\b/.test(addr) ||
+      (input.lng >= -97.95 &&
+        input.lng <= -97.35 &&
+        input.lat >= 26.85 &&
+        input.lat <= 27.45);
+    if (kenedyTxHint) {
+      return lookupKenedyTxCad(input.lat, input.lng, input.address);
+    }
     const lubbockTxHint =
       county.includes("LUBBOCK") ||
       (addr.includes("LUBBOCK") && /\bTX\b/.test(addr)) ||
@@ -28600,6 +29265,118 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 47.8));
   if (kingHint) {
     return lookupKingWa(input.lat, input.lng, input.address);
+  }
+
+  const graysHarborHint =
+    input.regionCode === "WA" &&
+    (county.includes("GRAYS HARBOR") ||
+      addr.includes("ABERDEEN") ||
+      addr.includes("HOQUIAM") ||
+      addr.includes("MONTESANO") ||
+      addr.includes("OCEAN SHORES") ||
+      addr.includes("ELMA") ||
+      addr.includes("WESTPORT") ||
+      /\b9852[0]\b/.test(addr) ||
+      /\b98550\b/.test(addr) ||
+      /\b98563\b/.test(addr) ||
+      /\b98569\b/.test(addr) ||
+      (input.lng >= -124.35 &&
+        input.lng <= -123.35 &&
+        input.lat >= 46.75 &&
+        input.lat <= 47.4));
+  if (graysHarborHint) {
+    return lookupGraysHarborWa(input.lat, input.lng, input.address);
+  }
+
+  // Spokane Valley city layer (not full Spokane County assessor)
+  const spokaneValleyHint =
+    input.regionCode === "WA" &&
+    (addr.includes("SPOKANE VALLEY") ||
+      county.includes("SPOKANE VALLEY") ||
+      /\b9920[6]\b/.test(addr) ||
+      /\b9921[26]\b/.test(addr) ||
+      /\b99016\b/.test(addr) ||
+      /\b99037\b/.test(addr) ||
+      (input.lng >= -117.3 &&
+        input.lng <= -117.1 &&
+        input.lat >= 47.62 &&
+        input.lat <= 47.72 &&
+        (addr.includes("SPOKANE") || county.includes("SPOKANE"))));
+  if (spokaneValleyHint) {
+    return lookupSpokaneValleyWa(input.lat, input.lng, input.address);
+  }
+
+  const masonWaHint =
+    input.regionCode === "WA" &&
+    (county.includes("MASON") ||
+      addr.includes("SHELTON") ||
+      addr.includes("BELFAIR") ||
+      addr.includes("ALLYN") ||
+      /\b98584\b/.test(addr) ||
+      /\b98528\b/.test(addr) ||
+      (input.lng >= -123.35 &&
+        input.lng <= -122.75 &&
+        input.lat >= 47.1 &&
+        input.lat <= 47.6));
+  if (masonWaHint) {
+    return lookupMasonWa(input.lat, input.lng, input.address);
+  }
+
+  const kitsapWaHint =
+    input.regionCode === "WA" &&
+    (county.includes("KITSAP") ||
+      addr.includes("BREMERTON") ||
+      addr.includes("SILVERDALE") ||
+      addr.includes("POULSBO") ||
+      addr.includes("PORT ORCHARD") ||
+      addr.includes("BAINBRIDGE") ||
+      /\b9831[0-2]\b/.test(addr) ||
+      /\b9836[67]\b/.test(addr) ||
+      /\b9837[0]\b/.test(addr) ||
+      /\b9838[3]\b/.test(addr) ||
+      (input.lng >= -122.9 &&
+        input.lng <= -122.45 &&
+        input.lat >= 47.35 &&
+        input.lat <= 47.85));
+  if (kitsapWaHint) {
+    return lookupKitsapWa(input.lat, input.lng, input.address);
+  }
+
+  const thurstonWaHint =
+    input.regionCode === "WA" &&
+    (county.includes("THURSTON") ||
+      addr.includes("OLYMPIA") ||
+      addr.includes("LACEY") ||
+      addr.includes("TUMWATER") ||
+      addr.includes("YELM") ||
+      /\b9850[1-3]\b/.test(addr) ||
+      /\b9851[3]\b/.test(addr) ||
+      /\b9859[7]\b/.test(addr) ||
+      (input.lng >= -123.15 &&
+        input.lng <= -122.65 &&
+        input.lat >= 46.75 &&
+        input.lat <= 47.15));
+  if (thurstonWaHint) {
+    return lookupThurstonWa(input.lat, input.lng, input.address);
+  }
+
+  const islandWaHint =
+    input.regionCode === "WA" &&
+    (county.includes("ISLAND") ||
+      addr.includes("OAK HARBOR") ||
+      addr.includes("COUPEVILLE") ||
+      addr.includes("LANGLEY") ||
+      addr.includes("CAMANO") ||
+      /\b9827[7]\b/.test(addr) ||
+      /\b9823[9]\b/.test(addr) ||
+      /\b9824[9]\b/.test(addr) ||
+      /\b9828[2]\b/.test(addr) ||
+      (input.lng >= -122.8 &&
+        input.lng <= -122.35 &&
+        input.lat >= 48.05 &&
+        input.lat <= 48.45));
+  if (islandWaHint) {
+    return lookupIslandWa(input.lat, input.lng, input.address);
   }
 
   // Marion OR (Salem) — distinct from Marion IN (Indianapolis); Metro RLIS does not cover Salem

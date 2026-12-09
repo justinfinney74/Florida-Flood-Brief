@@ -2887,3 +2887,22 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — #3/#4 deepen batch: WA value parcels + TX CAD/Rusk
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGraysHarborWa`; `lookupSpokaneValleyWa`; `lookupWaValueParcelsCounty` + Mason/Kitsap/Thurston/Island; `lookupRuskTx`; `lookupLeeTxCad` / `lookupZavalaTxCad` / `lookupKenedyTxCad`; Comal+Guadalupe upgraded to CAD WebService |
+
+### Data-sourcing methods
+- Grays Harbor WA Parcels___Grays_Harbor_County/1 — VALUE_LAND+VALUE_BLDG + TaxSifter DATA_LINK.
+- Spokane Valley Parcels_ExternalValleyViewer — assessed_amt / land_value / owner_name.
+- Mason / Kitsap / Thurston / Island WA parcel extracts — shared VALUE_LAND+VALUE_BLDG schema.
+- Rusk County TX RUSKCOUNTY/3 PARCELS — Market_Val / Taxable_Va / Sale_Date / Deed_Date / Adjusted_P (custom, not CAD WebService).
+- Lee (~15k) / Zavala (~10k) / Kenedy (~0.5k) CAD WebServices — market + Deed_Date.
+- Comal (~107k) + Guadalupe (~102k) routing upgraded from county parcel extracts → CAD WebService (Deed_Date deepen for #4).
+- Skipped: Hidalgo/LiveOak/Goliad token; Robertson market null; Jim Wells truncated.
+
+### Premium / scoring
+No formula change.
