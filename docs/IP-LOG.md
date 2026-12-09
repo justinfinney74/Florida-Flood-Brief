@@ -2610,3 +2610,19 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Brevard FL_Parcels sales + Maricopa/Denver history + Hood/Erath/Bosque/Hamilton CAD
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Brevard FL_Parcels SALE_PRC deepen; Maricopa/Denver ownershipHistory; `lookupHoodTxCad`/`Erath`/`Bosque`/`Hamilton` + routing |
+
+### Data-sourcing methods
+- Brevard: Parcel Property values + statewide FL_Parcels SALE_PRC1/2 by CountyName=Brevard (multi-sale OR_BOOK).
+- Maricopa: SALE_PRICE/SALE_DATE/DEED_NUMBER → ownershipHistory/priorSaleHistory.
+- Denver: SALE_PRICE/SALE_DATE → history arrays.
+- Hood (~52k) / Erath / Bosque / Hamilton CAD WebServices — market + Deed_Date (Johnson-adjacent Central TX belt).
+
+### Premium / scoring
+No formula change.

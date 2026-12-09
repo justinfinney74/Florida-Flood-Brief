@@ -1817,11 +1817,56 @@ async function lookupMaricopa(
           : "https://mcassessor.maricopa.gov/",
         imapLabel: "Maricopa County Assessor parcel search",
         method:
-          "Address then point query on public Maricopa Assessor Parcels MapServer (gis.mcassessor.maricopa.gov) with PUC land-use.",
+          "Address then point query on public Maricopa Assessor Parcels MapServer (SALE_PRICE / SALE_DATE / DEED_NUMBER).",
         disclaimer:
           "Maricopa full cash value sketch — not a tax bill. Confirm with the Assessor / Treasurer for billing.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: (() => {
+          const owner = pickOwnerName(attrs);
+          const dateLabel =
+            saleDate != null ? String(saleDate).slice(0, 10) : null;
+          const amount = sale != null && sale > 0 ? sale : null;
+          const deed =
+            readAttr(attrs, "DEED_NUMBER") != null
+              ? String(readAttr(attrs, "DEED_NUMBER")).trim()
+              : null;
+          if (!owner && !amount && !dateLabel) return [];
+          return [
+            {
+              id: "maricopa-sale",
+              dateLabel,
+              amountUsd: amount,
+              grantor: null,
+              grantee: owner,
+              deedRef: deed,
+              source: "Maricopa Assessor SALE_PRICE / SALE_DATE / DEED_NUMBER",
+            },
+          ];
+        })(),
+        priorSaleHistory: (() => {
+          const owner = pickOwnerName(attrs);
+          const dateLabel =
+            saleDate != null ? String(saleDate).slice(0, 10) : null;
+          const amount = sale != null && sale > 0 ? sale : null;
+          if (!amount && !dateLabel) return [];
+          return [
+            {
+              id: "maricopa-prior-sale",
+              dateLabel,
+              amountUsd: amount,
+              grantor: null,
+              grantee: owner,
+              deedRef:
+                readAttr(attrs, "DEED_NUMBER") != null
+                  ? String(readAttr(attrs, "DEED_NUMBER")).trim()
+                  : null,
+              source: "Maricopa Assessor SALE_PRICE / SALE_DATE",
+            },
+          ];
+        })(),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -2161,11 +2206,53 @@ async function lookupDenver(
           : "https://www.denvergov.org/Government/Agencies-Departments-Offices/Agencies-Departments-Offices-Directory/Department-of-Finance/Our-Divisions/Assessment-Division",
         imapLabel: "Denver Assessment Division",
         method:
-          "Address then point query on public Denver ODC_PROP_PARCELS_A FeatureServer.",
+          "Address then point query on Denver ODC_PROP_PARCELS_A (SALE_PRICE / SALE_DATE).",
         disclaimer:
           "Denver appraisal sketch — not a tax bill. Confirm with the Assessment Division for billing.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: (() => {
+          const owner = pickOwnerName(attrs);
+          const dateLabel =
+            saleMs != null && saleMs > 0
+              ? new Date(saleMs).toISOString().slice(0, 10)
+              : null;
+          const amount = sale != null && sale > 0 ? sale : null;
+          if (!owner && !amount && !dateLabel) return [];
+          return [
+            {
+              id: "denver-sale",
+              dateLabel,
+              amountUsd: amount,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Denver ODC_PROP_PARCELS_A SALE_PRICE / SALE_DATE",
+            },
+          ];
+        })(),
+        priorSaleHistory: (() => {
+          const owner = pickOwnerName(attrs);
+          const dateLabel =
+            saleMs != null && saleMs > 0
+              ? new Date(saleMs).toISOString().slice(0, 10)
+              : null;
+          const amount = sale != null && sale > 0 ? sale : null;
+          if (!amount && !dateLabel) return [];
+          return [
+            {
+              id: "denver-prior-sale",
+              dateLabel,
+              amountUsd: amount,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Denver ODC_PROP_PARCELS_A SALE_PRICE / SALE_DATE",
+            },
+          ];
+        })(),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -6978,6 +7065,9 @@ const BREVARD_PARCELS_URL =
   "https://gis.brevardfl.gov/gissrv/rest/services/Base_Map/Parcel_New_WKID2881/MapServer/5/query";
 const BREVARD_OUT_FIELDS =
   "TaxAcct,PARCEL_ID,OWNER_NAME1,OWNER_NAME2,STREET_NUMBER,STREET_DIRECTION_PREFIX,STREET_NAME,STREET_TYPE,LEGAL_DESC,BLDG_VALUE,LAND_VALUE,HOMESTEAD_VALUE";
+/** FL_Parcels fields present on statewide extract (no PARCELNO). */
+const FL_PARCELS_SALE_OUT_FIELDS =
+  "PARCEL_ID,CountyName,OWN_NAME,PHY_ADDR1,S_LEGAL,JV,SALE_PRC1,SALE_YR1,SALE_MO1,OR_BOOK1,OR_PAGE1,SALE_PRC2,SALE_YR2,SALE_MO2,OR_BOOK2,OR_PAGE2";
 
 async function queryBrevardByAddress(
   address: string,
@@ -7001,12 +7091,42 @@ async function queryBrevardByAddress(
   return json.features?.[0]?.attributes ?? null;
 }
 
+async function queryBrevardFlParcelsSales(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `CountyName='Brevard' AND UPPER(PHY_ADDR1) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(FL_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", FL_PARCELS_SALE_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "JV DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function lookupBrevard(
   lat: number,
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Brevard County Parcel Property (gis.brevardfl.gov)";
+  const source =
+    "Brevard Parcel Property + FL_Parcels sale slots (public)";
   try {
     const attrs =
       (await queryBrevardByAddress(address)) ||
@@ -7050,6 +7170,26 @@ async function lookupBrevard(
         .filter(Boolean)
         .join("; ") ||
       null;
+    const salesAttrs =
+      (await queryBrevardFlParcelsSales(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        FL_PARCELS_URL,
+        lat,
+        lng,
+      ).then((pt) => {
+        const name = readAttr(pt, "CountyName");
+        return name != null &&
+          String(name).trim().toUpperCase() === "BREVARD"
+          ? pt
+          : null;
+      }));
+    const sales = salesAttrs
+      ? fdorSaleSlots(
+          salesAttrs,
+          "Brevard FL_Parcels SALE_PRC1/2 / OR_BOOK",
+        )
+      : [];
+    const latest = sales[0] ?? null;
     return {
       status: "ok",
       source,
@@ -7081,8 +7221,8 @@ async function lookupBrevard(
         landUse: null,
         yearBuilt: null,
         livingAreaSqft: null,
-        lastSalePriceUsd: null,
-        lastSaleDate: null,
+        lastSalePriceUsd: latest?.amountUsd ?? null,
+        lastSaleDate: latest?.dateLabel ?? null,
         deedBook: null,
         deedPage: null,
         imapUrl: "https://www.bcpao.us/",
@@ -7090,25 +7230,29 @@ async function lookupBrevard(
           ? `Brevard Property Appraiser (acct ${parcelId})`
           : "Brevard County Property Appraiser",
         method:
-          "Address (STREET_NUMBER + STREET_NAME) then point query on Brevard Parcel Property MapServer (owner, legal, land/building values).",
+          "Brevard Parcel Property for owner/values; FL_Parcels SALE_PRC1/2 multi-sale deepen by CountyName=Brevard.",
         disclaimer:
-          "Brevard Parcel Property values are educational public records — not a tax bill or listing price. Sale history not on this layer; confirm on BCPAO.",
+          "Brevard values and FL_Parcels sale slots are educational public records — not a tax bill or listing price. Confirm on BCPAO.",
         ownerName: owner,
-        legalDescription: pickLegalDescription(attrs),
-        ownershipHistory: owner
-          ? [
-              {
-                id: "brevard-owner",
-                dateLabel: null,
-                amountUsd: null,
-                grantor: null,
-                grantee: owner,
-                deedRef: null,
-                source: "Brevard Parcel Property OWNER_NAME1/2",
-              },
-            ]
-          : [],
-        priorSaleHistory: [],
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (salesAttrs ? pickLegalDescription(salesAttrs) : null),
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "brevard-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Brevard Parcel Property OWNER_NAME1/2",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
         sourceLabel: source,
         fetchedAt: new Date().toISOString(),
       },
@@ -12431,6 +12575,94 @@ async function lookupCoryellTxCad(
     source: "Coryell CAD WebService (TX)",
     imapUrl: "https://www.coryellcad.org/",
     imapLabel: "Coryell Central Appraisal District",
+  });
+}
+
+async function lookupHoodTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Hood",
+    queryUrl:
+      "https://services.arcgis.com/n4964dyKb7h58xBo/arcgis/rest/services/HoodCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Hood CAD WebService (TX)",
+    imapUrl: "https://www.hoodcad.net/",
+    imapLabel: "Hood Central Appraisal District",
+  });
+}
+
+async function lookupErathTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Erath",
+    queryUrl:
+      "https://services7.arcgis.com/gIWyxqmQ0YHPVqA2/arcgis/rest/services/ErathCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Erath CAD WebService (TX)",
+    imapUrl: "https://www.erathcad.com/",
+    imapLabel: "Erath Central Appraisal District",
+  });
+}
+
+async function lookupBosqueTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Bosque",
+    queryUrl:
+      "https://services7.arcgis.com/9fwv8ViFcx3zYmIW/arcgis/rest/services/BosqueCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Bosque CAD WebService (TX)",
+    imapUrl: "https://www.bosquecad.com/",
+    imapLabel: "Bosque Central Appraisal District",
+  });
+}
+
+async function lookupHamiltonTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Hamilton",
+    queryUrl:
+      "https://services5.arcgis.com/pzFcYh1n3tCig21y/arcgis/rest/services/HamiltonCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Hamilton CAD WebService (TX)",
+    imapUrl: "https://www.hamiltoncad.org/",
+    imapLabel: "Hamilton Central Appraisal District",
   });
 }
 
@@ -21831,6 +22063,52 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 31.55);
     if (coryellTxHint) {
       return lookupCoryellTxCad(input.lat, input.lng, input.address);
+    }
+    const hoodTxHint =
+      county.includes("HOOD") ||
+      addr.includes("GRANBURY") ||
+      /\b76048\b/.test(addr) ||
+      /\b76049\b/.test(addr) ||
+      (input.lng >= -97.95 &&
+        input.lng <= -97.55 &&
+        input.lat >= 32.3 &&
+        input.lat <= 32.55);
+    if (hoodTxHint) {
+      return lookupHoodTxCad(input.lat, input.lng, input.address);
+    }
+    const erathTxHint =
+      county.includes("ERATH") ||
+      addr.includes("STEPHENVILLE") ||
+      /\b76401\b/.test(addr) ||
+      (input.lng >= -98.4 &&
+        input.lng <= -97.95 &&
+        input.lat >= 32.05 &&
+        input.lat <= 32.4);
+    if (erathTxHint) {
+      return lookupErathTxCad(input.lat, input.lng, input.address);
+    }
+    const bosqueTxHint =
+      county.includes("BOSQUE") ||
+      (addr.includes("MERIDIAN") && /\bTX\b/.test(addr)) ||
+      (addr.includes("CLIFTON") && /\bTX\b/.test(addr)) ||
+      /\b76665\b/.test(addr) ||
+      (input.lng >= -97.85 &&
+        input.lng <= -97.35 &&
+        input.lat >= 31.7 &&
+        input.lat <= 32.05);
+    if (bosqueTxHint) {
+      return lookupBosqueTxCad(input.lat, input.lng, input.address);
+    }
+    const hamiltonTxHint =
+      county.includes("HAMILTON") ||
+      (addr.includes("HAMILTON") && /\bTX\b/.test(addr)) ||
+      /\b76531\b/.test(addr) ||
+      (input.lng >= -98.3 &&
+        input.lng <= -97.85 &&
+        input.lat >= 31.55 &&
+        input.lat <= 31.85);
+    if (hamiltonTxHint) {
+      return lookupHamiltonTxCad(input.lat, input.lng, input.address);
     }
   }
 
