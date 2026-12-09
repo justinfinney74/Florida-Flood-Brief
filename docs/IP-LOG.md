@@ -2160,3 +2160,19 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Duval workaround + Lee/Collier FDOR South cadastral
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupFdorCadastralCounty`; `lookupDuval` (NbEF7l0gBsrypoec Parcels); `lookupLeeFl` / `lookupCollierFl` (FDOR South District CO_NO 46/21) |
+| `src/lib/data/parcel-public-fields.ts` | `S_LEGAL` / `OWN_NAME` keys |
+
+### Data-sourcing methods
+- Duval: public ArcGIS Online cadastral extract (owner, legal, JV/AV/TV, two sale slots). Note: hosted layer labels CO_NO as 26; adapter ignores CO_NO filter.
+- Lee (46) / Collier (21): FDOR South District FeatureServer — same schema; CO_NO enforced on point fallback.
+- Roadblocks: Polk PA GIS unresolved; Tarrant CAD host returns HTML sales page not ArcGIS JSON; Lee county GIS redirects 403.
+
+### Premium / scoring
+No formula change.

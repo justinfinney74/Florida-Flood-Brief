@@ -5494,6 +5494,309 @@ async function lookupOrangeFl(
 }
 
 
+
+/** FDOR / county cadastral FeatureServer fields shared by Duval + South-district layers. */
+const FDOR_CADASTRAL_OUT_FIELDS =
+  "PARCELNO,PARCEL_ID,CO_NO,OWN_NAME,PHY_ADDR1,PHY_CITY,PHY_ZIPCD,S_LEGAL,LND_VAL,JV,AV_SD,TV_SD,SALE_PRC1,SALE_YR1,SALE_MO1,OR_BOOK1,OR_PAGE1,SALE_PRC2,SALE_YR2,SALE_MO2,OR_BOOK2,OR_PAGE2,ACT_YR_BLT,TOT_LVG_AR,DOR_UC";
+
+const DUVAL_PARCELS_URL =
+  "https://services1.arcgis.com/NbEF7l0gBsrypoec/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const FDOR_SOUTH_PARCELS_URL =
+  "https://services1.arcgis.com/nRHtyn3uE1kyzoYc/arcgis/rest/services/FDORCadastral_SouthDistrict/FeatureServer/0/query";
+
+function fdorSaleDate(year: unknown, month: unknown): string | null {
+  const y = num(year);
+  if (y == null || y < 1950 || y > 2100) return null;
+  const mRaw = String(month ?? "").trim();
+  const m = num(mRaw) ?? 1;
+  const mm = Math.min(12, Math.max(1, m));
+  return `${y}-${String(mm).padStart(2, "0")}-01`;
+}
+
+function fdorSaleSlots(
+  attrs: Record<string, unknown>,
+  sourceLabel: string,
+): Array<{
+  id: string;
+  dateLabel: string | null;
+  amountUsd: number | null;
+  grantor: null;
+  grantee: string | null;
+  deedRef: string | null;
+  source: string;
+}> {
+  const owner = pickOwnerName(attrs);
+  const out: Array<{
+    id: string;
+    dateLabel: string | null;
+    amountUsd: number | null;
+    grantor: null;
+    grantee: string | null;
+    deedRef: string | null;
+    source: string;
+  }> = [];
+  for (const i of [1, 2] as const) {
+    const price = num(readAttr(attrs, `SALE_PRC${i}`));
+    const dateLabel = fdorSaleDate(
+      readAttr(attrs, `SALE_YR${i}`),
+      readAttr(attrs, `SALE_MO${i}`),
+    );
+    const book = readAttr(attrs, `OR_BOOK${i}`);
+    const page = readAttr(attrs, `OR_PAGE${i}`);
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    if ((price == null || price <= 0) && !dateLabel && !bookStr) continue;
+    out.push({
+      id: `fdor-sale-${i}`,
+      dateLabel,
+      amountUsd: price != null && price > 0 ? price : null,
+      grantor: null,
+      grantee: i === 1 ? owner : null,
+      deedRef:
+        bookStr || pageStr
+          ? `OR ${bookStr || "—"}/${pageStr || "—"}`
+          : null,
+      source: sourceLabel,
+    });
+  }
+  return out;
+}
+
+async function queryFdorCadastralByAddress(
+  queryUrl: string,
+  address: string,
+  coNo: number | null,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const coClause = coNo != null ? `CO_NO=${coNo} AND ` : "";
+  const where = `${coClause}UPPER(PHY_ADDR1) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(queryUrl);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", FDOR_CADASTRAL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "JV DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupFdorCadastralCounty(input: {
+  lat: number;
+  lng: number;
+  address: string;
+  county: string;
+  queryUrl: string;
+  coNo: number | null;
+  source: string;
+  imapUrl: string;
+  imapLabel: string;
+}): Promise<SourceResult<ParcelTaxRecord>> {
+  try {
+    const attrs =
+      (await queryFdorCadastralByAddress(
+        input.queryUrl,
+        input.address,
+        input.coNo,
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        input.queryUrl,
+        input.lat,
+        input.lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source: input.source,
+        note: `No ${input.county} cadastral parcel matched this address/point.`,
+      };
+    }
+    // Optional CO_NO guard when point-fallback lands outside the target county.
+    if (input.coNo != null) {
+      const got = num(readAttr(attrs, "CO_NO"));
+      if (got != null && got !== input.coNo) {
+        return {
+          status: "unavailable",
+          source: input.source,
+          note: `Point matched CO_NO ${got}, not ${input.county} (${input.coNo}).`,
+        };
+      }
+    }
+    const market = num(readAttr(attrs, "JV"));
+    const assessed = num(readAttr(attrs, "AV_SD"));
+    const taxable = num(readAttr(attrs, "TV_SD"));
+    const land = num(readAttr(attrs, "LND_VAL"));
+    const parcelId = (() => {
+      const p =
+        readAttr(attrs, "PARCEL_ID") ??
+        readAttr(attrs, "PARCELNO") ??
+        readAttr(attrs, "PARCEL_ID_");
+      return p != null ? String(p).trim() : null;
+    })();
+    const situsParts = [
+      readAttr(attrs, "PHY_ADDR1"),
+      readAttr(attrs, "PHY_CITY"),
+      readAttr(attrs, "PHY_ZIPCD"),
+    ]
+      .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean);
+    const owner = pickOwnerName(attrs);
+    const legal = pickLegalDescription(attrs);
+    const sales = fdorSaleSlots(
+      attrs,
+      `${input.county} FDOR/PA cadastral SALE_PRC/OR_BOOK public fields`,
+    );
+    const last = sales[0];
+    const yearBuilt = num(readAttr(attrs, "ACT_YR_BLT"));
+    const sqft = num(readAttr(attrs, "TOT_LVG_AR"));
+    const dor = readAttr(attrs, "DOR_UC");
+    return {
+      status: "ok",
+      source: input.source,
+      data: {
+        county: input.county,
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situsParts.join(", ") || null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land $${land.toLocaleString()} · just $${market?.toLocaleString() ?? "—"} (FDOR JV / AV_SD).`
+                : "FDOR cadastral just/assessed/taxable values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: dor != null && String(dor).trim() ? `DOR ${String(dor).trim()}` : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: last?.amountUsd ?? null,
+        lastSaleDate: last?.dateLabel ?? null,
+        deedBook:
+          readAttr(attrs, "OR_BOOK1") != null &&
+          String(readAttr(attrs, "OR_BOOK1")).trim()
+            ? String(readAttr(attrs, "OR_BOOK1")).trim()
+            : null,
+        deedPage:
+          readAttr(attrs, "OR_PAGE1") != null &&
+          String(readAttr(attrs, "OR_PAGE1")).trim()
+            ? String(readAttr(attrs, "OR_PAGE1")).trim()
+            : null,
+        imapUrl: input.imapUrl,
+        imapLabel: input.imapLabel,
+        method:
+          "Address (PHY_ADDR1) then point query on public FDOR/county cadastral FeatureServer (owner, legal, JV/AV/TV, two sale slots).",
+        disclaimer:
+          `${input.county} cadastral values and sale slots are educational public records — not a tax bill or listing price. Confirm with the county Property Appraiser.`,
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory:
+          sales.length > 0
+            ? sales
+            : owner
+              ? [
+                  {
+                    id: "fdor-owner",
+                    dateLabel: null,
+                    amountUsd: null,
+                    grantor: null,
+                    grantee: owner,
+                    deedRef: null,
+                    source: `${input.county} cadastral OWN_NAME`,
+                  },
+                ]
+              : [],
+        priorSaleHistory: sales,
+        sourceLabel: input.source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source: input.source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${input.county} cadastral request failed`,
+    };
+  }
+}
+
+async function lookupDuval(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  // Duval extract mislabels CO_NO as 26 in this hosted layer — do not filter on it.
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Duval",
+    queryUrl: DUVAL_PARCELS_URL,
+    coNo: null,
+    source:
+      "Duval County cadastral Parcels (ArcGIS Online NbEF7l0gBsrypoec)",
+    imapUrl: "https://www.coj.net/departments/property-appraiser.aspx",
+    imapLabel: "Duval / Jacksonville Property Appraiser",
+  });
+}
+
+async function lookupLeeFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Lee",
+    queryUrl: FDOR_SOUTH_PARCELS_URL,
+    coNo: 46,
+    source: "Lee County FDOR South District cadastral (public)",
+    imapUrl: "https://www.leepa.org/",
+    imapLabel: "Lee County Property Appraiser",
+  });
+}
+
+async function lookupCollierFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Collier",
+    queryUrl: FDOR_SOUTH_PARCELS_URL,
+    coNo: 21,
+    source: "Collier County FDOR South District cadastral (public)",
+    imapUrl: "https://www.collierappraiser.com/",
+    imapLabel: "Collier County Property Appraiser",
+  });
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -11906,6 +12209,59 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 28.75));
   if (orangeFlHint) {
     return lookupOrangeFl(input.lat, input.lng, input.address);
+  }
+
+  const duvalHint =
+    input.regionCode === "FL" &&
+    (county.includes("DUVAL") ||
+      addr.includes("JACKSONVILLE") ||
+      addr.includes("JAX BEACH") ||
+      addr.includes("JACKSONVILLE BEACH") ||
+      addr.includes("ATLANTIC BEACH") ||
+      addr.includes("NEPTUNE BEACH") ||
+      /\b322[0-9]{2}\b/.test(addr) ||
+      // Duval / Jacksonville metro approx
+      (input.lng >= -81.9 &&
+        input.lng <= -81.35 &&
+        input.lat >= 30.1 &&
+        input.lat <= 30.55));
+  if (duvalHint) {
+    return lookupDuval(input.lat, input.lng, input.address);
+  }
+
+  const leeFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("LEE") ||
+      addr.includes("FORT MYERS") ||
+      addr.includes("FT MYERS") ||
+      addr.includes("CAPE CORAL") ||
+      addr.includes("LEHIGH ACRES") ||
+      addr.includes("BONITA SPRINGS") ||
+      addr.includes("ESTERO") ||
+      /\b339[0-9]{2}\b/.test(addr) ||
+      // Lee County approx bbox
+      (input.lng >= -82.3 &&
+        input.lng <= -81.6 &&
+        input.lat >= 26.35 &&
+        input.lat <= 26.8));
+  if (leeFlHint) {
+    return lookupLeeFl(input.lat, input.lng, input.address);
+  }
+
+  const collierFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("COLLIER") ||
+      addr.includes("NAPLES") ||
+      addr.includes("MARCO ISLAND") ||
+      addr.includes("IMMOKALEE") ||
+      /\b341[0-9]{2}\b/.test(addr) ||
+      // Collier County approx bbox
+      (input.lng >= -81.85 &&
+        input.lng <= -81.3 &&
+        input.lat >= 25.85 &&
+        input.lat <= 26.35));
+  if (collierFlHint) {
+    return lookupCollierFl(input.lat, input.lng, input.address);
   }
 
   const miamiDadeHint =
