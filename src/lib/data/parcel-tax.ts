@@ -12031,6 +12031,495 @@ async function lookupTarrantTx(
 }
 
 
+
+async function queryKilleenByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `HOUSE_NUM='${parts.num}' AND UPPER(STREET_NAM) LIKE '${stem}%'`;
+  const url = new URL(
+    "https://services6.arcgis.com/1UWmeVkkResmC9lR/arcgis/rest/services/Killeen_Parcels/FeatureServer/0/query",
+  );
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "PROP_ID,ParcelOwne,PRIMARYADD,LEGALDESCR,HOUSE_NUM,STREET_NAM,STREET_TYP,STREET_DIR",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupKilleenTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Killeen Parcels (Bell County workaround — owner/legal; values not published)";
+  try {
+    const attrs =
+      (await queryKilleenByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        "https://services6.arcgis.com/1UWmeVkkResmC9lR/arcgis/rest/services/Killeen_Parcels/FeatureServer/0/query",
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Killeen parcel matched this address/point. Bell CAD public FeatureServer remains empty.",
+      };
+    }
+    const parcelId =
+      readAttr(attrs, "PROP_ID") != null
+        ? String(readAttr(attrs, "PROP_ID")).trim()
+        : null;
+    const situs =
+      readAttr(attrs, "PRIMARYADD") != null
+        ? String(readAttr(attrs, "PRIMARYADD")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "ParcelOwne") != null
+        ? String(readAttr(attrs, "ParcelOwne")).replace(/\s+/g, " ").trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LEGALDESCR") != null
+        ? String(readAttr(attrs, "LEGALDESCR")).replace(/\s+/g, " ").trim()
+        : null);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Bell",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: null,
+        taxableUsd: null,
+        marketOrJustUsd: null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.bellcad.org/",
+        imapLabel: parcelId
+          ? `Bell CAD / Killeen parcel ${parcelId}`
+          : "Bell Central Appraisal District",
+        method:
+          "Killeen city parcels (HOUSE_NUM + STREET_NAM) — BellCADWebService_Public is empty; city layer supplies owner/legal only.",
+        disclaimer:
+          "Bell County CAD appraisal values are not on the Killeen public parcel layer. Confirm assessed values on Bell CAD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: owner
+          ? [
+              {
+                id: "killeen-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Killeen ParcelOwne",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Killeen parcel request failed",
+    };
+  }
+}
+
+async function queryJoshuaTxByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `STREET_NUM=${parts.num} AND UPPER(SITUS) LIKE '%${stem}%'`;
+  const url = new URL(
+    "https://services8.arcgis.com/MkUfAWaYm2SQf4Qa/arcgis/rest/services/JO2635_Parcels_05272025_Joshua_JCAD_Parcels_05_01_25/FeatureServer/0/query",
+  );
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "ACCOUNT_NU,GEO_ACCOUN,NAME,SITUS,DEED_DATE,INSTRUMENT,VOLUME_NUM,PAGE_NUM,DEED_CHANG,DESCRIPTIO,DESCRIPT_1,DESCRIPT_2,DESCRIPT_3,EFF_ACRES_,STREET_NUM,CITY_JURIS,COUNTY_JUR",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupJoshuaJohnsonTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Joshua JCAD parcels (Johnson County city extract — owner/deed; values not on layer)";
+  try {
+    const attrs =
+      (await queryJoshuaTxByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        "https://services8.arcgis.com/MkUfAWaYm2SQf4Qa/arcgis/rest/services/JO2635_Parcels_05272025_Joshua_JCAD_Parcels_05_01_25/FeatureServer/0/query",
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Joshua/JCAD parcel matched. Johnson CAD WebService attrs remain blank countywide.",
+      };
+    }
+    const parcelId =
+      readAttr(attrs, "ACCOUNT_NU") != null
+        ? String(readAttr(attrs, "ACCOUNT_NU")).trim()
+        : readAttr(attrs, "GEO_ACCOUN") != null
+          ? String(readAttr(attrs, "GEO_ACCOUN")).trim()
+          : null;
+    const situs =
+      readAttr(attrs, "SITUS") != null
+        ? String(readAttr(attrs, "SITUS")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "NAME") != null
+        ? String(readAttr(attrs, "NAME")).replace(/\s+/g, " ").trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      ["DESCRIPTIO", "DESCRIPT_1", "DESCRIPT_2", "DESCRIPT_3"]
+        .map((k) => readAttr(attrs, k))
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const deedMs = num(readAttr(attrs, "DEED_DATE"));
+    const deedDate =
+      deedMs != null && deedMs > Date.UTC(1950, 0, 1)
+        ? new Date(deedMs).toISOString().slice(0, 10)
+        : null;
+    const instrument =
+      readAttr(attrs, "INSTRUMENT") != null
+        ? String(readAttr(attrs, "INSTRUMENT")).trim()
+        : null;
+    const sales =
+      deedDate || instrument
+        ? [
+            {
+              id: "joshua-deed",
+              dateLabel: deedDate,
+              amountUsd: null as null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef: instrument
+                ? `Instrument ${instrument}`
+                : null,
+              source: "Joshua JCAD DEED_DATE / INSTRUMENT",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Johnson",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: null,
+        taxableUsd: null,
+        marketOrJustUsd: null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [],
+        acres: num(readAttr(attrs, "EFF_ACRES_")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.johnsoncad.com/",
+        imapLabel: parcelId
+          ? `Johnson CAD / Joshua (${parcelId})`
+          : "Johnson Central Appraisal District",
+        method:
+          "Joshua city JCAD parcel extract (STREET_NUM + SITUS). Countywide JohnsonCADWebService has blank appraisal attrs.",
+        disclaimer:
+          "Johnson County appraisal values are not on this Joshua extract. Confirm assessed values on Johnson CAD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "joshua-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Joshua JCAD NAME",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Joshua JCAD parcel request failed",
+    };
+  }
+}
+
+async function lookupAlleghenyPa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Allegheny County property assessments (WPRDC public datastore)";
+  try {
+    const parts = parseStreetParts(address);
+    if (!parts) {
+      return {
+        status: "unavailable",
+        source,
+        note: "Could not parse street number/name for Allegheny WPRDC query.",
+      };
+    }
+    const stem = parts.name.split(" ")[0].replace(/'/g, "''").toUpperCase();
+    const sql = `SELECT "PARID","PROPERTYHOUSENUM","PROPERTYADDRESS","PROPERTYCITY","PROPERTYZIP","OWNERDESC","LEGAL1","LEGAL2","LEGAL3","SALEDATE","SALEPRICE","PREVSALEDATE","PREVSALEPRICE","PREVSALEDATE2","PREVSALEPRICE2","DEEDBOOK","DEEDPAGE","FAIRMARKETTOTAL","COUNTYTOTAL","LOCALTOTAL","YEARBLT","TAXYEAR","USEDESC","CHANGENOTICEADDRESS1" FROM "9a1c60bd-f9f7-4aba-aeb7-af8c3aaa44e5" WHERE "PROPERTYHOUSENUM"=${parts.num} AND UPPER("PROPERTYADDRESS") LIKE '${stem}%' LIMIT 5`;
+    const url = new URL("https://data.wprdc.org/api/3/action/datastore_search_sql");
+    url.searchParams.set("sql", sql);
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) {
+      return {
+        status: "unavailable",
+        source,
+        note: `WPRDC datastore HTTP ${res.status}`,
+      };
+    }
+    const json = (await res.json()) as {
+      success?: boolean;
+      result?: { records?: Array<Record<string, unknown>> };
+      error?: { message?: string };
+    };
+    if (!json.success) {
+      return {
+        status: "unavailable",
+        source,
+        note: json.error?.message || "WPRDC SQL query failed",
+      };
+    }
+    const rows = json.result?.records ?? [];
+    if (!rows.length) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Allegheny assessment row matched this address.",
+      };
+    }
+    const attrs = rows[0];
+    const market = num(readAttr(attrs, "FAIRMARKETTOTAL"));
+    const countyTot = num(readAttr(attrs, "COUNTYTOTAL"));
+    const localTot = num(readAttr(attrs, "LOCALTOTAL"));
+    const assessed =
+      countyTot != null && countyTot > 0
+        ? countyTot
+        : localTot != null && localTot > 0
+          ? localTot
+          : market;
+    const parcelId =
+      readAttr(attrs, "PARID") != null
+        ? String(readAttr(attrs, "PARID")).trim()
+        : null;
+    const situs = [
+      readAttr(attrs, "PROPERTYHOUSENUM"),
+      readAttr(attrs, "PROPERTYADDRESS"),
+      readAttr(attrs, "PROPERTYCITY"),
+      readAttr(attrs, "PROPERTYZIP"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const legal = [1, 2, 3]
+      .map((i) => readAttr(attrs, `LEGAL${i}`))
+      .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean)
+      .join(" ");
+    const book =
+      readAttr(attrs, "DEEDBOOK") != null
+        ? String(readAttr(attrs, "DEEDBOOK")).trim()
+        : null;
+    const page =
+      readAttr(attrs, "DEEDPAGE") != null
+        ? String(readAttr(attrs, "DEEDPAGE")).trim()
+        : null;
+    const deedRef =
+      book || page ? `DB ${book ?? "—"}/${page ?? "—"}` : null;
+    const sales: Array<{
+      id: string;
+      dateLabel: string | null;
+      amountUsd: number | null;
+      grantor: null;
+      grantee: string | null;
+      deedRef: string | null;
+      source: string;
+    }> = [];
+    const pushSale = (
+      id: string,
+      dateRaw: unknown,
+      priceRaw: unknown,
+      label: string,
+    ) => {
+      const amount = num(priceRaw);
+      const dateLabel =
+        dateRaw != null && String(dateRaw).trim()
+          ? String(dateRaw).trim().slice(0, 10)
+          : null;
+      if ((amount != null && amount > 100) || dateLabel) {
+        sales.push({
+          id,
+          dateLabel,
+          amountUsd: amount != null && amount > 100 ? amount : null,
+          grantor: null,
+          grantee: null,
+          deedRef: id === "allegheny-sale" ? deedRef : null,
+          source: label,
+        });
+      }
+    };
+    pushSale(
+      "allegheny-sale",
+      attrs.SALEDATE,
+      attrs.SALEPRICE,
+      "WPRDC SALEPRICE / SALEDATE",
+    );
+    pushSale(
+      "allegheny-prev-sale",
+      attrs.PREVSALEDATE,
+      attrs.PREVSALEPRICE,
+      "WPRDC PREVSALEPRICE / PREVSALEDATE",
+    );
+    pushSale(
+      "allegheny-prev-sale-2",
+      attrs.PREVSALEDATE2,
+      attrs.PREVSALEPRICE2,
+      "WPRDC PREVSALEPRICE2 / PREVSALEDATE2",
+    );
+    const year = num(readAttr(attrs, "TAXYEAR"));
+    const lastSale = sales[0] ?? null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Allegheny",
+        regionCode: "PA",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null ? Math.round(year) : null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : assessed,
+            taxAmountUsd: null,
+            note: "Allegheny FAIRMARKETTOTAL / COUNTYTOTAL (WPRDC) — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          readAttr(attrs, "USEDESC") != null
+            ? String(readAttr(attrs, "USEDESC")).trim()
+            : null,
+        yearBuilt: (() => {
+          const y = num(readAttr(attrs, "YEARBLT"));
+          return y != null && y > 1800 ? Math.round(y) : null;
+        })(),
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale?.amountUsd ?? null,
+        lastSaleDate: lastSale?.dateLabel ?? null,
+        deedBook: book,
+        deedPage: page,
+        imapUrl: parcelId
+          ? `https://www2.alleghenycounty.us/RealEstate/GeneralInfo.aspx?ParcelID=${encodeURIComponent(parcelId)}`
+          : "https://www2.alleghenycounty.us/RealEstate/search.aspx",
+        imapLabel: parcelId
+          ? `Allegheny Real Estate (PIN ${parcelId})`
+          : "Allegheny County Real Estate",
+        method:
+          "WPRDC CKAN datastore_search_sql on Allegheny property assessments (house# + street stem).",
+        disclaimer:
+          "Allegheny assessment/sale fields are educational public records from WPRDC — owner personal names are not in this extract. Confirm on the county Real Estate portal.",
+        ownerName: null,
+        legalDescription: legal || null,
+        ownershipHistory: sales,
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Allegheny WPRDC request failed",
+    };
+  }
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -19464,6 +19953,31 @@ async function lookupParcelTaxAdapters(input: {
     if (tarrantHint) {
       return lookupTarrantTx(input.lat, input.lng, input.address);
     }
+    const killeenBellHint =
+      addr.includes("KILLEEN") ||
+      /\b7654[1-9]\b/.test(addr) ||
+      /\b7654[2]\b/.test(addr) ||
+      (county.includes("BELL") &&
+        (addr.includes("KILLEEN") ||
+          (input.lng >= -97.85 &&
+            input.lng <= -97.55 &&
+            input.lat >= 31.0 &&
+            input.lat <= 31.2)));
+    if (killeenBellHint) {
+      return lookupKilleenTx(input.lat, input.lng, input.address);
+    }
+    const joshuaJohnsonHint =
+      addr.includes("JOSHUA") ||
+      (county.includes("JOHNSON") && addr.includes("JOSHUA")) ||
+      /\b7605[8]\b/.test(addr) ||
+      (county.includes("JOHNSON") &&
+        input.lng >= -97.45 &&
+        input.lng <= -97.3 &&
+        input.lat >= 32.4 &&
+        input.lat <= 32.5);
+    if (joshuaJohnsonHint) {
+      return lookupJoshuaJohnsonTx(input.lat, input.lng, input.address);
+    }
     const bexarHint =
       county.includes("BEXAR") ||
       addr.includes("SAN ANTONIO") ||
@@ -20134,12 +20648,24 @@ async function lookupParcelTaxAdapters(input: {
     input.regionCode === "PA" &&
     (county.includes("ALLEGHENY") ||
       addr.includes("PITTSBURGH") ||
+      addr.includes("CORAOPOLIS") ||
+      addr.includes("MCKEESPORT") ||
+      /\b152[0-9]{2}\b/.test(addr) ||
       (input.lng >= -80.35 &&
         input.lng <= -79.6 &&
         input.lat >= 40.2 &&
         input.lat <= 40.7));
   if (alleghenyHint) {
-    return lookupAllegheny(input.lat, input.lng);
+    // Prefer address SQL on WPRDC assessments (multi-sale); fall back to PIN + point.
+    return (async () => {
+      const byAddr = await lookupAlleghenyPa(
+        input.lat,
+        input.lng,
+        input.address,
+      );
+      if (byAddr.status === "ok") return byAddr;
+      return lookupAllegheny(input.lat, input.lng);
+    })();
   }
 
   // Columbus / Franklin before Cuyahoga — both OH

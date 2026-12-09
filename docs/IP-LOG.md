@@ -2475,3 +2475,19 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Bell/Johnson city workarounds + Allegheny WPRDC deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupKilleenTx`, `lookupJoshuaJohnsonTx`, `lookupAlleghenyPa`; Allegheny routing prefers address SQL then PIN fallback |
+| `src/lib/data/parcel-public-fields.ts` | ParcelOwne |
+
+### Data-sourcing methods
+- Bell: City of Killeen Parcels FeatureServer — ParcelOwne/LEGALDESCR (no values; BellCAD public empty).
+- Johnson: Joshua JCAD parcel extract — NAME/SITUS/DEED_DATE/INSTRUMENT (~3.6k city parcels; county CAD attrs blank).
+- Allegheny: WPRDC CKAN datastore SQL on assessments resource (FAIRMARKETTOTAL, SALEPRICE + PREVSALE* multi-sale, DEEDBOOK/PAGE, LEGAL*); fallback existing OPENDATA PIN + WPRDC join.
+
+### Premium / scoring
+No formula change.
