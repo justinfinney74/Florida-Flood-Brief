@@ -8856,6 +8856,133 @@ async function lookupOsceolaFl(
   });
 }
 
+
+async function lookupEscambiaFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Escambia",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Escambia",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Escambia County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.escpa.org/",
+    imapLabel: "Escambia County Property Appraiser",
+  });
+}
+
+async function lookupStLucieFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Saint Lucie",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Saint Lucie",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "St. Lucie County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.paslc.org/",
+    imapLabel: "St. Lucie County Property Appraiser",
+  });
+}
+
+async function lookupMartinFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Martin",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Martin",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Martin County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.pa.martin.fl.us/",
+    imapLabel: "Martin County Property Appraiser",
+  });
+}
+
+async function lookupSantaRosaFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Santa Rosa",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Santa Rosa",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Santa Rosa County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.srcpa.org/",
+    imapLabel: "Santa Rosa County Property Appraiser",
+  });
+}
+
+async function lookupStJohnsFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Saint Johns",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Saint Johns",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "St. Johns County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.sjcpa.us/",
+    imapLabel: "St. Johns County Property Appraiser",
+  });
+}
+
+async function lookupIndianRiverFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Indian River",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Indian River",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Indian River County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.ircpa.org/",
+    imapLabel: "Indian River County Property Appraiser",
+  });
+}
+
 /** Charlotte County FL Property Ownership (CCGIS web layers). */
 const CHARLOTTE_PARCELS_URL =
   "https://agis.charlottecountyfl.gov/arcgis/rest/services/Essentials/CCGIS_Web_Layers2022/MapServer/17/query";
@@ -15911,6 +16038,107 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 27.1));
   if (charlotteFlHint) {
     return lookupCharlotteFl(input.lat, input.lng, input.address);
+  }
+
+  const escambiaFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("ESCAMBIA") ||
+      addr.includes("PENSACOLA") ||
+      addr.includes("CANTONMENT") ||
+      /\b3250[0-9]\b/.test(addr) ||
+      /\b3251[0-9]\b/.test(addr) ||
+      /\b3253[0-9]\b/.test(addr) ||
+      (input.lng >= -87.65 &&
+        input.lng <= -87.0 &&
+        input.lat >= 30.25 &&
+        input.lat <= 30.75));
+  if (escambiaFlHint) {
+    return lookupEscambiaFl(input.lat, input.lng, input.address);
+  }
+
+  const stLucieFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("ST LUCIE") ||
+      county.includes("ST. LUCIE") ||
+      county.includes("SAINT LUCIE") ||
+      addr.includes("FORT PIERCE") ||
+      addr.includes("PORT ST LUCIE") ||
+      addr.includes("PORT SAINT LUCIE") ||
+      /\b3494[0-9]\b/.test(addr) ||
+      /\b3495[0-9]\b/.test(addr) ||
+      /\b3498[0-9]\b/.test(addr) ||
+      (input.lng >= -80.65 &&
+        input.lng <= -80.2 &&
+        input.lat >= 27.15 &&
+        input.lat <= 27.55));
+  if (stLucieFlHint) {
+    return lookupStLucieFl(input.lat, input.lng, input.address);
+  }
+
+  const martinFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("MARTIN") ||
+      addr.includes("STUART") ||
+      addr.includes("HOBE SOUND") ||
+      addr.includes("JENSEN BEACH") ||
+      /\b3499[0-9]\b/.test(addr) ||
+      /\b3495[67]\b/.test(addr) ||
+      (input.lng >= -80.45 &&
+        input.lng <= -80.1 &&
+        input.lat >= 26.95 &&
+        input.lat <= 27.25));
+  if (martinFlHint) {
+    return lookupMartinFl(input.lat, input.lng, input.address);
+  }
+
+  const santaRosaFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("SANTA ROSA") ||
+      addr.includes("MILTON") ||
+      addr.includes("GULF BREEZE") ||
+      addr.includes("NAVARRE") ||
+      /\b3256[0-9]\b/.test(addr) ||
+      /\b3257[0-9]\b/.test(addr) ||
+      (input.lng >= -87.35 &&
+        input.lng <= -86.7 &&
+        input.lat >= 30.35 &&
+        input.lat <= 30.95));
+  if (santaRosaFlHint) {
+    return lookupSantaRosaFl(input.lat, input.lng, input.address);
+  }
+
+  const stJohnsFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("ST JOHNS") ||
+      county.includes("ST. JOHNS") ||
+      county.includes("SAINT JOHNS") ||
+      addr.includes("ST AUGUSTINE") ||
+      addr.includes("SAINT AUGUSTINE") ||
+      addr.includes("PONTE VEDRA") ||
+      /\b3208[0-9]\b/.test(addr) ||
+      /\b3209[0-9]\b/.test(addr) ||
+      (input.lng >= -81.7 &&
+        input.lng <= -81.2 &&
+        input.lat >= 29.6 &&
+        input.lat <= 30.25));
+  if (stJohnsFlHint) {
+    return lookupStJohnsFl(input.lat, input.lng, input.address);
+  }
+
+  const indianRiverFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("INDIAN RIVER") ||
+      addr.includes("VERO BEACH") ||
+      addr.includes("SEBASTIAN") ||
+      addr.includes("FELLSMERE") ||
+      /\b3296[0-9]\b/.test(addr) ||
+      /\b3296[78]\b/.test(addr) ||
+      (input.lng >= -80.7 &&
+        input.lng <= -80.3 &&
+        input.lat >= 27.55 &&
+        input.lat <= 27.85));
+  if (indianRiverFlHint) {
+    return lookupIndianRiverFl(input.lat, input.lng, input.address);
   }
 
   const miamiDadeHint =

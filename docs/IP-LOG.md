@@ -2313,3 +2313,18 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Escambia / St Lucie / Martin / Santa Rosa / St Johns / Indian River FL_Parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupEscambiaFl`, `lookupStLucieFl`, `lookupMartinFl`, `lookupSantaRosaFl`, `lookupStJohnsFl`, `lookupIndianRiverFl` |
+
+### Data-sourcing methods
+- All six: FL_Parcels FeatureServer with CountyName guard (`Escambia`, `Saint Lucie`, `Martin`, `Santa Rosa`, `Saint Johns`, `Indian River`) — point-first + 8s address timeout. Owner/legal/JV/SALE_PRC public fields.
+- Bexar deepen attempt: maps.bexar.org Parcels exposes Owner/TotVal/LandVal/ImprVal only — no sale attrs to add.
+- Nueces: no public CAD FeatureServer found this pass.
+
+### Premium / scoring
+No formula change.
