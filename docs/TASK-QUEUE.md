@@ -1,13 +1,30 @@
 # Standing task queue — VT/DC Evac + HI Assessor (PFC)
 
-**Source of truth for Justin’s standing asks.**  
-When Justin adds work by voice or text, **append it here** immediately. Agents work **down this list in order** without waiting for him to stay on a call or keep the app open. Closing Cursor / ending a call must **not** abandon queued items.
+## BLANKET NO-IDLE RULE (governs everything)
 
-**Detached persistence (all items — including #4 sold-history and #8–#10 stamps / share link / print-PDF):**
+**Nothing in this project goes idle when Justin closes the app or ends the call.**
+
+This rule covers **EVERY** item in the queue below (1–10 and any later appends) **and** every piece of work discussed on the call that produced or updated this file, including:
+- All original items (Claude chat, visitor DB + deletion, nationwide tax auto-pull, sold-history, caching, county-fallback UX, realtor usability)
+- Items **8–10** (source/last-updated stamps, shareable brief link, print/PDF export)
+- The **tab/section reorder** (tax/property first; flood/evac last)
+- The **MLS exclusion** and **public-record inclusion** rules
+- The nationwide **thoroughness mandate** (exhaust assessor / recorder / GIS / public portals; thoroughness > speed)
+
+**How it runs (whole queue, not per-item):**
+1. Detached execution + Cursor once-timer `real-estate-plan-auto-advance` at **60 seconds**.
+2. On every wake: drain the first non-`done` / non-`blocked` work; commit/push; **re-arm the same 60s timer** while **any** queue item remains open.
+3. Do **not** wait for Justin to stay on a call or keep the app open. Session close must not abandon work.
+
+---
+
+**Source of truth for Justin’s standing asks.**  
+When Justin adds work by voice or text, **append it here** immediately. Agents work **down this list in order**.
+
+**Persistence mechanics:**
 - This file is committed/pushed on the working branch and mirrored to `/cursor/stores/self/justin-task-queue/TASK-QUEUE.md`.
-- Cursor once-timer `real-estate-plan-auto-advance` (60s) + plan-runner wake keep draining the queue after logout/call idle.
-- Items stay `pending`/`in_progress` until done — never session-tied; never drop because the app or call closed.
-- Items **8, 9, and 10** use the **same no-idle rule** as Claude chat and sold-history: anchored to run to completion independently if Justin closes the app or the call ends.
+- Plan-runner wake + the 60s auto-advance timer keep the **entire** queue moving after logout/call idle.
+- Items stay `pending`/`in_progress` until done — never session-tied.
 
 **Standing rule — roadblocks (applies to every queue item, including Claude chat and tax auto-pull):**
 1. When any task hits a roadblock, **keep trying repeatedly** to find a workaround (alternate public source, adapter pattern, timeout/fallback path, config tweak, etc.).
@@ -72,3 +89,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-09** — Justin mandate on items 3–4: exhaust every public-record avenue (assessor, recorder, GIS, other public sources) nationwide so all records pop with no snags/gaps; thoroughness beats speed; no MLS; roadblock rule (retry → document dead ends → advance). Item 3 notes updated in place.
 - **2026-12-09** — Appended items 8–10: source/last-updated stamps on every field; shareable client-facing brief URL; one-tap print/PDF dossier export.
 - **2026-12-09** — Anchored items 8–10 with the same no-idle detached persistence + auto-advance wake as other queue items (survive app/call close).
+- **2026-12-09** — **BLANKET NO-IDLE RULE** written at top of this file: entire queue (1–10) + call work (tab reorder, MLS exclusion, public-record inclusion, thoroughness mandate) must run to completion via detached execution + 60s auto-advance; nothing idles on app/call close.

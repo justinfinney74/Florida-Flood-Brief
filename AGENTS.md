@@ -29,6 +29,7 @@ Always append to `docs/IP-LOG.md` at meaningful milestones.
 ## Standing rule: Justin task queue (source of truth)
 
 - **File:** `docs/TASK-QUEUE.md` — Justin’s standing priority list for VT/DC Evac + HI Assessor / PFC.
+- **BLANKET NO-IDLE** (top of that file): every queue item and every call mandate runs to completion via detached execution + `real-estate-plan-auto-advance` (60s). Nothing idles when Justin closes the app or ends the call.
 - When Justin adds work by voice or text, **append it there** immediately and keep working down the list.
 - Do **not** wait for him to stay on a call or keep the app open; finish/commit/push queued items independently.
 - On wake: process `TASK-QUEUE.md` first, then continue nationwide parity from `docs/CONTINUOUS-PLAN.md` when the Justin queue is idle or only human-gated.
