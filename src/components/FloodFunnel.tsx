@@ -617,6 +617,67 @@ function ReportPanel({
         </p>
       )}
       <BriefChat report={report} />
+      {/* Lead: tax + property (strip #1+) */}
+      {report.parcelTax && <ParcelTaxSection parcelTax={report.parcelTax} />}
+      {report.propertyHistory && (
+        <PropertyHistorySection propertyHistory={report.propertyHistory} county={county} />
+      )}
+      {report.listing && (
+        <HomePriceSection
+          listing={report.listing}
+          parcelTax={report.parcelTax}
+          county={county}
+        />
+      )}
+      <Section
+        id="report-section-premium"
+        title="Educational Insurance Band"
+        number={stripNumberForId("premium") ?? undefined}
+        status={report.premium.status}
+        statusText={
+          report.premium.data?.applicableToParcel === false
+            ? "not applicable"
+            : undefined
+        }
+      >
+        {!report.premium.data ||
+        report.premium.data.applicableToParcel === false ||
+        report.premium.status === "unavailable" ? (
+          <>
+            <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+              {report.premium.data?.applicableToParcel === false
+                ? "Not applicable · commercial parcel"
+                : "Unavailable"}
+            </p>
+            <p className="mt-2">
+              {report.premium.note ?? report.premium.data?.occupancyNote}
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="text-lg text-[#e8dcc8]">
+              ${report.premium.data.annualLowUsd.toLocaleString()} – $
+              {report.premium.data.annualHighUsd.toLocaleString()} / year
+            </p>
+            <p className="mt-1 text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
+              Educational estimate · not Risk Rating 2.0 · not a binder
+            </p>
+            <p className="mt-1 text-sm text-[#9bb0b8]">{report.premium.data.method}</p>
+            <p className="text-sm text-[#9bb0b8]">{report.premium.data.disclaimer}</p>
+          </>
+        )}
+        <SourceLine source={report.premium.source} />
+      </Section>
+      {report.homeowners && <HomeownersSection homeowners={report.homeowners} />}
+      {report.mortgage && <MortgageSection mortgage={report.mortgage} />}
+      {report.closingCosts && (
+        <ClosingCostsSection closingCosts={report.closingCosts} county={county} />
+      )}
+      {report.utilities && <UtilitiesSection utilities={report.utilities} />}
+      {report.exchange1031 && (
+        <Exchange1031Section exchange1031={report.exchange1031} county={county} />
+      )}
+      {/* Tail: flood / storm / evacuation / multi-hazard */}
       <Section
         id="report-section-flood"
         title="FEMA Flood Zone"
@@ -685,65 +746,6 @@ function ReportPanel({
         <SourceLine source={report.surge.source} />
       </Section>
       {report.hazards && <MultiHazardSection hazards={report.hazards} />}
-      <Section
-        id="report-section-premium"
-        title="Educational Insurance Band"
-        number={stripNumberForId("premium") ?? undefined}
-        status={report.premium.status}
-        statusText={
-          report.premium.data?.applicableToParcel === false
-            ? "not applicable"
-            : undefined
-        }
-      >
-        {!report.premium.data ||
-        report.premium.data.applicableToParcel === false ||
-        report.premium.status === "unavailable" ? (
-          <>
-            <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
-              {report.premium.data?.applicableToParcel === false
-                ? "Not applicable · commercial parcel"
-                : "Unavailable"}
-            </p>
-            <p className="mt-2">
-              {report.premium.note ?? report.premium.data?.occupancyNote}
-            </p>
-          </>
-        ) : (
-          <>
-            <p className="text-lg text-[#e8dcc8]">
-              ${report.premium.data.annualLowUsd.toLocaleString()} – $
-              {report.premium.data.annualHighUsd.toLocaleString()} / year
-            </p>
-            <p className="mt-1 text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
-              Educational estimate · not Risk Rating 2.0 · not a binder
-            </p>
-            <p className="mt-1 text-sm text-[#9bb0b8]">{report.premium.data.method}</p>
-            <p className="text-sm text-[#9bb0b8]">{report.premium.data.disclaimer}</p>
-          </>
-        )}
-        <SourceLine source={report.premium.source} />
-      </Section>
-      {report.homeowners && <HomeownersSection homeowners={report.homeowners} />}
-      {report.mortgage && <MortgageSection mortgage={report.mortgage} />}
-      {report.listing && (
-        <HomePriceSection
-          listing={report.listing}
-          parcelTax={report.parcelTax}
-          county={county}
-        />
-      )}
-      {report.closingCosts && (
-        <ClosingCostsSection closingCosts={report.closingCosts} county={county} />
-      )}
-      {report.utilities && <UtilitiesSection utilities={report.utilities} />}
-      {report.parcelTax && <ParcelTaxSection parcelTax={report.parcelTax} />}
-      {report.propertyHistory && (
-        <PropertyHistorySection propertyHistory={report.propertyHistory} county={county} />
-      )}
-      {report.exchange1031 && (
-        <Exchange1031Section exchange1031={report.exchange1031} county={county} />
-      )}
       <Section title="NFIP claims sample" status={report.claims.status}>
         {report.claims.data ? (
           <p>

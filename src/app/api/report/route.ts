@@ -40,8 +40,94 @@ export async function POST(req: Request) {
     const emptyHint = (status: string): string =>
       status === "unavailable" || status === "skipped" ? "not published" : "pending";
 
-    /** Soft-preview strip — exact 26-entry product order. */
+    /** Soft-preview strip — tax/property first; flood/evac/hazards last (26 entries). */
     const unifiedSections = [
+      {
+        id: "parcelTax",
+        label: "Property Tax And IMAP",
+        ready: Boolean(report.parcelTax?.data),
+        emptyHint: emptyHint(report.parcelTax?.status ?? "skipped"),
+      },
+      {
+        id: "propertyHistory",
+        label: "Property History",
+        ready: Boolean(report.propertyHistory?.data?.events?.length),
+        emptyHint: emptyHint(report.propertyHistory?.status ?? "skipped"),
+      },
+      {
+        id: "homePrice",
+        label: "Home Price",
+        ready:
+          Boolean(report.listing?.data) ||
+          Boolean(report.parcelTax?.data?.marketOrJustUsd),
+        emptyHint: emptyHint(
+          report.listing?.status ?? report.parcelTax?.status ?? "skipped",
+        ),
+      },
+      {
+        id: "premium",
+        label: "Educational Insurance Band",
+        ready:
+          report.premium?.status !== "unavailable" &&
+          report.premium?.data?.applicableToParcel !== false &&
+          Boolean(report.premium?.data),
+        emptyHint:
+          report.premium?.data?.applicableToParcel === false ||
+          report.premium?.status === "unavailable"
+            ? "not applicable"
+            : emptyHint(report.premium?.status ?? "skipped"),
+      },
+      {
+        id: "hoi",
+        label: "Homeowners Insurance Estimate",
+        ready:
+          report.homeowners?.status !== "unavailable" &&
+          report.homeowners?.data?.applicableToParcel !== false &&
+          Boolean(report.homeowners?.data),
+        emptyHint:
+          report.homeowners?.data?.applicableToParcel === false ||
+          report.homeowners?.status === "unavailable"
+            ? "not applicable"
+            : emptyHint(report.homeowners?.status ?? "skipped"),
+      },
+      {
+        id: "mortgage",
+        label: "Nationwide Mortgage Rates",
+        ready:
+          report.mortgage?.status !== "unavailable" &&
+          report.mortgage?.data?.applicableToParcel !== false &&
+          Boolean(report.mortgage?.data),
+        emptyHint:
+          report.mortgage?.data?.applicableToParcel === false ||
+          report.mortgage?.status === "unavailable"
+            ? "not applicable"
+            : emptyHint(report.mortgage?.status ?? "skipped"),
+      },
+      {
+        id: "closing",
+        label: "Closing Costs Estimate",
+        ready:
+          report.closingCosts?.status !== "unavailable" &&
+          report.closingCosts?.data?.applicableToParcel !== false &&
+          Boolean(report.closingCosts?.data),
+        emptyHint:
+          report.closingCosts?.data?.applicableToParcel === false ||
+          report.closingCosts?.status === "unavailable"
+            ? "not applicable"
+            : emptyHint(report.closingCosts?.status ?? "skipped"),
+      },
+      {
+        id: "utilities",
+        label: "Utility Bill Estimate",
+        ready: Boolean(report.utilities?.data),
+        emptyHint: emptyHint(report.utilities?.status ?? "skipped"),
+      },
+      {
+        id: "exchange1031",
+        label: "1031 Exchange Walkthrough",
+        ready: Boolean(report.exchange1031?.data),
+        emptyHint: emptyHint(report.exchange1031?.status ?? "skipped"),
+      },
       {
         id: "flood",
         label: "FEMA Flood Zone",
@@ -85,92 +171,6 @@ export async function POST(req: Request) {
           emptyHint: b ? emptyHint(b.status) : "pending",
         };
       }),
-      {
-        id: "premium",
-        label: "Educational Insurance Band",
-        ready:
-          report.premium?.status !== "unavailable" &&
-          report.premium?.data?.applicableToParcel !== false &&
-          Boolean(report.premium?.data),
-        emptyHint:
-          report.premium?.data?.applicableToParcel === false ||
-          report.premium?.status === "unavailable"
-            ? "not applicable"
-            : emptyHint(report.premium?.status ?? "skipped"),
-      },
-      {
-        id: "hoi",
-        label: "Homeowners Insurance Estimate",
-        ready:
-          report.homeowners?.status !== "unavailable" &&
-          report.homeowners?.data?.applicableToParcel !== false &&
-          Boolean(report.homeowners?.data),
-        emptyHint:
-          report.homeowners?.data?.applicableToParcel === false ||
-          report.homeowners?.status === "unavailable"
-            ? "not applicable"
-            : emptyHint(report.homeowners?.status ?? "skipped"),
-      },
-      {
-        id: "mortgage",
-        label: "Nationwide Mortgage Rates",
-        ready:
-          report.mortgage?.status !== "unavailable" &&
-          report.mortgage?.data?.applicableToParcel !== false &&
-          Boolean(report.mortgage?.data),
-        emptyHint:
-          report.mortgage?.data?.applicableToParcel === false ||
-          report.mortgage?.status === "unavailable"
-            ? "not applicable"
-            : emptyHint(report.mortgage?.status ?? "skipped"),
-      },
-      {
-        id: "homePrice",
-        label: "Home Price",
-        ready:
-          Boolean(report.listing?.data) ||
-          Boolean(report.parcelTax?.data?.marketOrJustUsd),
-        emptyHint: emptyHint(
-          report.listing?.status ?? report.parcelTax?.status ?? "skipped",
-        ),
-      },
-      {
-        id: "closing",
-        label: "Closing Costs Estimate",
-        ready:
-          report.closingCosts?.status !== "unavailable" &&
-          report.closingCosts?.data?.applicableToParcel !== false &&
-          Boolean(report.closingCosts?.data),
-        emptyHint:
-          report.closingCosts?.data?.applicableToParcel === false ||
-          report.closingCosts?.status === "unavailable"
-            ? "not applicable"
-            : emptyHint(report.closingCosts?.status ?? "skipped"),
-      },
-      {
-        id: "utilities",
-        label: "Utility Bill Estimate",
-        ready: Boolean(report.utilities?.data),
-        emptyHint: emptyHint(report.utilities?.status ?? "skipped"),
-      },
-      {
-        id: "parcelTax",
-        label: "Property Tax And IMAP",
-        ready: Boolean(report.parcelTax?.data),
-        emptyHint: emptyHint(report.parcelTax?.status ?? "skipped"),
-      },
-      {
-        id: "propertyHistory",
-        label: "Property History",
-        ready: Boolean(report.propertyHistory?.data?.events?.length),
-        emptyHint: emptyHint(report.propertyHistory?.status ?? "skipped"),
-      },
-      {
-        id: "exchange1031",
-        label: "1031 Exchange Walkthrough",
-        ready: Boolean(report.exchange1031?.data),
-        emptyHint: emptyHint(report.exchange1031?.status ?? "skipped"),
-      },
     ];
 
     return NextResponse.json({

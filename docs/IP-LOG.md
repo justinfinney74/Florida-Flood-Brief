@@ -7,6 +7,11 @@
 
 ---
 
+## 2026-12-09 — Brief section order: tax/property first, flood/evac last
+
+**UI**
+- Soft-preview strip + unlocked `ReportPanel` reorder: **Property Tax And IMAP** is strip #1; Property History next; flood / elevation / evacuation / storm surge / multi-hazard (+ bands) moved to the **bottom**. Data unchanged — presentation only (`strip-sections.ts`, `report/route.ts`, `FloodFunnel.tsx`).
+
 ## 2026-12-09 — Taxes tab itemized nationwide requirement (TASK-QUEUE #3)
 
 **Product / UI**
