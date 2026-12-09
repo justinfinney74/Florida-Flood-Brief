@@ -2578,3 +2578,19 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Hillsborough S_DATE + Belton MO + Burleson CAD
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Hillsborough S_DATE deepen; `lookupBeltonMo`; `lookupBurlesonTxCad` + routing |
+| `src/lib/data/parcel-public-fields.ts` | `DeedHold` |
+
+### Data-sourcing methods
+- Hillsborough: HC_Parcels S_AMT + S_DATE into ownershipHistory/priorSaleHistory.
+- Belton MO (Cass): Belton_Parcels FeatureServer/49 — DeedHold/TotVal/SaleDate/BookPage (~8.5k).
+- Burleson TX: BurlesonCADWebService market + Deed_Date via shared `lookupTxCadMarketCounty`.
+
+### Premium / scoring
+No formula change.

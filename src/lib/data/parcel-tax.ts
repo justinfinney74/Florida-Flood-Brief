@@ -4969,7 +4969,7 @@ async function lookupCuyahoga(
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
-  "FOLIO,PIN,JUST,LAND,BLDG,ASD_VAL,TAX_VAL,HEAT_AR,ACREAGE,str,str_num,S_AMT,ACT,SITE_ADDR,TYPE,OWNER,LEGAL1,LEGAL2,LEGAL3,LEGAL4";
+  "FOLIO,PIN,JUST,LAND,BLDG,ASD_VAL,TAX_VAL,HEAT_AR,ACREAGE,str,str_num,S_AMT,S_DATE,ACT,SITE_ADDR,TYPE,OWNER,LEGAL1,LEGAL2,LEGAL3,LEGAL4";
 
 async function queryHillsboroughByAddress(
   address: string,
@@ -5029,7 +5029,27 @@ async function lookupHillsborough(
     const acres = num(readAttr(attrs, "ACREAGE"));
     const sqft = num(readAttr(attrs, "HEAT_AR"));
     const sale = num(readAttr(attrs, "S_AMT"));
+    const saleMs = num(readAttr(attrs, "S_DATE"));
+    const saleDate =
+      saleMs != null && saleMs > Date.UTC(1950, 0, 1)
+        ? new Date(saleMs).toISOString().slice(0, 10)
+        : null;
+    const owner = pickOwnerName(attrs);
     const folioStr = folio != null ? String(folio).trim() : null;
+    const saleRow =
+      (sale != null && sale > 1000) || saleDate
+        ? [
+            {
+              id: "hillsborough-last-sale",
+              dateLabel: saleDate,
+              amountUsd: sale != null && sale > 1000 ? sale : null,
+              grantor: null as string | null,
+              grantee: owner,
+              deedRef: null as string | null,
+              source: "Hillsborough HC_Parcels S_AMT / S_DATE",
+            },
+          ]
+        : [];
     return {
       status: "ok",
       source,
@@ -5062,7 +5082,7 @@ async function lookupHillsborough(
         yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
         livingAreaSqft: sqft && sqft > 0 ? sqft : null,
         lastSalePriceUsd: sale && sale > 1000 ? sale : null,
-        lastSaleDate: null,
+        lastSaleDate: saleDate,
         deedBook: null,
         deedPage: null,
         imapUrl: folioStr
@@ -5072,39 +5092,29 @@ async function lookupHillsborough(
           ? `Hillsborough Property Appraiser (folio ${folioStr})`
           : "Hillsborough County Property Appraiser",
         method:
-          "Address (str_num + str) then point query on maps.hillsboroughcounty.org InfoLayers/HC_Parcels (JUST / ASD_VAL).",
+          "Address (str_num + str) then point query on HC_Parcels (JUST / ASD_VAL / S_AMT / S_DATE).",
         disclaimer:
           "Hillsborough JUST is the county Property Appraiser market/just value — not a listing price or tax bill. Confirm on HCPA for certified values.",
-        ownerName: pickOwnerName(attrs),
+        ownerName: owner,
         legalDescription: pickLegalDescription(attrs),
-        ownershipHistory:
-          sale || pickOwnerName(attrs)
+        ownershipHistory: saleRow.length
+          ? saleRow
+          : owner
             ? [
                 {
-                  id: "hillsborough-last-sale",
+                  id: "hillsborough-owner",
                   dateLabel: null,
-                  amountUsd: sale && sale > 1000 ? sale : null,
+                  amountUsd: null,
                   grantor: null,
-                  grantee: pickOwnerName(attrs),
+                  grantee: owner,
                   deedRef: null,
-                  source: "Hillsborough HC_Parcels OWNER / S_AMT public fields",
+                  source: "Hillsborough HC_Parcels OWNER",
                 },
               ]
             : [],
-        priorSaleHistory:
-          sale && sale > 1000
-            ? [
-                {
-                  id: "hillsborough-prior-sale",
-                  dateLabel: null,
-                  amountUsd: sale,
-                  grantor: null,
-                  grantee: pickOwnerName(attrs),
-                  deedRef: null,
-                  source: "Hillsborough HC_Parcels S_AMT",
-                },
-              ]
-            : [],
+        priorSaleHistory: saleRow,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -12336,7 +12346,27 @@ async function lookupDeltaTx(
   });
 }
 
-
+async function lookupBurlesonTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Burleson",
+    queryUrl:
+      "https://services8.arcgis.com/0uWFXDEpQd9NFiad/arcgis/rest/services/BurlesonCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Burleson CAD WebService (TX)",
+    imapUrl: "https://www.burlesoncad.com/",
+    imapLabel: "Burleson Central Appraisal District",
+  });
+}
 
 async function queryTarrantByAddress(
   address: string,
@@ -15054,6 +15084,174 @@ async function lookupJacksonMo(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Jackson County parcel request failed",
+    };
+  }
+}
+
+/** Belton MO (Cass County) city parcels — TotVal / DeedHold / SaleDate / BookPage. */
+const BELTON_MO_PARCELS_URL =
+  "https://services6.arcgis.com/ZxotJxQo35Sx0jNg/arcgis/rest/services/Belton_Parcels/FeatureServer/49/query";
+
+async function queryBeltonMoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''").toUpperCase();
+  if (!stem) return null;
+  const where = `HseNum='${parts.num.replace(/'/g, "''")}' AND UPPER(Address) LIKE '%${stem}%'`;
+  const url = new URL(BELTON_MO_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "PARCELID,TaxID,Address,HseNum,City,Zip,DeedHold,Legal,SaleDate,TotVal,BookPage,GROSSACRES,Class",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "TotVal DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupBeltonMo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Belton MO city parcels (TotVal / DeedHold / SaleDate)";
+  try {
+    const attrs =
+      (await queryBeltonMoByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BELTON_MO_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Belton MO parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TotVal"));
+    const parcelId =
+      readAttr(attrs, "PARCELID") != null
+        ? String(readAttr(attrs, "PARCELID")).trim()
+        : readAttr(attrs, "TaxID") != null
+          ? String(readAttr(attrs, "TaxID")).trim()
+          : null;
+    const site =
+      readAttr(attrs, "Address") != null
+        ? String(readAttr(attrs, "Address")).replace(/\s+/g, " ").trim()
+        : null;
+    const hse = readAttr(attrs, "HseNum");
+    const city = readAttr(attrs, "City");
+    const zip = readAttr(attrs, "Zip");
+    const situs = [
+      hse != null && String(hse).trim() && site && !site.startsWith(String(hse).trim())
+        ? `${String(hse).trim()} ${site}`
+        : site,
+      city != null ? String(city).trim() : "Belton",
+      "MO",
+      zip != null ? String(zip).trim().split("-")[0] : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "DeedHold") != null
+        ? String(readAttr(attrs, "DeedHold")).replace(/\s+/g, " ").trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "Legal") != null
+        ? String(readAttr(attrs, "Legal")).replace(/\s+/g, " ").trim()
+        : null);
+    const saleMs = num(readAttr(attrs, "SaleDate"));
+    const saleDate =
+      saleMs != null && saleMs > Date.UTC(1950, 0, 1)
+        ? new Date(saleMs).toISOString().slice(0, 10)
+        : null;
+    const bookPage =
+      readAttr(attrs, "BookPage") != null
+        ? String(readAttr(attrs, "BookPage")).trim()
+        : null;
+    const sales =
+      saleDate || bookPage || owner
+        ? [
+            {
+              id: "belton-mo-sale",
+              dateLabel: saleDate,
+              amountUsd: null as number | null,
+              grantor: null as string | null,
+              grantee: owner,
+              deedRef: bookPage ? `Book/Page ${bookPage}` : null,
+              source: "Belton MO DeedHold / SaleDate / BookPage",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cass",
+        regionCode: "MO",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note: "Belton MO TotVal — educational city assessment total, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "GROSSACRES")),
+        landUse:
+          readAttr(attrs, "Class") != null
+            ? String(readAttr(attrs, "Class")).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.belton.org/",
+        imapLabel: parcelId
+          ? `Belton MO parcel ${parcelId}`
+          : "Belton MO parcels",
+        method:
+          "Belton_Parcels FeatureServer/49 (HseNum + Address) — DeedHold owner, TotVal, SaleDate, BookPage.",
+        disclaimer:
+          "Belton MO TotVal and deed fields are educational public records — not a listing price. Confirm with Cass County Assessor / Belton.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate || bookPage ? sales : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Belton MO parcel request failed",
     };
   }
 }
@@ -19841,6 +20039,17 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "MO") {
+    const beltonMoHint =
+      county.includes("CASS") ||
+      addr.includes("BELTON") ||
+      /\b64012\b/.test(addr) ||
+      (input.lng >= -94.6 &&
+        input.lng <= -94.45 &&
+        input.lat >= 38.75 &&
+        input.lat <= 38.86);
+    if (beltonMoHint) {
+      return lookupBeltonMo(input.lat, input.lng, input.address);
+    }
     return lookupJacksonMo(input.lat, input.lng, input.address);
   }
 
@@ -21504,6 +21713,19 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 33.5);
     if (deltaTxHint) {
       return lookupDeltaTx(input.lat, input.lng, input.address);
+    }
+    const burlesonTxHint =
+      county.includes("BURLESON") ||
+      (addr.includes("CALDWELL") && /\bTX\b/.test(addr)) ||
+      (addr.includes("SOMERVILLE") && /\bTX\b/.test(addr)) ||
+      /\b77836\b/.test(addr) ||
+      /\b77879\b/.test(addr) ||
+      (input.lng >= -96.85 &&
+        input.lng <= -96.5 &&
+        input.lat >= 30.35 &&
+        input.lat <= 30.65);
+    if (burlesonTxHint) {
+      return lookupBurlesonTxCad(input.lat, input.lng, input.address);
     }
   }
 
