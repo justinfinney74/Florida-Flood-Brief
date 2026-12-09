@@ -2563,3 +2563,18 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Pinellas sale slots + Harker Heights Bell CAD
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Pinellas_Parcel_2022 SALE_PRC1/2 join by FDOR PARCELNO transform; `lookupHarkerHeightsBellTx` + Bell routing |
+| `src/lib/data/parcel-public-fields.ts` | `FILE_AS_NA` |
+
+### Data-sourcing methods
+- Pinellas: Parcel_JOIN current owner/just values; Pinellas_Parcel_2022 (FDOR-style) two sale slots via PARCELID→PARCELNO (RNG-TWP-SEC → SEC TWP RNG).
+- Bell: Harker Heights HH_City_Webmap FeatureServer/12 Bell CAD Parcels (~16.8k) — FILE_AS_NA, appraised_, deed_dt/deed_num, legal_desc (county BellCAD public empty).
+
+### Premium / scoring
+No formula change.

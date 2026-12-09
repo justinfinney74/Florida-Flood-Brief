@@ -5574,6 +5574,99 @@ const PINELLAS_PARCEL_JOIN_URL =
   "https://services.arcgis.com/f5HgUpxURgEzTccH/arcgis/rest/services/Parcel_JOIN/FeatureServer/0/query";
 const PINELLAS_OUT_FIELDS =
   "PARCELID,FULLADDRESS,SITE_ADDRESS_NUM,OWNER1,OWNER2,JUST_MARKET_VALUE,ASSESSED_VALUE_SOH_CAP,JUST_LAND,JUST_BUILDING,PARCELACRES";
+/** FDOR-style Pinellas extract with two SALE_PRC / OR_BOOK slots (2022 vintage). */
+const PINELLAS_PARCEL_2022_URL =
+  "https://services.arcgis.com/04HiymDgLlsbhaV4/arcgis/rest/services/Pinellas_Parcel_2022/FeatureServer/0/query";
+
+/** Parcel_JOIN PARCELID (RNG-TWP-SEC…) → FDOR PARCELNO (SEC TWP RNG …). */
+function pinellasJoinIdToFdorParcelNo(joinId: string): string | null {
+  const id = joinId.replace(/\D/g, "");
+  if (id.length < 18) return null;
+  const rng = id.slice(0, 2);
+  const twp = id.slice(2, 4);
+  const sec = id.slice(4, 6);
+  const rest = id.slice(6);
+  if (rest.length < 12) return `${sec} ${twp} ${rng} ${rest}`;
+  return `${sec} ${twp} ${rng} ${rest.slice(0, 5)} ${rest.slice(5, 8)} ${rest.slice(8)}`;
+}
+
+function pinellasSaleDate(yr: unknown, mo: unknown): string | null {
+  const y = num(yr);
+  if (y == null || y < 1900) return null;
+  const m = num(mo != null ? String(mo).trim() : null);
+  if (m != null && m >= 1 && m <= 12) {
+    return `${Math.round(y)}-${String(Math.round(m)).padStart(2, "0")}-01`;
+  }
+  return String(Math.round(y));
+}
+
+type PinellasSaleRow = {
+  id: string;
+  dateLabel: string | null;
+  amountUsd: number | null;
+  grantor: string | null;
+  grantee: string | null;
+  deedRef: string | null;
+  source: string;
+};
+
+function pinellasSaleSlots(
+  attrs: Record<string, unknown>,
+  owner: string | null,
+): PinellasSaleRow[] {
+  const out: PinellasSaleRow[] = [];
+  for (const slot of [1, 2] as const) {
+    const amount = num(readAttr(attrs, `SALE_PRC${slot}`));
+    const dateLabel = pinellasSaleDate(
+      readAttr(attrs, `SALE_YR${slot}`),
+      readAttr(attrs, `SALE_MO${slot}`),
+    );
+    const book = readAttr(attrs, `OR_BOOK${slot}`);
+    const page = readAttr(attrs, `OR_PAGE${slot}`);
+    const deedRef =
+      book != null && String(book).trim()
+        ? `OR ${String(book).trim()}${
+            page != null && String(page).trim()
+              ? `/${String(page).trim()}`
+              : ""
+          }`
+        : null;
+    if (!(amount != null && amount > 0) && !dateLabel && !deedRef) continue;
+    out.push({
+      id: `pinellas-sale-${slot}`,
+      dateLabel,
+      amountUsd: amount != null && amount > 0 ? amount : null,
+      grantor: null,
+      grantee: owner,
+      deedRef,
+      source: `Pinellas_Parcel_2022 SALE_PRC${slot} / OR_BOOK${slot}`,
+    });
+  }
+  return out;
+}
+
+async function queryPinellasSalesByJoinId(
+  joinId: string,
+): Promise<Record<string, unknown> | null> {
+  const parcelNo = pinellasJoinIdToFdorParcelNo(joinId);
+  if (!parcelNo) return null;
+  const safe = parcelNo.replace(/'/g, "''");
+  const url = new URL(PINELLAS_PARCEL_2022_URL);
+  url.searchParams.set("where", `PARCELNO='${safe}'`);
+  url.searchParams.set(
+    "outFields",
+    "PARCELNO,OWN_NAME,S_LEGAL,SALE_PRC1,SALE_YR1,SALE_MO1,OR_BOOK1,OR_PAGE1,SALE_PRC2,SALE_YR2,SALE_MO2,OR_BOOK2,OR_PAGE2,JV,AV_SD,TV_SD",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
 
 async function queryPinellasByAddress(
   address: string,
@@ -5602,7 +5695,8 @@ async function lookupPinellas(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Pinellas County Parcel_JOIN (public ArcGIS Online)";
+  const source =
+    "Pinellas Parcel_JOIN + Parcel_2022 sale slots (public ArcGIS Online)";
   try {
     const attrs =
       (await queryPinellasByAddress(address)) ||
@@ -5631,6 +5725,17 @@ async function lookupPinellas(
         ? String(readAttr(attrs, "FULLADDRESS")).replace(/\s+/g, " ").trim()
         : null;
     const owner = pickOwnerName(attrs);
+    const salesAttrs = parcelId
+      ? await queryPinellasSalesByJoinId(parcelId)
+      : null;
+    const sales = salesAttrs ? pinellasSaleSlots(salesAttrs, owner) : [];
+    const legal =
+      pickLegalDescription(attrs) ||
+      (salesAttrs ? pickLegalDescription(salesAttrs) : null) ||
+      (salesAttrs && readAttr(salesAttrs, "S_LEGAL") != null
+        ? String(readAttr(salesAttrs, "S_LEGAL")).replace(/\s+/g, " ").trim()
+        : null);
+    const latest = sales[0] ?? null;
     return {
       status: "ok",
       source,
@@ -5662,8 +5767,8 @@ async function lookupPinellas(
         landUse: null,
         yearBuilt: null,
         livingAreaSqft: null,
-        lastSalePriceUsd: null,
-        lastSaleDate: null,
+        lastSalePriceUsd: latest?.amountUsd ?? null,
+        lastSaleDate: latest?.dateLabel ?? null,
         deedBook: null,
         deedPage: null,
         imapUrl: "https://www.pcpao.gov/",
@@ -5671,25 +5776,27 @@ async function lookupPinellas(
           ? `Pinellas Property Appraiser (parcel ${parcelId})`
           : "Pinellas County Property Appraiser",
         method:
-          "Address (SITE_ADDRESS_NUM + FULLADDRESS) then point query on Pinellas Parcel_JOIN FeatureServer (owner + just/assessed values).",
+          "Parcel_JOIN for current owner/just values; Pinellas_Parcel_2022 SALE_PRC1/2 + OR_BOOK by FDOR PARCELNO transform.",
         disclaimer:
-          "Pinellas Parcel_JOIN values are educational public records — not a tax bill or listing price. Confirm on PCPAO. Sale history not published on this layer.",
+          "Pinellas values and FDOR-style sale slots are educational public records — not a tax bill or listing price. Confirm on PCPAO; Parcel_2022 sale slots may lag current transfers.",
         ownerName: owner,
-        legalDescription: pickLegalDescription(attrs),
-        ownershipHistory: owner
-          ? [
-              {
-                id: "pinellas-owner",
-                dateLabel: null,
-                amountUsd: null,
-                grantor: null,
-                grantee: owner,
-                deedRef: null,
-                source: "Pinellas Parcel_JOIN OWNER1/OWNER2",
-              },
-            ]
-          : [],
-        priorSaleHistory: [],
+        legalDescription: legal,
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "pinellas-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Pinellas Parcel_JOIN OWNER1/OWNER2",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
         sourceLabel: source,
         fetchedAt: new Date().toISOString(),
       },
@@ -12716,6 +12823,189 @@ async function lookupJoshuaJohnsonTx(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Joshua JCAD parcel request failed",
+    };
+  }
+}
+
+/** Harker Heights publishes Bell CAD parcel attrs (values + deed) — county CAD public FS empty. */
+const HARKER_HEIGHTS_BELL_CAD_URL =
+  "https://services1.arcgis.com/qPRPoKDqQxUx8Mun/arcgis/rest/services/HH_City_Webmap_WFL1/FeatureServer/12/query";
+
+function harkerHeightsDeedDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  const m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) {
+    return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  }
+  const d = Date.parse(s);
+  return Number.isFinite(d) ? new Date(d).toISOString().slice(0, 10) : null;
+}
+
+async function queryHarkerHeightsBellByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''").toUpperCase();
+  if (!stem) return null;
+  const where = `situs_num='${parts.num.replace(/'/g, "''")}' AND UPPER(situs_st_1) LIKE '${stem}%'`;
+  const url = new URL(HARKER_HEIGHTS_BELL_CAD_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "PROP_ID,FILE_AS_NA,appraised_,land_hstd_,imprv_hstd,deed_dt,deed_num,situs_num,situs_st_1,situs_st_2,situs_city,legal_desc,ACRES,effective_,LINK",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "appraised_ DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupHarkerHeightsBellTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Harker Heights Bell CAD Parcels (city extract — appraised + deed)";
+  try {
+    const attrs =
+      (await queryHarkerHeightsBellByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HARKER_HEIGHTS_BELL_CAD_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Harker Heights / Bell CAD parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "appraised_"));
+    const land = num(readAttr(attrs, "land_hstd_"));
+    const impr = num(readAttr(attrs, "imprv_hstd"));
+    const parcelId =
+      readAttr(attrs, "PROP_ID") != null
+        ? String(readAttr(attrs, "PROP_ID")).trim()
+        : null;
+    const situs = [
+      readAttr(attrs, "situs_num"),
+      readAttr(attrs, "situs_st_1"),
+      readAttr(attrs, "situs_st_2"),
+      readAttr(attrs, "situs_city"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).trim())
+      .join(" ");
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "FILE_AS_NA") != null
+        ? String(readAttr(attrs, "FILE_AS_NA")).replace(/\s+/g, " ").trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "legal_desc") != null
+        ? String(readAttr(attrs, "legal_desc")).replace(/\s+/g, " ").trim()
+        : null);
+    const deedDate = harkerHeightsDeedDate(readAttr(attrs, "deed_dt"));
+    const deedNum =
+      readAttr(attrs, "deed_num") != null
+        ? String(readAttr(attrs, "deed_num")).trim()
+        : null;
+    const yearBuilt = num(readAttr(attrs, "effective_"));
+    const sales =
+      deedDate || deedNum || owner
+        ? [
+            {
+              id: "harker-heights-deed",
+              dateLabel: deedDate,
+              amountUsd: null as number | null,
+              grantor: null as string | null,
+              grantee: owner,
+              deedRef: deedNum ? `Deed ${deedNum}` : null,
+              source: "Harker Heights Bell CAD FILE_AS_NA / deed_dt / deed_num",
+            },
+          ]
+        : [];
+    const link =
+      readAttr(attrs, "LINK") != null
+        ? String(readAttr(attrs, "LINK")).trim()
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Bell",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land (hstd) $${land?.toLocaleString() ?? "—"} · impr $${impr?.toLocaleString() ?? "—"} (Harker Heights Bell CAD appraised_).`
+                : "Harker Heights Bell CAD appraised_ — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "ACRES")),
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: link || "https://www.bellcad.org/",
+        imapLabel: parcelId
+          ? `Bell CAD / Harker Heights (${parcelId})`
+          : "Bell Central Appraisal District",
+        method:
+          "Harker Heights HH_City_Webmap Bell CAD Parcels layer (situs_num + situs_st_1) — county BellCADWebService_Public empty; city extract has appraised_ + deed.",
+        disclaimer:
+          "Bell CAD values via Harker Heights city extract are educational — not a listing price. Confirm on Bell CAD. Sale amount not on this layer.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: deedDate || deedNum ? sales : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Harker Heights Bell CAD parcel request failed",
     };
   }
 }
@@ -20687,6 +20977,20 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 33.0);
     if (tarrantHint) {
       return lookupTarrantTx(input.lat, input.lng, input.address);
+    }
+    const harkerHeightsBellHint =
+      addr.includes("HARKER HEIGHTS") ||
+      /\b76548\b/.test(addr) ||
+      (county.includes("BELL") &&
+        addr.includes("HARKER") &&
+        addr.includes("HEIGHTS")) ||
+      (county.includes("BELL") &&
+        input.lng >= -97.72 &&
+        input.lng <= -97.6 &&
+        input.lat >= 31.03 &&
+        input.lat <= 31.12);
+    if (harkerHeightsBellHint) {
+      return lookupHarkerHeightsBellTx(input.lat, input.lng, input.address);
     }
     const killeenBellHint =
       addr.includes("KILLEEN") ||
