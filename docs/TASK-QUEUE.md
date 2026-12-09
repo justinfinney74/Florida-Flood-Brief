@@ -18,7 +18,7 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 
 | # | Status | Item | Notes |
 |---|--------|------|-------|
-| 1 | in_progress | **Claude AI chat integration** | Haiku default (`claude-haiku-5-5`), `/api/chat`, `BriefChat` on unlocked report, property/tax/evac grounding, server-only `ANTHROPIC_API_KEY`, session cap (`CHAT_MAX_PER_HOUR`, default 40). Finish: commit/push branch, document env in OPS-CHECKLIST, tell Justin how to set key + test. Do not deploy unless asked. |
+| 1 | in_progress | **Claude AI chat integration** | Code on branch `cursor/claude-chat-haiku-232d` (commit `30b4514`): Haiku (`claude-haiku-5-5`), `/api/chat`, `BriefChat`, grounding, server-only key, session cap. Remaining: Justin sets `ANTHROPIC_API_KEY` on Vercel (optional `CLAUDE_MODEL`, `CHAT_MAX_PER_HOUR`); merge/deploy when he wants; smoke unlocked brief chat. |
 | 2 | pending | **Database wiring for visitor info + deletion endpoint** | Postgres-primary unlock leads; deletion requests / privacy path. Verify end-to-end on Vercel with `DATABASE_URL`; confirm deletion endpoint usable; close gaps if any. |
 | 3 | pending | **Nationwide property tax auto-pull with automatic updates** | Manatee-template tax-bill discovery already scaffolded. Deepen coverage, cache/refresh behavior, and automatic updates so bills stay current without manual re-entry. Public GIS / county portals only. |
 
