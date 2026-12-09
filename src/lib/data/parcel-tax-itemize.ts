@@ -1,10 +1,10 @@
 /**
  * Normalize parcel tax records into the nationwide itemized taxes-tab shape
- * (TASK-QUEUE #3): legal description, owner, ownership transfers, tax payments,
- * prior sales — for every searched address, not a single-county demo.
+ * (TASK-QUEUE #3 / Justin mandate): legal description, owner, ownership
+ * transfers, tax payments, prior sales — for every searched address.
  *
- * Adapters populate what public GIS/portals publish; missing fields stay null
- * and the UI discloses the gap. Re-run on every report lookup (auto-update).
+ * Exhaust public assessor/recorder/GIS avenues before disclosing gaps.
+ * Thoroughness > speed. No MLS. Re-run on every report lookup (auto-update).
  */
 
 import type {

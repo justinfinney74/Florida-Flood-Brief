@@ -15,12 +15,18 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 
 **Standing rule — tax / property / sale-history data sources (items 3–4 and related UI):**
 
+**Justin mandate (2026-12-09) — exhaust every public-record avenue:**
+- For **any** searched address nationwide, dig through **every** public avenue — county assessor, county recorder, GIS parcel viewers, tax-collector portals, and **any other public source** — until current owner, past owners, sale/transfer history, tax payment history, legal description, tax/parcel ID, assessed values, and related public fields **pop up with no snags or gaps**.
+- **Thoroughness beats speed.** Justin does not care how long it takes; do not cut corners for latency.
+- Apply the **roadblock rule**: keep trying workarounds; document dead ends (what was tried + why it failed); then move on to the next queue item when truly stuck.
+- **No MLS data.**
+
 **EXCLUDE (never pull or display from MLS feeds):**
 - All MLS-sourced data — comps, listing history, days on market, agent remarks, price-change timelines, and similar fields from iRealist or any other MLS / IDX / listing feed.
 
-**INCLUDE (public county recorder + assessor only, nationwide, any searched address):**
-- Current owner name; past owners; full sale/transfer history with dates and amounts; tax payment history; legal description; tax ID / parcel ID; assessed / taxable / just (market) values; and **any other public county recorder or assessor data** available for that address.
-- Disclose clearly when a county does not publish a field. No paid parcel APIs unless Justin reopens them.
+**INCLUDE (public records only, nationwide, any searched address):**
+- Current owner name; past owners; full sale/transfer history with dates and amounts; tax payment history; legal description; tax ID / parcel ID; assessed / taxable / just (market) values; and **any other public county recorder, assessor, GIS, or related public-portal data** available for that address.
+- Prefer exhausting alternate public portals before disclosing a gap. No paid parcel APIs unless Justin reopens them.
 
 **How agents use this file**
 1. On every wake: read this queue first, then `docs/CONTINUOUS-PLAN.md` for nationwide parity backlog.
@@ -40,7 +46,7 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 |---|--------|------|-------|
 | 1 | in_progress | **Claude AI chat integration** | Code on branch `cursor/claude-chat-haiku-232d` (commit `30b4514`): Haiku (`claude-haiku-5-5`), `/api/chat`, `BriefChat`, grounding, server-only key, session cap. Remaining: Justin sets `ANTHROPIC_API_KEY` on Vercel (optional `CLAUDE_MODEL`, `CHAT_MAX_PER_HOUR`); merge/deploy when he wants; smoke unlocked brief chat. Roadblock rule applies (e.g. missing key → document + continue other items). |
 | 2 | pending | **Database wiring for visitor info + deletion endpoint** | Postgres-primary unlock leads; deletion requests / privacy path. Verify end-to-end on Vercel with `DATABASE_URL`; confirm deletion endpoint usable; close gaps if any. |
-| 3 | in_progress | **Nationwide property tax auto-pull with automatic updates** | **Taxes tab (every searched address nationwide — not Bradenton Beach–only):** itemized from **public county recorder + assessor only**. **Include:** current owner, past owners, full sale/transfer history (dates + amounts), tax payment history, legal description, tax/parcel ID, assessed values, and any other public county recorder/assessor fields available. **Exclude:** all MLS-sourced data (comps, listing history, DOM, agent remarks, price-change timelines from iRealist or any MLS feed). Auto-discover/refresh on each lookup. Disclose gaps. Roadblock rule applies. |
+| 3 | in_progress | **Nationwide property tax auto-pull with automatic updates** | **Justin mandate:** exhaust **every** public-record avenue nationwide (assessor, recorder, GIS parcel viewers, tax collector, other public portals) so any address search returns current/past owners, sale history, tax history, legal description, tax ID, assessed values — **no snags/gaps**; **thoroughness > speed**; **no MLS**. Itemized taxes tab for every address (not Bradenton Beach–only). Auto-discover/refresh. Roadblock rule: retry workarounds → document dead ends → advance. |
 | 4 | pending | **Property sold-history auto-pull (nationwide)** | **Anchored detached.** Pull sold/transfer history from **county recorder/assessor** deed & transfer records (+ public auction/tax-sale notices when county-published) — **not** MLS/iRealist listing history. Same inclusion/exclusion standing rule as item 3. Auto-update like tax pull; disclose gaps; no paid parcel APIs unless Justin reopens them. |
 | 5 | pending | **Caching layer for repeat address searches** | Cache county tax, ownership, and sale-history results so the same property is not re-queried on every search — save API calls and county lookup volume. Invalidate/refresh on a sensible TTL so auto-update still lands. |
 | 6 | pending | **Fallback handling for poor/missing county online records** | Detect when a jurisdiction’s data is incomplete, poorly formatted, or unavailable; surface a **clear message** in the UI instead of failing silently. Pair with item 3 disclose-when-missing and item 4 sale-history gaps. |
@@ -59,3 +65,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-09** — Appended item 7: usability pass for realtors / buyers / sellers — restructure layout & presentation from existing data only (after #5–#6).
 - **2026-12-09** — Item 7: tab/section order — tax+property first (#1 Property Tax And IMAP); flood/storm/evac/multi-hazard moved to bottom.
 - **2026-12-09** — Standing data-source rule for tax/property/sale history: **EXCLUDE** all MLS (comps, listing history, DOM, agent remarks, price-change timelines / iRealist). **INCLUDE** public county recorder+assessor: current/past owners, full transfer history w/ dates+amounts, tax payments, legal description, tax ID, assessed values, and any other public county fields nationwide. Updated items 3–4.
+- **2026-12-09** — Justin mandate on items 3–4: exhaust every public-record avenue (assessor, recorder, GIS, other public sources) nationwide so all records pop with no snags/gaps; thoroughness beats speed; no MLS; roadblock rule (retry → document dead ends → advance). Item 3 notes updated in place.

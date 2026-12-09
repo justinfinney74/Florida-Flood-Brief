@@ -1,20 +1,21 @@
 /**
  * Nationwide tax-bill auto-discovery (TASK-QUEUE #3).
  *
+ * Justin mandate: exhaust every public-record avenue (tax collector, assessor,
+ * recorder, GIS, other public portals) so payment/bill history surfaces with
+ * no snags — thoroughness beats speed; no MLS; roadblock rule applies.
+ *
  * Template: Manatee County Tax Collector ptaxweb (secure.taxcollector.com) —
  * POST account/parcel id, parse Amount Paid + Due for the latest tax year.
  *
- * Taxes tab requirement (every searched address nationwide): itemized legal
- * description, current owner, full ownership history (every transfer w/ dates
- * + amounts), tax payment history, and prior sale history — from public county
- * recorder/assessor records. This module owns bill/payment discovery; ownership
- * and legal/owner fields come from PA GIS adapters + parcel-tax-itemize.
+ * This module owns bill/payment discovery; ownership and legal/owner fields
+ * come from PA GIS adapters + parcel-tax-itemize.
  *
  * For every market we:
  *  1. Build candidate official tax-collector URL patterns from county + state
  *  2. Probe known portal families (ptaxweb / generic HTML bill tables)
  *  3. Validate year + amount (+ optional parcel match)
- *  4. Return null → UI shows "tax bill not published by county"
+ *  4. Return null → UI discloses gap only after avenues are exhausted
  *
  * No per-county manual config. Each report lookup re-runs discovery (fresh bill).
  */
