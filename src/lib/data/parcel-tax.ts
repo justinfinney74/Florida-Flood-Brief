@@ -4042,6 +4042,160 @@ async function lookupArapahoeCo(
   }
 }
 
+/** Mesa County CO Tax Parcels — TOTVALCUR + SPRICE (Grand Junction). */
+const MESA_CO_PARCELS_URL =
+  "https://services1.arcgis.com/6IRzQDYOM6sGbmjI/arcgis/rest/services/Mesa_County_Tax_Parcels/FeatureServer/0/query";
+const MESA_CO_OUT_FIELDS =
+  "PARCEL_NUM,OWNER,STRNUMBER,STRDIR,STRNAME,STRMODE,STRUNIT,SITUS_CITY,SITUS_ZIP,LNDVALCUR,IMPVALCUR,TOTVALCUR,SPRICE";
+
+async function queryMesaCoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `STRNUMBER='${parts.num}' AND UPPER(STRNAME) LIKE '%${stem}%'`;
+  const url = new URL(MESA_CO_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MESA_CO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupMesaCo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Mesa County CO Tax Parcels (ArcGIS)";
+  try {
+    const attrs =
+      (await queryMesaCoByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MESA_CO_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Mesa County parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PARCEL_NUM");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const land = num(readAttr(attrs, "LNDVALCUR"));
+    const impr = num(readAttr(attrs, "IMPVALCUR"));
+    const total = num(readAttr(attrs, "TOTVALCUR"));
+    const market =
+      total != null && total > 0
+        ? total
+        : land != null || impr != null
+          ? Math.round((land ?? 0) + (impr ?? 0))
+          : null;
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "OWNER");
+    const situs = [
+      readAttr(attrs, "STRNUMBER"),
+      readAttr(attrs, "STRDIR"),
+      readAttr(attrs, "STRNAME"),
+      readAttr(attrs, "STRMODE"),
+      readAttr(attrs, "STRUNIT"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(" ");
+    const city = readAttr(attrs, "SITUS_CITY");
+    const zip = readAttr(attrs, "SITUS_ZIP");
+    const situsFull = [situs || null, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(", ");
+    const salePrice = num(readAttr(attrs, "SPRICE"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const ownershipHistory =
+      owner != null || lastSalePrice != null
+        ? [
+            {
+              id: "mesa-sale",
+              dateLabel: null,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner != null ? String(owner) : null,
+              deedRef: null,
+              source: "Mesa County Tax Parcels SPRICE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Mesa",
+        regionCode: "CO",
+        parcelId: parcelIdStr,
+        situsAddress: situsFull || null,
+        assessedUsd: market,
+        taxableUsd: market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "Mesa TOTVALCUR — educational Assessed Just Value; not a listing price."
+                : "Mesa parcel matched; TOTVALCUR unavailable.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://assessor.mesacounty.us/",
+        imapLabel: "Mesa County Assessor",
+        method:
+          "Address/point on Mesa_County_Tax_Parcels — TOTVALCUR + SPRICE sold-history deepen.",
+        disclaimer:
+          "Mesa County assessed values and sale price fields are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the Mesa County Assessor.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.amountUsd != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Mesa County parcel request failed",
+    };
+  }
+}
+
 /** El Paso County CO (Colorado Springs) — PPACG Parcels PropValue. */
 const EL_PASO_CO_PARCELS_URL =
   "https://services1.arcgis.com/0plDVQODvYjBRQXP/arcgis/rest/services/PPACG_Parcels/FeatureServer/0/query";
@@ -30464,6 +30618,23 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 39.15));
   if (elPasoCoHint) {
     return lookupElPasoCo(input.lat, input.lng, input.address);
+  }
+
+  const mesaCoHint =
+    input.regionCode === "CO" &&
+    (county.includes("MESA") ||
+      addr.includes("GRAND JUNCTION") ||
+      addr.includes("FRUITA") ||
+      addr.includes("PALISADE") ||
+      addr.includes("CLIFTON") ||
+      /\b8150[1-7]\b/.test(addr) ||
+      /\b8152[1-6]\b/.test(addr) ||
+      (input.lng >= -109.1 &&
+        input.lng <= -107.8 &&
+        input.lat >= 38.85 &&
+        input.lat <= 39.4));
+  if (mesaCoHint) {
+    return lookupMesaCo(input.lat, input.lng, input.address);
   }
 
   const kingHint =

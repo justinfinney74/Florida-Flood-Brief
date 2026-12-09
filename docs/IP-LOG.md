@@ -2975,3 +2975,16 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Mesa County CO Tax Parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMesaCo` (TOTVALCUR + SPRICE) |
+
+### Data-sourcing methods
+- Mesa County Tax Parcels (~74k valued) — TOTVALCUR/LNDVALCUR/IMPVALCUR + SPRICE + OWNER for Grand Junction metro (#3+#4).
+
+### Premium / scoring
+No formula change.
