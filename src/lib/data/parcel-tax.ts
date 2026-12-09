@@ -6524,6 +6524,361 @@ async function lookupDentonTx(
 }
 
 
+
+/** Lake County FL tax parcels (public school GIS backdrop layer with PA fields). */
+const LAKE_FL_PARCELS_URL =
+  "https://gis-apps.lake.k12.fl.us/server/rest/services/BaseLayers/TaxParcels_for_BackdropPurposes/MapServer/0/query";
+const LAKE_FL_OUT_FIELDS =
+  "ParcelNumber,OwnerName,PropertyAddress,OwnerCity,TotalJustValue,LandValue,BuildingValue,LastSalePrice,LastSaleDate,LastTaxAmount,YearBuilt,Acres,LandUseDescription";
+
+function lakeFlSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    if (raw < Date.UTC(1950, 0, 1)) return null;
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  // Layer sometimes publishes MM/DD/YYYY
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  return s.slice(0, 10);
+}
+
+async function queryLakeFlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(LAKE_FL_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", LAKE_FL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalJustValue DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupLakeFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Lake County FL Tax Parcels (gis-apps.lake.k12.fl.us public backdrop)";
+  try {
+    const attrs =
+      (await queryLakeFlByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LAKE_FL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lake County FL parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TotalJustValue"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const bldg = num(readAttr(attrs, "BuildingValue"));
+    const taxAmt = num(readAttr(attrs, "LastTaxAmount"));
+    const parcelId =
+      readAttr(attrs, "ParcelNumber") != null
+        ? String(readAttr(attrs, "ParcelNumber")).trim()
+        : null;
+    const situs =
+      readAttr(attrs, "PropertyAddress") != null
+        ? String(readAttr(attrs, "PropertyAddress")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner = pickOwnerName(attrs);
+    const saleDate = lakeFlSaleDate(readAttr(attrs, "LastSaleDate"));
+    const sale = num(readAttr(attrs, "LastSalePrice"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const transfer =
+      owner || saleDate || (sale != null && sale > 0)
+        ? [
+            {
+              id: "lake-fl-last-sale",
+              dateLabel: saleDate,
+              amountUsd: sale != null && sale > 0 ? sale : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Lake County FL TaxParcels LastSaleDate / LastSalePrice",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lake",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Lake TotalJustValue).`
+                : "Lake County TotalJustValue — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "Acres")),
+        landUse:
+          readAttr(attrs, "LandUseDescription") != null
+            ? String(readAttr(attrs, "LandUseDescription"))
+            : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.lakecopropappr.com/",
+        imapLabel: parcelId
+          ? `Lake County Property Appraiser (parcel ${parcelId})`
+          : "Lake County Property Appraiser",
+        method:
+          "Address (PropertyAddress) then point query on Lake County TaxParcels backdrop MapServer (owner, just value, last sale/tax).",
+        disclaimer:
+          "Lake County tax-parcel values and last-sale/tax fields are educational public records — not a tax bill or listing price. Confirm on the Property Appraiser site.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: transfer,
+        priorSaleHistory: transfer,
+        taxPaymentHistory:
+          taxAmt != null && taxAmt > 0
+            ? [
+                {
+                  id: "lake-fl-last-tax",
+                  year: null,
+                  amountUsd: taxAmt,
+                  status: "published",
+                  paidDateLabel: null,
+                  source: "Lake County TaxParcels LastTaxAmount",
+                },
+              ]
+            : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Lake County FL parcel request failed",
+    };
+  }
+}
+
+/** Williamson County TX WCAD parcels (gis.wilco.org public). */
+const WILLIAMSON_WCAD_URL =
+  "https://gis.wilco.org/arcgis/rest/services/public/county_wcad_parcels/MapServer/0/query";
+const WILLIAMSON_OUT_FIELDS =
+  "PARCELID,OWNERNME1,OWNERNME2,SITEADDRESS,PropertyAddress,LNDVALUE,CNTASSDVAL,CNTTXBLVAL,LegalDesc,PropertyID,Book,Page,RESYRBLT,BLDGAREA";
+
+async function queryWilliamsonByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITEADDRESS) LIKE '${parts.num} %${stem}%' OR UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(WILLIAMSON_WCAD_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", WILLIAMSON_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "CNTASSDVAL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = json.features ?? [];
+  if (!feats.length) return null;
+  const ranked = [...feats].sort((a, b) => {
+    const va = num(readAttr(a.attributes, "CNTASSDVAL")) ?? 0;
+    const vb = num(readAttr(b.attributes, "CNTASSDVAL")) ?? 0;
+    return vb - va;
+  });
+  return ranked[0]?.attributes ?? null;
+}
+
+async function lookupWilliamsonTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Williamson County WCAD parcels (gis.wilco.org public)";
+  try {
+    const attrs =
+      (await queryWilliamsonByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WILLIAMSON_WCAD_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Williamson / WCAD parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "CNTASSDVAL"));
+    const taxable = num(readAttr(attrs, "CNTTXBLVAL"));
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    const parcelId =
+      readAttr(attrs, "PARCELID") != null
+        ? String(readAttr(attrs, "PARCELID")).trim()
+        : readAttr(attrs, "PropertyID") != null
+          ? String(readAttr(attrs, "PropertyID")).trim()
+          : null;
+    const situs =
+      readAttr(attrs, "SITEADDRESS") != null
+        ? String(readAttr(attrs, "SITEADDRESS")).replace(/\s+/g, " ").trim()
+        : readAttr(attrs, "PropertyAddress") != null
+          ? String(readAttr(attrs, "PropertyAddress")).replace(/\s+/g, " ").trim()
+          : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      [readAttr(attrs, "OWNERNME1"), readAttr(attrs, "OWNERNME2")]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LegalDesc") != null
+        ? String(readAttr(attrs, "LegalDesc")).trim()
+        : null);
+    const yearBuilt = num(readAttr(attrs, "RESYRBLT"));
+    const sqft = num(readAttr(attrs, "BLDGAREA"));
+    const book = readAttr(attrs, "Book");
+    const page = readAttr(attrs, "Page");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Williamson",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land $${land.toLocaleString()} · assessed $${assessed?.toLocaleString() ?? "—"} (WCAD CNTASSDVAL).`
+                : "Williamson WCAD assessed/taxable — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: book != null ? String(book) : null,
+        deedPage: page != null ? String(page) : null,
+        imapUrl: "https://search.wcad.org/",
+        imapLabel: parcelId
+          ? `Williamson CAD (parcel ${parcelId})`
+          : "Williamson Central Appraisal District",
+        method:
+          "Address (SITEADDRESS) then point query on gis.wilco.org public county_wcad_parcels (owner, legal, assessed/taxable).",
+        disclaimer:
+          "Williamson WCAD assessed/taxable values are educational public records — not a tax bill. Confirm certified values on WCAD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: owner
+          ? [
+              {
+                id: "williamson-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef:
+                  book || page
+                    ? `OR ${book != null ? String(book) : "—"}/${page != null ? String(page) : "—"}`
+                    : null,
+                source: "Williamson WCAD OWNERNME1/2",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Williamson WCAD request failed",
+    };
+  }
+}
+
+const NASSAU_PARCELS_URL =
+  "https://services3.arcgis.com/ImYoiBnIj5kSaAsi/arcgis/rest/services/Nassau_FL_Parcels/FeatureServer/0/query";
+
+async function lookupNassauFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Nassau",
+    queryUrl: NASSAU_PARCELS_URL,
+    coNo: null,
+    source: "Nassau County FL Parcels (public ArcGIS Online cadastral)",
+    imapUrl: "https://www.nassauflpa.com/",
+    imapLabel: "Nassau County Property Appraiser",
+  });
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -13048,6 +13403,42 @@ async function lookupParcelTaxAdapters(input: {
     return lookupBrevard(input.lat, input.lng, input.address);
   }
 
+  const lakeFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("LAKE") ||
+      addr.includes("LEESBURG") ||
+      addr.includes("CLERMONT") ||
+      addr.includes("EUSTIS") ||
+      addr.includes("TAVARES") ||
+      addr.includes("MOUNT DORA") ||
+      addr.includes("GROVELAND") ||
+      /\b347[0-9]{2}\b/.test(addr) ||
+      // Lake County FL approx bbox
+      (input.lng >= -81.95 &&
+        input.lng <= -81.35 &&
+        input.lat >= 28.35 &&
+        input.lat <= 29.15));
+  if (lakeFlHint) {
+    return lookupLakeFl(input.lat, input.lng, input.address);
+  }
+
+  const nassauFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("NASSAU") ||
+      addr.includes("FERNANDINA") ||
+      addr.includes("YULEE") ||
+      addr.includes("CALLAHAN") ||
+      /\b3203[0-9]\b/.test(addr) ||
+      /\b32034\b/.test(addr) ||
+      // Nassau County approx bbox
+      (input.lng >= -82.05 &&
+        input.lng <= -81.4 &&
+        input.lat >= 30.45 &&
+        input.lat <= 30.8));
+  if (nassauFlHint) {
+    return lookupNassauFl(input.lat, input.lng, input.address);
+  }
+
   const miamiDadeHint =
     input.regionCode === "FL" &&
     (county.includes("MIAMI") ||
@@ -13157,6 +13548,22 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 33.45);
     if (dentonHint) {
       return lookupDentonTx(input.lat, input.lng, input.address);
+    }
+    const williamsonHint =
+      county.includes("WILLIAMSON") ||
+      addr.includes("ROUND ROCK") ||
+      addr.includes("GEORGETOWN") ||
+      addr.includes("CEDAR PARK") ||
+      addr.includes("LEANDER") ||
+      addr.includes("HUTTO") ||
+      addr.includes("TAYLOR") ||
+      // Williamson County approx bbox (north of Travis core)
+      (input.lng >= -97.95 &&
+        input.lng <= -97.35 &&
+        input.lat >= 30.45 &&
+        input.lat <= 30.85);
+    if (williamsonHint) {
+      return lookupWilliamsonTx(input.lat, input.lng, input.address);
     }
   }
 

@@ -2206,3 +2206,18 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Lake FL, Williamson WCAD, Nassau FL adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLakeFl` (lake.k12 TaxParcels); `lookupWilliamsonTx` (gis.wilco.org county_wcad_parcels); `lookupNassauFl` via shared FDOR cadastral helper |
+
+### Data-sourcing methods
+- Lake: public TaxParcels backdrop — OwnerName, TotalJustValue, LastSalePrice/Date, LastTaxAmount.
+- Williamson: wilco public WCAD parcels — OWNERNME1/2, LegalDesc, CNTASSDVAL/CNTTXBLVAL, Book/Page.
+- Nassau: ArcGIS Online Nassau_FL_Parcels cadastral extract (OWN_NAME, JV/AV/TV, SALE_PRC1/2).
+
+### Premium / scoring
+No formula change.
