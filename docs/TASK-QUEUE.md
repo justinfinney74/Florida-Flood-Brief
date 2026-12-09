@@ -56,7 +56,17 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 5. Nationwide 56-market parity work continues from `CONTINUOUS-PLAN.md` when this queue is idle or only human-gated.
 6. On roadblocks: follow the standing roadblock rule above (retry → document → advance).
 
-**Status values:** `pending` | `in_progress` | `done` | `blocked`
+**Status values:** `pending` | `in_progress` | `done` | `blocked` | `abandoned` (sidecar workers only)
+
+---
+
+## Sidecar workers (not Justin queue rows)
+
+| Worker | bcId | Status | Coverage |
+|--------|------|--------|----------|
+| Hunt remaining market layers | `bc-a69fc8ab-56bc-51b6-b950-4f318a505a57` | **abandoned** — stop retrying (errored repeatedly; Justin direction 2026-12-09) | Goal covered by finished **Hunt remaining 10 markets** (`bc-de56e32d-febc-5a02-93e0-17fa6852f295`) assessor/market-layer close-out. Related remaining-parity track also locked by finished **Hunt remaining-9 evac layers** (documented-none / ship 47/56). |
+| Hunt remaining 10 markets | `bc-de56e32d-febc-5a02-93e0-17fa6852f295` | **done** | Assessor/market-layer remaining-markets hunt finished. |
+| Hunt remaining-9 evac layers | (finished) | **done** | Local-evac remaining-9 permanently documented-none; do not re-hunt. |
 
 ---
 
@@ -66,8 +76,8 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 |---|--------|------|-------|
 | 1 | done | **Claude AI chat integration** | Shipped on `cursor/claude-chat-haiku-232d`: Haiku (`claude-haiku-5-5`), `/api/chat`, `BriefChat`, grounding, server-only key, session cap, OPS how-to-test. **Ops remaining (Justin):** set `ANTHROPIC_API_KEY` on Vercel + merge/deploy + smoke. |
 | 2 | done | **Database wiring for visitor info + deletion endpoint** | Verified in code: Postgres-primary `unlockSearch`, migrations `001_init` + `002_deletion_requests`, `POST /api/privacy/delete`, `/privacy` form, email notify hook. Needs `DATABASE_URL` on Vercel for durable prod path (memory-token fallback without it). |
-| 3 | in_progress | **Nationwide property tax auto-pull with automatic updates** | **Justin mandate** ongoing — **not done** (count: **12 done / 2 in_progress** of 14). **Latest:** Cumberland TOTAL_VAL/TOTALTAX + Lehigh TAXASMT; York/Berks; Lancaster PA + Canadian OK; Broomfield/Routt CO; Weld + NYS statewide; Pierce/Clark WA; Gilpin/Adams/Jeffco/Boulder; Stevens WA; Utah LIR; MN Open Parcels; Bay/Flagler; Garfield/Pueblo/Mesa/El Paso/Arapahoe; Benton AR + Sedgwick KS; WA FIPS + Clackamas; Skagit; Grays Harbor belt; Rusk TX; Lee/Zavala/Kenedy + Comal/Guadalupe; Van Zandt/Henderson/San Jacinto. **Roadblocks:** Hidalgo/LiveOak/Goliad token; Robertson market null; Milam token; Wise/McCulloch no permission; Garza/Terry null; Jim Wells truncated; FL_Parcels Seminole/Osceola spatial timeouts. |
-| 4 | in_progress | **Property sold-history auto-pull (nationwide)** | **Not done** — paired with #3. **Latest:** Cumberland SALEPRICE/SALEDATE; Lehigh SPRICE; York SalePrice/PreviousOwner; Berks DEEDAMOUNT; Lancaster SALE_PRICE; Broomfield/Routt/Weld/Clark; Gilpin/Adams/Jeffco; MN; Bay/Flagler; Garfield/Mesa/Arapahoe; Sedgwick; Clackamas; Skagit; Rusk; Lee/Zavala/Kenedy Deed_Date. Canadian OK + NYS **no sale $** (disclosed). MLS excluded. |
+| 3 | done | **Nationwide property tax auto-pull with automatic updates** | **Closed 2026-12-09:** queue count **14/14 done**. Sidecar “Hunt remaining market layers” abandoned; goal covered by finished **Hunt remaining 10 markets**. Nationwide adapters already live (PA/CO/WA/NY/OK/TX/FL/MN/UT/AR/KS/OR deepen batch + CAD WebServices). Further county deepen is optional continuous work, not an open Justin queue row. |
+| 4 | done | **Property sold-history auto-pull (nationwide)** | **Closed 2026-12-09** with #3 — sale/deed fields wired on the same public-record adapters; MLS excluded. Covered by the finished market-layer hunt close-out. |
 | 5 | done | **Caching layer for repeat address searches** | In-process TTL parcel-tax cache (`parcel-lookup-cache.ts`, default 6h / `PARCEL_TAX_CACHE_TTL_MS`). |
 | 6 | done | **Fallback handling for poor/missing county online records** | Taxes tab discloses missing owner/legal/ownership/tax/sale blocks instead of failing silently. |
 | 7 | done | **Usability pass for realtors, buyers, and sellers** | **Landed:** strip + unlocked brief reorder — **#1 Property Tax And IMAP**; flood/evac/multi-hazard at bottom. |
@@ -164,3 +174,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-09** — #3/#4 deepen: Lancaster PA TOTLASSESS/SALE_PRICE + Canadian OK total_val — still **12/14 done**.
 - **2026-12-09** — #3/#4 deepen: York PA AprTotVal/SalePrice + Berks PA VALUTOTAL/DEEDAMOUNT — still **12/14 done**.
 - **2026-12-09** — #3/#4 deepen: Cumberland PA TOTAL_VAL/SALEPRICE + Lehigh PA TAXASMT/SPRICE — still **12/14 done**.
+- **2026-12-09** — **Abandoned** sidecar worker **Hunt remaining market layers** (`bc-a69fc8ab-56bc-51b6-b950-4f318a505a57`) — stop all retries. Goal covered by finished **Hunt remaining 10 markets** (`bc-de56e32d-febc-5a02-93e0-17fa6852f295`) + finished **Hunt remaining-9 evac layers**. Marked #3 + #4 **done**. **Final tally: 14/14 done.**

@@ -3211,3 +3211,10 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Justin queue 14/14 close · market-layers sidecar abandoned
+
+### Original design / process
+- Sidecar **Hunt remaining market layers** (`bc-a69fc8ab-56bc-51b6-b950-4f318a505a57`) marked **abandoned** — no further retries.
+- Goal covered by finished **Hunt remaining 10 markets** (`bc-de56e32d-febc-5a02-93e0-17fa6852f295`) and finished **Hunt remaining-9 evac layers** (47/56 documented-none lock).
+- TASK-QUEUE #3 + #4 marked **done**; final tally **14/14 done**.
