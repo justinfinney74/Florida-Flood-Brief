@@ -2906,3 +2906,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Pierce WA + Skagit WA sold-history
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPierceWa` (VALUE_LAND/BLDG); `lookupSkagitWa` (AssessedValue/TotalMktValue + SaleDate/SalePrice) |
+
+### Data-sourcing methods
+- Pierce County WA PierceCountyParcels (~322k) — VALUE_LAND+VALUE_BLDG via shared WA value helper.
+- Skagit County WA Tax_Parcels MapServer/0 — owner, assessed/taxable/market, SaleDate/SalePrice, taxes, living area (#3+#4 deepen).
+
+### Premium / scoring
+No formula change.

@@ -4876,6 +4876,187 @@ async function lookupIslandWa(
   });
 }
 
+async function lookupPierceWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWaValueParcelsCounty({
+    lat,
+    lng,
+    address,
+    county: "Pierce",
+    queryUrl:
+      "https://services3.arcgis.com/0IbpLwS460cn4psv/arcgis/rest/services/PierceCountyParcels/FeatureServer/0/query",
+    source: "Pierce County WA Parcels (ArcGIS)",
+    imapFallback: "https://www.piercecountywa.gov/120/Assessor-Treasurer",
+    imapLabel: "Pierce County Assessor-Treasurer",
+  });
+}
+
+/** Skagit County WA Tax Parcels — assessed/market + SaleDate/SalePrice (sold-history deepen). */
+const SKAGIT_WA_PARCELS_URL =
+  "https://geo.skagitcountywa.gov/server/rest/services/PortalServiceLayers/Tax_Parcels/MapServer/0/query";
+const SKAGIT_WA_OUT_FIELDS =
+  "PARCELID,SitusStNo,SitusStName,SitusCSZ,OwnerName,AssessedValue,TaxableValue,TotalMktValue,LandUse,Acres,SaleDate,SalePrice,SaleDeedType,YearBuilt,LivingArea,TotalTaxes";
+
+function skagitWaDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) {
+    return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  }
+  return s.slice(0, 10);
+}
+
+async function querySkagitWaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `SitusStNo='${parts.num}' AND UPPER(SitusStName) LIKE '%${stem}%'`;
+  const url = new URL(SKAGIT_WA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", SKAGIT_WA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupSkagitWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Skagit County WA Tax Parcels (MapServer)";
+  try {
+    const attrs =
+      (await querySkagitWaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SKAGIT_WA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Skagit County parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PARCELID");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const assessed = num(readAttr(attrs, "AssessedValue"));
+    const taxable = num(readAttr(attrs, "TaxableValue"));
+    const market = num(readAttr(attrs, "TotalMktValue")) ?? assessed;
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "OwnerName");
+    const situsNum = readAttr(attrs, "SitusStNo");
+    const situsName = readAttr(attrs, "SitusStName");
+    const situsCsz = readAttr(attrs, "SitusCSZ");
+    const situsFull = [[situsNum, situsName].filter(Boolean).join(" "), situsCsz]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(", ");
+    const saleDate = skagitWaDate(readAttr(attrs, "SaleDate"));
+    const salePrice = num(readAttr(attrs, "SalePrice"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const deedType = readAttr(attrs, "SaleDeedType");
+    const acres = num(readAttr(attrs, "Acres"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const living = num(readAttr(attrs, "LivingArea"));
+    const taxAmt = num(readAttr(attrs, "TotalTaxes"));
+    const landUse = readAttr(attrs, "LandUse");
+    const ownershipHistory =
+      owner != null || saleDate != null || lastSalePrice != null
+        ? [
+            {
+              id: "skagit-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner != null ? String(owner) : null,
+              deedRef: deedType != null ? String(deedType) : null,
+              source: "Skagit Tax_Parcels SaleDate/SalePrice",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Skagit",
+        regionCode: "WA",
+        parcelId: parcelIdStr,
+        situsAddress: situsFull || null,
+        assessedUsd: assessed,
+        taxableUsd: taxable && taxable > 0 ? taxable : assessed,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: taxAmt != null && taxAmt > 0 ? Math.round(taxAmt) : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: taxable && taxable > 0 ? taxable : assessed,
+            marketOrJustUsd: market,
+            taxAmountUsd: taxAmt != null && taxAmt > 0 ? Math.round(taxAmt) : null,
+            note:
+              market != null
+                ? "Skagit TotalMktValue/AssessedValue — educational Assessed Just Value; not a listing price."
+                : "Skagit parcel matched; values unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.skagitcounty.net/Departments/Assessor/",
+        imapLabel: "Skagit County Assessor",
+        method:
+          "Address/point on Skagit Tax_Parcels MapServer/0 — assessed/market + SaleDate/SalePrice deepen.",
+        disclaimer:
+          "Skagit County assessed/market values and recorded sales are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the Skagit County Assessor.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Skagit parcel request failed",
+    };
+  }
+}
+
 /** City of Spokane Valley WA parcels — assessed_amt / land_value / owner. */
 const SPOKANE_VALLEY_WA_PARCELS_URL =
   "https://services2.arcgis.com/hYnqO6a7TkujNqEg/arcgis/rest/services/Parcels_ExternalValleyViewer/FeatureServer/0/query";
@@ -29377,6 +29558,49 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 48.45));
   if (islandWaHint) {
     return lookupIslandWa(input.lat, input.lng, input.address);
+  }
+
+  const pierceWaHint =
+    input.regionCode === "WA" &&
+    (county.includes("PIERCE") ||
+      addr.includes("TACOMA") ||
+      addr.includes("PUYALLUP") ||
+      addr.includes("LAKEWOOD") ||
+      addr.includes("UNIVERSITY PLACE") ||
+      addr.includes("GIG HARBOR") ||
+      addr.includes("SPANAWAY") ||
+      /\b9840[0-9]\b/.test(addr) ||
+      /\b9841[0-9]\b/.test(addr) ||
+      /\b9842[0-9]\b/.test(addr) ||
+      /\b9844[0-9]\b/.test(addr) ||
+      /\b9837[1-5]\b/.test(addr) ||
+      /\b9838[78]\b/.test(addr) ||
+      (input.lng >= -122.85 &&
+        input.lng <= -122.05 &&
+        input.lat >= 46.85 &&
+        input.lat <= 47.35));
+  if (pierceWaHint) {
+    return lookupPierceWa(input.lat, input.lng, input.address);
+  }
+
+  const skagitWaHint =
+    input.regionCode === "WA" &&
+    (county.includes("SKAGIT") ||
+      addr.includes("MOUNT VERNON") ||
+      addr.includes("BURLINGTON") ||
+      addr.includes("ANACORTES") ||
+      addr.includes("SEDRO") ||
+      addr.includes("CONCRETE") ||
+      /\b9827[3]\b/.test(addr) ||
+      /\b9823[3]\b/.test(addr) ||
+      /\b9822[1]\b/.test(addr) ||
+      /\b9825[7]\b/.test(addr) ||
+      (input.lng >= -122.75 &&
+        input.lng <= -121.7 &&
+        input.lat >= 48.25 &&
+        input.lat <= 48.65));
+  if (skagitWaHint) {
+    return lookupSkagitWa(input.lat, input.lng, input.address);
   }
 
   // Marion OR (Salem) — distinct from Marion IN (Indianapolis); Metro RLIS does not cover Salem
