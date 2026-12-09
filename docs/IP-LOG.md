@@ -3030,3 +3030,16 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Utah LIR slug map +4
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | UT_LIR_COUNTY_SLUGS + Uintah/Emery/Piute/Sevier |
+
+### Data-sourcing methods
+- Added Uintah (~22k), Emery (~15k), Piute (~5k), Sevier (~31k) AGRC LIR TOTAL_MKT_VALUE counties to the Utah routing table.
+
+### Premium / scoring
+No formula change.
