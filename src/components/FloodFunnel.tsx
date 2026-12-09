@@ -221,20 +221,38 @@ export function FloodFunnel() {
             </p>
             {suggestions.length > 0 && (
               <ul className="overflow-hidden rounded-xl border border-[#e8dcc8]/15 bg-[#0b1c24]">
-                {suggestions.map((s) => (
-                  <li key={`${s.address}-${s.lat}`}>
-                    <button
-                      type="button"
-                      className="block w-full px-4 py-3 text-left text-sm hover:bg-[#122a34]"
-                      onClick={() => {
-                        setQuery(s.address);
-                        void runReport(s.address);
-                      }}
-                    >
-                      {s.address}
-                    </button>
-                  </li>
-                ))}
+                {suggestions.map((s) => {
+                  const countyState = [
+                    s.county
+                      ? /county|parish/i.test(s.county)
+                        ? s.county
+                        : `${s.county} County`
+                      : null,
+                    s.state,
+                  ]
+                    .filter(Boolean)
+                    .join(", ");
+                  return (
+                    <li key={`${s.address}-${s.lat}`}>
+                      <button
+                        type="button"
+                        className="block w-full px-4 py-3 text-left text-sm hover:bg-[#122a34]"
+                        onClick={() => {
+                          setQuery(s.address);
+                          void runReport(s.address);
+                        }}
+                      >
+                        <span className="block text-[#f4f7f5]">{s.address}</span>
+                        <span className="mt-0.5 block text-[11px] text-[#2a9d8f]">
+                          {s.validated
+                            ? `Validated · ${countyState || s.city || s.state || "match"}`
+                            : `Check county/state · ${countyState || s.city || "confirm before lookup"}`}
+                          {s.provider ? ` · ${s.provider}` : ""}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
             <button
@@ -244,11 +262,13 @@ export function FloodFunnel() {
             >
               {loading ? "Running unified lookup…" : "Look up this address"}
             </button>
-            {!process.env.NEXT_PUBLIC_MAPBOX_TOKEN && (
-              <p className="text-xs text-[#9bb0b8]">
-                Autocomplete uses Census when Mapbox is unset — enter a full street address.
-              </p>
-            )}
+            <p className="text-xs text-[#9bb0b8]">
+              Pick a validated suggestion when possible — county/state check helps avoid
+              pulling the wrong parcel from a typo.
+              {!process.env.NEXT_PUBLIC_MAPBOX_TOKEN
+                ? " Autocomplete uses Census when Mapbox is unset."
+                : ""}
+            </p>
           </form>
         </section>
       )}

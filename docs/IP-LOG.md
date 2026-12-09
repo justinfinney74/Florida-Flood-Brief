@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-09 — Search audit log + address validation UX
+
+**Original code**
+- `search-audit.ts` + migration `004_search_audit.sql` + `GET /api/audit`; wired from report route.
+- Autocomplete suggestions show county/state validation (Mapbox district + Census multi-candidate).
+
 ## 2026-12-09 — Shareable brief URL + print/PDF dossier
 
 **Original code**

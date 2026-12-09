@@ -76,8 +76,8 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 | 10 | in_progress | **One-tap print / PDF export** | **Progress:** **Print / PDF** button + `@media print` styles on dossier. Browser print-to-PDF path for listing packets. |
 | 11 | pending | **Saved-search alerts** | Notify when a tracked property’s **ownership or tax record** changes. Covered by **BLANKET NO-IDLE** (detached + 60s auto-advance). |
 | 12 | pending | **Comparison mode** | Stack **two or three addresses** side by side for buyers touring options. Covered by **BLANKET NO-IDLE**. |
-| 13 | pending | **Search audit log** | Audit log of **every search run** — what was pulled and when — for client accountability. Covered by **BLANKET NO-IDLE**. |
-| 14 | pending | **Address autocomplete + county/state validation** | As the user types an address, suggest matches and **validate county and state** so a typo does not send the property-data pull chasing the wrong parcel. Covered by **BLANKET NO-IDLE** (detached + 60s auto-advance). **Last item** in the current queue. |
+| 13 | in_progress | **Search audit log** | **Progress:** `recordSearchAudit` on `/api/report`; memory + `004_search_audit` Postgres; `GET /api/audit` (optional `ADMIN_PASSWORD`). |
+| 14 | in_progress | **Address autocomplete + county/state validation** | **Progress:** suggest UI shows validated county/state lines; Mapbox district/county + multi Census candidates. Prefer picking a validated suggestion before lookup. |
 
 ---
 

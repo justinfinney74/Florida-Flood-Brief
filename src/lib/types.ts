@@ -53,7 +53,11 @@ export type GeocodeResult = {
   zip: string | null;
   city: string | null;
   state: string | null;
+  /** County / parish when the geocoder publishes it (TASK-QUEUE #14 validation). */
+  county?: string | null;
   provider: "mapbox" | "census" | "nominatim";
+  /** True when city/state(/county) were resolved for parcel-routing safety. */
+  validated?: boolean;
 };
 
 export type HomeownersPropertyType =

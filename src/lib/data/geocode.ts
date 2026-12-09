@@ -44,14 +44,21 @@ export async function suggestAddresses(query: string): Promise<GeocodeResult[]> 
         const zip = f.context?.find((c) => c.id.startsWith("postcode"))?.text ?? null;
         const place = f.context?.find((c) => c.id.startsWith("place"))?.text ?? null;
         const region = f.context?.find((c) => c.id.startsWith("region"));
+        const district =
+          f.context?.find((c) => c.id.startsWith("district"))?.text ??
+          f.context?.find((c) => /county/i.test(c.text))?.text ??
+          null;
+        const st = region?.short_code?.replace("US-", "") ?? state.code;
         return {
           address: f.place_name,
           lng: f.center[0],
           lat: f.center[1],
           zip,
           city: place,
-          state: region?.short_code?.replace("US-", "") ?? state.code,
+          state: st,
+          county: district,
           provider: "mapbox" as const,
+          validated: Boolean(st && (place || district)),
         };
       })
       .filter((g) => inEnabledMarket(g.lat, g.lng, g.state));
@@ -65,8 +72,18 @@ async function censusFallbackSuggest(q: string, stateCode: string): Promise<Geoc
     q.toUpperCase().includes(`, ${stateCode}`) || q.toUpperCase().endsWith(` ${stateCode}`)
       ? q
       : `${q}, ${stateCode}`;
-  const match = await geocodeCensus(withState);
-  return match && inEnabledMarket(match.lat, match.lng, match.state) ? [match] : [];
+  const out: GeocodeResult[] = [];
+  for (const candidate of censusAddressCandidates(withState).slice(0, 4)) {
+    const match = await geocodeCensus(candidate);
+    if (match && inEnabledMarket(match.lat, match.lng, match.state)) {
+      const enriched = {
+        ...match,
+        validated: Boolean(match.state && (match.city || match.zip)),
+      };
+      if (!out.some((x) => x.address === enriched.address)) out.push(enriched);
+    }
+  }
+  return out.slice(0, 6);
 }
 
 export async function geocodeAddress(address: string): Promise<GeocodeResult | null> {

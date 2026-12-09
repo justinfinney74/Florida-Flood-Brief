@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { recordSearchAudit } from "@/lib/data/search-audit";
 import { buildRiskReport } from "@/lib/report";
 import { saveSearch } from "@/lib/store";
 import { STRIP_HAZARD_IDS, STRIP_HAZARD_LABELS } from "@/lib/strip-sections";
@@ -15,6 +16,7 @@ export async function POST(req: Request) {
     const { address } = bodySchema.parse(await req.json());
     const report = await buildRiskReport(address);
     const { searchId, reportToken } = await saveSearch(report);
+    await recordSearchAudit({ searchId, report }).catch(() => undefined);
 
     const sourceNotes = [
       report.claims.status === "unavailable"
