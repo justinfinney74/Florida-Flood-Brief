@@ -9225,6 +9225,556 @@ async function lookupLevyFl(
   });
 }
 
+
+async function lookupBakerFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Baker",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Baker",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Baker County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.bakerpa.com/",
+    imapLabel: "Baker County Property Appraiser",
+  });
+}
+
+
+async function lookupBradfordFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Bradford",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Bradford",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Bradford County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.bradfordappraiser.com/",
+    imapLabel: "Bradford County Property Appraiser",
+  });
+}
+
+
+async function lookupCalhounFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Calhoun",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Calhoun",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Calhoun County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.calhounpa.com/",
+    imapLabel: "Calhoun County Property Appraiser",
+  });
+}
+
+
+async function lookupDeSotoFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "DeSoto",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "DeSoto",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "DeSoto County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.desotopa.com/",
+    imapLabel: "DeSoto County Property Appraiser",
+  });
+}
+
+
+async function lookupDixieFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Dixie",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Dixie",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Dixie County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.dixiepa.com/",
+    imapLabel: "Dixie County Property Appraiser",
+  });
+}
+
+
+async function lookupFranklinFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Franklin",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Franklin",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Franklin County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.franklinpa.com/",
+    imapLabel: "Franklin County Property Appraiser",
+  });
+}
+
+
+async function lookupGadsdenFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Gadsden",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Gadsden",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Gadsden County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.gadsdenpa.com/",
+    imapLabel: "Gadsden County Property Appraiser",
+  });
+}
+
+
+async function lookupGilchristFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Gilchrist",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Gilchrist",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Gilchrist County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.gilchristpa.com/",
+    imapLabel: "Gilchrist County Property Appraiser",
+  });
+}
+
+
+async function lookupGladesFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Glades",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Glades",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Glades County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.gladespa.com/",
+    imapLabel: "Glades County Property Appraiser",
+  });
+}
+
+
+async function lookupGulfFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Gulf",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Gulf",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Gulf County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.gulfpa.com/",
+    imapLabel: "Gulf County Property Appraiser",
+  });
+}
+
+
+async function lookupHamiltonFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Hamilton",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Hamilton",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Hamilton County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.hamiltonpa.com/",
+    imapLabel: "Hamilton County Property Appraiser",
+  });
+}
+
+
+async function lookupHardeeFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Hardee",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Hardee",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Hardee County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.hardeepa.com/",
+    imapLabel: "Hardee County Property Appraiser",
+  });
+}
+
+
+async function lookupHendryFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Hendry",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Hendry",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Hendry County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.hendrypa.com/",
+    imapLabel: "Hendry County Property Appraiser",
+  });
+}
+
+
+async function lookupHolmesFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Holmes",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Holmes",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Holmes County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.holmespa.com/",
+    imapLabel: "Holmes County Property Appraiser",
+  });
+}
+
+
+async function lookupJeffersonFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Jefferson",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Jefferson",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Jefferson County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.jeffersonpa.com/",
+    imapLabel: "Jefferson County Property Appraiser",
+  });
+}
+
+
+async function lookupLafayetteFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Lafayette",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Lafayette",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Lafayette County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.lafayettepa.com/",
+    imapLabel: "Lafayette County Property Appraiser",
+  });
+}
+
+
+async function lookupLibertyFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Liberty",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Liberty",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Liberty County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.libertypa.com/",
+    imapLabel: "Liberty County Property Appraiser",
+  });
+}
+
+
+async function lookupMadisonFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Madison",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Madison",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Madison County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.madisonpa.com/",
+    imapLabel: "Madison County Property Appraiser",
+  });
+}
+
+
+async function lookupMonroeFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Monroe",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Monroe",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Monroe County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.mcpafl.org/",
+    imapLabel: "Monroe County Property Appraiser",
+  });
+}
+
+
+async function lookupOkeechobeeFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Okeechobee",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Okeechobee",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Okeechobee County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.okeechobeepa.com/",
+    imapLabel: "Okeechobee County Property Appraiser",
+  });
+}
+
+
+async function lookupSuwanneeFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Suwannee",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Suwannee",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Suwannee County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.suwanneepa.com/",
+    imapLabel: "Suwannee County Property Appraiser",
+  });
+}
+
+
+async function lookupTaylorFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Taylor",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Taylor",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Taylor County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.taylorpa.com/",
+    imapLabel: "Taylor County Property Appraiser",
+  });
+}
+
+
+async function lookupUnionFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Union",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Union",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Union County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.unionpa.com/",
+    imapLabel: "Union County Property Appraiser",
+  });
+}
+
+
+async function lookupWakullaFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Wakulla",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Wakulla",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Wakulla County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.wakullapa.com/",
+    imapLabel: "Wakulla County Property Appraiser",
+  });
+}
+
+
+async function lookupWashingtonFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Washington",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Washington",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Washington County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.washingtonpa.com/",
+    imapLabel: "Washington County Property Appraiser",
+  });
+}
+
 /** Charlotte County FL Property Ownership (CCGIS web layers). */
 const CHARLOTTE_PARCELS_URL =
   "https://agis.charlottecountyfl.gov/arcgis/rest/services/Essentials/CCGIS_Web_Layers2022/MapServer/17/query";
@@ -16177,7 +16727,6 @@ async function lookupParcelTaxAdapters(input: {
     input.regionCode === "FL" &&
     (county.includes("LEON") ||
       addr.includes("TALLAHASSEE") ||
-      addr.includes("CRAWFORDVILLE") ||
       /\b3230[0-9]\b/.test(addr) ||
       /\b3231[0-9]\b/.test(addr) ||
       /\b3239[0-9]\b/.test(addr) ||
@@ -16557,6 +17106,368 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 29.55));
   if (levyFlHint) {
     return lookupLevyFl(input.lat, input.lng, input.address);
+  }
+
+  const bakerFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("BAKER") ||
+      addr.includes("MACCLENNY") ||
+      addr.includes("GLEN ST MARY") ||
+      /\b3206[3]\b/.test(addr) ||
+      /\b3204[0]\b/.test(addr) ||
+      (input.lng >= -82.45 &&
+        input.lng <= -82.05 &&
+        input.lat >= 30.15 &&
+        input.lat <= 30.55));
+  if (bakerFlHint) {
+    return lookupBakerFl(input.lat, input.lng, input.address);
+  }
+
+  const bradfordFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("BRADFORD") ||
+      addr.includes("STARKE") ||
+      addr.includes("LAWTEY") ||
+      /\b3209[1]\b/.test(addr) ||
+      /\b3205[8]\b/.test(addr) ||
+      (input.lng >= -82.3 &&
+        input.lng <= -82.0 &&
+        input.lat >= 29.8 &&
+        input.lat <= 30.1));
+  if (bradfordFlHint) {
+    return lookupBradfordFl(input.lat, input.lng, input.address);
+  }
+
+  const calhounFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("CALHOUN") ||
+      addr.includes("BLOUNTSTOWN") ||
+      /\b3242[4]\b/.test(addr) ||
+      (input.lng >= -85.35 &&
+        input.lng <= -84.85 &&
+        input.lat >= 30.3 &&
+        input.lat <= 30.6));
+  if (calhounFlHint) {
+    return lookupCalhounFl(input.lat, input.lng, input.address);
+  }
+
+  const deSotoFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("DESOTO") ||
+      county.includes("DE SOTO") ||
+      addr.includes("ARCADIA") ||
+      /\b3426[6]\b/.test(addr) ||
+      /\b3426[9]\b/.test(addr) ||
+      (input.lng >= -82.0 &&
+        input.lng <= -81.55 &&
+        input.lat >= 27.05 &&
+        input.lat <= 27.4));
+  if (deSotoFlHint) {
+    return lookupDeSotoFl(input.lat, input.lng, input.address);
+  }
+
+  const dixieFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("DIXIE") ||
+      addr.includes("CROSS CITY") ||
+      /\b3262[8]\b/.test(addr) ||
+      (input.lng >= -83.5 &&
+        input.lng <= -82.95 &&
+        input.lat >= 29.4 &&
+        input.lat <= 29.8));
+  if (dixieFlHint) {
+    return lookupDixieFl(input.lat, input.lng, input.address);
+  }
+
+  const franklinFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("FRANKLIN") ||
+      addr.includes("APALACHICOLA") ||
+      addr.includes("CARRABELLE") ||
+      addr.includes("ST GEORGE ISLAND") ||
+      /\b3232[0]\b/.test(addr) ||
+      /\b3232[2]\b/.test(addr) ||
+      /\b3232[8]\b/.test(addr) ||
+      (input.lng >= -85.15 &&
+        input.lng <= -84.5 &&
+        input.lat >= 29.6 &&
+        input.lat <= 30.05));
+  if (franklinFlHint) {
+    return lookupFranklinFl(input.lat, input.lng, input.address);
+  }
+
+  const gadsdenFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("GADSDEN") ||
+      addr.includes("QUINCY") ||
+      addr.includes("HAVANA") ||
+      addr.includes("CHATTAHOOCHEE") ||
+      /\b3235[1]\b/.test(addr) ||
+      /\b3233[3]\b/.test(addr) ||
+      /\b3232[4]\b/.test(addr) ||
+      (input.lng >= -84.85 &&
+        input.lng <= -84.35 &&
+        input.lat >= 30.4 &&
+        input.lat <= 30.7));
+  if (gadsdenFlHint) {
+    return lookupGadsdenFl(input.lat, input.lng, input.address);
+  }
+
+  const gilchristFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("GILCHRIST") ||
+      addr.includes("TRENTON") ||
+      addr.includes("BELL") ||
+      /\b3269[3]\b/.test(addr) ||
+      /\b3261[9]\b/.test(addr) ||
+      (input.lng >= -82.95 &&
+        input.lng <= -82.65 &&
+        input.lat >= 29.55 &&
+        input.lat <= 29.85));
+  if (gilchristFlHint) {
+    return lookupGilchristFl(input.lat, input.lng, input.address);
+  }
+
+  const gladesFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("GLADES") ||
+      addr.includes("MOORE HAVEN") ||
+      /\b3347[1]\b/.test(addr) ||
+      (input.lng >= -81.35 &&
+        input.lng <= -80.85 &&
+        input.lat >= 26.65 &&
+        input.lat <= 27.05));
+  if (gladesFlHint) {
+    return lookupGladesFl(input.lat, input.lng, input.address);
+  }
+
+  const gulfFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("GULF") ||
+      addr.includes("PORT ST JOE") ||
+      addr.includes("PORT SAINT JOE") ||
+      addr.includes("WEWAHITCHKA") ||
+      /\b3245[6]\b/.test(addr) ||
+      /\b3246[5]\b/.test(addr) ||
+      (input.lng >= -85.55 &&
+        input.lng <= -85.0 &&
+        input.lat >= 29.65 &&
+        input.lat <= 30.2));
+  if (gulfFlHint) {
+    return lookupGulfFl(input.lat, input.lng, input.address);
+  }
+
+  const hamiltonFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("HAMILTON") ||
+      addr.includes("JASPER") ||
+      addr.includes("JENNINGS") ||
+      addr.includes("WHITE SPRINGS") ||
+      /\b3205[2]\b/.test(addr) ||
+      /\b3205[3]\b/.test(addr) ||
+      /\b3209[6]\b/.test(addr) ||
+      (input.lng >= -83.1 &&
+        input.lng <= -82.7 &&
+        input.lat >= 30.35 &&
+        input.lat <= 30.65));
+  if (hamiltonFlHint) {
+    return lookupHamiltonFl(input.lat, input.lng, input.address);
+  }
+
+  const hardeeFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("HARDEE") ||
+      addr.includes("WAUCHULA") ||
+      addr.includes("BOWLING GREEN") ||
+      /\b3387[3]\b/.test(addr) ||
+      /\b3383[4]\b/.test(addr) ||
+      (input.lng >= -82.05 &&
+        input.lng <= -81.65 &&
+        input.lat >= 27.35 &&
+        input.lat <= 27.65));
+  if (hardeeFlHint) {
+    return lookupHardeeFl(input.lat, input.lng, input.address);
+  }
+
+  const hendryFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("HENDRY") ||
+      addr.includes("CLEWISTON") ||
+      addr.includes("LABELLE") ||
+      /\b3344[0]\b/.test(addr) ||
+      /\b3393[5]\b/.test(addr) ||
+      (input.lng >= -81.55 &&
+        input.lng <= -80.85 &&
+        input.lat >= 26.4 &&
+        input.lat <= 26.85));
+  if (hendryFlHint) {
+    return lookupHendryFl(input.lat, input.lng, input.address);
+  }
+
+  const holmesFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("HOLMES") ||
+      addr.includes("BONIFAY") ||
+      /\b3242[5]\b/.test(addr) ||
+      (input.lng >= -85.9 &&
+        input.lng <= -85.45 &&
+        input.lat >= 30.7 &&
+        input.lat <= 31.05));
+  if (holmesFlHint) {
+    return lookupHolmesFl(input.lat, input.lng, input.address);
+  }
+
+  const jeffersonFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("JEFFERSON") ||
+      addr.includes("MONTICELLO") ||
+      /\b3234[4]\b/.test(addr) ||
+      (input.lng >= -84.1 &&
+        input.lng <= -83.65 &&
+        input.lat >= 30.3 &&
+        input.lat <= 30.65));
+  if (jeffersonFlHint) {
+    return lookupJeffersonFl(input.lat, input.lng, input.address);
+  }
+
+  const lafayetteFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("LAFAYETTE") ||
+      addr.includes("MAYO") ||
+      /\b3206[6]\b/.test(addr) ||
+      (input.lng >= -83.35 &&
+        input.lng <= -82.95 &&
+        input.lat >= 29.9 &&
+        input.lat <= 30.25));
+  if (lafayetteFlHint) {
+    return lookupLafayetteFl(input.lat, input.lng, input.address);
+  }
+
+  const libertyFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("LIBERTY") ||
+      addr.includes("BRISTOL") ||
+      /\b3232[1]\b/.test(addr) ||
+      (input.lng >= -85.1 &&
+        input.lng <= -84.65 &&
+        input.lat >= 30.05 &&
+        input.lat <= 30.4));
+  if (libertyFlHint) {
+    return lookupLibertyFl(input.lat, input.lng, input.address);
+  }
+
+  const madisonFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("MADISON") ||
+      addr.includes("MADISON") ||
+      /\b3234[0]\b/.test(addr) ||
+      (input.lng >= -83.65 &&
+        input.lng <= -83.15 &&
+        input.lat >= 30.3 &&
+        input.lat <= 30.7));
+  if (madisonFlHint) {
+    return lookupMadisonFl(input.lat, input.lng, input.address);
+  }
+
+  const monroeFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("MONROE") ||
+      addr.includes("KEY WEST") ||
+      addr.includes("MARATHON") ||
+      addr.includes("ISLAMORADA") ||
+      addr.includes("KEY LARGO") ||
+      addr.includes("BIG PINE KEY") ||
+      /\b3304[0-9]\b/.test(addr) ||
+      /\b3303[67]\b/.test(addr) ||
+      /\b3307[0]\b/.test(addr) ||
+      (input.lng >= -81.85 &&
+        input.lng <= -80.3 &&
+        input.lat >= 24.5 &&
+        input.lat <= 25.55));
+  if (monroeFlHint) {
+    return lookupMonroeFl(input.lat, input.lng, input.address);
+  }
+
+  const okeechobeeFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("OKEECHOBEE") ||
+      addr.includes("OKEECHOBEE") ||
+      /\b3497[2-4]\b/.test(addr) ||
+      (input.lng >= -81.05 &&
+        input.lng <= -80.55 &&
+        input.lat >= 27.1 &&
+        input.lat <= 27.5));
+  if (okeechobeeFlHint) {
+    return lookupOkeechobeeFl(input.lat, input.lng, input.address);
+  }
+
+  const suwanneeFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("SUWANNEE") ||
+      addr.includes("LIVE OAK") ||
+      addr.includes("BRANFORD") ||
+      /\b3206[0]\b/.test(addr) ||
+      /\b3200[8]\b/.test(addr) ||
+      (input.lng >= -83.2 &&
+        input.lng <= -82.7 &&
+        input.lat >= 30.0 &&
+        input.lat <= 30.45));
+  if (suwanneeFlHint) {
+    return lookupSuwanneeFl(input.lat, input.lng, input.address);
+  }
+
+  const taylorFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("TAYLOR") ||
+      addr.includes("PERRY") ||
+      /\b3234[7-8]\b/.test(addr) ||
+      (input.lng >= -83.85 &&
+        input.lng <= -83.35 &&
+        input.lat >= 29.85 &&
+        input.lat <= 30.3));
+  if (taylorFlHint) {
+    return lookupTaylorFl(input.lat, input.lng, input.address);
+  }
+
+  const unionFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("UNION") ||
+      addr.includes("LAKE BUTLER") ||
+      /\b3205[4]\b/.test(addr) ||
+      (input.lng >= -82.4 &&
+        input.lng <= -82.1 &&
+        input.lat >= 29.95 &&
+        input.lat <= 30.2));
+  if (unionFlHint) {
+    return lookupUnionFl(input.lat, input.lng, input.address);
+  }
+
+  const wakullaFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("WAKULLA") ||
+      addr.includes("CRAWFORDVILLE") ||
+      addr.includes("SOPCHOPPY") ||
+      /\b3232[7]\b/.test(addr) ||
+      /\b3235[8]\b/.test(addr) ||
+      (input.lng >= -84.6 &&
+        input.lng <= -84.15 &&
+        input.lat >= 29.95 &&
+        input.lat <= 30.3));
+  if (wakullaFlHint) {
+    return lookupWakullaFl(input.lat, input.lng, input.address);
+  }
+
+  const washingtonFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("WASHINGTON") ||
+      addr.includes("CHIPLEY") ||
+      /\b3242[8]\b/.test(addr) ||
+      (input.lng >= -85.8 &&
+        input.lng <= -85.35 &&
+        input.lat >= 30.45 &&
+        input.lat <= 30.8));
+  if (washingtonFlHint) {
+    return lookupWashingtonFl(input.lat, input.lng, input.address);
   }
 
   const miamiDadeHint =

@@ -2342,3 +2342,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Remaining rural FL_Parcels counties + Monroe Keys
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBakerFl` … `lookupWashingtonFl` (+ Monroe/DeSoto/Hendry/etc.); Leon Crawfordville city hint removed in favor of Wakulla |
+
+### Data-sourcing methods
+- Twenty-five additional FL counties on FL_Parcels point-first CountyName pattern, including Monroe Keys.
+- Nueces TX: still no public statewide/CAD FeatureServer located; documented open.
+
+### Premium / scoring
+No formula change.
