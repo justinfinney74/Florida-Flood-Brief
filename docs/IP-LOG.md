@@ -2832,3 +2832,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — South Plains CADs + Wicomico MD
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupYoakum`/`Cochran`/`Hockley`/`Hale`/`Lamb`/`Bailey`/`Parmer`/`Castro`/`Swisher` TxCad; `lookupWicomicoMd` |
+
+### Data-sourcing methods
+- Yoakum (~7k) / Cochran (~5k) / Hockley (~17k) / Hale (~19k) / Lamb (~14k) / Bailey (~6k) / Parmer (~7k) / Castro (~6k) / Swisher (~6k) CAD WebServices — market + Deed_Date. Garza/Terry market null countywide — skipped.
+- Wicomico Parcels1 (~49k): strtnum+strtnam → nfmttlvl / tradate (YYYYMMDD) / considr1 / dr1liber-folio; ownname fields often null on public extract.
+
+### Premium / scoring
+No formula change.

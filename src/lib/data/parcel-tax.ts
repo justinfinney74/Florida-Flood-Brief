@@ -1382,6 +1382,194 @@ async function queryBaltimoreCountyMdByAddress(
   return json.features?.[0]?.attributes ?? null;
 }
 
+/** Wicomico County MD Parcels — assessed + transfer/consideration (prefer over statewide iMAP). Owner names often null on public layer. */
+const WICOMICO_MD_PARCELS_URL =
+  "https://services6.arcgis.com/Hx8jJ6McXQ0jnqLk/arcgis/rest/services/Parcels1/FeatureServer/12/query";
+const WICOMICO_MD_OUT_FIELDS =
+  "acctid,ownname1,ownname2,address,strtnum,strtdir,strtnam,strttyp,city,zipcode,legal1,legal2,legal3,nfmlndvl,nfmimpvl,nfmttlvl,tradate,considr1,dr1liber,dr1folio,yearblt,sqftstrc,acres,desclu,sdatwebadr";
+
+function wicomicoMdSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (/^\d{8}$/.test(s)) {
+    return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  }
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryWicomicoMdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `strtnum='${parts.num}' AND UPPER(strtnam) LIKE '%${stem}%'`;
+  const url = new URL(WICOMICO_MD_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", WICOMICO_MD_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "nfmttlvl DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupWicomicoMd(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Wicomico County MD Parcels (nfmttlvl / considr1)";
+  try {
+    const attrs =
+      (await queryWicomicoMdByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WICOMICO_MD_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wicomico County MD parcel matched this address/point.",
+      };
+    }
+    const land = num(readAttr(attrs, "nfmlndvl"));
+    const impr = num(readAttr(attrs, "nfmimpvl"));
+    const total = num(readAttr(attrs, "nfmttlvl"));
+    const assessed =
+      total != null && total > 0
+        ? total
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const parcelId =
+      readAttr(attrs, "acctid") != null
+        ? String(readAttr(attrs, "acctid")).trim()
+        : null;
+    const situs =
+      readAttr(attrs, "address") != null
+        ? `${String(readAttr(attrs, "address")).replace(/\s+/g, " ").trim()}${
+            readAttr(attrs, "city") != null
+              ? `, ${String(readAttr(attrs, "city")).trim()}`
+              : ""
+          }${
+            readAttr(attrs, "zipcode") != null
+              ? ` ${String(readAttr(attrs, "zipcode")).trim()}`
+              : ""
+          }, MD`
+        : null;
+    const owner = [readAttr(attrs, "ownname1"), readAttr(attrs, "ownname2")]
+      .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean)
+      .join("; ");
+    const legal = [readAttr(attrs, "legal1"), readAttr(attrs, "legal2"), readAttr(attrs, "legal3")]
+      .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean)
+      .join("; ");
+    const saleDate = wicomicoMdSaleDate(readAttr(attrs, "tradate"));
+    const sale = num(readAttr(attrs, "considr1"));
+    const liber = readAttr(attrs, "dr1liber");
+    const folio = readAttr(attrs, "dr1folio");
+    const deedRef =
+      liber || folio
+        ? `Liber ${liber != null ? String(liber) : "—"}/${folio != null ? String(folio) : "—"}`
+        : null;
+    const sales =
+      saleDate || (sale != null && sale > 0) || owner || deedRef
+        ? [
+            {
+              id: "wicomico-md-sale",
+              dateLabel: saleDate,
+              amountUsd: sale != null && sale > 0 ? sale : null,
+              grantor: null as null,
+              grantee: owner || null,
+              deedRef,
+              source: "Wicomico MD tradate / considr1 / dr1liber-folio",
+            },
+          ]
+        : [];
+    const yearBuilt = num(readAttr(attrs, "yearblt"));
+    const sqft = num(readAttr(attrs, "sqftstrc"));
+    const acres = num(readAttr(attrs, "acres"));
+    const sdat = readAttr(attrs, "sdatwebadr");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Wicomico",
+        regionCode: "MD",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed,
+        taxableUsd: null,
+        marketOrJustUsd: assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: null,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improv $${impr?.toLocaleString() ?? "—"} (Wicomico nfm*).`
+                : "Wicomico nfmttlvl — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          readAttr(attrs, "desclu") != null
+            ? String(readAttr(attrs, "desclu")).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: liber != null ? String(liber) : null,
+        deedPage: folio != null ? String(folio) : null,
+        imapUrl:
+          sdat != null && String(sdat).trim()
+            ? String(sdat).trim()
+            : "https://www.wicomicocounty.org/",
+        imapLabel: parcelId
+          ? `Wicomico MD account ${parcelId}`
+          : "Wicomico County MD Property",
+        method:
+          "Address (strtnum + strtnam) then point query on Wicomico Parcels1 (assessed, tradate/considr1). Owner names often null on this public extract.",
+        disclaimer:
+          "Wicomico MD assessed values and sales are educational public records — not a tax bill or listing price. Confirm on SDAT / county.",
+        ownerName: owner || null,
+        legalDescription: legal || null,
+        ownershipHistory: sales,
+        priorSaleHistory:
+          saleDate || (sale != null && sale > 0) ? sales : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Wicomico MD parcel request failed",
+    };
+  }
+}
+
 /** Charles County MD Tax_Parcels — owner/deed; merge MD iMAP for assessed values. */
 const CHARLES_MD_PARCELS_URL =
   "https://services7.arcgis.com/3BMWkdyrt45RNCrq/arcgis/rest/services/Tax_Parcels/FeatureServer/0/query";
@@ -15919,6 +16107,204 @@ async function lookupMitchellTxCad(
   });
 }
 
+async function lookupYoakumTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Yoakum",
+    queryUrl:
+      "https://services6.arcgis.com/9OUuANKRTlIFdUUK/arcgis/rest/services/YoakumCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Yoakum CAD WebService (TX)",
+    imapUrl: "https://www.yoakumcad.org/",
+    imapLabel: "Yoakum Central Appraisal District",
+  });
+}
+
+async function lookupCochranTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Cochran",
+    queryUrl:
+      "https://services2.arcgis.com/d7f5jhAosYNYotdL/arcgis/rest/services/CochranCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Cochran CAD WebService (TX)",
+    imapUrl: "https://www.cochrancad.org/",
+    imapLabel: "Cochran Central Appraisal District",
+  });
+}
+
+async function lookupHockleyTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Hockley",
+    queryUrl:
+      "https://services6.arcgis.com/PaxwrMmTVp4WH7Xr/arcgis/rest/services/HockleyCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Hockley CAD WebService (TX)",
+    imapUrl: "https://www.hockleycad.org/",
+    imapLabel: "Hockley Central Appraisal District",
+  });
+}
+
+async function lookupHaleTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Hale",
+    queryUrl:
+      "https://services6.arcgis.com/MsKAwpqiJD1YHM2q/arcgis/rest/services/HaleCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Hale CAD WebService (TX)",
+    imapUrl: "https://www.halecad.org/",
+    imapLabel: "Hale Central Appraisal District",
+  });
+}
+
+async function lookupLambTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Lamb",
+    queryUrl:
+      "https://services.arcgis.com/RMWDKEBWPrvUSf0r/arcgis/rest/services/LambCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Lamb CAD WebService (TX)",
+    imapUrl: "https://www.lambcad.org/",
+    imapLabel: "Lamb Central Appraisal District",
+  });
+}
+
+async function lookupBaileyTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Bailey",
+    queryUrl:
+      "https://services7.arcgis.com/UpQN8IYpnCYHn7nk/arcgis/rest/services/BaileyCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Bailey CAD WebService (TX)",
+    imapUrl: "https://www.baileycad.org/",
+    imapLabel: "Bailey Central Appraisal District",
+  });
+}
+
+async function lookupParmerTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Parmer",
+    queryUrl:
+      "https://services6.arcgis.com/VFKV32Si4tVahTQv/arcgis/rest/services/ParmerCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Parmer CAD WebService (TX)",
+    imapUrl: "https://www.parmercad.org/",
+    imapLabel: "Parmer Central Appraisal District",
+  });
+}
+
+async function lookupCastroTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Castro",
+    queryUrl:
+      "https://services5.arcgis.com/iunrO5vjpmI1MJJA/arcgis/rest/services/CastroCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Castro CAD WebService (TX)",
+    imapUrl: "https://www.castrocad.org/",
+    imapLabel: "Castro Central Appraisal District",
+  });
+}
+
+async function lookupSwisherTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Swisher",
+    queryUrl:
+      "https://services5.arcgis.com/iHlGUy6wTsOU69bC/arcgis/rest/services/SwisherCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Swisher CAD WebService (TX)",
+    imapUrl: "https://www.swishercad.org/",
+    imapLabel: "Swisher Central Appraisal District",
+  });
+}
+
 /** Bell CAD non-Public WebService (~169k) — Public mirror is empty; unlocks Temple/Belton/Killeen. */
 async function lookupBellTxCad(
   lat: number,
@@ -23991,6 +24377,27 @@ async function lookupParcelTaxAdapters(input: {
     return lookupCharlesMd(input.lat, input.lng, input.address);
   }
 
+  const wicomicoMdHint =
+    input.regionCode === "MD" &&
+    (county.includes("WICOMICO") ||
+      addr.includes("SALISBURY") ||
+      addr.includes("FRUITLAND") ||
+      addr.includes("DELMAR") ||
+      addr.includes("PITTSVILLE") ||
+      addr.includes("WILLARDS") ||
+      /\b2180[1-4]\b/.test(addr) ||
+      /\b2182[26]\b/.test(addr) ||
+      /\b2183[57]\b/.test(addr) ||
+      /\b2184[09]\b/.test(addr) ||
+      /\b2187[45]\b/.test(addr) ||
+      (input.lng >= -75.9 &&
+        input.lng <= -75.45 &&
+        input.lat >= 38.2 &&
+        input.lat <= 38.55));
+  if (wicomicoMdHint) {
+    return lookupWicomicoMd(input.lat, input.lng, input.address);
+  }
+
   const stMarysMdHint =
     input.regionCode === "MD" &&
     (county.includes("ST. MARY") ||
@@ -26905,6 +27312,109 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 32.5);
     if (mitchellTxHint) {
       return lookupMitchellTxCad(input.lat, input.lng, input.address);
+    }
+    const yoakumTxHint =
+      county.includes("YOAKUM") ||
+      (addr.includes("PLAINS") && /\bTX\b/.test(addr)) ||
+      (addr.includes("DENVER CITY") && /\bTX\b/.test(addr)) ||
+      /\b79355\b/.test(addr) ||
+      /\b79323\b/.test(addr) ||
+      (input.lng >= -103.15 &&
+        input.lng <= -102.7 &&
+        input.lat >= 32.95 &&
+        input.lat <= 33.3);
+    if (yoakumTxHint) {
+      return lookupYoakumTxCad(input.lat, input.lng, input.address);
+    }
+    const cochranTxHint =
+      county.includes("COCHRAN") ||
+      (addr.includes("MORTON") && /\bTX\b/.test(addr)) ||
+      /\b79346\b/.test(addr) ||
+      (input.lng >= -103.05 &&
+        input.lng <= -102.65 &&
+        input.lat >= 33.5 &&
+        input.lat <= 33.85);
+    if (cochranTxHint) {
+      return lookupCochranTxCad(input.lat, input.lng, input.address);
+    }
+    const hockleyTxHint =
+      county.includes("HOCKLEY") ||
+      (addr.includes("LEVELLAND") && /\bTX\b/.test(addr)) ||
+      /\b79336\b/.test(addr) ||
+      (input.lng >= -102.6 &&
+        input.lng <= -102.15 &&
+        input.lat >= 33.4 &&
+        input.lat <= 33.85);
+    if (hockleyTxHint) {
+      return lookupHockleyTxCad(input.lat, input.lng, input.address);
+    }
+    const haleTxHint =
+      county.includes("HALE") ||
+      (addr.includes("PLAINVIEW") && /\bTX\b/.test(addr)) ||
+      /\b79072\b/.test(addr) ||
+      (input.lng >= -102.1 &&
+        input.lng <= -101.6 &&
+        input.lat >= 33.95 &&
+        input.lat <= 34.35);
+    if (haleTxHint) {
+      return lookupHaleTxCad(input.lat, input.lng, input.address);
+    }
+    const lambTxHint =
+      county.includes("LAMB") ||
+      (addr.includes("LITTLEFIELD") && /\bTX\b/.test(addr)) ||
+      /\b79339\b/.test(addr) ||
+      (input.lng >= -102.6 &&
+        input.lng <= -102.1 &&
+        input.lat >= 33.85 &&
+        input.lat <= 34.3);
+    if (lambTxHint) {
+      return lookupLambTxCad(input.lat, input.lng, input.address);
+    }
+    const baileyTxHint =
+      county.includes("BAILEY") ||
+      (addr.includes("MULESHOE") && /\bTX\b/.test(addr)) ||
+      /\b79347\b/.test(addr) ||
+      (input.lng >= -103.05 &&
+        input.lng <= -102.6 &&
+        input.lat >= 33.95 &&
+        input.lat <= 34.35);
+    if (baileyTxHint) {
+      return lookupBaileyTxCad(input.lat, input.lng, input.address);
+    }
+    const parmerTxHint =
+      county.includes("PARMER") ||
+      (addr.includes("FARWELL") && /\bTX\b/.test(addr)) ||
+      (addr.includes("FRIONA") && /\bTX\b/.test(addr)) ||
+      /\b79325\b/.test(addr) ||
+      /\b79035\b/.test(addr) ||
+      (input.lng >= -103.05 &&
+        input.lng <= -102.55 &&
+        input.lat >= 34.35 &&
+        input.lat <= 34.75);
+    if (parmerTxHint) {
+      return lookupParmerTxCad(input.lat, input.lng, input.address);
+    }
+    const castroTxHint =
+      county.includes("CASTRO") ||
+      (addr.includes("DIMMITT") && /\bTX\b/.test(addr)) ||
+      /\b79027\b/.test(addr) ||
+      (input.lng >= -102.45 &&
+        input.lng <= -101.95 &&
+        input.lat >= 34.35 &&
+        input.lat <= 34.75);
+    if (castroTxHint) {
+      return lookupCastroTxCad(input.lat, input.lng, input.address);
+    }
+    const swisherTxHint =
+      county.includes("SWISHER") ||
+      (addr.includes("TULIA") && /\bTX\b/.test(addr)) ||
+      /\b79088\b/.test(addr) ||
+      (input.lng >= -101.95 &&
+        input.lng <= -101.5 &&
+        input.lat >= 34.35 &&
+        input.lat <= 34.7);
+    if (swisherTxHint) {
+      return lookupSwisherTxCad(input.lat, input.lng, input.address);
     }
   }
 
