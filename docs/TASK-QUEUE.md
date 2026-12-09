@@ -72,10 +72,10 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 | 6 | in_progress | **Fallback handling for poor/missing county online records** | Taxes tab already discloses missing owner/legal/ownership/tax/sale blocks. Keep strengthening clear empty states as adapters expand. |
 | 7 | done | **Usability pass for realtors, buyers, and sellers** | **Landed:** strip + unlocked brief reorder — **#1 Property Tax And IMAP**, then Property History / home price / insurance / mortgage / closing / utilities / 1031; **flood, elevation, evac, surge, multi-hazard at bottom**. Further polish can reopen if Justin asks. |
 | 8 | in_progress | **Source + last-updated stamp on every data field** | **Progress:** parcel-tax tab shows `sourceLabel` + `fetchedAt` stamp. Extend stamps to flood/evac/sale sections next. |
-| 9 | in_progress | **Shareable brief link** | **Progress:** `POST /api/share` + `/b/[shareId]` client-facing page + **Copy share link** on unlocked brief (`brief_shares` migration / memory). Harden durability + strip app chrome further as needed. |
-| 10 | in_progress | **One-tap print / PDF export** | **Progress:** **Print / PDF** button + `@media print` styles on dossier. Browser print-to-PDF path for listing packets. |
-| 11 | pending | **Saved-search alerts** | Notify when a tracked property’s **ownership or tax record** changes. Covered by **BLANKET NO-IDLE** (detached + 60s auto-advance). |
-| 12 | pending | **Comparison mode** | Stack **two or three addresses** side by side for buyers touring options. Covered by **BLANKET NO-IDLE**. |
+| 9 | done | **Shareable brief link** | `POST /api/share` + `/b/[shareId]` + **Copy share link** on unlocked brief. |
+| 10 | done | **One-tap print / PDF export** | **Print / PDF** button + `@media print` dossier styles. |
+| 11 | in_progress | **Saved-search alerts** | **Progress:** `POST /api/watch`, fingerprint ownership/tax, check on report, Resend notify when changed; UI “Watch property”. |
+| 12 | in_progress | **Comparison mode** | **Progress:** `CompareMode` UI — 2–3 addresses side-by-side (county, owner, parcel ID, just value, tax, FEMA). |
 | 13 | in_progress | **Search audit log** | **Progress:** `recordSearchAudit` on `/api/report`; memory + `004_search_audit` Postgres; `GET /api/audit` (optional `ADMIN_PASSWORD`). |
 | 14 | in_progress | **Address autocomplete + county/state validation** | **Progress:** suggest UI shows validated county/state lines; Mapbox district/county + multi Census candidates. Prefer picking a validated suggestion before lookup. |
 

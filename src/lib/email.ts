@@ -87,6 +87,37 @@ export async function notifyJustinDeletionRequest(input: {
   }
 }
 
+/** Notify a watcher that ownership/tax public records changed (TASK-QUEUE #11). */
+export async function notifyWatchChange(input: {
+  to: string;
+  address: string;
+}): Promise<{ sent: boolean; reason?: string }> {
+  const { apiKey, from } = notifyTarget();
+  if (!apiKey) {
+    return { sent: false, reason: "RESEND_API_KEY not configured" };
+  }
+  try {
+    const resend = new Resend(apiKey);
+    await resend.emails.send({
+      from,
+      to: input.to,
+      subject: `Property record change: ${input.address}`,
+      text: [
+        "A tracked property’s public ownership or tax records changed on the next lookup.",
+        `Address: ${input.address}`,
+        "Open Parcel and Property USA and re-run the address for the updated brief.",
+        "Educational public-record notice only — not a title update or tax bill.",
+      ].join("\n"),
+    });
+    return { sent: true };
+  } catch (e) {
+    return {
+      sent: false,
+      reason: e instanceof Error ? e.message : "Resend send failed",
+    };
+  }
+}
+
 /** Alert Justin the moment the full-section product is live on Vercel. */
 export async function notifyJustinGoLive(input: {
   url: string;

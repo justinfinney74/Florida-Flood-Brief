@@ -14,6 +14,7 @@ export function BriefShareActions({
 }) {
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [watchEmail, setWatchEmail] = useState("");
 
   async function share() {
     setBusy(true);
@@ -40,24 +41,67 @@ export function BriefShareActions({
     window.print();
   }
 
+  async function watch() {
+    const email = watchEmail.trim();
+    if (!email) {
+      setStatus("Enter an email to watch ownership/tax changes.");
+      return;
+    }
+    setBusy(true);
+    setStatus(null);
+    try {
+      const res = await fetch("/api/watch", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, report, reportToken }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) throw new Error(data.error || "Watch failed");
+      setStatus(data.message || "Watch saved.");
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : "Watch failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <div className="no-print flex flex-wrap items-center gap-2 rounded-xl border border-[#2a9d8f]/25 bg-[#0b1c24]/70 px-3 py-2">
-      <button
-        type="button"
-        onClick={share}
-        disabled={busy}
-        className="rounded-lg bg-[#2a9d8f] px-3 py-1.5 text-sm font-medium text-[#0a151a] disabled:opacity-50"
-      >
-        {busy ? "Creating…" : "Copy share link"}
-      </button>
-      <button
-        type="button"
-        onClick={printDossier}
-        className="rounded-lg border border-[#e8dcc8]/25 px-3 py-1.5 text-sm text-[#e8dcc8]"
-      >
-        Print / PDF
-      </button>
-      {status && <p className="w-full text-xs text-[#9bb0b8]">{status}</p>}
+    <div className="no-print space-y-2 rounded-xl border border-[#2a9d8f]/25 bg-[#0b1c24]/70 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={share}
+          disabled={busy}
+          className="rounded-lg bg-[#2a9d8f] px-3 py-1.5 text-sm font-medium text-[#0a151a] disabled:opacity-50"
+        >
+          {busy ? "Working…" : "Copy share link"}
+        </button>
+        <button
+          type="button"
+          onClick={printDossier}
+          className="rounded-lg border border-[#e8dcc8]/25 px-3 py-1.5 text-sm text-[#e8dcc8]"
+        >
+          Print / PDF
+        </button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <input
+          type="email"
+          value={watchEmail}
+          onChange={(e) => setWatchEmail(e.target.value)}
+          placeholder="Email for ownership/tax alerts"
+          className="min-w-[12rem] flex-1 rounded-lg border border-[#e8dcc8]/20 bg-[#122a34] px-3 py-1.5 text-sm outline-none focus:ring-2 focus:ring-[#2a9d8f]"
+        />
+        <button
+          type="button"
+          onClick={watch}
+          disabled={busy}
+          className="rounded-lg border border-[#2a9d8f]/40 px-3 py-1.5 text-sm text-[#2a9d8f] disabled:opacity-50"
+        >
+          Watch property
+        </button>
+      </div>
+      {status && <p className="text-xs text-[#9bb0b8]">{status}</p>}
     </div>
   );
 }

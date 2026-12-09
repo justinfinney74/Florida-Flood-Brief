@@ -4,6 +4,7 @@ import Link from "next/link";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { BriefChat } from "./BriefChat";
 import { BriefShareActions } from "./BriefShareActions";
+import { CompareMode } from "./CompareMode";
 import { MapPreview } from "./MapPreview";
 import { justin } from "@/lib/justin";
 import {
@@ -270,6 +271,9 @@ export function FloodFunnel() {
                 : ""}
             </p>
           </form>
+          <div className="mt-6">
+            <CompareMode />
+          </div>
         </section>
       )}
 

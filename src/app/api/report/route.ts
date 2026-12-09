@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { checkWatchesForReport } from "@/lib/data/saved-search-alerts";
 import { recordSearchAudit } from "@/lib/data/search-audit";
+import { notifyWatchChange } from "@/lib/email";
 import { buildRiskReport } from "@/lib/report";
 import { saveSearch } from "@/lib/store";
 import { STRIP_HAZARD_IDS, STRIP_HAZARD_LABELS } from "@/lib/strip-sections";
@@ -17,6 +19,12 @@ export async function POST(req: Request) {
     const report = await buildRiskReport(address);
     const { searchId, reportToken } = await saveSearch(report);
     await recordSearchAudit({ searchId, report }).catch(() => undefined);
+    const watchHits = await checkWatchesForReport(report).catch(() => []);
+    for (const hit of watchHits) {
+      await notifyWatchChange({ to: hit.email, address: hit.address }).catch(
+        () => undefined,
+      );
+    }
 
     const sourceNotes = [
       report.claims.status === "unavailable"
@@ -186,6 +194,13 @@ export async function POST(req: Request) {
         elevationFt: report.preview.elevationFt,
         sfha: report.preview.sfha,
         regionCode: report.regionCode,
+        county:
+          report.parcelTax?.data?.county ??
+          report.hazards?.data?.county ??
+          null,
+        ownerName: report.parcelTax?.data?.ownerName ?? null,
+        parcelId: report.parcelTax?.data?.parcelId ?? null,
+        taxAmountUsd: report.parcelTax?.data?.taxAmountUsd ?? null,
         sourceNotes,
         unifiedSections,
         listingPriceUsd: report.listing?.data?.priceUsd ?? null,
@@ -200,6 +215,9 @@ export async function POST(req: Request) {
           report.listing?.data?.comparisonNotApplicableReason ?? null,
         lastSalePriceUsd: report.parcelTax?.data?.lastSalePriceUsd ?? null,
         lastSaleDate: report.parcelTax?.data?.lastSaleDate ?? null,
+        ownerName: report.parcelTax?.data?.ownerName ?? null,
+        parcelId: report.parcelTax?.data?.parcelId ?? null,
+        taxAmountUsd: report.parcelTax?.data?.taxAmountUsd ?? null,
         county:
           report.parcelTax?.data?.county ??
           report.propertyHistory?.data?.county ??
@@ -248,6 +266,7 @@ export async function POST(req: Request) {
             : null,
       },
       storage: process.env.DATABASE_URL?.trim() ? "postgres" : "memory-token",
+      watchHits,
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Report failed";
