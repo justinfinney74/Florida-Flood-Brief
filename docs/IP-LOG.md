@@ -3016,3 +3016,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Utah AGRC LIR multi-county deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupUtahLirCounty` / `lookupUtahLirByCounty` + county slug map; Salt Lake keeps dedicated assessor path |
+
+### Data-sourcing methods
+- Utah AGRC Parcels_*_LIR FeatureServers (Utah/Weber/Davis/Washington/Cache/Tooele/Summit/Wasatch + 15 more) — TOTAL_MKT_VALUE / LAND_MKT_VALUE.
+- UT routing no longer forces all addresses through Salt Lake assessor.
+
+### Premium / scoring
+No formula change.

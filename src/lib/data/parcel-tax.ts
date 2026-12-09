@@ -25476,6 +25476,239 @@ async function querySaltLakeUtByAddress(
   return valued?.attributes ?? feats[0]?.attributes ?? null;
 }
 
+/** Utah AGRC Land Information Record parcels — TOTAL_MKT_VALUE by county FeatureServer. */
+const UT_LIR_OUT_FIELDS =
+  "PARCEL_ID,PARCEL_ADD,PARCEL_CITY,TOTAL_MKT_VALUE,LAND_MKT_VALUE,PARCEL_ACRES,TAX_DISTRICT,ASSESSOR_SRC";
+
+const UT_LIR_COUNTY_SLUGS: Record<string, string> = {
+  "SALT LAKE": "SaltLake",
+  UTAH: "Utah",
+  WEBER: "Weber",
+  DAVIS: "Davis",
+  WASHINGTON: "Washington",
+  CACHE: "Cache",
+  TOOELE: "Tooele",
+  SUMMIT: "Summit",
+  WASATCH: "Wasatch",
+  BOX ELDER: "BoxElder",
+  IRON: "Iron",
+  JUAB: "Juab",
+  SANPETE: "Sanpete",
+  MILLARD: "Millard",
+  GARFIELD: "Garfield",
+  SAN JUAN: "SanJuan",
+  DUCHESNE: "Duchesne",
+  MORGAN: "Morgan",
+  BEAVER: "Beaver",
+  GRAND: "Grand",
+  WAYNE: "Wayne",
+  RICH: "Rich",
+  DAGGETT: "Daggett",
+  CARBON: "Carbon",
+  KANE: "Kane",
+};
+
+function utahLirQueryUrl(slug: string): string {
+  return `https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_${slug}_LIR/FeatureServer/0/query`;
+}
+
+function utahLirSlugFromCounty(county: string): string | null {
+  const c = county.toUpperCase().replace(/ COUNTY$/, "").trim();
+  if (UT_LIR_COUNTY_SLUGS[c]) return UT_LIR_COUNTY_SLUGS[c];
+  for (const [name, slug] of Object.entries(UT_LIR_COUNTY_SLUGS)) {
+    if (c.includes(name) || name.includes(c)) return slug;
+  }
+  // City heuristics for common metros when county missing
+  return null;
+}
+
+async function queryUtahLirByAddress(
+  queryUrl: string,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PARCEL_ADD) LIKE '%${parts.num}%${stem}%'`;
+  const url = new URL(queryUrl);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", UT_LIR_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupUtahLirCounty(input: {
+  lat: number;
+  lng: number;
+  address: string;
+  county: string;
+  slug: string;
+}): Promise<SourceResult<ParcelTaxRecord>> {
+  const queryUrl = utahLirQueryUrl(input.slug);
+  const source = `Utah AGRC ${input.county} Parcels LIR`;
+  try {
+    const attrs =
+      (await queryUtahLirByAddress(queryUrl, input.address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        queryUrl,
+        input.lat,
+        input.lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: `No ${input.county} County LIR parcel matched this address/point.`,
+      };
+    }
+    const parcelId = readAttr(attrs, "PARCEL_ID");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const market = num(readAttr(attrs, "TOTAL_MKT_VALUE"));
+    const land = num(readAttr(attrs, "LAND_MKT_VALUE"));
+    const situs = readAttr(attrs, "PARCEL_ADD");
+    const city = readAttr(attrs, "PARCEL_CITY");
+    const situsFull = [situs, city]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(", ");
+    const acres = num(readAttr(attrs, "PARCEL_ACRES"));
+    const assessorSrc = readAttr(attrs, "ASSESSOR_SRC");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: input.county,
+        regionCode: "UT",
+        parcelId: parcelIdStr,
+        situsAddress: situsFull || null,
+        assessedUsd: market,
+        taxableUsd: market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `Utah LIR TOTAL_MKT_VALUE${land != null ? ` (land ${Math.round(land)})` : ""} — educational Assessed Just Value; not a listing price.`
+                : "Utah LIR parcel matched; market value unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          readAttr(attrs, "TAX_DISTRICT") != null
+            ? String(readAttr(attrs, "TAX_DISTRICT"))
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          assessorSrc != null && String(assessorSrc).startsWith("http")
+            ? String(assessorSrc)
+            : "https://gis.utah.gov/",
+        imapLabel: `${input.county} County Assessor / AGRC LIR`,
+        method:
+          "Address/point on Utah AGRC Parcels_*_LIR — TOTAL_MKT_VALUE market deepen.",
+        disclaimer:
+          "Utah AGRC LIR market values are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor. Sale history is not on this extract.",
+        ownerName: null,
+        legalDescription: null,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${input.county} LIR parcel request failed`,
+    };
+  }
+}
+
+async function lookupUtahLirByCounty(
+  lat: number,
+  lng: number,
+  address: string,
+  countyHint: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const addr = address.toUpperCase();
+  let slug = utahLirSlugFromCounty(countyHint);
+  let countyLabel =
+    countyHint.replace(/ County$/i, "").trim() || "Utah";
+  if (!slug) {
+    // City heuristics when geocode omits county
+    if (addr.includes("PROVO") || addr.includes("OREM") || addr.includes("LEHI") || addr.includes("AMERICAN FORK") || addr.includes("SPANISH FORK")) {
+      slug = "Utah";
+      countyLabel = "Utah";
+    } else if (addr.includes("OGDEN") || addr.includes("ROY") || addr.includes("SOUTH OGDEN")) {
+      slug = "Weber";
+      countyLabel = "Weber";
+    } else if (addr.includes("LAYTON") || addr.includes("BOUNTIFUL") || addr.includes("CLEARFIELD") || addr.includes("FARMINGTON")) {
+      slug = "Davis";
+      countyLabel = "Davis";
+    } else if (addr.includes("ST GEORGE") || addr.includes("SAINT GEORGE") || addr.includes("HURRICANE") || addr.includes("WASHINGTON")) {
+      slug = "Washington";
+      countyLabel = "Washington";
+    } else if (addr.includes("LOGAN") || addr.includes("SMITHFIELD")) {
+      slug = "Cache";
+      countyLabel = "Cache";
+    } else if (addr.includes("TOOELE") || addr.includes("GRANTSVILLE")) {
+      slug = "Tooele";
+      countyLabel = "Tooele";
+    } else if (addr.includes("PARK CITY") || addr.includes("COALVILLE")) {
+      slug = "Summit";
+      countyLabel = "Summit";
+    } else if (addr.includes("HEBER")) {
+      slug = "Wasatch";
+      countyLabel = "Wasatch";
+    }
+  } else {
+    countyLabel =
+      Object.entries(UT_LIR_COUNTY_SLUGS).find(([, s]) => s === slug)?.[0] ??
+      countyLabel;
+    countyLabel = countyLabel
+      .toLowerCase()
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+  if (!slug) {
+    // Last resort: Salt Lake LIR (most common)
+    slug = "SaltLake";
+    countyLabel = "Salt Lake";
+  }
+  return lookupUtahLirCounty({
+    lat,
+    lng,
+    address,
+    county: countyLabel,
+    slug,
+  });
+}
+
 async function lookupSaltLakeUt(
   lat: number,
   lng: number,
@@ -27903,7 +28136,23 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "UT") {
-    return lookupSaltLakeUt(input.lat, input.lng, input.address);
+    const saltLakeHint =
+      county.includes("SALT LAKE") ||
+      addr.includes("SALT LAKE") ||
+      addr.includes("WEST VALLEY") ||
+      addr.includes("WEST JORDAN") ||
+      addr.includes("SANDY") ||
+      addr.includes("MURRAY") ||
+      addr.includes("DRAPER") ||
+      addr.includes("TAYLORSVILLE") ||
+      /\b8410[0-9]\b/.test(addr) ||
+      /\b8404[47]\b/.test(addr) ||
+      /\b8407[0]\b/.test(addr) ||
+      /\b8409[2-6]\b/.test(addr);
+    if (saltLakeHint) {
+      return lookupSaltLakeUt(input.lat, input.lng, input.address);
+    }
+    return lookupUtahLirByCounty(input.lat, input.lng, input.address, county);
   }
 
   if (input.regionCode === "IL") {
