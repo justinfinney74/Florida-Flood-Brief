@@ -2251,3 +2251,20 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Polk FL + Leon FL + Hays TX adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPolkFl` via FDOR helper on Ownership/polk_parcel; `lookupLeonFl` (TLC_OverlayParnal); `lookupHaysTx` (HaysCADWebService1) |
+| `src/lib/data/parcel-public-fields.ts` | `file_as_name` owner key |
+
+### Data-sourcing methods
+- Polk: ArcGIS Online Ownership FeatureServer (layer `polk_parcel`, CO_NO=63) — OWN_NAME, S_LEGAL, JV/AV/TV, SALE_PRC1/2 + OR book/page.
+- Leon: intervector TLC_OverlayParnal — OWNER1/2, LEGAL*, SITEADDR, PYR_MARKET/LAND/BLDG/TAXABL/TAXES, PRICE_S1/S2 + SALEDTE/BOOK/PAGE.
+- Hays: HaysCADWebService1 — file_as_name, legal_desc, market/land_val/imprv_val, situs_* (no sale history on layer; disclosed).
+- Seminole/Osceola: Florida_Statewide_Cadastral can return rows with CO_NO filter but ~30–40s latency; no fast county PA FeatureServer found this pass — documented open.
+
+### Premium / scoring
+No formula change.

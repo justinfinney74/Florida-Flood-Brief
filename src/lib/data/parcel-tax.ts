@@ -6860,6 +6860,10 @@ async function lookupWilliamsonTx(
 const NASSAU_PARCELS_URL =
   "https://services3.arcgis.com/ImYoiBnIj5kSaAsi/arcgis/rest/services/Nassau_FL_Parcels/FeatureServer/0/query";
 
+/** Polk County FL PA extract hosted as ArcGIS Online "Ownership" (layer name polk_parcel). */
+const POLK_PARCELS_URL =
+  "https://services.arcgis.com/4qIOeADCgonipFEW/arcgis/rest/services/Ownership/FeatureServer/0/query";
+
 async function lookupNassauFl(
   lat: number,
   lng: number,
@@ -6875,6 +6879,25 @@ async function lookupNassauFl(
     source: "Nassau County FL Parcels (public ArcGIS Online cadastral)",
     imapUrl: "https://www.nassauflpa.com/",
     imapLabel: "Nassau County Property Appraiser",
+  });
+}
+
+async function lookupPolkFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  // This hosted extract uses CO_NO=63 for Polk (not the classic DOR 53 code).
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Polk",
+    queryUrl: POLK_PARCELS_URL,
+    coNo: 63,
+    source: "Polk County Ownership / polk_parcel cadastral (ArcGIS Online public)",
+    imapUrl: "https://www.polkpa.org/",
+    imapLabel: "Polk County Property Appraiser",
   });
 }
 
@@ -7608,6 +7631,388 @@ async function lookupMontgomeryTx(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Montgomery MCAD request failed",
+    };
+  }
+}
+
+
+
+/** Leon County FL NAL parcels (intervector public Parnal overlay). */
+const LEON_PARCELS_URL =
+  "https://intervector.leoncountyfl.gov/intervector/rest/services/MapServices/TLC_OverlayParnal_D_WM/MapServer/0/query";
+const LEON_OUT_FIELDS =
+  "TAXID,OWNER1,OWNER2,SITEADDR,LEGAL1,LEGAL2,LEGAL3,PYR_MARKET,PYR_LAND,PYR_BLDG,PYR_TAXABL,PYR_TAXES,PRICE_S1,SALEDTE_S1,BOOK_S1,PAGE_S1,PRICE_S2,SALEDTE_S2,BOOK_S2,PAGE_S2,YR_BLT,BASE_SQ_FT,CALC_ACREA";
+
+function leonSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    if (raw < Date.UTC(1950, 0, 1)) return null;
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  // Leon publishes MMDDYY or MMYYYY (e.g. 011990)
+  if (/^\d{6}$/.test(s)) {
+    const mm = Number(s.slice(0, 2));
+    const rest = s.slice(2);
+    if (rest.length === 4) {
+      const yyyy = Number(rest);
+      if (yyyy >= 1950 && yyyy <= 2100 && mm >= 1 && mm <= 12) {
+        return `${yyyy}-${String(mm).padStart(2, "0")}-01`;
+      }
+    }
+    const dd = Number(s.slice(2, 4));
+    let yy = Number(s.slice(4, 6));
+    const yyyy = yy >= 50 ? 1900 + yy : 2000 + yy;
+    if (yyyy >= 1950 && yyyy <= 2100 && mm >= 1 && mm <= 12) {
+      return `${yyyy}-${String(mm).padStart(2, "0")}-${String(Math.min(28, Math.max(1, dd))).padStart(2, "0")}`;
+    }
+  }
+  return s.slice(0, 10);
+}
+
+function leonSaleSlots(
+  attrs: Record<string, unknown>,
+): Array<{
+  id: string;
+  dateLabel: string | null;
+  amountUsd: number | null;
+  grantor: null;
+  grantee: string | null;
+  deedRef: string | null;
+  source: string;
+}> {
+  const owner = pickOwnerName(attrs);
+  const out: Array<{
+    id: string;
+    dateLabel: string | null;
+    amountUsd: number | null;
+    grantor: null;
+    grantee: string | null;
+    deedRef: string | null;
+    source: string;
+  }> = [];
+  for (const i of [1, 2] as const) {
+    const price = num(readAttr(attrs, `PRICE_S${i}`));
+    const dateLabel = leonSaleDate(readAttr(attrs, `SALEDTE_S${i}`));
+    const book = readAttr(attrs, `BOOK_S${i}`);
+    const page = readAttr(attrs, `PAGE_S${i}`);
+    if ((price == null || price <= 0) && !dateLabel && book == null) continue;
+    out.push({
+      id: `leon-sale-${i}`,
+      dateLabel,
+      amountUsd: price != null && price > 0 ? price : null,
+      grantor: null,
+      grantee: i === 1 ? owner : null,
+      deedRef:
+        book || page
+          ? `OR ${book != null ? String(book) : "—"}/${page != null ? String(page) : "—"}`
+          : null,
+      source: "Leon County Parnal PRICE_S / SALEDTE_S / BOOK_S / PAGE_S",
+    });
+  }
+  return out;
+}
+
+async function queryLeonFlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITEADDR) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(LEON_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", LEON_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "PYR_MARKET DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupLeonFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Leon County Parnal parcels (intervector.leoncountyfl.gov)";
+  try {
+    const attrs =
+      (await queryLeonFlByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(LEON_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Leon County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "PYR_MARKET"));
+    const land = num(readAttr(attrs, "PYR_LAND"));
+    const bldg = num(readAttr(attrs, "PYR_BLDG"));
+    const taxable = num(readAttr(attrs, "PYR_TAXABL"));
+    const taxes = num(readAttr(attrs, "PYR_TAXES"));
+    const parcelId =
+      readAttr(attrs, "TAXID") != null
+        ? String(readAttr(attrs, "TAXID")).replace(/\s+/g, " ").trim()
+        : null;
+    const situs =
+      readAttr(attrs, "SITEADDR") != null
+        ? String(readAttr(attrs, "SITEADDR")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner = pickOwnerName(attrs);
+    const legal = pickLegalDescription(attrs);
+    const sales = leonSaleSlots(attrs);
+    const last = sales[0];
+    const yearBuilt = num(readAttr(attrs, "YR_BLT"));
+    const sqft = num(readAttr(attrs, "BASE_SQ_FT"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Leon",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: taxes != null && taxes > 0 ? taxes : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: taxes != null && taxes > 0 ? taxes : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Leon PYR_MARKET).`
+                : "Leon PYR_MARKET / taxable / taxes — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "CALC_ACREA")),
+        landUse: null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: last?.amountUsd ?? null,
+        lastSaleDate: last?.dateLabel ?? null,
+        deedBook:
+          readAttr(attrs, "BOOK_S1") != null
+            ? String(readAttr(attrs, "BOOK_S1"))
+            : null,
+        deedPage:
+          readAttr(attrs, "PAGE_S1") != null
+            ? String(readAttr(attrs, "PAGE_S1"))
+            : null,
+        imapUrl: "https://www.leonpa.gov/",
+        imapLabel: parcelId
+          ? `Leon Property Appraiser (TAXID ${parcelId})`
+          : "Leon County Property Appraiser",
+        method:
+          "Address (SITEADDR) then point query on Leon TLC_OverlayParnal (owner, legal, PYR_MARKET/taxes, two sale slots).",
+        disclaimer:
+          "Leon Parnal values, taxes, and sale fields are educational public records — not a tax bill or listing price. Confirm on Leon PA.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "leon-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Leon Parnal OWNER1/2",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        taxPaymentHistory:
+          taxes != null && taxes > 0
+            ? [
+                {
+                  id: "leon-taxes",
+                  year: null,
+                  amountUsd: taxes,
+                  status: "published",
+                  paidDateLabel: null,
+                  source: "Leon Parnal PYR_TAXES",
+                },
+              ]
+            : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Leon parcel request failed",
+    };
+  }
+}
+
+/** Hays CAD public parcels (HaysCADWebService1). */
+const HAYS_CAD_URL =
+  "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/HaysCADWebService1/FeatureServer/0/query";
+const HAYS_OUT_FIELDS =
+  "prop_id,prop_id_text,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,legal_acreage";
+
+async function queryHaysByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `situs_num='${parts.num}' AND UPPER(situs_street) LIKE '%${stem}%'`;
+  const url = new URL(HAYS_CAD_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", HAYS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "market DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupHaysTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Hays CAD parcels (HaysCADWebService1 public)";
+  try {
+    const attrs =
+      (await queryHaysByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(HAYS_CAD_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hays CAD parcel matched this address/point.",
+      };
+    }
+    const marketRaw = num(readAttr(attrs, "market"));
+    const land = num(readAttr(attrs, "land_val"));
+    const impr = num(readAttr(attrs, "imprv_val"));
+    const market =
+      marketRaw != null && marketRaw > 0
+        ? marketRaw
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const marketOrNull = market != null && market > 0 ? market : null;
+    const propId = readAttr(attrs, "prop_id") ?? readAttr(attrs, "prop_id_text");
+    const parcelId = propId != null ? String(propId).trim() : null;
+    const situs = [
+      readAttr(attrs, "situs_num"),
+      readAttr(attrs, "situs_street_prefx"),
+      readAttr(attrs, "situs_street"),
+      readAttr(attrs, "situs_street_sufix"),
+      readAttr(attrs, "situs_city"),
+      readAttr(attrs, "situs_zip"),
+    ]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean)
+      .join(" ") || null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "file_as_name") != null
+        ? String(readAttr(attrs, "file_as_name")).trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      [readAttr(attrs, "legal_desc"), readAttr(attrs, "legal_desc2")]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hays",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: marketOrNull,
+        taxableUsd: null,
+        marketOrJustUsd: marketOrNull,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketOrNull,
+            taxableUsd: null,
+            marketOrJustUsd: marketOrNull,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Hays CAD market/land/imprv).`
+                : "Hays CAD market value — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "legal_acreage")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.hayscad.com/",
+        imapLabel: parcelId
+          ? `Hays CAD (prop ${parcelId})`
+          : "Hays Central Appraisal District",
+        method:
+          "Address (situs_num + situs_street) then point query on HaysCADWebService1 (owner, legal, market/land/imprv).",
+        disclaimer:
+          "Hays CAD values are educational public records — not a tax bill. Sale history not published on this layer; confirm on Hays CAD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: owner
+          ? [
+              {
+                id: "hays-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Hays CAD file_as_name",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Hays CAD request failed",
     };
   }
 }
@@ -14156,6 +14561,25 @@ async function lookupParcelTaxAdapters(input: {
     return lookupLakeFl(input.lat, input.lng, input.address);
   }
 
+  const polkFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("POLK") ||
+      addr.includes("LAKELAND") ||
+      addr.includes("WINTER HAVEN") ||
+      addr.includes("HAINES CITY") ||
+      addr.includes("BARTOW") ||
+      addr.includes("AUBURNDALE") ||
+      addr.includes("LAKE WALES") ||
+      /\b338[0-9]{2}\b/.test(addr) ||
+      // Polk County approx bbox
+      (input.lng >= -82.15 &&
+        input.lng <= -81.35 &&
+        input.lat >= 27.55 &&
+        input.lat <= 28.35));
+  if (polkFlHint) {
+    return lookupPolkFl(input.lat, input.lng, input.address);
+  }
+
   const nassauFlHint =
     input.regionCode === "FL" &&
     (county.includes("NASSAU") ||
@@ -14210,6 +14634,23 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 29.9));
   if (alachuaFlHint) {
     return lookupAlachuaFl(input.lat, input.lng, input.address);
+  }
+
+  const leonFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("LEON") ||
+      addr.includes("TALLAHASSEE") ||
+      addr.includes("CRAWFORDVILLE") ||
+      /\b3230[0-9]\b/.test(addr) ||
+      /\b3231[0-9]\b/.test(addr) ||
+      /\b3239[0-9]\b/.test(addr) ||
+      // Leon County approx bbox
+      (input.lng >= -84.7 &&
+        input.lng <= -83.95 &&
+        input.lat >= 30.25 &&
+        input.lat <= 30.7));
+  if (leonFlHint) {
+    return lookupLeonFl(input.lat, input.lng, input.address);
   }
 
   const miamiDadeHint =
@@ -14371,6 +14812,22 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 30.55);
     if (montgomeryTxHint) {
       return lookupMontgomeryTx(input.lat, input.lng, input.address);
+    }
+    const haysHint =
+      county.includes("HAYS") ||
+      addr.includes("SAN MARCOS") ||
+      addr.includes("BUDA") ||
+      addr.includes("KYLE") ||
+      addr.includes("DRIPPING SPRINGS") ||
+      addr.includes("WIMBERLEY") ||
+      /\b786[4-6][0-9]\b/.test(addr) ||
+      // Hays County approx bbox (S of Travis / N of San Antonio corridor)
+      (input.lng >= -98.25 &&
+        input.lng <= -97.7 &&
+        input.lat >= 29.85 &&
+        input.lat <= 30.2);
+    if (haysHint) {
+      return lookupHaysTx(input.lat, input.lng, input.address);
     }
   }
 

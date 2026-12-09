@@ -39,6 +39,7 @@ const OWNER_KEYS = [
   "Owner",
   "MAIL_NAME",
   "MAILNAME",
+  "file_as_name",
 ] as const;
 
 const LEGAL_KEYS = [
