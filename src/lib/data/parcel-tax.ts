@@ -4337,6 +4337,198 @@ async function lookupPuebloCo(
   }
 }
 
+/** Boulder County CO CamaView — ParcelPropertyView + ParcelValueView. */
+const BOULDER_CO_PROP_URL =
+  "https://maps.bouldercounty.org/arcgis/rest/services/CamaView/ParcelPropertyView/MapServer/0/query";
+const BOULDER_CO_VALUE_URL =
+  "https://maps.bouldercounty.org/arcgis/rest/services/CamaView/ParcelValueView/MapServer/0/query";
+const BOULDER_CO_PROP_FIELDS =
+  "AccountNo,ParcelNo,LegalDscr,PropertyAddress,OwnerName,EstLandAcres,str_num,str,str_sfx,city";
+const BOULDER_CO_VALUE_FIELDS =
+  "AccountNo,ParcelNo,PropertyAddress,TaxYear,TotalActualValue,LandActualValue,BldgActualValue,TotalAssessedValue,LandAssessedValue,BldgAssessedValue";
+
+async function queryBoulderCoPropByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `str_num=${Number(parts.num) || 0} AND UPPER(str) LIKE '%${stem}%'`;
+  const url = new URL(BOULDER_CO_PROP_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BOULDER_CO_PROP_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function queryBoulderCoValueByParcel(
+  parcelNo: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = parcelNo.replace(/'/g, "''");
+  const url = new URL(BOULDER_CO_VALUE_URL);
+  url.searchParams.set("where", `ParcelNo='${safe}'`);
+  url.searchParams.set("outFields", BOULDER_CO_VALUE_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "3");
+  url.searchParams.set("orderByFields", "TaxYear DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupBoulderCo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Boulder County CO CamaView ParcelProperty/Value";
+  try {
+    let prop =
+      (await queryBoulderCoPropByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BOULDER_CO_PROP_URL,
+        lat,
+        lng,
+      ));
+    let valueAttrs: Record<string, unknown> | null = null;
+    const parcelNo =
+      prop && readAttr(prop, "ParcelNo") != null
+        ? String(readAttr(prop, "ParcelNo")).trim()
+        : null;
+    if (parcelNo) {
+      valueAttrs = await queryBoulderCoValueByParcel(parcelNo);
+    }
+    if (!valueAttrs) {
+      valueAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        BOULDER_CO_VALUE_URL,
+        lat,
+        lng,
+      );
+    }
+    if (!prop && !valueAttrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Boulder County parcel matched this address/point.",
+      };
+    }
+    const parcelId =
+      parcelNo ||
+      (valueAttrs && readAttr(valueAttrs, "ParcelNo") != null
+        ? String(readAttr(valueAttrs, "ParcelNo")).trim()
+        : null);
+    const market = valueAttrs
+      ? num(readAttr(valueAttrs, "TotalActualValue"))
+      : null;
+    const assessed = valueAttrs
+      ? num(readAttr(valueAttrs, "TotalAssessedValue"))
+      : null;
+    const land = valueAttrs
+      ? num(readAttr(valueAttrs, "LandActualValue"))
+      : null;
+    const bldg = valueAttrs
+      ? num(readAttr(valueAttrs, "BldgActualValue"))
+      : null;
+    const year = valueAttrs ? num(readAttr(valueAttrs, "TaxYear")) : null;
+    const owner =
+      (prop && (pickOwnerName(prop) || readAttr(prop, "OwnerName"))) || null;
+    const situs =
+      (prop && readAttr(prop, "PropertyAddress")) ||
+      (valueAttrs && readAttr(valueAttrs, "PropertyAddress")) ||
+      null;
+    const legal =
+      (prop && (pickLegalDescription(prop) || readAttr(prop, "LegalDscr"))) ||
+      null;
+    const acres = prop ? num(readAttr(prop, "EstLandAcres")) : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Boulder",
+        regionCode: "CO",
+        parcelId,
+        situsAddress: situs != null ? String(situs).trim() : null,
+        assessedUsd: assessed ?? market,
+        taxableUsd: assessed ?? market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: assessed ?? market,
+            taxableUsd: assessed ?? market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `Boulder TotalActualValue${land != null || bldg != null ? ` (land ${land ?? "—"} / bldg ${bldg ?? "—"})` : ""} — educational Assessed Just Value; not a listing price.`
+                : "Boulder parcel matched; actual value unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://bocoassessor.com/",
+        imapLabel: "Boulder County Assessor",
+        method:
+          "ParcelPropertyView address/point for owner/legal; ParcelValueView by ParcelNo for TotalActualValue/Assessed.",
+        disclaimer:
+          "Boulder County actual/assessed values are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor. Sale history is not joined on this path.",
+        ownerName: owner != null ? String(owner).trim() : null,
+        legalDescription: legal != null ? String(legal).trim() : null,
+        ownershipHistory:
+          owner != null
+            ? [
+                {
+                  id: "boulder-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: String(owner).trim(),
+                  deedRef: null,
+                  source: "Boulder ParcelPropertyView OwnerName",
+                },
+              ]
+            : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Boulder County parcel request failed",
+    };
+  }
+}
+
 /** Mesa County CO Tax Parcels — TOTVALCUR + SPRICE (Grand Junction). */
 const MESA_CO_PARCELS_URL =
   "https://services1.arcgis.com/6IRzQDYOM6sGbmjI/arcgis/rest/services/Mesa_County_Tax_Parcels/FeatureServer/0/query";
@@ -31585,6 +31777,26 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 38.45));
   if (puebloCoHint) {
     return lookupPuebloCo(input.lat, input.lng, input.address);
+  }
+
+  const boulderCoHint =
+    input.regionCode === "CO" &&
+    (county.includes("BOULDER") ||
+      addr.includes("BOULDER") ||
+      addr.includes("LONGMONT") ||
+      addr.includes("LOUISVILLE") ||
+      addr.includes("LAFAYETTE") ||
+      addr.includes("SUPERIOR") ||
+      addr.includes("NIWOT") ||
+      /\b8030[1-5]\b/.test(addr) ||
+      /\b8050[1-4]\b/.test(addr) ||
+      /\b8002[67]\b/.test(addr) ||
+      (input.lng >= -105.7 &&
+        input.lng <= -105.0 &&
+        input.lat >= 39.9 &&
+        input.lat <= 40.3));
+  if (boulderCoHint) {
+    return lookupBoulderCo(input.lat, input.lng, input.address);
   }
 
   const kingHint =

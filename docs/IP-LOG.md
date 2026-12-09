@@ -3056,3 +3056,16 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Boulder County CO CamaView
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBoulderCo` (ParcelPropertyView owner/legal + ParcelValueView TotalActualValue) |
+
+### Data-sourcing methods
+- Boulder CamaView ParcelPropertyView (str_num+str) / point → OwnerName/LegalDscr; ParcelValueView by ParcelNo → TotalActualValue/Assessed/TaxYear.
+
+### Premium / scoring
+No formula change.
