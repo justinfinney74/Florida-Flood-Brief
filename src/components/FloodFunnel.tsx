@@ -1492,6 +1492,18 @@ function ParcelTaxSection({
       )}
       <p className="mt-2 text-sm text-[#9bb0b8]">{data.method}</p>
       <p className="text-sm text-[#9bb0b8]">{data.disclaimer}</p>
+      {(data.sourceLabel || data.fetchedAt) && (
+        <p className="mt-2 text-[10px] uppercase tracking-wide text-[#9bb0b8]/80">
+          Source: {data.sourceLabel || parcelTax.source}
+          {data.fetchedAt
+            ? ` · refreshed ${new Date(data.fetchedAt).toLocaleString("en-US", {
+                timeZone: "America/Toronto",
+                dateStyle: "medium",
+                timeStyle: "short",
+              })} America/Toronto`
+            : ""}
+        </p>
+      )}
       <SourceLine source={parcelTax.source} />
     </Section>
   );

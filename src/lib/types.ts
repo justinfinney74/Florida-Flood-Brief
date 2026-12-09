@@ -286,6 +286,10 @@ export type ParcelTaxRecord = {
   taxPaymentHistory?: ParcelTaxPayment[];
   /** Prior sale history (may overlap ownershipHistory; kept for taxes-tab clarity). */
   priorSaleHistory?: ParcelOwnershipTransfer[];
+  /** County/public source label for freshness stamps (TASK-QUEUE #8). */
+  sourceLabel?: string | null;
+  /** ISO timestamp when this parcel-tax payload was fetched/refreshed. */
+  fetchedAt?: string | null;
 };
 
 export type UtilityLine = {

@@ -303,6 +303,8 @@ async function lookupMiamiDade(
           "Address/point query on Miami-Dade MD_Communications PaParcel (multi-year ASSESSED_VAL_* + CNTY_TAXABLE_VAL_CUR + DOR_DESC land use).",
         disclaimer:
           "Public appraisal roll with multi-year assessed values — not a tax bill. Confirm millage and amounts with the tax collector.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -464,6 +466,8 @@ async function lookupHcad(
           "Address (site_str_num/name) then point query on HCAD Parcels FeatureServer — appraised, market, and taxable values.",
         disclaimer:
           "HCAD appraisal roll values — not a tax bill. Texas tax amounts depend on local jurisdictions/exemptions; confirm with the tax office.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
       source,
     };
@@ -583,6 +587,8 @@ async function lookupGalvestonCity(
           "Address/point query on City of Galveston Parcel FeatureServer (VAL_TOT/LAND/IMP CAD-linked attributes).",
         disclaimer:
           "City GIS valuation sketch linked to CAD attributes — not a tax bill. Confirm on Galveston CAD for certified values and taxes.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -703,6 +709,8 @@ async function lookupBexar(
           "Address then point query on maps.bexar.org Parcels MapServer (BCAD TotVal / LandVal / ImprVal).",
         disclaimer:
           "Bexar CAD appraisal sketch from county GIS export — not a tax bill. Confirm on BCAD for certified values.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -830,6 +838,8 @@ async function lookupDetroit(
           "Address/point query on public Detroit_MP_Parcel_Authoritative FeatureServer (assessed, taxable, sale, zoning).",
         disclaimer:
           "City of Detroit public parcel sketch — not a tax bill. Confirm with Wayne County / Detroit Assessor for billing.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -1013,6 +1023,8 @@ async function lookupMarylandImap(
           "Address then buffered point query on MD iMAP MD_PropertyData (explicit outFields — MapServer rejects outFields=* on distance queries; NFMTTLVL / NFMLNDVL / NFMIMPVL).",
         disclaimer:
           "Public SDAT-linked assessment sketch — not a tax bill. Maryland transfer/recordation taxes are separate. Confirm on SDAT for billing.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -1173,6 +1185,8 @@ async function lookupDallasDcad(
           "Address then Web-Mercator point query on public DCAD ParcelPublishing MapServer (maps.dcad.org).",
         disclaimer:
           "DCAD appraisal sketch — not a tax bill. Texas tax amounts depend on local jurisdictions/exemptions; confirm with the tax office.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -1314,6 +1328,8 @@ async function lookupPhillyOpa(
           "Address then point query on public Philadelphia opa_properties_public_pde FeatureServer.",
         disclaimer:
           "OPA assessment sketch — not a tax bill. Confirm with the City of Philadelphia for billing.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -1439,6 +1455,8 @@ async function lookupOklahomaCounty(
           "Address then point query on public Oklahoma County TaxParcelsPublics_view FeatureServer (ArcGIS Online org Ok-Co). Replaces dead gis.oklahomacounty.org / maps.oklahomacounty.org DNS hosts.",
         disclaimer:
           "Oklahoma County appraisal sketch — not a tax bill. Confirm with the County Assessor / Treasurer for billing.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -1573,6 +1591,8 @@ async function lookupMaricopa(
           "Address then point query on public Maricopa Assessor Parcels MapServer (gis.mcassessor.maricopa.gov) with PUC land-use.",
         disclaimer:
           "Maricopa full cash value sketch — not a tax bill. Confirm with the Assessor / Treasurer for billing.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -1736,6 +1756,8 @@ async function lookupNashvilleDavidson(
           "Address then point query on public Metro Nashville Cadastral/Parcels MapServer (PropAddr / TotlAppr); civic Square/Plaza names supported.",
         disclaimer:
           "Davidson County appraisal sketch — not a tax bill. Confirm with Metro Nashville Assessor for billing.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -1862,6 +1884,8 @@ async function lookupDenver(
           "Address then point query on public Denver ODC_PROP_PARCELS_A FeatureServer.",
         disclaimer:
           "Denver appraisal sketch — not a tax bill. Confirm with the Assessment Division for billing.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -2192,6 +2216,8 @@ async function lookupAllegheny(
           "Point query on Allegheny OPENDATA/Parcels MapServer; WPRDC Property API or datastore assessment join by PARID.",
         disclaimer:
           "Allegheny parcel sketch — not a tax bill. Confirm with the Office of Property Assessments.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -2377,6 +2403,8 @@ async function lookupKingWa(
           "Address then point query on King County PARCEL_ADDRESS_PUB_AREA FeatureServer (APPRLNDVAL + APPR_IMPR).",
         disclaimer:
           "King County appraised land+improvement values are for tax assessment — not a listing price, appraisal quote, or insurance quote. Confirm with the King County Assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -2577,6 +2605,8 @@ async function lookupMultnomahOr(
           "Address then point query on Oregon Metro RLIS Taxlots_(Public) FeatureServer filtered COUNTY='M' (TOTALVAL → Assessed Just Value).",
         disclaimer:
           "Oregon Metro TOTALVAL/ASSESSVAL are assessment figures — not a listing price, appraisal quote, or insurance quote. Confirm with Multnomah County Assessment & Taxation.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -2754,6 +2784,8 @@ async function lookupMarionOr(
           "Address (STREETNUM+SITUS) then point query on Marion County OR Parcels_OpenDataView (RMVTOTAL → Assessed Just Value).",
         disclaimer:
           "Marion OR RMV/assessed figures are for tax assessment — not a listing price, appraisal quote, or insurance quote. Confirm with Marion County Assessment.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -2877,6 +2909,8 @@ async function lookupFultonGa(
           "Address then point query on Fulton Tax_ParcelCurrentDigest MapServer (TotAppr → Assessed Just Value; TotAssess → assessed).",
         disclaimer:
           "Fulton appraised (TotAppr) and assessed (TotAssess) values are for tax assessment — not a listing price, appraisal quote, or insurance quote. Confirm with the Fulton County Board of Assessors; published digest year may lag.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -3027,6 +3061,8 @@ async function lookupChathamGa(
           "Address (PropAddress_Num + StreetName) then point query on SAGIS OpenData Parcels FeatureServer/27 Parcel Digest 2025 (FairMarketValue + Property_Use).",
         disclaimer:
           "Chatham/SAGIS Parcel Digest values are for tax assessment education — not a listing price, appraisal, or insurance quote. Confirm with the Chatham County Board of Assessors.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -3159,6 +3195,8 @@ async function lookupFranklinOh(
           "Address then point query on Franklin Auditor Parcel_Features_WebMercator FeatureServer (SITEADDRESS / TOTVALUEBASE).",
         disclaimer:
           "Franklin TOTVALUEBASE is auditor market/base total for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with the Franklin County Auditor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -3309,6 +3347,8 @@ async function lookupHennepin(
           "Address then point query on Met Council Hennepin Parcels_2025 FeatureServer (EMV_TOTAL).",
         disclaimer:
           "Hennepin EMV_TOTAL is estimated market value for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with Hennepin County Property Tax.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -3449,6 +3489,8 @@ async function lookupMilwaukee(
           "Address then point query on Milwaukee County LIO Parcels_w_Officials FeatureServer (Fair_Mkt_Val / AssessedValue; zeros treated as unavailable).",
         disclaimer:
           "Milwaukee fair market / assessed values are for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with Milwaukee County / City Assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -3583,6 +3625,8 @@ async function lookupMarionIndy(
           "Address then point query on Indy CommonlyUsedLayers parcels MapServer (ASSESSORYEAR_TOTALAV).",
         disclaimer:
           "Marion County TOTALAV is county assessor assessed value for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with the Marion County Assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -3813,6 +3857,8 @@ async function lookupMeckNc(
           "Address then point query on Mecklenburg TaxParcel_camadata FeatureServer (totmarkval/totalvalue → Assessed Just Value).",
         disclaimer:
           "Mecklenburg CAMA total/market values are for tax assessment — not a listing price, appraisal quote, or insurance quote. Confirm with the Mecklenburg County Assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -3909,6 +3955,8 @@ async function lookupWake(
           "Address then point query on Wake Property/Parcels MapServer (SITE_ADDRESS / TOTAL_VALUE_ASSD + LAND_CLASS_DECODE).",
         disclaimer:
           "Wake TOTAL_VALUE_ASSD is county assessed value for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with Wake County Tax Administration.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -4185,6 +4233,8 @@ async function lookupCuyahoga(
           "Address (strip trailing N/S/E/W) then buffered point on Cuyahoga CCFO Parcel_Fabric_Taxparcels; skip empty shells; $0 tax-exempt falls back to nearest valued neighbor (par_addr_all / tax_market_total).",
         disclaimer:
           "Cuyahoga tax_market_total is the county Fiscal Officer market value for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with the County Fiscal Officer / auditor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -4305,6 +4355,8 @@ async function lookupHillsborough(
           "Address (str_num + str) then point query on maps.hillsboroughcounty.org InfoLayers/HC_Parcels (JUST / ASD_VAL).",
         disclaimer:
           "Hillsborough JUST is the county Property Appraiser market/just value — not a listing price or tax bill. Confirm on HCPA for certified values.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -4448,6 +4500,8 @@ async function lookupLaCounty(
           "Address (SitusFullAddress) then point query on public.gis.lacounty.gov LACounty_Parcel (Roll_LandValue + Roll_ImpValue).",
         disclaimer:
           "LA County roll values are assessed land/improvement totals for tax purposes — not a listing price or appraisal. Confirm on the Assessor portal for certified values.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -4605,6 +4659,8 @@ async function lookupSfAssessor(
           "SF open data Assessor Historic Secured Property Tax Rolls (wv5m-vpq2) by property_location / within_circle.",
         disclaimer:
           "San Francisco closed-roll assessed values are for tax purposes — not a listing price or appraisal. Confirm with the Assessor-Recorder.",
+      ownerName: pickOwnerName(row as Record<string, unknown>),
+      legalDescription: pickLegalDescription(row as Record<string, unknown>),
       },
     };
   } catch (e) {
@@ -4746,6 +4802,8 @@ async function lookupMobileAl(
           "Address_Points_MS (hsn+roadname→keyx) joined to EG_Data_MS Parcels; point fallback. Values: fmkt_value or land+improv.",
         disclaimer:
           "Mobile parcel values are county/city assessment sketches for tax purposes — not a listing price or appraisal.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -4883,6 +4941,8 @@ async function lookupDcAssessor(
           "Address (PREMISEADD) then point query on DCGIS Owner Polygons (NEWTOTAL / ASSESSMENT).",
         disclaimer:
           "DC OTR assessed values are for tax purposes — not a listing price or appraisal. Confirm on the Taxpayer Service Center.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -5048,6 +5108,8 @@ async function lookupNycPluto(
           "NYC Open Data PLUTO (64uk-42ks) by address; AssessTot / AssessLand as educational assessed values.",
         disclaimer:
           "NYC DOF assessed totals are fractional assessments for tax purposes — not full market value or a listing price. Confirm on DOF / ZoLa.",
+      ownerName: pickOwnerName(row as Record<string, unknown>),
+      legalDescription: pickLegalDescription(row as Record<string, unknown>),
       },
     };
   } catch (e) {
@@ -5158,6 +5220,8 @@ async function lookupAlexandriaVa(
           "Address (ADDRESS_GIS) then point query on maps.alexandriava.gov alxParcelsWm (LAND_CYR / IMP_CYR / TOT_CYR).",
         disclaimer:
           "Alexandria TOT_CYR is the city assessor's current-year total — not a listing price or appraisal. Confirm with Real Estate Assessments.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -5364,6 +5428,8 @@ async function lookupDuPageIl(
           "PROPSTNAME address then point query on AssessmentParcels2024_RealEstateFile2024 (FCVTOTAL + PROPCLASS).",
         disclaimer:
           "DuPage FCVTOTAL is fair cash value for assessment — not a listing price or appraisal quote. Confirm with the Supervisor of Assessments. Cook County Assessor open-data (Socrata) covers City of Chicago when GIS times out.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -5522,6 +5588,8 @@ async function lookupCookIl(
           "Cook Assessor open-data Socrata: nearest Parcel Universe (pabr-t5kh) by lat/lon, then Assessed Values (uzyt-m557) by PIN. gis12 MapServer remains timeout-blocked from this host.",
         disclaimer:
           "Cook Assessor open-data assessed totals are for tax assessment — not a listing price or appraisal quote. Confirm with the Cook County Assessor. Class codes drive commercial vs residential educational sketches.",
+      ownerName: pickOwnerName(best as Record<string, unknown>),
+      legalDescription: pickLegalDescription(best as Record<string, unknown>),
       },
     };
   } catch (e) {
@@ -5595,6 +5663,8 @@ async function lookupAdaId(
           "Address (ADDRESS) then valued point query on ACHD OG_parcelbase2 FeatureServer (TOTALVALUE).",
         disclaimer:
           "Ada TOTALVALUE is for tax assessment — not a listing price or appraisal quote. Confirm with Ada County Assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -5719,6 +5789,8 @@ async function lookupBernalilloNm(
           "Address (SITUSADD) then point query on Bernalillo_County_TIDDS_Map Assessor Parcels (LANDVALUE / IMPTVALUE / TOTVALUE).",
         disclaimer:
           "Bernalillo TOTVALUE is for tax assessment — not a listing price or appraisal quote. Confirm with Bernalillo County Assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -5855,6 +5927,8 @@ async function lookupArkansasCamp(
           "Address (adrlabel) then point query on AGISO Planning_Cadastre FeatureServer/6 (totalvalue / assessvalue).",
         disclaimer:
           "Arkansas CAMP values are county CAMA snapshots published by AGISO — not a listing price or appraisal. Confirm with the county assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -6031,6 +6105,8 @@ async function lookupJacksonMo(
           "ParcelsPointsAscendBackup Ascend_GisInfo situs_address LIKE, with address-point ADDPTKEY → parcel_number fallback (Market_Value_Total).",
         disclaimer:
           "Jackson County assessed/market values are for tax purposes — not a listing price or appraisal. Confirm with Jackson County Assessment.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -6204,6 +6280,8 @@ async function lookupPolkIa(
           "Situs Address table (StreetNumber/StreetName) joined to Value table AssessedTotalValue / FullTotalValue on ParcelNumber.",
         disclaimer:
           "Polk County assessed values are for tax purposes — not a listing price or appraisal. Confirm with the Polk County Auditor.",
+      ownerName: pickOwnerName(value as Record<string, unknown>),
+      legalDescription: pickLegalDescription(value as Record<string, unknown>),
       },
     };
   } catch (e) {
@@ -6333,6 +6411,8 @@ async function lookupShawneeKs(
           "Address (PADDRESS) then point query on AppraisalDataPro MapServer/4 (LDVAL / BLDGVAL / TOTVAL; LBCSFUNCTION land-use).",
         disclaimer:
           "Shawnee TOTVAL is county appraised value for tax purposes — not a listing price or appraisal quote. Confirm with the Shawnee County Appraiser.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -6459,6 +6539,8 @@ async function lookupDouglasNe(
           "Address (PROPERTY_A) then point query on SmartGov_Parcels MapServer (TOTAL_VALU + CLASS/BLDG_DESC).",
         disclaimer:
           "Douglas TOTAL_VALU is for tax assessment — not a listing price or appraisal quote. Confirm with the Douglas County Assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -6584,6 +6666,8 @@ async function lookupMinnehahaSd(
           "Address (FULL_ADDRE) then point query on Equalization/AssessedValues MapServer (TOTAL / AGVALUE / NAVALUE; MRZON1 zoning as land-use).",
         disclaimer:
           "Minnehaha assessed values are for tax equalization — not a listing price or appraisal. Confirm with Minnehaha County Equalization.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -6713,6 +6797,8 @@ async function lookupMontanaCadastral(
           "Address (AddressLine1) then point query on DNRC DNRALL/Cadastral FeatureServer (TotalLandValue / TotalBuildingValue / TotalValue).",
         disclaimer:
           "Montana cadastral values come from DOR ORION snapshots — not a listing price or appraisal. Confirm with the county or MT Department of Revenue.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -7068,6 +7154,8 @@ async function lookupHonoluluHi(
             method: `${method} Honolulu Zoning overlay for land-use.`,
             disclaimer:
               "Honolulu County Real Property Assessment values are for property tax — not a listing price or appraisal. Confirm on qPublic.",
+          ownerName: pickOwnerName(asmt as Record<string, unknown>),
+          legalDescription: pickLegalDescription(asmt as Record<string, unknown>),
           },
         };
       }
@@ -7158,6 +7246,8 @@ async function lookupHonoluluHi(
         method: `${method} Honolulu Zoning overlay for land-use.`,
         disclaimer:
           "Honolulu County Real Property Assessment values are for property tax — not a listing price or appraisal. Confirm on qPublic.",
+      ownerName: pickOwnerName(asmt as Record<string, unknown>),
+      legalDescription: pickLegalDescription(asmt as Record<string, unknown>),
       },
     };
   } catch (e) {
@@ -7273,6 +7363,8 @@ async function lookupKanawhaWv(
           "Prop_Location/Street_Address then point query on Kanawha Parcel_Line_Layer Tax_Parcels (Total_Appraised).",
         disclaimer:
           "Kanawha County Assessor appraised values are for property tax — not a listing price or appraisal. Confirm with the Assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -7428,6 +7520,8 @@ async function lookupBooneKy(
           "SITENUM/STREETNAME (or SITEADD1) then point query on Boone Tax_Parcels FeatureServer (ASSESSVALU; ASSESSTYPE land-use).",
         disclaimer:
           "Boone County PVA assessed values are for property tax — not a listing price or appraisal. Confirm with the PVA.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -7558,6 +7652,8 @@ async function lookupFargoNd(
           "LandAddr then point query on City of Fargo Basemap/FargoParcels FeatureServer (TotalValue).",
         disclaimer:
           "Fargo/Cass assessor values are for property tax — not a listing price or appraisal. Confirm with the City Assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -7745,6 +7841,8 @@ async function lookupMaineOrganizedTowns(
           "PROP_LOC/point on Organized Towns polygons (layer 10) → ADB table (layer 9) join on GEOCODE+MAP_BK_LOT for LAND_VAL+BLDG_VAL.",
         disclaimer:
           "Maine organized-town assessor values are voluntary municipal submissions — not a listing price. Confirm with the local assessor.",
+      ownerName: pickOwnerName(adb as Record<string, unknown>),
+      legalDescription: pickLegalDescription(adb as Record<string, unknown>),
       },
     };
   } catch (e) {
@@ -8031,6 +8129,8 @@ async function lookupUsviCaptureCama(
           "ADDRESS_1 then point query on CaptureCAMA USVI10212021 parcels (TotalValue). Server rejects pagination.",
         disclaimer:
           "USVI Tax Assessor values are for property tax — not a listing price or appraisal. Confirm on the citizen portal.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -8215,6 +8315,8 @@ async function lookupCrimPr(
           "Address/catastro then point query via Catastro Digital portal proxy on Parcelario/Parcelas/MapServer/654 (TOTALVAL).",
         disclaimer:
           "CRIM assessed values (valor tasado) are a municipal tax base — typically far below market. Not a listing price, appraisal, or insurance quote. Confirm with CRIM.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -8305,6 +8407,8 @@ async function lookupGuamParcel26(
           "Address then envelope query on Guam Parcel26 FeatureServer (Total_Assessed_Value / Total_Appraised_Value).",
         disclaimer:
           "Guam DLM/assessor values are for property tax — not a listing price or appraisal. Confirm with DLM.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -8390,6 +8494,8 @@ async function lookupManchesterNh(
           "StreetNumberN/StreetNameOnly (or StreetAddress) then point query on Manchester BaseMapB_WM parcels (TotalValuation).",
         disclaimer:
           "Manchester NH assessed valuations are for property tax — not a listing price or appraisal. Confirm with the Assessing Department.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -8485,6 +8591,8 @@ async function lookupWyomingParcels(
           "Address (locationad) then point query on Wyoming_Parcels_for_2026; Laramie County zoning overlay (code/zone) for land-use when available.",
         disclaimer:
           "Wyoming DOR parcel values are for property tax — not a listing price or appraisal. Confirm with the county assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -8611,6 +8719,8 @@ async function lookupSaltLakeUt(
           "Address (PARCEL_ADD) then point query on AGRC Parcels_SaltLake_LIR (LAND_MKT_VALUE / TOTAL_MKT_VALUE).",
         disclaimer:
           "Salt Lake TOTAL_MKT_VALUE is for tax assessment — not a listing price or appraisal quote. Confirm with Salt Lake County Assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -8726,6 +8836,8 @@ async function lookupAnchorageAk(
           "Address (Parcel_Address) then point query on PropertyInformation_Hosted (Appraised_Land/Building/Total_Value).",
         disclaimer:
           "Anchorage Appraised_Total_Value is for tax assessment — not a listing price or appraisal quote. Confirm with MOA Property Appraisal.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -8845,6 +8957,8 @@ async function lookupCharlestonSc(
           "Point query on gisccapps.charlestoncounty.org ENERGOV/energov_css MapServer/4 (LAND_APPR / IMP_APPR / APPRAISAL).",
         disclaimer:
           "Charleston APPRAISAL is the county assessor total — not a listing price or appraisal quote. Confirm with Charleston County Assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -8975,6 +9089,8 @@ async function lookupEbrLa(
           "Address (PHYSICAL_ADDRESS) then point query on Tax_Parcels_2026; EBR Zoning MapServer ZONING_TYPE for land-use.",
         disclaimer:
           "EBR assessed values are for tax purposes — not a listing price or appraisal. Confirm with the East Baton Rouge Parish Assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -9112,6 +9228,8 @@ async function lookupHindsMs(
           "Address (SITEADD) then point query on Hinds CAMA values; CMPDD Jackson Existing Land Use (layer 19, exlu2019; TLS-insecure host) for land-use.",
         disclaimer:
           "Hinds CAMA values are for tax purposes — not a listing price or appraisal. Confirm with the county tax assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -9236,6 +9354,8 @@ async function lookupBostonMa(
           "Address (full_address) then point query on Boston Assessing PROPERTY_ASSESSMENT_PARCEL_JOIN_FY26 (total_value).",
         disclaimer:
           "Boston Assessing total_value is for tax purposes — not a listing price or appraisal. Confirm with the Assessing Department.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -9384,6 +9504,8 @@ async function lookupNjModiv(
           "Address (PROP_LOC) then point query on NJ GIN Parcels_Composite_NJ_WM MOD-IV (LAND_VAL / IMPRVT_VAL / NET_VALUE).",
         disclaimer:
           "NJ MOD-IV net values are for local property tax purposes — not a listing price or appraisal. Confirm with the municipal assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -9522,6 +9644,8 @@ async function lookupCtCama(
           "Address (Full_Address + Town_Name) then point query on Connecticut_CAMA_and_Parcel_Layer_2025 (Assessed_Total).",
         disclaimer:
           "Connecticut CAMA assessed values are for tax purposes — not a listing price or appraisal. Confirm with the local assessor.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -9646,6 +9770,8 @@ async function lookupKentDe(
           "Address (LOCATION) then point query on Kent County Parcels FeatureServer (TOTALASSESSMENT + PropertyUse).",
         disclaimer:
           "Kent County assessments are for tax purposes — not a listing price or appraisal. Confirm with Kent County Assessment.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -9764,6 +9890,8 @@ async function lookupProvidenceRi(
           "City of Providence open-data 2026 Property Tax Roll (p9dd-mw2m) by formated_address → total_assmt.",
         disclaimer:
           "Providence assessed values are for tax purposes — not a listing price or appraisal. Confirm with the City Tax Assessor.",
+      ownerName: pickOwnerName(row as Record<string, unknown>),
+      legalDescription: pickLegalDescription(row as Record<string, unknown>),
       },
     };
   } catch (e) {
@@ -9915,6 +10043,8 @@ async function lookupVtParcels(
           "Address (E911ADDR + TOWN) then point query on VCGI standardized parcels (HSITEVAL; DESCPROP/CAT land-use).",
         disclaimer:
           "Vermont listed values are for tax/equalization context — not a listing price or appraisal. Confirm with the local listers.",
+      ownerName: pickOwnerName(attrs),
+      legalDescription: pickLegalDescription(attrs),
       },
     };
   } catch (e) {
@@ -10129,6 +10259,8 @@ export async function lookupParcelTax(input: {
       ...enriched.data,
       ownerName: enriched.data.ownerName ?? null,
       legalDescription: enriched.data.legalDescription ?? null,
+      sourceLabel: enriched.source || enriched.data.sourceLabel || null,
+      fetchedAt: new Date().toISOString(),
     };
   }
   setCachedParcelTax(cacheKey, enriched);
