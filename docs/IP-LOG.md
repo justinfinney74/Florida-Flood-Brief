@@ -2281,3 +2281,19 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Flagler FL + Bay FL + El Paso TX adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFlaglerFl`, `lookupBayFl`, `lookupElPasoTx` |
+| `src/lib/data/parcel-public-fields.ts` | `A2OWNAME`, `NAMEREAL`, `LEGALINE1` keys |
+
+### Data-sourcing methods
+- Flagler: ArcGIS Online Flagler_Co_Parcels_gdb — file_as_name, Legal, JustVal/Assessed_val, SaleAdj1–3 + saleDt/book/page.
+- Bay: gis.baycountyfl.gov TEST_Parcels — A2OWNAME, LEGALINE*, VASJUST/VASTAXABLE, SALE#DATE/PRADJ/GRNTR/GRTEE.
+- El Paso: city EPParcels — NAMEREAL, LEGAL_DESC/LOCADDRESS (assessed/market not published; disclosed). EPCAD value layer not found this pass.
+
+### Premium / scoring
+No formula change.

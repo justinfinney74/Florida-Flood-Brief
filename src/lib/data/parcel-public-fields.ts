@@ -40,6 +40,8 @@ const OWNER_KEYS = [
   "MAIL_NAME",
   "MAILNAME",
   "file_as_name",
+  "A2OWNAME",
+  "NAMEREAL",
 ] as const;
 
 const LEGAL_KEYS = [
@@ -54,6 +56,7 @@ const LEGAL_KEYS = [
   "LEGAL1",
   "LEGAL2",
   "LEGAL_LINE_1",
+  "LEGALINE1",
   "DESLEGAL",
   "PROP_DESC",
   "PROPERTY_DESCRIPTION",

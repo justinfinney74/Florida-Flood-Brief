@@ -8204,6 +8204,578 @@ async function lookupHidalgoTx(
 }
 
 
+
+/** Flagler County FL PA parcels (public ArcGIS Online gdb extract). */
+const FLAGLER_PARCELS_URL =
+  "https://services1.arcgis.com/tpnsCwhQRDqwL3mq/arcgis/rest/services/Flagler_Co_Parcels_gdb/FeatureServer/0/query";
+const FLAGLER_OUT_FIELDS =
+  "parcelNum,prop_id,file_as_name,Legal,JustVal,Assessed_val,school_assessed_val,appraised_val,reg_imprvVal,mktland,SaleAdj1,saleDt1,book1,page1,SaleAdj2,SaleDt2,Book2,Page2,SaleAdj3,SaleDt3,Book3,Page3,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,legal_acreage,TotalSq,property_use_desc";
+
+function flaglerEpochDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const ms = raw > 1e12 ? raw : raw * 1000;
+    if (ms < Date.UTC(1950, 0, 1)) return null;
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  return s.slice(0, 10);
+}
+
+function flaglerSaleSlots(
+  attrs: Record<string, unknown>,
+): Array<{
+  id: string;
+  dateLabel: string | null;
+  amountUsd: number | null;
+  grantor: null;
+  grantee: string | null;
+  deedRef: string | null;
+  source: string;
+}> {
+  const owner = pickOwnerName(attrs);
+  const out: Array<{
+    id: string;
+    dateLabel: string | null;
+    amountUsd: number | null;
+    grantor: null;
+    grantee: string | null;
+    deedRef: string | null;
+    source: string;
+  }> = [];
+  const slots: Array<{
+    i: number;
+    priceKey: string;
+    dateKey: string;
+    bookKey: string;
+    pageKey: string;
+  }> = [
+    { i: 1, priceKey: "SaleAdj1", dateKey: "saleDt1", bookKey: "book1", pageKey: "page1" },
+    { i: 2, priceKey: "SaleAdj2", dateKey: "SaleDt2", bookKey: "Book2", pageKey: "Page2" },
+    { i: 3, priceKey: "SaleAdj3", dateKey: "SaleDt3", bookKey: "Book3", pageKey: "Page3" },
+  ];
+  for (const slot of slots) {
+    const price = num(readAttr(attrs, slot.priceKey));
+    const dateLabel = flaglerEpochDate(readAttr(attrs, slot.dateKey));
+    const book = readAttr(attrs, slot.bookKey);
+    const page = readAttr(attrs, slot.pageKey);
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    if ((price == null || price <= 0) && !dateLabel && !bookStr) continue;
+    out.push({
+      id: `flagler-sale-${slot.i}`,
+      dateLabel,
+      amountUsd: price != null && price > 0 ? price : null,
+      grantor: null,
+      grantee: slot.i === 1 ? owner : null,
+      deedRef:
+        bookStr || pageStr
+          ? `OR ${bookStr || "—"}/${pageStr || "—"}`
+          : null,
+      source: "Flagler Co PA SaleAdj / saleDt / book / page",
+    });
+  }
+  return out;
+}
+
+async function queryFlaglerFlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `situs_num='${parts.num}' AND UPPER(situs_street) LIKE '%${stem}%'`;
+  const url = new URL(FLAGLER_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", FLAGLER_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "JustVal DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupFlaglerFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Flagler County PA parcels (ArcGIS Online Flagler_Co_Parcels_gdb)";
+  try {
+    const attrs =
+      (await queryFlaglerFlByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(FLAGLER_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Flagler County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "JustVal")) ?? num(readAttr(attrs, "appraised_val"));
+    const assessed = num(readAttr(attrs, "Assessed_val"));
+    const parcelIdRaw =
+      readAttr(attrs, "parcelNum") ?? readAttr(attrs, "prop_id");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const situs = [
+      readAttr(attrs, "situs_num"),
+      readAttr(attrs, "situs_street_prefx"),
+      readAttr(attrs, "situs_street"),
+      readAttr(attrs, "situs_street_sufix"),
+      readAttr(attrs, "situs_city"),
+      readAttr(attrs, "situs_zip"),
+    ]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean)
+      .join(" ") || null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "file_as_name") != null
+        ? String(readAttr(attrs, "file_as_name")).trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "Legal") != null
+        ? String(readAttr(attrs, "Legal")).trim()
+        : null);
+    const sales = flaglerSaleSlots(attrs);
+    const last = sales[0];
+    const land = num(readAttr(attrs, "mktland"));
+    const impr = num(readAttr(attrs, "reg_imprvVal"));
+    const sqft = num(readAttr(attrs, "TotalSq"));
+    const landUse = readAttr(attrs, "property_use_desc");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Flagler",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Flagler JustVal).`
+                : "Flagler JustVal / Assessed_val — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "legal_acreage")),
+        landUse:
+          landUse != null && String(landUse).trim()
+            ? String(landUse).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: last?.amountUsd ?? null,
+        lastSaleDate: last?.dateLabel ?? null,
+        deedBook:
+          readAttr(attrs, "book1") != null &&
+          String(readAttr(attrs, "book1")).trim()
+            ? String(readAttr(attrs, "book1")).trim()
+            : null,
+        deedPage:
+          readAttr(attrs, "page1") != null &&
+          String(readAttr(attrs, "page1")).trim()
+            ? String(readAttr(attrs, "page1")).trim()
+            : null,
+        imapUrl: "https://www.flaglerpa.com/",
+        imapLabel: parcelId
+          ? `Flagler Property Appraiser (${parcelId})`
+          : "Flagler County Property Appraiser",
+        method:
+          "Address (situs_num + situs_street) then point query on Flagler_Co_Parcels_gdb (owner, legal, JustVal, three sale slots).",
+        disclaimer:
+          "Flagler PA values and sale fields are educational public records — not a tax bill or listing price. Confirm on Flagler PA.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "flagler-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Flagler file_as_name",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Flagler parcel request failed",
+    };
+  }
+}
+
+/** Bay County FL parcels (public TEST_Parcels FeatureServer). */
+const BAY_PARCELS_URL =
+  "https://gis.baycountyfl.gov/arcgis/rest/services/TEST_Parcels/FeatureServer/1/query";
+const BAY_OUT_FIELDS =
+  "A1RENUM,A2OWNAME,DSITEADDR,AHSENO,ASTNAME,ASTMD,ASTDIR,DSITEZIP,VASJUST,VASTAXABLE,VASTOTAL,VAPTOTAL,VAPLNDMRK,VAPBLDG,SALE1DATE,SALE1PRADJ,SALE1GRNTR,SALE1GRTEE,SALE2DATE,SALE2PRADJ,SALE2GRNTR,SALE2GRTEE,SALE3DATE,SALE3PRADJ,SALE3GRNTR,SALE3GRTEE,LEGALINE1,LEGALINE2,LEGALINE3,DTAXACRES,S1YRBLTACT,S1AREAHEAT,DORAPPDESC";
+
+function baySaleSlots(
+  attrs: Record<string, unknown>,
+): Array<{
+  id: string;
+  dateLabel: string | null;
+  amountUsd: number | null;
+  grantor: string | null;
+  grantee: string | null;
+  deedRef: null;
+  source: string;
+}> {
+  const out: Array<{
+    id: string;
+    dateLabel: string | null;
+    amountUsd: number | null;
+    grantor: string | null;
+    grantee: string | null;
+    deedRef: null;
+    source: string;
+  }> = [];
+  for (const i of [1, 2, 3] as const) {
+    const price = num(readAttr(attrs, `SALE${i}PRADJ`));
+    const dateRaw = readAttr(attrs, `SALE${i}DATE`);
+    const dateLabel =
+      dateRaw != null && String(dateRaw).trim()
+        ? String(dateRaw).trim().slice(0, 10)
+        : null;
+    const grantorRaw = readAttr(attrs, `SALE${i}GRNTR`);
+    const granteeRaw = readAttr(attrs, `SALE${i}GRTEE`);
+    const grantor =
+      grantorRaw != null &&
+      String(grantorRaw).trim() &&
+      String(grantorRaw).trim().toUpperCase() !== "N_A"
+        ? String(grantorRaw).trim()
+        : null;
+    const grantee =
+      granteeRaw != null &&
+      String(granteeRaw).trim() &&
+      String(granteeRaw).trim().toUpperCase() !== "N_A"
+        ? String(granteeRaw).trim()
+        : null;
+    // Ignore placeholder $100 multi-null sales without a date.
+    if ((price == null || price <= 100) && !dateLabel) continue;
+    out.push({
+      id: `bay-sale-${i}`,
+      dateLabel,
+      amountUsd: price != null && price > 100 ? price : null,
+      grantor,
+      grantee,
+      deedRef: null,
+      source: "Bay County SALE#DATE / SALE#PRADJ public fields",
+    });
+  }
+  return out;
+}
+
+async function queryBayFlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `AHSENO='${parts.num}' AND UPPER(ASTNAME) LIKE '%${stem}%'`;
+  const url = new URL(BAY_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BAY_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "VASJUST DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupBayFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Bay County parcels (gis.baycountyfl.gov TEST_Parcels)";
+  try {
+    const attrs =
+      (await queryBayFlByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(BAY_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Bay County parcel matched this address/point.",
+      };
+    }
+    const market =
+      num(readAttr(attrs, "VASJUST")) ?? num(readAttr(attrs, "VAPTOTAL"));
+    const taxable = num(readAttr(attrs, "VASTAXABLE"));
+    const land = num(readAttr(attrs, "VAPLNDMRK"));
+    const bldg = num(readAttr(attrs, "VAPBLDG"));
+    const parcelId =
+      readAttr(attrs, "A1RENUM") != null
+        ? String(readAttr(attrs, "A1RENUM")).trim()
+        : null;
+    const situsParts = [
+      readAttr(attrs, "DSITEADDR"),
+      readAttr(attrs, "DSITEZIP"),
+    ]
+      .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean);
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "A2OWNAME") != null
+        ? String(readAttr(attrs, "A2OWNAME")).trim()
+        : null);
+    const legal = pickLegalDescription(attrs);
+    const sales = baySaleSlots(attrs);
+    const last = sales[0];
+    const yearBuilt = num(readAttr(attrs, "S1YRBLTACT"));
+    const sqft = num(readAttr(attrs, "S1AREAHEAT"));
+    const landUse = readAttr(attrs, "DORAPPDESC");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Bay",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situsParts.join(", ") || null,
+        assessedUsd: market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Bay VASJUST).`
+                : "Bay VASJUST / taxable — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "DTAXACRES")),
+        landUse:
+          landUse != null && String(landUse).trim()
+            ? String(landUse).trim()
+            : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: last?.amountUsd ?? null,
+        lastSaleDate: last?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://qpublic.schneidercorp.com/Application.aspx?AppID=605&LayerID=9948&PageTypeID=2",
+        imapLabel: parcelId
+          ? `Bay County Property Appraiser (${parcelId})`
+          : "Bay County Property Appraiser",
+        method:
+          "Address (AHSENO + ASTNAME) then point query on Bay TEST_Parcels (owner, legal, VASJUST, three sale slots).",
+        disclaimer:
+          "Bay County values and sale fields are educational public records — not a tax bill or listing price. Some SALE#PRADJ amounts are multi-parcel; confirm on Bay PA.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "bay-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Bay A2OWNAME",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Bay parcel request failed",
+    };
+  }
+}
+
+/** El Paso TX city parcels (ownership/legal; market values not published). */
+const EL_PASO_PARCELS_URL =
+  "https://gis.elpasotexas.gov/arcgis/rest/services/EPParcels/FeatureServer/0/query";
+const EL_PASO_OUT_FIELDS =
+  "PIDN,PropID,LOCADDRESS,NAMEREAL,LEGAL_DESC,LEGDES1,LEGDES2,STRNUM,STREET,TYPE,HOMESTEAD,Subdivision";
+
+async function queryElPasoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(LOCADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(EL_PASO_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", EL_PASO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupElPasoTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "El Paso city EPParcels (ownership/legal; market values not on layer)";
+  try {
+    const attrs =
+      (await queryElPasoByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(EL_PASO_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No El Paso parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIDN") ?? readAttr(attrs, "PropID");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const situs =
+      readAttr(attrs, "LOCADDRESS") != null
+        ? String(readAttr(attrs, "LOCADDRESS")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "NAMEREAL") != null
+        ? String(readAttr(attrs, "NAMEREAL")).trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      [readAttr(attrs, "LEGAL_DESC"), readAttr(attrs, "LEGDES1"), readAttr(attrs, "LEGDES2")]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "El Paso",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: null,
+        taxableUsd: null,
+        marketOrJustUsd: null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: null,
+            taxableUsd: null,
+            marketOrJustUsd: null,
+            taxAmountUsd: null,
+            note:
+              "El Paso city EPParcels publishes owner/legal/situs; assessed/market values are not on this public layer — confirm on EPCAD.",
+          },
+        ],
+        acres: null,
+        landUse:
+          readAttr(attrs, "Subdivision") != null
+            ? String(readAttr(attrs, "Subdivision")).trim() || null
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.epcad.org/",
+        imapLabel: parcelId
+          ? `El Paso CAD / city parcel ${parcelId}`
+          : "El Paso Central Appraisal District",
+        method:
+          "Address (LOCADDRESS) then point query on city EPParcels (NAMEREAL, LEGAL_DESC). Values not published.",
+        disclaimer:
+          "El Paso city parcel layer is educational for ownership/legal only — assessed values and sale history are not published here. Confirm on EPCAD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: owner
+          ? [
+              {
+                id: "elpaso-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "El Paso EPParcels NAMEREAL",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "El Paso parcel request failed",
+    };
+  }
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -14839,6 +15411,42 @@ async function lookupParcelTaxAdapters(input: {
     return lookupLeonFl(input.lat, input.lng, input.address);
   }
 
+  const flaglerFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("FLAGLER") ||
+      addr.includes("PALM COAST") ||
+      addr.includes("FLAGLER BEACH") ||
+      addr.includes("BUNNELL") ||
+      /\b3213[0-9]\b/.test(addr) ||
+      /\b3216[0-9]\b/.test(addr) ||
+      // Flagler County approx bbox
+      (input.lng >= -81.55 &&
+        input.lng <= -81.15 &&
+        input.lat >= 29.25 &&
+        input.lat <= 29.7));
+  if (flaglerFlHint) {
+    return lookupFlaglerFl(input.lat, input.lng, input.address);
+  }
+
+  const bayFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("BAY") ||
+      addr.includes("PANAMA CITY") ||
+      addr.includes("LYNN HAVEN") ||
+      addr.includes("CALLAWAY") ||
+      addr.includes("MEXICO BEACH") ||
+      /\b3240[0-9]\b/.test(addr) ||
+      /\b3241[0-9]\b/.test(addr) ||
+      /\b3244[0-9]\b/.test(addr) ||
+      // Bay County approx bbox
+      (input.lng >= -86.0 &&
+        input.lng <= -85.35 &&
+        input.lat >= 30.0 &&
+        input.lat <= 30.55));
+  if (bayFlHint) {
+    return lookupBayFl(input.lat, input.lng, input.address);
+  }
+
   const miamiDadeHint =
     input.regionCode === "FL" &&
     (county.includes("MIAMI") ||
@@ -15031,6 +15639,18 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 26.65);
     if (hidalgoHint) {
       return lookupHidalgoTx(input.lat, input.lng, input.address);
+    }
+    const elPasoHint =
+      county.includes("EL PASO") ||
+      addr.includes("EL PASO") ||
+      /\b799[0-9]{2}\b/.test(addr) ||
+      // El Paso metro approx bbox
+      (input.lng >= -106.7 &&
+        input.lng <= -106.2 &&
+        input.lat >= 31.6 &&
+        input.lat <= 32.05);
+    if (elPasoHint) {
+      return lookupElPasoTx(input.lat, input.lng, input.address);
     }
   }
 
