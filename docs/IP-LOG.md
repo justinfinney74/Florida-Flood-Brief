@@ -2718,3 +2718,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — East TX / Gulf CAD expand (Harrison–Waller)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHarrisonTxCad`/`Trinity`/`Jasper`/`Orange`/`Hardin`/`Waller` + TX routing |
+
+### Data-sourcing methods
+- Harrison (~51k) / Trinity (~26k) / Jasper (~34k) / Orange TX (~47k) / Hardin (~42k) / Waller (~54k) CAD WebServices — market + Deed_Date via `lookupTxCadMarketCounty`.
+- Liberty CAD AdditionalLayers probed: address/roads/districts only — no parcel market attrs (skipped).
+
+### Premium / scoring
+No formula change.

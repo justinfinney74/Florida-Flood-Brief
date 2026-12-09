@@ -13470,6 +13470,138 @@ async function lookupAngelinaTxCad(
   });
 }
 
+async function lookupHarrisonTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Harrison",
+    queryUrl:
+      "https://services5.arcgis.com/9EzFuq4pvjRgSIO3/arcgis/rest/services/HarrisonCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Harrison CAD WebService (TX)",
+    imapUrl: "https://www.harrisoncad.org/",
+    imapLabel: "Harrison Central Appraisal District",
+  });
+}
+
+async function lookupTrinityTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Trinity",
+    queryUrl:
+      "https://services6.arcgis.com/hLftBSoB3mrzkhE4/arcgis/rest/services/TrinityCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Trinity CAD WebService (TX)",
+    imapUrl: "https://www.trinitycad.org/",
+    imapLabel: "Trinity Central Appraisal District",
+  });
+}
+
+async function lookupJasperTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Jasper",
+    queryUrl:
+      "https://services3.arcgis.com/8W4ZPPjIzqjTNZWj/arcgis/rest/services/JasperCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Jasper CAD WebService (TX)",
+    imapUrl: "https://www.jaspercad.org/",
+    imapLabel: "Jasper Central Appraisal District",
+  });
+}
+
+async function lookupOrangeTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Orange",
+    queryUrl:
+      "https://services3.arcgis.com/HiTjmoyc4HjgiceA/arcgis/rest/services/OrangeCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Orange CAD WebService (TX)",
+    imapUrl: "https://www.orangecad.net/",
+    imapLabel: "Orange Central Appraisal District (TX)",
+  });
+}
+
+async function lookupHardinTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Hardin",
+    queryUrl:
+      "https://services9.arcgis.com/8oveauLo4lI1NjDp/arcgis/rest/services/HardinCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Hardin CAD WebService (TX)",
+    imapUrl: "https://www.hardincad.org/",
+    imapLabel: "Hardin Central Appraisal District",
+  });
+}
+
+async function lookupWallerTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Waller",
+    queryUrl:
+      "https://services3.arcgis.com/KKhSlBnH1Rm0YK62/arcgis/rest/services/WallerCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Waller CAD WebService (TX)",
+    imapUrl: "https://www.wallercad.org/",
+    imapLabel: "Waller Central Appraisal District",
+  });
+}
+
 /** Bell CAD non-Public WebService (~169k) — Public mirror is empty; unlocks Temple/Belton/Killeen. */
 async function lookupBellTxCad(
   lat: number,
@@ -23730,6 +23862,79 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 31.5);
     if (angelinaTxHint) {
       return lookupAngelinaTxCad(input.lat, input.lng, input.address);
+    }
+    const harrisonTxHint =
+      county.includes("HARRISON") ||
+      (addr.includes("MARSHALL") && /\bTX\b/.test(addr)) ||
+      /\b7567[0]\b/.test(addr) ||
+      /\b75672\b/.test(addr) ||
+      (input.lng >= -94.65 &&
+        input.lng <= -94.15 &&
+        input.lat >= 32.35 &&
+        input.lat <= 32.7);
+    if (harrisonTxHint) {
+      return lookupHarrisonTxCad(input.lat, input.lng, input.address);
+    }
+    const trinityTxHint =
+      county.includes("TRINITY") ||
+      (addr.includes("TRINITY") && /\bTX\b/.test(addr)) ||
+      /\b75862\b/.test(addr) ||
+      (input.lng >= -95.35 &&
+        input.lng <= -94.95 &&
+        input.lat >= 30.85 &&
+        input.lat <= 31.2);
+    if (trinityTxHint) {
+      return lookupTrinityTxCad(input.lat, input.lng, input.address);
+    }
+    const jasperTxHint =
+      county.includes("JASPER") ||
+      (addr.includes("JASPER") && /\bTX\b/.test(addr)) ||
+      /\b75951\b/.test(addr) ||
+      (input.lng >= -94.2 &&
+        input.lng <= -93.8 &&
+        input.lat >= 30.7 &&
+        input.lat <= 31.05);
+    if (jasperTxHint) {
+      return lookupJasperTxCad(input.lat, input.lng, input.address);
+    }
+    const orangeTxHint =
+      county.includes("ORANGE") ||
+      (addr.includes("ORANGE") && /\bTX\b/.test(addr)) ||
+      (addr.includes("VIDOR") && /\bTX\b/.test(addr)) ||
+      /\b77630\b/.test(addr) ||
+      /\b77662\b/.test(addr) ||
+      (input.lng >= -94.05 &&
+        input.lng <= -93.7 &&
+        input.lat >= 30.0 &&
+        input.lat <= 30.3);
+    if (orangeTxHint) {
+      return lookupOrangeTxCad(input.lat, input.lng, input.address);
+    }
+    const hardinTxHint =
+      county.includes("HARDIN") ||
+      (addr.includes("KOUNTZE") && /\bTX\b/.test(addr)) ||
+      (addr.includes("SILSBEE") && /\bTX\b/.test(addr)) ||
+      /\b77625\b/.test(addr) ||
+      /\b77656\b/.test(addr) ||
+      (input.lng >= -94.55 &&
+        input.lng <= -94.15 &&
+        input.lat >= 30.15 &&
+        input.lat <= 30.5);
+    if (hardinTxHint) {
+      return lookupHardinTxCad(input.lat, input.lng, input.address);
+    }
+    const wallerTxHint =
+      county.includes("WALLER") ||
+      (addr.includes("HEMPSTEAD") && /\bTX\b/.test(addr)) ||
+      (addr.includes("BROOKSHIRE") && /\bTX\b/.test(addr)) ||
+      /\b77423\b/.test(addr) ||
+      /\b77445\b/.test(addr) ||
+      (input.lng >= -96.15 &&
+        input.lng <= -95.75 &&
+        input.lat >= 29.85 &&
+        input.lat <= 30.25);
+    if (wallerTxHint) {
+      return lookupWallerTxCad(input.lat, input.lng, input.address);
     }
   }
 
