@@ -5797,6 +5797,289 @@ async function lookupCollierFl(
 }
 
 
+
+/** Volusia County open Parcel Ownership (maps5.vcgov.org) — public PA fields, no MLS. */
+const VOLUSIA_PARCELS_URL =
+  "https://maps5.vcgov.org/arcgis/rest/services/Open_Data/Open_Data_3/FeatureServer/34/query";
+const VOLUSIA_OUT_FIELDS =
+  "PARID,ALTKEY,OWNER1,OWNER2,ADDRFULL,ADRNO,ADRSTR,CITYNAME,ZIP1,LANDJUST,IMPRJUST,TOTJUST,LASTSALEDT,LASTSALEPRICE,LEGAL1,LEGAL2,LEGAL3,RES_TOTAL_SFLA,COTXBL,CITXBL,LANDACRES,PC_DESC";
+
+function volusiaSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    if (raw < Date.UTC(1950, 0, 1)) return null;
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryVolusiaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `ADRNO=${parts.num} AND UPPER(ADRSTR) LIKE '%${stem}%'`;
+  const url = new URL(VOLUSIA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", VOLUSIA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTJUST DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupVolusia(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Volusia County Parcel Ownership (maps5.vcgov.org Open_Data)";
+  try {
+    const attrs =
+      (await queryVolusiaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(VOLUSIA_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Volusia County parcel matched this address/point.",
+      };
+    }
+    const land = num(readAttr(attrs, "LANDJUST"));
+    const impr = num(readAttr(attrs, "IMPRJUST"));
+    const market = num(readAttr(attrs, "TOTJUST"));
+    const taxable =
+      num(readAttr(attrs, "COTXBL")) ?? num(readAttr(attrs, "CITXBL"));
+    const parcelId = (() => {
+      const p = readAttr(attrs, "PARID") ?? readAttr(attrs, "ALTKEY");
+      return p != null ? String(p).trim() : null;
+    })();
+    const situs =
+      readAttr(attrs, "ADDRFULL") != null
+        ? String(readAttr(attrs, "ADDRFULL")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner = pickOwnerName(attrs);
+    const legal = pickLegalDescription(attrs);
+    const saleDate = volusiaSaleDate(readAttr(attrs, "LASTSALEDT"));
+    const sale = num(readAttr(attrs, "LASTSALEPRICE"));
+    const transfer =
+      owner || saleDate || (sale != null && sale > 0)
+        ? [
+            {
+              id: "volusia-last-sale",
+              dateLabel: saleDate,
+              amountUsd: sale != null && sale > 0 ? sale : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Volusia Parcel Ownership LASTSALEDT / LASTSALEPRICE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Volusia",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Volusia TOTJUST).`
+                : "Volusia TOTJUST / taxable — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "LANDACRES")),
+        landUse:
+          readAttr(attrs, "PC_DESC") != null
+            ? String(readAttr(attrs, "PC_DESC"))
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: num(readAttr(attrs, "RES_TOTAL_SFLA")),
+        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://vcpa.vcgov.org/",
+        imapLabel: parcelId
+          ? `Volusia Property Appraiser (PARID ${parcelId})`
+          : "Volusia County Property Appraiser",
+        method:
+          "Address (ADRNO + ADRSTR) then point query on Volusia Open_Data Parcel Ownership (owner, legal, TOTJUST, last sale).",
+        disclaimer:
+          "Volusia Parcel Ownership values and last-sale fields are educational public records — not a tax bill or listing price. Confirm on VCPA.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: transfer,
+        priorSaleHistory: transfer,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Volusia parcel request failed",
+    };
+  }
+}
+
+/** Collin County TX public Combined Parcels (owner/legal/site; no MLS). */
+const COLLIN_PARCELS_URL =
+  "https://services3.arcgis.com/njrdXXbjWuwdufDW/arcgis/rest/services/Combined_Parcels_-_Public/FeatureServer/0/query";
+const COLLIN_OUT_FIELDS =
+  "CADParcelID,AddressNumber,StreetPrefix,StreetName,StreetType,StreetSuffix,Suite,Zipcode,OwnerName,LegalDescription,Acerage,SiteAddress,County";
+
+async function queryCollinByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `AddressNumber=${parts.num} AND UPPER(StreetName) LIKE '%${stem}%'`;
+  const url = new URL(COLLIN_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", COLLIN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupCollinTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Collin County Combined Parcels - Public (ArcGIS Online)";
+  try {
+    const attrs =
+      (await queryCollinByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(COLLIN_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Collin County parcel matched this address/point.",
+      };
+    }
+    const parcelId =
+      readAttr(attrs, "CADParcelID") != null
+        ? String(readAttr(attrs, "CADParcelID")).trim()
+        : null;
+    const situs =
+      readAttr(attrs, "SiteAddress") != null
+        ? String(readAttr(attrs, "SiteAddress")).replace(/\s+/g, " ").trim()
+        : [
+            readAttr(attrs, "AddressNumber"),
+            readAttr(attrs, "StreetPrefix"),
+            readAttr(attrs, "StreetName"),
+            readAttr(attrs, "StreetType"),
+          ]
+            .map((x) => (x != null ? String(x).trim() : ""))
+            .filter(Boolean)
+            .join(" ") || null;
+    const owner = pickOwnerName(attrs);
+    const legal = pickLegalDescription(attrs);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Collin",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: null,
+        taxableUsd: null,
+        marketOrJustUsd: null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: null,
+            taxableUsd: null,
+            marketOrJustUsd: null,
+            taxAmountUsd: null,
+            note:
+              "Collin public Combined Parcels publishes owner/legal/site; CAD market values not on this layer — confirm on Collin CAD.",
+          },
+        ],
+        acres: num(readAttr(attrs, "Acerage")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.collincad.org/",
+        imapLabel: parcelId
+          ? `Collin CAD (parcel ${parcelId})`
+          : "Collin Central Appraisal District",
+        method:
+          "Address (AddressNumber + StreetName) then point query on Combined Parcels - Public (owner, legal, site).",
+        disclaimer:
+          "Collin Combined Parcels is a public ownership/legal sketch — certified values and sale history are on Collin CAD. Educational only.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: owner
+          ? [
+              {
+                id: "collin-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Collin Combined Parcels OwnerName",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Collin parcel request failed",
+    };
+  }
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -12264,6 +12547,25 @@ async function lookupParcelTaxAdapters(input: {
     return lookupCollierFl(input.lat, input.lng, input.address);
   }
 
+  const volusiaHint =
+    input.regionCode === "FL" &&
+    (county.includes("VOLUSIA") ||
+      addr.includes("DAYTONA") ||
+      addr.includes("DELAND") ||
+      addr.includes("ORMOND") ||
+      addr.includes("NEW SMYRNA") ||
+      addr.includes("PORT ORANGE") ||
+      addr.includes("EDGEWATER") ||
+      /\b321[0-9]{2}\b/.test(addr) ||
+      // Volusia approx bbox
+      (input.lng >= -81.45 &&
+        input.lng <= -80.85 &&
+        input.lat >= 28.75 &&
+        input.lat <= 29.35));
+  if (volusiaHint) {
+    return lookupVolusia(input.lat, input.lng, input.address);
+  }
+
   const miamiDadeHint =
     input.regionCode === "FL" &&
     (county.includes("MIAMI") ||
@@ -12340,6 +12642,23 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 30.55);
     if (travisHint) {
       return lookupTravis(input.lat, input.lng, input.address);
+    }
+    const collinHint =
+      county.includes("COLLIN") ||
+      addr.includes("PLANO") ||
+      addr.includes("MCKINNEY") ||
+      addr.includes("FRISCO") ||
+      addr.includes("ALLEN") ||
+      addr.includes("PROSPER") ||
+      addr.includes("WYLIE") ||
+      /\b750[0-9]{2}\b/.test(addr) ||
+      // Collin County approx bbox
+      (input.lng >= -96.85 &&
+        input.lng <= -96.35 &&
+        input.lat >= 33.0 &&
+        input.lat <= 33.35);
+    if (collinHint) {
+      return lookupCollinTx(input.lat, input.lng, input.address);
     }
   }
 

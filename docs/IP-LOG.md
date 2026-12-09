@@ -2176,3 +2176,18 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Volusia Parcel Ownership + Collin Combined Parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupVolusia` (maps5.vcgov.org Open_Data Parcel Ownership); `lookupCollinTx` (Combined Parcels - Public) |
+
+### Data-sourcing methods
+- Volusia: ADRNO+ADRSTR / point on FeatureServer/34 — OWNER1/2, LEGAL1-3, LANDJUST/IMPRJUST/TOTJUST, LASTSALEDT/LASTSALEPRICE, COTXBL.
+- Collin: public Combined Parcels — OwnerName, LegalDescription, SiteAddress/CADParcelID (market values not published on this layer; disclose + Collin CAD link).
+- Roadblocks: Polk & Seminole via statewide / FL_Parcels FeatureServers timed out (>20s); Tarrant CAD ArcGIS endpoint returns HTML.
+
+### Premium / scoring
+No formula change.
