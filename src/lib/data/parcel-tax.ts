@@ -13402,7 +13402,15 @@ async function lookupFlaglerFl(
       (readAttr(attrs, "Legal") != null
         ? String(readAttr(attrs, "Legal")).trim()
         : null);
-    let sales = flaglerSaleSlots(attrs);
+    let sales: Array<{
+      id: string;
+      dateLabel: string | null;
+      amountUsd: number | null;
+      grantor: string | null;
+      grantee: string | null;
+      deedRef: string | null;
+      source: string;
+    }> = flaglerSaleSlots(attrs);
     // #4 deepen: merge FL_Parcels SALE_PRC1/2 when local Flagler sale slots are thin
     if (sales.length < 2) {
       const flSalesAttrs = await queryFlParcelsSalesByCounty(
@@ -13639,7 +13647,15 @@ async function lookupBayFl(
         ? String(readAttr(attrs, "A2OWNAME")).trim()
         : null);
     const legal = pickLegalDescription(attrs);
-    let sales = baySaleSlots(attrs);
+    let sales: Array<{
+      id: string;
+      dateLabel: string | null;
+      amountUsd: number | null;
+      grantor: string | null;
+      grantee: string | null;
+      deedRef: string | null;
+      source: string;
+    }> = baySaleSlots(attrs);
     // #4 deepen: merge FL_Parcels SALE_PRC1/2 when local Bay sale slots are thin
     if (sales.length < 2) {
       const flSalesAttrs = await queryFlParcelsSalesByCounty(
