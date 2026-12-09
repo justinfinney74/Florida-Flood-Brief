@@ -10180,6 +10180,34 @@ async function lookupManatee(
           "Manatee JUSTVAL is assessed just value — not a listing price or appraisal. Tax amounts come from the Manatee County Tax Collector when published and are educational, not a payoff quote. Confirm with the Property Appraiser / Tax Collector.",
         ownerName: pickOwnerName(attrs),
         legalDescription: pickLegalDescription(attrs),
+        ownershipHistory:
+          sale || saleDate || pickOwnerName(attrs)
+            ? [
+                {
+                  id: "manatee-last-sale",
+                  dateLabel: saleDate != null ? String(saleDate) : null,
+                  amountUsd: sale && sale > 100 ? sale : null,
+                  grantor: null,
+                  grantee: pickOwnerName(attrs),
+                  deedRef: null,
+                  source: "Manatee County PA GIS (OWNER / SALEPRICE / SALEDATE)",
+                },
+              ]
+            : [],
+        priorSaleHistory:
+          sale && sale > 100
+            ? [
+                {
+                  id: "manatee-prior-sale",
+                  dateLabel: saleDate != null ? String(saleDate) : null,
+                  amountUsd: sale,
+                  grantor: null,
+                  grantee: pickOwnerName(attrs),
+                  deedRef: null,
+                  source: "Manatee County PA GIS sale fields",
+                },
+              ]
+            : [],
       },
     };
   } catch (e) {

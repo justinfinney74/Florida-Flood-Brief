@@ -64,10 +64,17 @@ export function pickOwnerName(attrs: Record<string, unknown> | null | undefined)
     const v = asCleanString(readAttr(attrs, key));
     if (v && v.length >= 2 && !/^\d+$/.test(v)) return v;
   }
-  const o1 = asCleanString(readAttr(attrs, "OWNER1") ?? readAttr(attrs, "OWN1"));
-  const o2 = asCleanString(readAttr(attrs, "OWNER2") ?? readAttr(attrs, "OWN2"));
-  if (o1 && o2) return `${o1}; ${o2}`;
+  const o1 = asCleanString(
+    readAttr(attrs, "OWNER1") ?? readAttr(attrs, "OWN1") ?? readAttr(attrs, "OWNER"),
+  );
+  const o2 = asCleanString(
+    readAttr(attrs, "OWNER2") ??
+      readAttr(attrs, "OWN2") ??
+      readAttr(attrs, "SECONDARY_OWNER"),
+  );
+  if (o1 && o2 && o1 !== o2) return `${o1}; ${o2}`;
   if (o1) return o1;
+  if (o2) return o2;
   return null;
 }
 

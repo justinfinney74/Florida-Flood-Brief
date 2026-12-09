@@ -413,6 +413,14 @@ export function applyDiscoveredTaxBill<
     }>;
     method: string;
     disclaimer: string;
+    taxPaymentHistory?: Array<{
+      id: string;
+      year: number | null;
+      amountUsd: number | null;
+      status: string | null;
+      paidDateLabel: string | null;
+      source: string;
+    }>;
   },
 >(
   data: T,
@@ -458,12 +466,22 @@ export function applyDiscoveredTaxBill<
     });
   }
 
+  const taxPaymentHistory = discovered.bills.map((b, i) => ({
+    id: `discovered-bill-${b.year ?? i}`,
+    year: b.year,
+    amountUsd: b.amountUsd,
+    status: b.status,
+    paidDateLabel: null,
+    source: discovered.sourceLabel,
+  }));
+
   return {
     ...data,
     taxAmountUsd: latest.amountUsd,
     taxAmountEstimated: false,
     valuationYear: data.valuationYear ?? latest.year,
     history,
+    taxPaymentHistory,
     method: `${data.method} ${discovered.method}`.trim(),
     disclaimer: `${data.disclaimer} Tax bill auto-discovered from ${discovered.sourceLabel} (${discovered.sourceUrl}) when published — educational, not a payoff quote.`,
   };
