@@ -2459,3 +2459,19 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — HCAD owner/legal deepen + Tarrant TADParcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHcad` outFields + ownershipHistory; `lookupTarrantTx` + TX routing |
+| `src/lib/data/parcel-public-fields.ts` | owner_name_1/2, OWNER_NAME |
+
+### Data-sourcing methods
+- HCAD: gis.hctx.net HCAD/Parcels — owner_name_*, legal_dscr_*, new_owner_date, clerk_id (sale amount not published).
+- Tarrant: mapit.tarrantcounty.com Dynamic/TADParcels FeatureServer (~758k) — STREET_NO+STREET_NAM, OWNER_NAME, LEGAL_*, APPRAISEDV/TOTAL_VALU, DEED_DATE/INSTRUMENT_NO.
+- Bell/Johnson: still no usable public CAD attrs this pass.
+
+### Premium / scoring
+No formula change.

@@ -47,6 +47,9 @@ const OWNER_KEYS = [
   "OWNER_NM",
   "TAXPAYER_NM",
   "OWNERSHIP",
+  "owner_name_1",
+  "owner_name_2",
+  "OWNER_NAME",
 ] as const;
 
 const LEGAL_KEYS = [

@@ -484,7 +484,7 @@ async function queryHcadByAddress(
   url.searchParams.set("where", where);
   url.searchParams.set(
     "outFields",
-    "HCAD_NUM,acct_num,total_appraised_val,total_market_val,tax_value,tax_year,site_str_num,site_str_name,site_str_sfx,site_city,site_zip,Acreage,land_use,new_owner_date,land_value,bld_value",
+    "HCAD_NUM,acct_num,owner_name_1,owner_name_2,owner_name_3,total_appraised_val,total_market_val,tax_value,tax_year,site_str_num,site_str_name,site_str_sfx,site_city,site_zip,Situs_Address,Acreage,land_use,new_owner_date,land_value,bld_value,impr_value,legal_dscr_1,legal_dscr_2,legal_dscr_3,legal_dscr_4,clerk_id",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "5");
@@ -531,15 +531,19 @@ async function lookupHcad(
     const taxable = num(readAttr(attrs, "tax_value"));
     const year = num(readAttr(attrs, "tax_year"));
     const acct = readAttr(attrs, "HCAD_NUM") ?? readAttr(attrs, "acct_num");
-    const site = [
-      readAttr(attrs, "site_str_num"),
-      readAttr(attrs, "site_str_name"),
-      readAttr(attrs, "site_str_sfx"),
-      readAttr(attrs, "site_city"),
-      readAttr(attrs, "site_zip"),
-    ]
-      .filter((x) => x != null && String(x).trim())
-      .join(" ");
+    const site =
+      (readAttr(attrs, "Situs_Address") != null
+        ? String(readAttr(attrs, "Situs_Address")).replace(/\s+/g, " ").trim()
+        : null) ||
+      [
+        readAttr(attrs, "site_str_num"),
+        readAttr(attrs, "site_str_name"),
+        readAttr(attrs, "site_str_sfx"),
+        readAttr(attrs, "site_city"),
+        readAttr(attrs, "site_zip"),
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .join(" ");
     const acresRaw = readAttr(attrs, "Acreage");
     const acres =
       typeof acresRaw === "number"
@@ -549,6 +553,44 @@ async function lookupHcad(
           : null;
     const acctStr = acct != null ? String(acct) : null;
     const saleMs = num(readAttr(attrs, "new_owner_date"));
+    const saleDate =
+      saleMs != null && saleMs > Date.UTC(1950, 0, 1)
+        ? new Date(saleMs).toISOString().slice(0, 10)
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      [1, 2, 3]
+        .map((i) => readAttr(attrs, `owner_name_${i}`))
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    const legal =
+      pickLegalDescription(attrs) ||
+      [1, 2, 3, 4]
+        .map((i) => readAttr(attrs, `legal_dscr_${i}`))
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const clerk =
+      readAttr(attrs, "clerk_id") != null
+        ? String(readAttr(attrs, "clerk_id")).trim()
+        : null;
+    const transfer =
+      saleDate || clerk || owner
+        ? [
+            {
+              id: "hcad-owner-transfer",
+              dateLabel: saleDate,
+              amountUsd: null as null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef: clerk || null,
+              source: "HCAD new_owner_date / clerk_id / owner_name_*",
+            },
+          ]
+        : [];
     return {
       status: "ok",
       data: {
@@ -577,10 +619,7 @@ async function lookupHcad(
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
-        lastSaleDate:
-          saleMs != null && saleMs > 0
-            ? new Date(saleMs).toISOString().slice(0, 10)
-            : null,
+        lastSaleDate: saleDate,
         deedBook: null,
         deedPage: null,
         imapUrl: acctStr
@@ -588,11 +627,15 @@ async function lookupHcad(
           : "https://hcad.org/property-search/",
         imapLabel: "HCAD public property record",
         method:
-          "Address (site_str_num/name) then point query on HCAD Parcels FeatureServer — appraised, market, and taxable values.",
+          "Address (site_str_num/name) then point query on HCAD Parcels FeatureServer — owner, legal, appraised/market/taxable, new_owner_date.",
         disclaimer:
-          "HCAD appraisal roll values — not a tax bill. Texas tax amounts depend on local jurisdictions/exemptions; confirm with the tax office.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+          "HCAD appraisal roll values — not a tax bill. Sale amount is not published on this layer (transfer date/clerk id when present). Confirm with the tax office.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: transfer,
+        priorSaleHistory: saleDate || clerk ? transfer : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
       source,
     };
@@ -11783,6 +11826,211 @@ async function lookupDeltaTx(
 }
 
 
+
+async function queryTarrantByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `STREET_NO='${parts.num}' AND UPPER(STREET_NAM) LIKE '${stem}%'`;
+  const url = new URL(
+    "https://mapit.tarrantcounty.com/arcgis/rest/services/Dynamic/TADParcels/FeatureServer/0/query",
+  );
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "TAXPIN,ACCOUNT,OWNER_NAME,SITUS_ADDR,STREET_NO,STREET_NAM,LEGAL_1,LEGAL_2,LEGAL_3,LEGAL_4,DEED_DATE,DEED_BOOK,DEED_PAGE,INSTRUMENT_NO,APPRAISEDV,TOTAL_VALU,LAND_VALUE,IMPR_VALUE,YEAR_BUILT,LIVING_ARE,LAND_ACRES,ZIPCODE",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "APPRAISEDV DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupTarrantTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Tarrant Appraisal District parcels (mapit.tarrantcounty.com TADParcels)";
+  try {
+    const attrs =
+      (await queryTarrantByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        "https://mapit.tarrantcounty.com/arcgis/rest/services/Dynamic/TADParcels/FeatureServer/0/query",
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Tarrant / TAD parcel matched this address/point.",
+      };
+    }
+    const appraised = num(readAttr(attrs, "APPRAISEDV"));
+    const total = num(readAttr(attrs, "TOTAL_VALU"));
+    const market =
+      total != null && total > 0
+        ? total
+        : appraised != null && appraised > 0
+          ? appraised
+          : null;
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const impr = num(readAttr(attrs, "IMPR_VALUE"));
+    const parcelId =
+      readAttr(attrs, "TAXPIN") != null
+        ? String(readAttr(attrs, "TAXPIN")).trim()
+        : readAttr(attrs, "ACCOUNT") != null
+          ? String(readAttr(attrs, "ACCOUNT")).trim()
+          : null;
+    const situs =
+      readAttr(attrs, "SITUS_ADDR") != null
+        ? String(readAttr(attrs, "SITUS_ADDR")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "OWNER_NAME") != null
+        ? String(readAttr(attrs, "OWNER_NAME")).replace(/\s+/g, " ").trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      [1, 2, 3, 4]
+        .map((i) => readAttr(attrs, `LEGAL_${i}`))
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const deedMs = num(readAttr(attrs, "DEED_DATE"));
+    const deedDate =
+      deedMs != null && deedMs > Date.UTC(1950, 0, 1)
+        ? new Date(deedMs).toISOString().slice(0, 10)
+        : null;
+    const bookRaw =
+      readAttr(attrs, "DEED_BOOK") != null
+        ? String(readAttr(attrs, "DEED_BOOK")).trim()
+        : "";
+    const pageRaw =
+      readAttr(attrs, "DEED_PAGE") != null
+        ? String(readAttr(attrs, "DEED_PAGE")).trim()
+        : "";
+    const book =
+      bookRaw && bookRaw.replace(/0/g, "") ? bookRaw : null;
+    const page =
+      pageRaw && pageRaw.replace(/0/g, "") ? pageRaw : null;
+    const instrument =
+      readAttr(attrs, "INSTRUMENT_NO") != null
+        ? String(readAttr(attrs, "INSTRUMENT_NO")).trim()
+        : null;
+    const deedRef =
+      instrument ||
+      (book || page
+        ? `OR ${book ?? "—"}/${page ?? "—"}`
+        : null);
+    const sales =
+      deedDate || deedRef
+        ? [
+            {
+              id: "tarrant-deed",
+              dateLabel: deedDate,
+              amountUsd: null as null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef,
+              source: "TADParcels DEED_DATE / INSTRUMENT_NO (sale amount not published)",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Tarrant",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: appraised != null && appraised > 0 ? appraised : market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: appraised != null && appraised > 0 ? appraised : market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (TAD APPRAISEDV/TOTAL_VALU).`
+                : "Tarrant APPRAISEDV/TOTAL_VALU — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "LAND_ACRES")),
+        landUse: null,
+        yearBuilt: (() => {
+          const y = num(readAttr(attrs, "YEAR_BUILT"));
+          return y != null && y > 1800 ? Math.round(y) : null;
+        })(),
+        livingAreaSqft: (() => {
+          const s = num(readAttr(attrs, "LIVING_ARE"));
+          return s != null && s > 0 ? s : null;
+        })(),
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: book,
+        deedPage: page,
+        imapUrl: parcelId
+          ? `https://www.tad.org/`
+          : "https://www.tad.org/",
+        imapLabel: parcelId
+          ? `Tarrant Appraisal District (${parcelId})`
+          : "Tarrant Appraisal District",
+        method:
+          "Address (STREET_NO + STREET_NAM) then point on mapit Dynamic/TADParcels FeatureServer (owner, legal, appraised, deed).",
+        disclaimer:
+          "Tarrant appraisal values are educational public records — sale amount is not on this layer. Confirm on TAD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "tarrant-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "TADParcels OWNER_NAME",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Tarrant parcel request failed",
+    };
+  }
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -19200,6 +19448,21 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 33.05);
     if (dallasHint) {
       return lookupDallasDcad(input.lat, input.lng, input.address);
+    }
+    const tarrantHint =
+      county.includes("TARRANT") ||
+      addr.includes("FORT WORTH") ||
+      addr.includes("ARLINGTON") ||
+      addr.includes("MANSFIELD") ||
+      addr.includes("NORTH RICHLAND") ||
+      /\b7601[0-9]\b/.test(addr) ||
+      /\b761[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -97.55 &&
+        input.lng <= -97.0 &&
+        input.lat >= 32.55 &&
+        input.lat <= 33.0);
+    if (tarrantHint) {
+      return lookupTarrantTx(input.lat, input.lng, input.address);
     }
     const bexarHint =
       county.includes("BEXAR") ||
