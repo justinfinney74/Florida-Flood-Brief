@@ -2385,3 +2385,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Guadalupe / Victoria / Kaufman / Ellis TX CAD adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupTxCadMarketCounty`; `lookupGuadalupeTx`, `lookupVictoriaTx`, `lookupKaufmanTx`, `lookupEllisTx` |
+
+### Data-sourcing methods
+- Guadalupe/Victoria/Kaufman: public CAD FeatureServers with file_as_name/market/land/imprv + Deed_Date/Volume/Page.
+- Ellis: Ellis_County_Parcel_Ownership — fileasname, ownermarke/ownerland/ownerimpro, deeddt/volume/page.
+
+### Premium / scoring
+No formula change.

@@ -10551,6 +10551,439 @@ async function lookupComalTx(
 }
 
 
+
+function txCadDeedDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const ms = raw > 1e12 ? raw : raw * 1000;
+    if (ms < Date.UTC(1950, 0, 1)) return null;
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) {
+    const mm = Number(m[1]);
+    const dd = Number(m[2]);
+    const yyyy = Number(m[3]);
+    if (yyyy >= 1950 && yyyy <= 2100 && mm >= 1 && mm <= 12) {
+      return `${yyyy}-${String(mm).padStart(2, "0")}-${String(Math.min(28, Math.max(1, dd))).padStart(2, "0")}`;
+    }
+  }
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  return null;
+}
+
+async function lookupTxCadMarketCounty(input: {
+  lat: number;
+  lng: number;
+  address: string;
+  county: string;
+  queryUrl: string;
+  outFields: string;
+  streetField: string; // e.g. situs_street or situs_st_1
+  ownerField: string; // file_as_name or file_as_na
+  source: string;
+  imapUrl: string;
+  imapLabel: string;
+}): Promise<SourceResult<ParcelTaxRecord>> {
+  try {
+    const parts = parseStreetParts(input.address);
+    let attrs: Record<string, unknown> | null = null;
+    if (parts) {
+      const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+      const where = `situs_num='${parts.num}' AND UPPER(${input.streetField}) LIKE '%${stem}%'`;
+      const url = new URL(input.queryUrl);
+      url.searchParams.set("where", where);
+      url.searchParams.set("outFields", input.outFields);
+      url.searchParams.set("returnGeometry", "false");
+      url.searchParams.set("resultRecordCount", "8");
+      url.searchParams.set("orderByFields", "market DESC");
+      url.searchParams.set("f", "json");
+      const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{ attributes: Record<string, unknown> }>;
+        };
+        attrs = json.features?.[0]?.attributes ?? null;
+      }
+    }
+    if (!attrs) {
+      attrs = await queryArcGisPoint<Record<string, unknown>>(
+        input.queryUrl,
+        input.lat,
+        input.lng,
+      );
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source: input.source,
+        note: `No ${input.county} CAD parcel matched this address/point.`,
+      };
+    }
+    const market = num(readAttr(attrs, "market"));
+    const land = num(readAttr(attrs, "land_val"));
+    const impr = num(readAttr(attrs, "imprv_val"));
+    const propId = readAttr(attrs, "prop_id") ?? readAttr(attrs, "prop_id_text");
+    const parcelId = propId != null ? String(propId).trim() : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, input.ownerField) != null
+        ? String(readAttr(attrs, input.ownerField)).replace(/\s+/g, " ").trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      [
+        readAttr(attrs, "legal_desc"),
+        readAttr(attrs, "legal_desc2"),
+        readAttr(attrs, "legal_de_1"),
+        readAttr(attrs, "legal_de_2"),
+      ]
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const situsParts = [
+      readAttr(attrs, "situs_num"),
+      readAttr(attrs, "situs_street_prefx"),
+      readAttr(attrs, "situs_stre"),
+      readAttr(attrs, "situs_street"),
+      readAttr(attrs, "situs_st_1"),
+      readAttr(attrs, "situs_street_sufix"),
+      readAttr(attrs, "situs_st_2"),
+      readAttr(attrs, "situs_city"),
+      readAttr(attrs, "situs_zip"),
+    ]
+      .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean);
+    const deedDate = txCadDeedDate(readAttr(attrs, "Deed_Date"));
+    const vol = readAttr(attrs, "Volume");
+    const page = readAttr(attrs, "Page");
+    const deedRef =
+      vol != null || page != null
+        ? `Vol ${vol != null ? String(vol).trim() : "—"} / Pg ${page != null ? String(page).trim() : "—"}`
+        : null;
+    const sales =
+      deedDate || deedRef
+        ? [
+            {
+              id: `${input.county.toLowerCase().replace(/\s+/g, "-")}-deed`,
+              dateLabel: deedDate,
+              amountUsd: null as number | null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef,
+              source: `${input.county} Deed_Date / Volume / Page (sale amount not published)`,
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source: input.source,
+      data: {
+        county: input.county,
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situsParts.join(" ") || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (${input.county} market).`
+                : `${input.county} market value — educational, not a listing price.`,
+          },
+        ],
+        acres: num(readAttr(attrs, "legal_acreage") ?? readAttr(attrs, "legal_acre")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: vol != null ? String(vol).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: input.imapUrl,
+        imapLabel: input.imapLabel,
+        method: `Address (situs_num + ${input.streetField}) then point query on ${input.county} CAD public parcels.`,
+        disclaimer: `${input.county} CAD values and deed dates are educational public records — sale amounts not published on this layer. Confirm with the CAD.`,
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: `${input.county.toLowerCase().replace(/\s+/g, "-")}-owner`,
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: `${input.county} ${input.ownerField}`,
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: input.source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source: input.source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${input.county} CAD request failed`,
+    };
+  }
+}
+
+async function lookupGuadalupeTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Guadalupe",
+    queryUrl:
+      "https://services3.arcgis.com/AxfXTLmFbw12ZjU8/arcgis/rest/services/Guadalupe_County_Parcels/FeatureServer/6/query",
+    outFields:
+      "prop_id,file_as_na,legal_desc,legal_de_1,land_val,imprv_val,market,situs_num,situs_stre,situs_st_1,situs_st_2,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acre",
+    streetField: "situs_st_1",
+    ownerField: "file_as_na",
+    source: "Guadalupe County Parcels (ArcGIS Online public)",
+    imapUrl: "https://www.guadalupead.org/",
+    imapLabel: "Guadalupe Appraisal District",
+  });
+}
+
+async function lookupVictoriaTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Victoria",
+    queryUrl:
+      "https://services6.arcgis.com/TFRbpkUZXMMkfhmY/arcgis/rest/services/VictoriaCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Victoria CAD WebService (public)",
+    imapUrl: "https://www.victoriacad.org/",
+    imapLabel: "Victoria Central Appraisal District",
+  });
+}
+
+async function lookupKaufmanTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Kaufman",
+    queryUrl:
+      "https://services9.arcgis.com/26s7bQ5Q51Gt4J2Q/arcgis/rest/services/KaufmanCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Kaufman CAD WebService (public)",
+    imapUrl: "https://www.kaufman-cad.org/",
+    imapLabel: "Kaufman Central Appraisal District",
+  });
+}
+
+async function lookupEllisTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Ellis County Parcel Ownership (public ArcGIS Online)";
+  const queryUrl =
+    "https://services7.arcgis.com/URKkSE6MsjA926qB/arcgis/rest/services/Ellis_County_Parcel_Ownership/FeatureServer/0/query";
+  try {
+    const parts = parseStreetParts(address);
+    let attrs: Record<string, unknown> | null = null;
+    if (parts) {
+      const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+      const where = `streetnum='${parts.num}' AND UPPER(streetnam) LIKE '%${stem}%'`;
+      const url = new URL(queryUrl);
+      url.searchParams.set("where", where);
+      url.searchParams.set("outFields", "*");
+      url.searchParams.set("returnGeometry", "false");
+      url.searchParams.set("resultRecordCount", "8");
+      url.searchParams.set("orderByFields", "ownermarke DESC");
+      url.searchParams.set("f", "json");
+      const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{ attributes: Record<string, unknown> }>;
+        };
+        attrs = json.features?.[0]?.attributes ?? null;
+      }
+    }
+    if (!attrs) {
+      attrs = await queryArcGisPoint<Record<string, unknown>>(queryUrl, lat, lng);
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Ellis County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "ownermarke"));
+    const land = num(readAttr(attrs, "ownerland"));
+    const impr = num(readAttr(attrs, "ownerimpro"));
+    const parcelId =
+      readAttr(attrs, "pid") != null
+        ? String(readAttr(attrs, "pid")).trim()
+        : readAttr(attrs, "geoid") != null
+          ? String(readAttr(attrs, "geoid")).trim()
+          : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "fileasname") != null
+        ? String(readAttr(attrs, "fileasname")).replace(/\s+/g, " ").trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      [readAttr(attrs, "legaldesc"), readAttr(attrs, "legaldesc2")]
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const situs = [
+      readAttr(attrs, "streetnum"),
+      readAttr(attrs, "streetpre"),
+      readAttr(attrs, "streetnam"),
+      readAttr(attrs, "streetsuf"),
+      readAttr(attrs, "streetcity"),
+      readAttr(attrs, "streetzip"),
+    ]
+      .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean)
+      .join(" ") || null;
+    const deedDate = txCadDeedDate(readAttr(attrs, "deeddt"));
+    const vol = readAttr(attrs, "volume");
+    const page = readAttr(attrs, "page");
+    const deedRef =
+      vol != null || page != null
+        ? `Vol ${vol != null ? String(vol).trim() : "—"} / Pg ${page != null ? String(page).trim() : "—"}`
+        : null;
+    const sales =
+      deedDate || deedRef
+        ? [
+            {
+              id: "ellis-deed",
+              dateLabel: deedDate,
+              amountUsd: null as number | null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef,
+              source: "Ellis deeddt / volume / page (sale amount not published)",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Ellis",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: num(readAttr(attrs, "valueyear")),
+        history: [
+          {
+            year: num(readAttr(attrs, "valueyear")),
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Ellis ownermarke).`
+                : "Ellis ownermarke — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "legalacre")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: vol != null ? String(vol).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.elliscad.com/",
+        imapLabel: parcelId
+          ? `Ellis CAD (${parcelId})`
+          : "Ellis Central Appraisal District",
+        method:
+          "Address (streetnum + streetnam) then point query on Ellis County Parcel Ownership.",
+        disclaimer:
+          "Ellis values and deed dates are educational public records — sale amounts not published. Confirm on Ellis CAD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "ellis-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Ellis fileasname",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Ellis parcel request failed",
+    };
+  }
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -18174,6 +18607,63 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 29.6);
     if (brazoriaHint) {
       return lookupBrazoriaTx(input.lat, input.lng, input.address);
+    }
+    const guadalupeHint =
+      county.includes("GUADALUPE") ||
+      addr.includes("SEGUIN") ||
+      addr.includes("SCHERTZ") ||
+      addr.includes("CIBOLO") ||
+      /\b7815[5]\b/.test(addr) ||
+      /\b7810[8]\b/.test(addr) ||
+      /\b7815[4]\b/.test(addr) ||
+      (input.lng >= -98.2 &&
+        input.lng <= -97.7 &&
+        input.lat >= 29.35 &&
+        input.lat <= 29.75);
+    if (guadalupeHint) {
+      return lookupGuadalupeTx(input.lat, input.lng, input.address);
+    }
+    const victoriaHint =
+      county.includes("VICTORIA") ||
+      addr.includes("VICTORIA") ||
+      /\b7790[1-5]\b/.test(addr) ||
+      (input.lng >= -97.15 &&
+        input.lng <= -96.75 &&
+        input.lat >= 28.65 &&
+        input.lat <= 28.95);
+    if (victoriaHint) {
+      return lookupVictoriaTx(input.lat, input.lng, input.address);
+    }
+    const kaufmanHint =
+      county.includes("KAUFMAN") ||
+      addr.includes("TERRELL") ||
+      addr.includes("FORNEY") ||
+      addr.includes("KAUFMAN") ||
+      /\b7516[0]\b/.test(addr) ||
+      /\b7512[6]\b/.test(addr) ||
+      /\b7514[2]\b/.test(addr) ||
+      (input.lng >= -96.55 &&
+        input.lng <= -96.05 &&
+        input.lat >= 32.4 &&
+        input.lat <= 32.8);
+    if (kaufmanHint) {
+      return lookupKaufmanTx(input.lat, input.lng, input.address);
+    }
+    const ellisHint =
+      county.includes("ELLIS") ||
+      addr.includes("WAXAHACHIE") ||
+      addr.includes("ENNIS") ||
+      addr.includes("MIDLOTHIAN") ||
+      addr.includes("RED OAK") ||
+      /\b7516[5]\b/.test(addr) ||
+      /\b7511[9]\b/.test(addr) ||
+      /\b7606[5]\b/.test(addr) ||
+      (input.lng >= -97.1 &&
+        input.lng <= -96.5 &&
+        input.lat >= 32.2 &&
+        input.lat <= 32.55);
+    if (ellisHint) {
+      return lookupEllisTx(input.lat, input.lng, input.address);
     }
   }
 

@@ -66,8 +66,8 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 |---|--------|------|-------|
 | 1 | done | **Claude AI chat integration** | Shipped on `cursor/claude-chat-haiku-232d`: Haiku (`claude-haiku-5-5`), `/api/chat`, `BriefChat`, grounding, server-only key, session cap, OPS how-to-test. **Ops remaining (Justin):** set `ANTHROPIC_API_KEY` on Vercel + merge/deploy + smoke. |
 | 2 | done | **Database wiring for visitor info + deletion endpoint** | Verified in code: Postgres-primary `unlockSearch`, migrations `001_init` + `002_deletion_requests`, `POST /api/privacy/delete`, `/privacy` form, email notify hook. Needs `DATABASE_URL` on Vercel for durable prod path (memory-token fallback without it). |
-| 3 | in_progress | **Nationwide property tax auto-pull with automatic updates** | **Justin mandate** ongoing. **Progress:** + Comal TX parcels; Hays ownership deepen (PrevOwnerN); Brazoria; Charlotte sale date; FL nearly statewide. **Still open:** Nueces TX (no usable CAD parcel attrs). |
-| 4 | in_progress | **Property sold-history auto-pull (nationwide)** | **Progress:** Comal DATE_ACQ; Hays prior owner/book/page; Charlotte lastsaleno70cent; FL_Parcels SALE_PRC; Flagler/Bay/Polk/Leon. MLS excluded. |
+| 3 | in_progress | **Nationwide property tax auto-pull with automatic updates** | **Justin mandate** ongoing. **Progress:** + Guadalupe/Victoria/Kaufman/Ellis TX CAD; Comal/Hays/Brazoria; FL nearly statewide. **Still open:** Nueces TX (no usable CAD parcel attrs). |
+| 4 | in_progress | **Property sold-history auto-pull (nationwide)** | **Progress:** Guadalupe/Victoria/Kaufman/Ellis Deed_Date; Comal DATE_ACQ; Hays PrevOwner; Charlotte lastsaleno70cent; FL multi-sale layers. MLS excluded. |
 | 5 | done | **Caching layer for repeat address searches** | In-process TTL parcel-tax cache (`parcel-lookup-cache.ts`, default 6h / `PARCEL_TAX_CACHE_TTL_MS`). |
 | 6 | done | **Fallback handling for poor/missing county online records** | Taxes tab discloses missing owner/legal/ownership/tax/sale blocks instead of failing silently. |
 | 7 | done | **Usability pass for realtors, buyers, and sellers** | **Landed:** strip + unlocked brief reorder — **#1 Property Tax And IMAP**; flood/evac/multi-hazard at bottom. |
@@ -109,3 +109,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-09** — Auto-advance: remaining FL rural counties via FL_Parcels (Baker…Washington + Monroe Keys). Moved Crawfordville routing from Leon to Wakulla. Nueces still no public CAD FeatureServer.
 - **2026-12-09** — Auto-advance: Charlotte switched to CCGIS layer 32 (lastsaleno70cent sale date); Brazoria TX Parcel Information (py_owner_name/appraised_val). Nueces Corpus OpenData layer 43 is county boundary polygons only — still blocked.
 - **2026-12-09** — Auto-advance: Comal_County_Parcels (MKT_VALUE/DATE_ACQ); Hays enriched with HAYS_PARCELS PrevOwnerN/Book/Page. Nueces still unresolved.
+- **2026-12-09** — Auto-advance: Guadalupe/Victoria/Kaufman CAD market+Deed_Date adapters + Ellis Parcel Ownership (ownermarke/deeddt). Shared `lookupTxCadMarketCounty` helper. Nueces still blocked.
