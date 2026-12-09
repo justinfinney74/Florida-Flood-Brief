@@ -3808,6 +3808,192 @@ async function lookupFranklinOh(
   }
 }
 
+/** Hamilton County OH (Cincinnati) BOR parcel polygons — market + sale + taxes. */
+const HAMILTON_OH_PARCELS_URL =
+  "https://services8.arcgis.com/YU1yCuZZBuqsMM2h/arcgis/rest/services/Parcel_Poly_BOR_20241022/FeatureServer/0/query";
+const HAMILTON_OH_OUT_FIELDS =
+  "PARCELID,OWNNM1,OWNNM2,OWNER48,PREVOWN1,PREVOWN2,Property_Address,ADDRNO,ADDRST,ADDRSF,LGLDS1,LGLDS2,LGLDS3,MKT_TOTAL_VAL,Current_Market_Val,MKTLND,MKTIMP,SALDAT,SALAMT,ANNUAL_TAXES,TAXES_PAID,BOOK,PAGE";
+
+function hamiltonOhSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryHamiltonOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `ADDRNO='${parts.num}' AND UPPER(ADDRST) LIKE '%${stem}%'`;
+  const url = new URL(HAMILTON_OH_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", HAMILTON_OH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Current_Market_Val DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupHamiltonOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Hamilton County OH BOR Parcel_Poly (market + sale + taxes)";
+  try {
+    const attrs =
+      (await queryHamiltonOhByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HAMILTON_OH_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hamilton County OH parcel matched this address/point.",
+      };
+    }
+    const market =
+      num(readAttr(attrs, "Current_Market_Val")) ??
+      num(readAttr(attrs, "MKT_TOTAL_VAL"));
+    const land = num(readAttr(attrs, "MKTLND"));
+    const impr = num(readAttr(attrs, "MKTIMP"));
+    const taxAmt = num(readAttr(attrs, "ANNUAL_TAXES"));
+    const parcelId =
+      readAttr(attrs, "PARCELID") != null
+        ? String(readAttr(attrs, "PARCELID")).trim()
+        : null;
+    const situs =
+      readAttr(attrs, "Property_Address") != null
+        ? `${String(readAttr(attrs, "Property_Address")).replace(/\s+/g, " ").trim()}, OH`
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      [readAttr(attrs, "OWNNM1"), readAttr(attrs, "OWNNM2"), readAttr(attrs, "OWNER48")]
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    const legal =
+      pickLegalDescription(attrs) ||
+      ["LGLDS1", "LGLDS2", "LGLDS3"]
+        .map((k) => readAttr(attrs, k))
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const saleDate = hamiltonOhSaleDate(readAttr(attrs, "SALDAT"));
+    const sale = num(readAttr(attrs, "SALAMT"));
+    const prev =
+      readAttr(attrs, "PREVOWN1") != null
+        ? String(readAttr(attrs, "PREVOWN1")).replace(/\s+/g, " ").trim()
+        : null;
+    const book = readAttr(attrs, "BOOK");
+    const page = readAttr(attrs, "PAGE");
+    const deedRef =
+      book || page
+        ? `Book ${book != null ? String(book) : "—"}/${page != null ? String(page) : "—"}`
+        : null;
+    const sales =
+      saleDate || (sale != null && sale > 0) || prev || owner
+        ? [
+            {
+              id: "hamilton-oh-sale",
+              dateLabel: saleDate,
+              amountUsd: sale != null && sale > 0 ? sale : null,
+              grantor: prev,
+              grantee: owner,
+              deedRef,
+              source: "Hamilton OH BOR SALDAT / SALAMT / PREVOWN1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hamilton",
+        regionCode: "OH",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · impr $${impr?.toLocaleString() ?? "—"} (Hamilton Current_Market_Val).`
+                : "Hamilton County Current_Market_Val — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book) : null,
+        deedPage: page != null ? String(page) : null,
+        imapUrl: "https://www.hamiltoncountyauditor.org/",
+        imapLabel: parcelId
+          ? `Hamilton OH Auditor (${parcelId})`
+          : "Hamilton County OH Auditor",
+        method:
+          "Address (ADDRNO + ADDRST) then point query on Hamilton BOR Parcel_Poly (market, sale, previous owner, annual taxes).",
+        disclaimer:
+          "Hamilton OH auditor market/sale/tax fields are educational public records — not a listing price or payoff quote. Confirm with the Hamilton County Auditor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate || (sale != null && sale > 0) ? sales : [],
+        taxPaymentHistory:
+          taxAmt != null && taxAmt > 0
+            ? [
+                {
+                  id: "hamilton-oh-tax",
+                  year: null,
+                  amountUsd: taxAmt,
+                  status: "published",
+                  paidDateLabel: null,
+                  source: "Hamilton OH BOR ANNUAL_TAXES",
+                },
+              ]
+            : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Hamilton County OH parcel request failed",
+    };
+  }
+}
+
 const HENNEPIN_PARCELS_URL =
   "https://gis.hennepin.us/arcgis/rest/services/HennepinData/LAND_PROPERTY/MapServer/1/query";
 /** Legacy Met Council extract — point fallback only if county layer misses. */
@@ -8396,23 +8582,36 @@ async function lookupAlachuaFl(
           : null);
       const saleDate = alachuaSaleDate(readAttr(gnv, "SaleDate"));
       const sale = num(readAttr(gnv, "SaleAmount"));
-      const transfer =
+      const localTransfer =
         owner || saleDate || (sale != null && sale > 0)
           ? [
               {
                 id: "alachua-gnv-sale",
                 dateLabel: saleDate,
                 amountUsd: sale != null && sale > 0 ? sale : null,
-                grantor: null,
+                grantor: null as null,
                 grantee: owner,
-                deedRef: null,
+                deedRef: null as null,
                 source: "Gainesville_Parcels SaleDate / SaleAmount",
               },
             ]
           : [];
+      const flSalesAttrs = await queryFlParcelsSalesByCounty(
+        "Alachua",
+        address,
+        lat,
+        lng,
+      );
+      const flSales = flSalesAttrs
+        ? fdorSaleSlots(flSalesAttrs, "Alachua FL_Parcels SALE_PRC1/2 / OR_BOOK")
+        : [];
+      const sales = flSales.length ? flSales : localTransfer;
+      const latest = sales[0] ?? null;
       return {
         status: "ok",
-        source: sourceGnv,
+        source: flSales.length
+          ? "Gainesville / Alachua parcels + FL_Parcels sale slots (public)"
+          : sourceGnv,
         data: {
           county: "Alachua",
           regionCode: "FL",
@@ -8441,8 +8640,9 @@ async function lookupAlachuaFl(
           landUse: null,
           yearBuilt: null,
           livingAreaSqft: null,
-          lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
-          lastSaleDate: saleDate,
+          lastSalePriceUsd:
+            latest?.amountUsd ?? (sale != null && sale > 0 ? sale : null),
+          lastSaleDate: latest?.dateLabel ?? saleDate,
           deedBook: null,
           deedPage: null,
           imapUrl: "https://www.acpafl.org/",
@@ -8450,13 +8650,15 @@ async function lookupAlachuaFl(
             ? `Alachua Property Appraiser (parcel ${parcelId})`
             : "Alachua County Property Appraiser",
           method:
-            "Address then point on Gainesville_Parcels_35 (just value, sale amount/date); ACPA used when city layer misses.",
+            "Gainesville_Parcels for just/tax; FL_Parcels SALE_PRC1/2 multi-sale deepen by CountyName=Alachua; ACPA fallback when city layer misses.",
           disclaimer:
-            "Alachua/Gainesville parcel values and sale fields are educational public records — not a tax bill. Confirm on ACPA.",
+            "Alachua values and FL_Parcels sale slots are educational public records — not a tax bill. Confirm on ACPA.",
           ownerName: owner,
-          legalDescription: pickLegalDescription(gnv),
-          ownershipHistory: transfer,
-          priorSaleHistory: transfer,
+          legalDescription:
+            pickLegalDescription(gnv) ||
+            (flSalesAttrs ? pickLegalDescription(flSalesAttrs) : null),
+          ownershipHistory: sales,
+          priorSaleHistory: sales,
           taxPaymentHistory:
             taxAmt != null && taxAmt > 0
               ? [
@@ -8470,7 +8672,9 @@ async function lookupAlachuaFl(
                   },
                 ]
               : [],
-          sourceLabel: sourceGnv,
+          sourceLabel: flSales.length
+            ? "Gainesville / Alachua parcels + FL_Parcels sale slots (public)"
+            : sourceGnv,
           fetchedAt: new Date().toISOString(),
         },
       };
@@ -12939,6 +13143,116 @@ async function lookupBrazosTxCad(
     source: "Brazos CAD WebService (TX)",
     imapUrl: "https://www.brazoscad.org/",
     imapLabel: "Brazos Central Appraisal District",
+  });
+}
+
+async function lookupWalkerTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Walker",
+    queryUrl:
+      "https://services6.arcgis.com/hEVWOxh6v1J8BInI/arcgis/rest/services/WalkerCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Walker CAD WebService (TX)",
+    imapUrl: "https://www.walkercad.org/",
+    imapLabel: "Walker Central Appraisal District",
+  });
+}
+
+async function lookupGrimesTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Grimes",
+    queryUrl:
+      "https://services8.arcgis.com/fpr21jaV02YtR7tv/arcgis/rest/services/GrimesCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Grimes CAD WebService (TX)",
+    imapUrl: "https://www.grimescad.com/",
+    imapLabel: "Grimes Central Appraisal District",
+  });
+}
+
+async function lookupWashingtonTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Washington",
+    queryUrl:
+      "https://services3.arcgis.com/42lb4t0mpCcD1zg8/arcgis/rest/services/WashingtonCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Washington CAD WebService (TX)",
+    imapUrl: "https://www.washingtoncad.org/",
+    imapLabel: "Washington Central Appraisal District (TX)",
+  });
+}
+
+async function lookupBurnetTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Burnet",
+    queryUrl:
+      "https://services8.arcgis.com/WB9lDuPLSvoToaB9/arcgis/rest/services/BurnetCADWebService1/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Burnet CAD WebService (TX)",
+    imapUrl: "https://www.burnetcad.com/",
+    imapLabel: "Burnet Central Appraisal District",
+  });
+}
+
+async function lookupGillespieTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Gillespie",
+    queryUrl:
+      "https://services.arcgis.com/Jt5Ms9iSpiRKiydw/arcgis/rest/services/GillespieCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Gillespie CAD WebService (TX)",
+    imapUrl: "https://www.gillespiecad.org/",
+    imapLabel: "Gillespie Central Appraisal District",
   });
 }
 
@@ -22859,6 +23173,64 @@ async function lookupParcelTaxAdapters(input: {
     if (brazosTxHint) {
       return lookupBrazosTxCad(input.lat, input.lng, input.address);
     }
+    const walkerTxHint =
+      county.includes("WALKER") ||
+      (addr.includes("HUNTSVILLE") && /\bTX\b/.test(addr)) ||
+      /\b77320\b/.test(addr) ||
+      /\b77340\b/.test(addr) ||
+      (input.lng >= -95.75 &&
+        input.lng <= -95.35 &&
+        input.lat >= 30.55 &&
+        input.lat <= 30.95);
+    if (walkerTxHint) {
+      return lookupWalkerTxCad(input.lat, input.lng, input.address);
+    }
+    const grimesTxHint =
+      county.includes("GRIMES") ||
+      (addr.includes("NAVASOTA") && /\bTX\b/.test(addr)) ||
+      /\b77868\b/.test(addr) ||
+      (input.lng >= -96.15 &&
+        input.lng <= -95.75 &&
+        input.lat >= 30.3 &&
+        input.lat <= 30.7);
+    if (grimesTxHint) {
+      return lookupGrimesTxCad(input.lat, input.lng, input.address);
+    }
+    const washingtonTxHint =
+      county.includes("WASHINGTON") ||
+      (addr.includes("BRENHAM") && /\bTX\b/.test(addr)) ||
+      /\b77833\b/.test(addr) ||
+      (input.lng >= -96.55 &&
+        input.lng <= -96.15 &&
+        input.lat >= 30.05 &&
+        input.lat <= 30.4);
+    if (washingtonTxHint) {
+      return lookupWashingtonTxCad(input.lat, input.lng, input.address);
+    }
+    const burnetTxHint =
+      county.includes("BURNET") ||
+      (addr.includes("BURNET") && /\bTX\b/.test(addr)) ||
+      (addr.includes("MARBLE FALLS") && /\bTX\b/.test(addr)) ||
+      /\b78611\b/.test(addr) ||
+      /\b78654\b/.test(addr) ||
+      (input.lng >= -98.45 &&
+        input.lng <= -98.0 &&
+        input.lat >= 30.55 &&
+        input.lat <= 30.95);
+    if (burnetTxHint) {
+      return lookupBurnetTxCad(input.lat, input.lng, input.address);
+    }
+    const gillespieTxHint =
+      county.includes("GILLESPIE") ||
+      (addr.includes("FREDERICKSBURG") && /\bTX\b/.test(addr)) ||
+      /\b78624\b/.test(addr) ||
+      (input.lng >= -99.15 &&
+        input.lng <= -98.7 &&
+        input.lat >= 30.15 &&
+        input.lat <= 30.45);
+    if (gillespieTxHint) {
+      return lookupGillespieTxCad(input.lat, input.lng, input.address);
+    }
   }
 
   const nashvilleHint =
@@ -23059,6 +23431,22 @@ async function lookupParcelTaxAdapters(input: {
       if (byAddr.status === "ok") return byAddr;
       return lookupAllegheny(input.lat, input.lng);
     })();
+  }
+
+  const hamiltonOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("HAMILTON") ||
+      addr.includes("CINCINNATI") ||
+      addr.includes("NORWOOD") ||
+      addr.includes("BLUE ASH") ||
+      addr.includes("LOVELAND") ||
+      /\b452[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -84.75 &&
+        input.lng <= -84.25 &&
+        input.lat >= 39.0 &&
+        input.lat <= 39.35));
+  if (hamiltonOhHint) {
+    return lookupHamiltonOh(input.lat, input.lng, input.address);
   }
 
   // Columbus / Franklin before Cuyahoga — both OH

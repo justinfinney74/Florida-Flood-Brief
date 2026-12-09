@@ -2687,3 +2687,19 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Walker belt CADs + Hamilton OH + Alachua multi-sale
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWalkerTxCad`/`Grimes`/`Washington`/`Burnet`/`Gillespie`; `lookupHamiltonOh`; Alachua FL_Parcels SALE_PRC deepen |
+
+### Data-sourcing methods
+- Walker (~37k) / Grimes (~27k) / Washington TX (~23k) / Burnet (~51k) / Gillespie (~33k) CAD WebServices — market + Deed_Date via `lookupTxCadMarketCounty`.
+- Robertson CAD probed: market null on all ~17k features — skipped/documented.
+- Hamilton County OH BOR Parcel_Poly: ADDRNO+ADDRST → Current_Market_Val / SALDAT / SALAMT / PREVOWN1 / ANNUAL_TAXES.
+- Alachua: Gainesville JustValue + FL_Parcels SALE_PRC1/2 multi-sale.
+
+### Premium / scoring
+No formula change.
