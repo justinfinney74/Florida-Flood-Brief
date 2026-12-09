@@ -2776,3 +2776,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Winter Garden CADs + Hillsborough/PBC multi-sale
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDimmit`/`LaSalle`/`McMullen`/`Kinney`/`Edwards`/`Real`/`Mills` TxCad; Hillsborough + Palm Beach FL_Parcels SALE_PRC deepen |
+
+### Data-sourcing methods
+- Dimmit (~16k) / La Salle (~9k) / McMullen (~4k) / Kinney (~11k) / Edwards (~10k) / Real (~8k) / Mills (~9k) CAD WebServices — market + Deed_Date.
+- Hillsborough HC_Parcels + Palm Beach PARCEL_INFO: prefer FL_Parcels SALE_PRC1/2 / OR_BOOK multi-sale when CountyName match returns slots; keep local last-sale fallback.
+
+### Premium / scoring
+No formula change.

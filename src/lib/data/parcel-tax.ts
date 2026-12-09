@@ -5869,7 +5869,7 @@ async function lookupHillsborough(
         : null;
     const owner = pickOwnerName(attrs);
     const folioStr = folio != null ? String(folio).trim() : null;
-    const saleRow =
+    const localSale =
       (sale != null && sale > 1000) || saleDate
         ? [
             {
@@ -5883,9 +5883,25 @@ async function lookupHillsborough(
             },
           ]
         : [];
+    const flSalesAttrs = await queryFlParcelsSalesByCounty(
+      "Hillsborough",
+      address,
+      lat,
+      lng,
+    );
+    const flSales = flSalesAttrs
+      ? fdorSaleSlots(
+          flSalesAttrs,
+          "Hillsborough FL_Parcels SALE_PRC1/2 / OR_BOOK",
+        )
+      : [];
+    const saleRow = flSales.length ? flSales : localSale;
+    const last = saleRow[0];
     return {
       status: "ok",
-      source,
+      source: flSales.length
+        ? "Hillsborough HC_Parcels + FL_Parcels sale slots (public)"
+        : source,
       data: {
         county: "Hillsborough",
         regionCode: "FL",
@@ -5914,10 +5930,10 @@ async function lookupHillsborough(
         landUse: readAttr(attrs, "TYPE") != null ? String(readAttr(attrs, "TYPE")) : null,
         yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
         livingAreaSqft: sqft && sqft > 0 ? sqft : null,
-        lastSalePriceUsd: sale && sale > 1000 ? sale : null,
-        lastSaleDate: saleDate,
-        deedBook: null,
-        deedPage: null,
+        lastSalePriceUsd: last?.amountUsd ?? null,
+        lastSaleDate: last?.dateLabel ?? null,
+        deedBook: last?.deedRef?.match(/OR\s+([^/]+)/)?.[1]?.trim() ?? null,
+        deedPage: last?.deedRef?.match(/\/\s*(\S+)/)?.[1]?.trim() ?? null,
         imapUrl: folioStr
           ? `https://gis.hcpafl.org/`
           : "https://www.hcpafl.org/",
@@ -5925,7 +5941,7 @@ async function lookupHillsborough(
           ? `Hillsborough Property Appraiser (folio ${folioStr})`
           : "Hillsborough County Property Appraiser",
         method:
-          "Address (str_num + str) then point query on HC_Parcels (JUST / ASD_VAL / S_AMT / S_DATE).",
+          "Address (str_num + str) then point on HC_Parcels; FL_Parcels SALE_PRC1/2 multi-sale deepen by CountyName=Hillsborough.",
         disclaimer:
           "Hillsborough JUST is the county Property Appraiser market/just value — not a listing price or tax bill. Confirm on HCPA for certified values.",
         ownerName: owner,
@@ -5946,7 +5962,9 @@ async function lookupHillsborough(
               ]
             : [],
         priorSaleHistory: saleRow,
-        sourceLabel: source,
+        sourceLabel: flSales.length
+          ? "Hillsborough HC_Parcels + FL_Parcels sale slots (public)"
+          : source,
         fetchedAt: new Date().toISOString(),
       },
     };
@@ -6071,23 +6089,39 @@ async function lookupPalmBeach(
         .filter(Boolean)
         .join(" ") ||
       null;
-    const transfer =
+    const localTransfer =
       owner || sale || saleDate
         ? [
             {
               id: "palm-beach-last-sale",
               dateLabel: saleDate,
               amountUsd: sale && sale > 0 ? sale : null,
-              grantor: null,
+              grantor: null as null,
               grantee: owner,
               deedRef,
               source: "Palm Beach PAO PARCEL_INFO SALE_DATE / PRICE / BOOK / PAGE",
             },
           ]
         : [];
+    const flSalesAttrs = await queryFlParcelsSalesByCounty(
+      "Palm Beach",
+      address,
+      lat,
+      lng,
+    );
+    const flSales = flSalesAttrs
+      ? fdorSaleSlots(
+          flSalesAttrs,
+          "Palm Beach FL_Parcels SALE_PRC1/2 / OR_BOOK",
+        )
+      : [];
+    const transfer = flSales.length ? flSales : localTransfer;
+    const last = transfer[0];
     return {
       status: "ok",
-      source,
+      source: flSales.length
+        ? "Palm Beach PAO + FL_Parcels sale slots (public)"
+        : source,
       data: {
         county: "Palm Beach",
         regionCode: "FL",
@@ -6119,10 +6153,14 @@ async function lookupPalmBeach(
             : null,
         yearBuilt: null,
         livingAreaSqft: null,
-        lastSalePriceUsd: sale && sale > 0 ? sale : null,
-        lastSaleDate: saleDate,
-        deedBook: book != null ? String(book) : null,
-        deedPage: page != null ? String(page) : null,
+        lastSalePriceUsd: last?.amountUsd ?? (sale && sale > 0 ? sale : null),
+        lastSaleDate: last?.dateLabel ?? saleDate,
+        deedBook:
+          last?.deedRef?.match(/OR\s+([^/]+)/)?.[1]?.trim() ??
+          (book != null ? String(book) : null),
+        deedPage:
+          last?.deedRef?.match(/\/\s*(\S+)/)?.[1]?.trim() ??
+          (page != null ? String(page) : null),
         imapUrl: parcelId
           ? `https://www.pbcgov.org/papa/`
           : "https://www.pbcgov.org/papa/",
@@ -6130,14 +6168,16 @@ async function lookupPalmBeach(
           ? `Palm Beach Property Appraiser (parcel ${parcelId})`
           : "Palm Beach County Property Appraiser",
         method:
-          "Address (STREET_NUMBER + STREET_NAME) then point query on gis.pbcgov.org Parcels/PARCEL_INFO (owner, legal, last sale, values).",
+          "Address (STREET_NUMBER + STREET_NAME) then point on PARCEL_INFO; FL_Parcels SALE_PRC1/2 multi-sale deepen by CountyName=Palm Beach.",
         disclaimer:
           "Palm Beach PAO values and last-sale fields are educational public records — not a tax bill or listing price. Confirm on PAPA for certified values.",
         ownerName: owner,
         legalDescription: legal,
         ownershipHistory: transfer,
         priorSaleHistory: transfer,
-        sourceLabel: source,
+        sourceLabel: flSales.length
+          ? "Palm Beach PAO + FL_Parcels sale slots (public)"
+          : source,
         fetchedAt: new Date().toISOString(),
       },
     };
@@ -14487,6 +14527,160 @@ async function lookupBrooksTxCad(
     source: "Brooks CAD WebService (TX)",
     imapUrl: "https://www.brookscad.org/",
     imapLabel: "Brooks Central Appraisal District",
+  });
+}
+
+async function lookupDimmitTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Dimmit",
+    queryUrl:
+      "https://services8.arcgis.com/LnmYQjpj3hrjkj1L/arcgis/rest/services/DimmitCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Dimmit CAD WebService (TX)",
+    imapUrl: "https://www.dimmitcad.org/",
+    imapLabel: "Dimmit Central Appraisal District",
+  });
+}
+
+async function lookupLaSalleTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "La Salle",
+    queryUrl:
+      "https://services1.arcgis.com/bpzdxsiZxgumiUwi/arcgis/rest/services/LaSalleCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "La Salle CAD WebService (TX)",
+    imapUrl: "https://www.lasallecad.com/",
+    imapLabel: "La Salle Central Appraisal District",
+  });
+}
+
+async function lookupMcMullenTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "McMullen",
+    queryUrl:
+      "https://services5.arcgis.com/Z5ivCgJjcmkyFIuw/arcgis/rest/services/McMullenCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "McMullen CAD WebService (TX)",
+    imapUrl: "https://www.mcmullencad.org/",
+    imapLabel: "McMullen Central Appraisal District",
+  });
+}
+
+async function lookupKinneyTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Kinney",
+    queryUrl:
+      "https://services9.arcgis.com/TltnQBadFEhlQvkR/arcgis/rest/services/KinneyCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Kinney CAD WebService (TX)",
+    imapUrl: "https://www.kinneycad.org/",
+    imapLabel: "Kinney Central Appraisal District",
+  });
+}
+
+async function lookupEdwardsTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Edwards",
+    queryUrl:
+      "https://services6.arcgis.com/VtGdG6zirc9oUs4j/arcgis/rest/services/EdwardsCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Edwards CAD WebService (TX)",
+    imapUrl: "https://www.edwardscad.org/",
+    imapLabel: "Edwards Central Appraisal District",
+  });
+}
+
+async function lookupRealTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Real",
+    queryUrl:
+      "https://services5.arcgis.com/zYWSy8EH4fp8Icmp/arcgis/rest/services/RealCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Real CAD WebService (TX)",
+    imapUrl: "https://www.realcad.org/",
+    imapLabel: "Real Central Appraisal District",
+  });
+}
+
+async function lookupMillsTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Mills",
+    queryUrl:
+      "https://services3.arcgis.com/0xwlcKhzh0RpcMH8/arcgis/rest/services/MillsCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Mills CAD WebService (TX)",
+    imapUrl: "https://www.millscad.org/",
+    imapLabel: "Mills Central Appraisal District",
   });
 }
 
@@ -25061,6 +25255,86 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 27.3);
     if (brooksTxHint) {
       return lookupBrooksTxCad(input.lat, input.lng, input.address);
+    }
+    const dimmitTxHint =
+      county.includes("DIMMIT") ||
+      (addr.includes("CARRIZO SPRINGS") && /\bTX\b/.test(addr)) ||
+      /\b78834\b/.test(addr) ||
+      (input.lng >= -100.1 &&
+        input.lng <= -99.5 &&
+        input.lat >= 28.2 &&
+        input.lat <= 28.7);
+    if (dimmitTxHint) {
+      return lookupDimmitTxCad(input.lat, input.lng, input.address);
+    }
+    const laSalleTxHint =
+      county.includes("LA SALLE") ||
+      county.includes("LASALLE") ||
+      (addr.includes("COTULLA") && /\bTX\b/.test(addr)) ||
+      /\b78014\b/.test(addr) ||
+      (input.lng >= -99.45 &&
+        input.lng <= -98.85 &&
+        input.lat >= 28.15 &&
+        input.lat <= 28.65);
+    if (laSalleTxHint) {
+      return lookupLaSalleTxCad(input.lat, input.lng, input.address);
+    }
+    const mcMullenTxHint =
+      county.includes("MCMULLEN") ||
+      county.includes("MC MULLEN") ||
+      (addr.includes("TILDEN") && /\bTX\b/.test(addr)) ||
+      /\b78072\b/.test(addr) ||
+      (input.lng >= -98.75 &&
+        input.lng <= -98.35 &&
+        input.lat >= 28.15 &&
+        input.lat <= 28.55);
+    if (mcMullenTxHint) {
+      return lookupMcMullenTxCad(input.lat, input.lng, input.address);
+    }
+    const kinneyTxHint =
+      county.includes("KINNEY") ||
+      (addr.includes("BRACKETTVILLE") && /\bTX\b/.test(addr)) ||
+      /\b78832\b/.test(addr) ||
+      (input.lng >= -100.65 &&
+        input.lng <= -100.05 &&
+        input.lat >= 29.1 &&
+        input.lat <= 29.55);
+    if (kinneyTxHint) {
+      return lookupKinneyTxCad(input.lat, input.lng, input.address);
+    }
+    const edwardsTxHint =
+      county.includes("EDWARDS") ||
+      (addr.includes("ROCKSPRINGS") && /\bTX\b/.test(addr)) ||
+      (addr.includes("ROCK SPRINGS") && /\bTX\b/.test(addr)) ||
+      /\b78880\b/.test(addr) ||
+      (input.lng >= -100.5 &&
+        input.lng <= -99.9 &&
+        input.lat >= 29.7 &&
+        input.lat <= 30.15);
+    if (edwardsTxHint) {
+      return lookupEdwardsTxCad(input.lat, input.lng, input.address);
+    }
+    const realTxHint =
+      county.includes("REAL") ||
+      (addr.includes("LEAKEY") && /\bTX\b/.test(addr)) ||
+      /\b78873\b/.test(addr) ||
+      (input.lng >= -100.15 &&
+        input.lng <= -99.65 &&
+        input.lat >= 29.65 &&
+        input.lat <= 30.05);
+    if (realTxHint) {
+      return lookupRealTxCad(input.lat, input.lng, input.address);
+    }
+    const millsTxHint =
+      county.includes("MILLS") ||
+      (addr.includes("GOLDTHWAITE") && /\bTX\b/.test(addr)) ||
+      /\b76844\b/.test(addr) ||
+      (input.lng >= -98.8 &&
+        input.lng <= -98.35 &&
+        input.lat >= 31.3 &&
+        input.lat <= 31.7);
+    if (millsTxHint) {
+      return lookupMillsTxCad(input.lat, input.lng, input.address);
     }
   }
 
