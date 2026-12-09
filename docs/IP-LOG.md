@@ -7,6 +7,13 @@
 
 ---
 
+## 2026-12-09 — Orange FL All Sales + Sarasota ownership rows
+
+**Data-sourcing**
+- Orange County PA public All Sales MapServer (`Webmap/SALES/5`) for multi-sale grantor/grantee/deed history.
+- Sarasota ParcelHosted LEGAL* + SALE/OR fields → ownership/prior-sale on taxes tab.
+- Report pipeline mirrors Property History sales onto parcel-tax ownership when thin.
+
 ## 2026-12-09 — Search audit log + address validation UX
 
 **Original code**

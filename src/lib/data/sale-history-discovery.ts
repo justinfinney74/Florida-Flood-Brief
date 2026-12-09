@@ -13,10 +13,15 @@
  * price-change timelines, iRealist or any MLS/IDX feed).
  */
 
+import { readAttr } from "./arcgis";
 import type { ParcelTaxRecord, PropertyHistoryEvent } from "../types";
 
 const UA =
   "Mozilla/5.0 (compatible; ParcelFloodCheck/1.0; +https://florida-flood-brief.vercel.app)";
+
+/** Orange County FL Property Appraiser — public All Sales layer (no MLS). */
+const ORANGE_FL_ALL_SALES_URL =
+  "https://vgispublic.ocpafl.org/server/rest/services/Webmap/SALES/MapServer/5/query";
 
 export type SaleHistoryDiscovery = {
   events: PropertyHistoryEvent[];
@@ -82,6 +87,69 @@ export function buildOfficialRecordsCandidates(
   ];
   for (const h of hosts) out.add(h);
   return [...out];
+}
+
+function saleDateLabel(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function fetchOrangeFlAllSales(
+  parcelId: string | null | undefined,
+): Promise<PropertyHistoryEvent[]> {
+  const pid = parcelId?.trim();
+  if (!pid) return [];
+  try {
+    const safe = pid.replace(/'/g, "''");
+    const url = new URL(ORANGE_FL_ALL_SALES_URL);
+    url.searchParams.set("where", `PARCEL='${safe}'`);
+    url.searchParams.set(
+      "outFields",
+      "PARCEL,SALE_DATE,SALE_AMT,ADJ_SALE_AMT,BOOK,PAGE,GRANTOR,GRANTEE,DEED_CODE,INSTR_NUM",
+    );
+    url.searchParams.set("orderByFields", "SALE_DATE DESC");
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "25");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), {
+      headers: { "user-agent": UA, accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const out: PropertyHistoryEvent[] = [];
+    for (const f of json.features ?? []) {
+      const a = f.attributes;
+      const amt =
+        Number(readAttr(a, "ADJ_SALE_AMT") ?? readAttr(a, "SALE_AMT")) || null;
+      const book = readAttr(a, "BOOK");
+      const page = readAttr(a, "PAGE");
+      out.push({
+        id: `orange-sale-${readAttr(a, "INSTR_NUM") ?? out.length}`,
+        kind: "sale",
+        dateLabel: saleDateLabel(readAttr(a, "SALE_DATE")),
+        priceUsd: amt && amt > 0 ? amt : null,
+        parties: [readAttr(a, "GRANTOR"), readAttr(a, "GRANTEE")]
+          .map((x) => (x != null ? String(x) : null))
+          .filter(Boolean)
+          .join(" → ") || null,
+        deedRef:
+          book || page
+            ? `OR ${book != null ? String(book) : "—"}/${page != null ? String(page) : "—"}`
+            : null,
+        detail: "Orange County PA public All Sales layer (grantor/grantee + deed).",
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 function eventsFromParcelTax(tax: ParcelTaxRecord | null | undefined): PropertyHistoryEvent[] {
@@ -151,6 +219,25 @@ export async function discoverSaleHistory(input: {
     events.push(...fromPa);
   } else {
     sourcesTried.push("county-pa-gis-last-sale:empty");
+  }
+
+  const county = (input.county || input.parcelTax?.county || "").toLowerCase();
+  if (input.regionCode === "FL" && county.includes("orange")) {
+    const orangeSales = await fetchOrangeFlAllSales(input.parcelTax?.parcelId);
+    if (orangeSales.length) {
+      sourcesTried.push(`orange-fl-all-sales:${orangeSales.length}`);
+      for (const e of orangeSales) {
+        if (
+          !events.some(
+            (x) => x.dateLabel === e.dateLabel && x.priceUsd === e.priceUsd,
+          )
+        ) {
+          events.push(e);
+        }
+      }
+    } else {
+      sourcesTried.push("orange-fl-all-sales:empty");
+    }
   }
 
   let officialRecordsUrl: string | null = input.parcelTax?.imapUrl ?? null;

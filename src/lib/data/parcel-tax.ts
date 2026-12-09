@@ -152,6 +152,40 @@ async function lookupSarasota(
           "Public appraisal roll — not a tax bill. Annual tax due is set by the tax collector using millage and exemptions; amount not published on this GIS layer. Last sale belongs in Property history when present.",
         ownerName: pickOwnerName(attrs),
         legalDescription: pickLegalDescription(attrs),
+        ownershipHistory:
+          saleAmt || lastSaleDate
+            ? [
+                {
+                  id: "sarasota-last-sale",
+                  dateLabel: lastSaleDate,
+                  amountUsd: saleAmt && saleAmt > 0 ? saleAmt : null,
+                  grantor: null,
+                  grantee: pickOwnerName(attrs),
+                  deedRef:
+                    deedBook || deedPage
+                      ? `OR ${deedBook != null ? String(deedBook) : "—"}/${deedPage != null ? String(deedPage) : "—"}`
+                      : null,
+                  source: "Sarasota ParcelHosted SALE_AMT/SALE_DATE/OR_BOOK/OR_PAGE",
+                },
+              ]
+            : [],
+        priorSaleHistory:
+          saleAmt && saleAmt > 0
+            ? [
+                {
+                  id: "sarasota-prior-sale",
+                  dateLabel: lastSaleDate,
+                  amountUsd: saleAmt,
+                  grantor: null,
+                  grantee: null,
+                  deedRef:
+                    deedBook || deedPage
+                      ? `OR ${deedBook != null ? String(deedBook) : "—"}/${deedPage != null ? String(deedPage) : "—"}`
+                      : null,
+                  source: "Sarasota ParcelHosted sale fields",
+                },
+              ]
+            : [],
       },
     };
   } catch (e) {

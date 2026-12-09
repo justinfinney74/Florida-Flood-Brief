@@ -373,6 +373,40 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
   });
   const propertyHistory = await buildPropertyHistory({ regionCode, parcelTax });
 
+  // Mirror public sale/transfer events onto the taxes-tab ownership/prior-sale
+  // blocks when the assessor adapter only had a thin last-sale (TASK-QUEUE #3/#4).
+  if (
+    parcelTax.data &&
+    propertyHistory.data?.events?.length &&
+    !(parcelTax.data.ownershipHistory && parcelTax.data.ownershipHistory.length > 1)
+  ) {
+    const transfers = propertyHistory.data.events
+      .filter((e) => e.kind === "sale" || e.kind === "transfer")
+      .map((e, i) => ({
+        id: e.id || `hist-${i}`,
+        dateLabel: e.dateLabel,
+        amountUsd: e.priceUsd,
+        grantor: e.parties?.includes("→")
+          ? e.parties.split("→")[0]?.trim() || null
+          : null,
+        grantee: e.parties?.includes("→")
+          ? e.parties.split("→").slice(-1)[0]?.trim() || null
+          : e.parties,
+        deedRef: e.deedRef,
+        source: e.detail || propertyHistory.source,
+      }));
+    if (transfers.length) {
+      parcelTax = {
+        ...parcelTax,
+        data: {
+          ...parcelTax.data,
+          ownershipHistory: transfers,
+          priorSaleHistory: transfers,
+        },
+      };
+    }
+  }
+
   return {
     geocode,
     floodZone,
