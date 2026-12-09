@@ -23031,21 +23031,24 @@ const DAUPHIN_PA_PARCELS_URL =
 const DAUPHIN_PA_OUT_FIELDS =
   "PID,CAMA_PID,UPI,MUNICIPALI,REFERENCE,land,building,house_numb,prefix_dir,street_nam,street_suf,post_direc,acres,last_name,first_name,middle_ini,suffix,py_used_co";
 
+function dauphinCleanToken(v: unknown): string {
+  if (v == null) return "";
+  const s = String(v).trim();
+  // Dauphin uses "0" / blank as null placeholders on name and street parts.
+  if (!s || s === "0" || s === ".") return "";
+  return s;
+}
+
 function dauphinOwnerName(attrs: Record<string, unknown>): string | null {
-  const last = readAttr(attrs, "last_name");
-  const first = readAttr(attrs, "first_name");
-  const mid = readAttr(attrs, "middle_ini");
-  const suffix = readAttr(attrs, "suffix");
-  const parts = [
-    last != null ? String(last).trim() : "",
-    first != null ? String(first).trim() : "",
-    mid != null ? String(mid).trim() : "",
-    suffix != null ? String(suffix).trim() : "",
-  ].filter(Boolean);
+  const last = dauphinCleanToken(readAttr(attrs, "last_name"));
+  const first = dauphinCleanToken(readAttr(attrs, "first_name"));
+  const mid = dauphinCleanToken(readAttr(attrs, "middle_ini"));
+  const suffix = dauphinCleanToken(readAttr(attrs, "suffix"));
+  const parts = [last, first, mid, suffix].filter(Boolean);
   if (!parts.length) return pickOwnerName(attrs);
   // Org names sit in last_name alone; people are LAST FIRST M.
-  if (!first) return parts[0] || null;
-  return `${parts[0]} ${parts.slice(1).join(" ")}`.trim();
+  if (!first) return last || null;
+  return `${last} ${[first, mid, suffix].filter(Boolean).join(" ")}`.trim();
 }
 
 function dauphinSitus(attrs: Record<string, unknown>): string | null {
@@ -23117,12 +23120,27 @@ async function lookupDauphinPa(
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source = "Dauphin County PA DC_Parcels";
   try {
+    const parts = parseStreetParts(address);
+    const byPoint = await queryArcGisPoint<Record<string, unknown>>(
+      DAUPHIN_PA_PARCELS_URL,
+      lat,
+      lng,
+    );
+    const pointHouse =
+      byPoint != null
+        ? dauphinCleanToken(readAttr(byPoint, "house_numb"))
+        : "";
+    const pointMatchesAddress =
+      byPoint != null &&
+      parts != null &&
+      pointHouse === parts.num &&
+      dauphinCleanToken(readAttr(byPoint, "street_nam"))
+        .toUpperCase()
+        .includes(parts.name.split(" ")[0].toUpperCase());
     const attrs =
-      (await queryArcGisPoint<Record<string, unknown>>(
-        DAUPHIN_PA_PARCELS_URL,
-        lat,
-        lng,
-      )) || (await queryDauphinPaByAddress(address));
+      (pointMatchesAddress ? byPoint : null) ||
+      (await queryDauphinPaByAddress(address)) ||
+      byPoint;
     if (!attrs) {
       return {
         status: "unavailable",

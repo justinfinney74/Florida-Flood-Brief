@@ -31,7 +31,17 @@ function mergeTransfers(
     if (!list?.length) continue;
     for (const row of list) {
       if (!row) continue;
-      if (row.amountUsd == null && !row.dateLabel && !row.deedRef) continue;
+      // Keep sale signals OR party-only ownership rows (some counties publish
+      // current owner without consideration/date on the assessor extract).
+      if (
+        row.amountUsd == null &&
+        !row.dateLabel &&
+        !row.deedRef &&
+        !row.grantee &&
+        !row.grantor
+      ) {
+        continue;
+      }
       const key = transferKey(row);
       if (seen.has(key)) continue;
       seen.add(key);
