@@ -2328,3 +2328,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Eleven more FL_Parcels county adapters (NW/central)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupClayFl`, `lookupOkaloosaFl`, `lookupWaltonFl`, `lookupCitrusFl`, `lookupHernandoFl`, `lookupSumterFl`, `lookupHighlandsFl`, `lookupJacksonFl`, `lookupPutnamFl`, `lookupColumbiaFl`, `lookupLevyFl`; Bay ZIP routing tightened |
+
+### Data-sourcing methods
+- All eleven: FL_Parcels FeatureServer CountyName point-first pattern (owner, legal, JV, SALE_PRC).
+- Bay ZIP regex narrowed from `3244x` to `32401–32413` so Jackson/Marianna does not misroute.
+
+### Premium / scoring
+No formula change.

@@ -8983,6 +8983,248 @@ async function lookupIndianRiverFl(
   });
 }
 
+
+async function lookupClayFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Clay",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Clay",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Clay County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.ccpao.com/",
+    imapLabel: "Clay County Property Appraiser",
+  });
+}
+
+
+async function lookupOkaloosaFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Okaloosa",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Okaloosa",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Okaloosa County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.okaloosapa.com/",
+    imapLabel: "Okaloosa County Property Appraiser",
+  });
+}
+
+
+async function lookupWaltonFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Walton",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Walton",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Walton County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.waltonpa.com/",
+    imapLabel: "Walton County Property Appraiser",
+  });
+}
+
+
+async function lookupCitrusFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Citrus",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Citrus",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Citrus County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.citruspa.org/",
+    imapLabel: "Citrus County Property Appraiser",
+  });
+}
+
+
+async function lookupHernandoFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Hernando",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Hernando",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Hernando County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.hernandocounty.us/departments/departments-f-m/property-appraiser",
+    imapLabel: "Hernando County Property Appraiser",
+  });
+}
+
+
+async function lookupSumterFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Sumter",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Sumter",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Sumter County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.sumterpa.com/",
+    imapLabel: "Sumter County Property Appraiser",
+  });
+}
+
+
+async function lookupHighlandsFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Highlands",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Highlands",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Highlands County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.hcpao.org/",
+    imapLabel: "Highlands County Property Appraiser",
+  });
+}
+
+
+async function lookupJacksonFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Jackson",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Jackson",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Jackson County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.jacksonpa.com/",
+    imapLabel: "Jackson County Property Appraiser",
+  });
+}
+
+
+async function lookupPutnamFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Putnam",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Putnam",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Putnam County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.putnam-fl.com/appraiser/",
+    imapLabel: "Putnam County Property Appraiser",
+  });
+}
+
+
+async function lookupColumbiaFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Columbia",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Columbia",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Columbia County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.columbiapa.com/",
+    imapLabel: "Columbia County Property Appraiser",
+  });
+}
+
+
+async function lookupLevyFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Levy",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Levy",
+    preferPoint: true,
+    addressTimeoutMs: 8000,
+    source: "Levy County via FL_Parcels public extract (point-first)",
+    imapUrl: "https://www.levyappraiser.com/",
+    imapLabel: "Levy County Property Appraiser",
+  });
+}
+
 /** Charlotte County FL Property Ownership (CCGIS web layers). */
 const CHARLOTTE_PARCELS_URL =
   "https://agis.charlottecountyfl.gov/arcgis/rest/services/Essentials/CCGIS_Web_Layers2022/MapServer/17/query";
@@ -15972,9 +16214,9 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("LYNN HAVEN") ||
       addr.includes("CALLAWAY") ||
       addr.includes("MEXICO BEACH") ||
+      // Bay ZIPs are primarily 32401–32413 (avoid 3244x Jackson / Marianna)
       /\b3240[0-9]\b/.test(addr) ||
-      /\b3241[0-9]\b/.test(addr) ||
-      /\b3244[0-9]\b/.test(addr) ||
+      /\b3241[0-3]\b/.test(addr) ||
       // Bay County approx bbox
       (input.lng >= -86.0 &&
         input.lng <= -85.35 &&
@@ -16139,6 +16381,182 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 27.85));
   if (indianRiverFlHint) {
     return lookupIndianRiverFl(input.lat, input.lng, input.address);
+  }
+
+  const clayFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("CLAY") ||
+      addr.includes("ORANGE PARK") ||
+      addr.includes("GREEN COVE SPRINGS") ||
+      addr.includes("MIDDLEBURG") ||
+      /\b3200[0-9]\b/.test(addr) ||
+      /\b3206[58]\b/.test(addr) ||
+      /\b3207[3]\b/.test(addr) ||
+      (input.lng >= -82.05 &&
+        input.lng <= -81.6 &&
+        input.lat >= 29.85 &&
+        input.lat <= 30.25));
+  if (clayFlHint) {
+    return lookupClayFl(input.lat, input.lng, input.address);
+  }
+
+  const okaloosaFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("OKALOOSA") ||
+      addr.includes("FORT WALTON") ||
+      addr.includes("DESTIN") ||
+      addr.includes("CRESTVIEW") ||
+      addr.includes("NICEVILLE") ||
+      /\b3254[0-9]\b/.test(addr) ||
+      /\b3257[89]\b/.test(addr) ||
+      /\b3254[1-8]\b/.test(addr) ||
+      (input.lng >= -86.8 &&
+        input.lng <= -86.35 &&
+        input.lat >= 30.35 &&
+        input.lat <= 30.9));
+  if (okaloosaFlHint) {
+    return lookupOkaloosaFl(input.lat, input.lng, input.address);
+  }
+
+  const waltonFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("WALTON") ||
+      addr.includes("DEFUNIAK") ||
+      addr.includes("MIRAMAR BEACH") ||
+      addr.includes("SANTA ROSA BEACH") ||
+      /\b3243[0-9]\b/.test(addr) ||
+      /\b3255[0-9]\b/.test(addr) ||
+      (input.lng >= -86.4 &&
+        input.lng <= -85.85 &&
+        input.lat >= 30.3 &&
+        input.lat <= 30.95));
+  if (waltonFlHint) {
+    return lookupWaltonFl(input.lat, input.lng, input.address);
+  }
+
+  const citrusFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("CITRUS") ||
+      addr.includes("INVERNESS") ||
+      addr.includes("CRYSTAL RIVER") ||
+      addr.includes("HOMOSASSA") ||
+      /\b3442[0-9]\b/.test(addr) ||
+      /\b3445[0-9]\b/.test(addr) ||
+      /\b3446[0-9]\b/.test(addr) ||
+      (input.lng >= -82.75 &&
+        input.lng <= -82.25 &&
+        input.lat >= 28.65 &&
+        input.lat <= 29.05));
+  if (citrusFlHint) {
+    return lookupCitrusFl(input.lat, input.lng, input.address);
+  }
+
+  const hernandoFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("HERNANDO") ||
+      addr.includes("BROOKSVILLE") ||
+      addr.includes("SPRING HILL") ||
+      /\b3460[0-9]\b/.test(addr) ||
+      /\b3461[0-9]\b/.test(addr) ||
+      /\b3461[3-4]\b/.test(addr) ||
+      (input.lng >= -82.7 &&
+        input.lng <= -82.15 &&
+        input.lat >= 28.4 &&
+        input.lat <= 28.7));
+  if (hernandoFlHint) {
+    return lookupHernandoFl(input.lat, input.lng, input.address);
+  }
+
+  const sumterFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("SUMTER") ||
+      addr.includes("THE VILLAGES") ||
+      addr.includes("WILDWOOD") ||
+      addr.includes("BUSHNELL") ||
+      /\b3478[0-9]\b/.test(addr) ||
+      /\b3351[3-5]\b/.test(addr) ||
+      (input.lng >= -82.3 &&
+        input.lng <= -81.85 &&
+        input.lat >= 28.55 &&
+        input.lat <= 28.95));
+  if (sumterFlHint) {
+    return lookupSumterFl(input.lat, input.lng, input.address);
+  }
+
+  const highlandsFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("HIGHLANDS") ||
+      addr.includes("SEBRING") ||
+      addr.includes("AVON PARK") ||
+      addr.includes("LAKE PLACID") ||
+      /\b3385[0-9]\b/.test(addr) ||
+      /\b3387[0-9]\b/.test(addr) ||
+      (input.lng >= -81.6 &&
+        input.lng <= -81.1 &&
+        input.lat >= 27.1 &&
+        input.lat <= 27.55));
+  if (highlandsFlHint) {
+    return lookupHighlandsFl(input.lat, input.lng, input.address);
+  }
+
+  const jacksonFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("JACKSON") ||
+      addr.includes("MARIANNA") ||
+      addr.includes("GRACEVILLE") ||
+      /\b3244[0-9]\b/.test(addr) ||
+      (input.lng >= -85.55 &&
+        input.lng <= -84.85 &&
+        input.lat >= 30.55 &&
+        input.lat <= 31.05));
+  if (jacksonFlHint) {
+    return lookupJacksonFl(input.lat, input.lng, input.address);
+  }
+
+  const putnamFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("PUTNAM") ||
+      addr.includes("PALATKA") ||
+      addr.includes("INTERLACHEN") ||
+      /\b3217[0-9]\b/.test(addr) ||
+      /\b3214[0-9]\b/.test(addr) ||
+      (input.lng >= -81.95 &&
+        input.lng <= -81.45 &&
+        input.lat >= 29.4 &&
+        input.lat <= 29.85));
+  if (putnamFlHint) {
+    return lookupPutnamFl(input.lat, input.lng, input.address);
+  }
+
+  const columbiaFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("COLUMBIA") ||
+      addr.includes("LAKE CITY") ||
+      /\b3202[4-5]\b/.test(addr) ||
+      /\b3205[5-6]\b/.test(addr) ||
+      (input.lng >= -82.85 &&
+        input.lng <= -82.35 &&
+        input.lat >= 29.95 &&
+        input.lat <= 30.5));
+  if (columbiaFlHint) {
+    return lookupColumbiaFl(input.lat, input.lng, input.address);
+  }
+
+  const levyFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("LEVY") ||
+      addr.includes("WILLISTON") ||
+      addr.includes("CHIEFLAND") ||
+      addr.includes("CEDAR KEY") ||
+      /\b3262[6]\b/.test(addr) ||
+      /\b3269[6]\b/.test(addr) ||
+      /\b3444[9]\b/.test(addr) ||
+      (input.lng >= -83.15 &&
+        input.lng <= -82.55 &&
+        input.lat >= 29.05 &&
+        input.lat <= 29.55));
+  if (levyFlHint) {
+    return lookupLevyFl(input.lat, input.lng, input.address);
   }
 
   const miamiDadeHint =
