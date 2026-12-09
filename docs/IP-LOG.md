@@ -2874,3 +2874,16 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Van Zandt / Henderson / San Jacinto TX CAD
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupVanZandtTxCad` / `lookupHendersonTxCad` / `lookupSanJacintoTxCad` + TX routing |
+
+### Data-sourcing methods
+- Van Zandt CAD WebService (~44k) / Henderson (~108k) / San Jacinto (~36k) — market + Deed_Date via `lookupTxCadMarketCounty` (TASK-QUEUE #3/#4 deepen).
+
+### Premium / scoring
+No formula change.

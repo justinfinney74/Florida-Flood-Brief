@@ -16847,6 +16847,72 @@ async function lookupUpshurTxCad(
   });
 }
 
+async function lookupVanZandtTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Van Zandt",
+    queryUrl:
+      "https://services5.arcgis.com/96Y3rGnOjGwKKDOM/arcgis/rest/services/VanZandtCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Van Zandt CAD WebService (TX)",
+    imapUrl: "https://www.vzcad.org/",
+    imapLabel: "Van Zandt Central Appraisal District",
+  });
+}
+
+async function lookupHendersonTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Henderson",
+    queryUrl:
+      "https://services7.arcgis.com/4x7oelC9W8TNucjG/arcgis/rest/services/HendersonCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Henderson CAD WebService (TX)",
+    imapUrl: "https://www.henderson-cad.org/",
+    imapLabel: "Henderson Central Appraisal District",
+  });
+}
+
+async function lookupSanJacintoTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "San Jacinto",
+    queryUrl:
+      "https://services8.arcgis.com/Cj28SFmpkCtGCeEQ/arcgis/rest/services/SanJacintoCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "San Jacinto CAD WebService (TX)",
+    imapUrl: "https://www.sjcad.org/",
+    imapLabel: "San Jacinto Central Appraisal District",
+  });
+}
+
 /** Lubbock CAD MapServer Parcels — owner/values/sale/deed (custom schema, not WebService market family). */
 const LUBBOCK_CAD_PARCELS_URL =
   "https://gis.lubbockcad.org/arcgis/rest/services/LubbockCADWebService/MapServer/129/query";
@@ -28378,6 +28444,46 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 32.9);
     if (upshurTxHint) {
       return lookupUpshurTxCad(input.lat, input.lng, input.address);
+    }
+    const vanZandtTxHint =
+      county.includes("VAN ZANDT") ||
+      (addr.includes("CANTON") && /\bTX\b/.test(addr)) ||
+      (addr.includes("WILLS POINT") && /\bTX\b/.test(addr)) ||
+      /\b75103\b/.test(addr) ||
+      /\b75169\b/.test(addr) ||
+      (input.lng >= -96.1 &&
+        input.lng <= -95.55 &&
+        input.lat >= 32.4 &&
+        input.lat <= 32.8);
+    if (vanZandtTxHint) {
+      return lookupVanZandtTxCad(input.lat, input.lng, input.address);
+    }
+    const hendersonTxHint =
+      county.includes("HENDERSON") ||
+      (addr.includes("ATHENS") && /\bTX\b/.test(addr)) ||
+      (addr.includes("GUN BARREL") && /\bTX\b/.test(addr)) ||
+      /\b75751\b/.test(addr) ||
+      /\b75752\b/.test(addr) ||
+      /\b75147\b/.test(addr) ||
+      (input.lng >= -96.15 &&
+        input.lng <= -95.55 &&
+        input.lat >= 32.05 &&
+        input.lat <= 32.4);
+    if (hendersonTxHint) {
+      return lookupHendersonTxCad(input.lat, input.lng, input.address);
+    }
+    const sanJacintoTxHint =
+      county.includes("SAN JACINTO") ||
+      (addr.includes("COLDSPRING") && /\bTX\b/.test(addr)) ||
+      (addr.includes("SHEPHERD") && /\bTX\b/.test(addr)) ||
+      /\b77331\b/.test(addr) ||
+      /\b77371\b/.test(addr) ||
+      (input.lng >= -95.3 &&
+        input.lng <= -94.95 &&
+        input.lat >= 30.45 &&
+        input.lat <= 30.85);
+    if (sanJacintoTxHint) {
+      return lookupSanJacintoTxCad(input.lat, input.lng, input.address);
     }
     const lubbockTxHint =
       county.includes("LUBBOCK") ||
