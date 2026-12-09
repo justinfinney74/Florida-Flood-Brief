@@ -3043,3 +3043,16 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Stevens County WA Real Property Parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupStevensWa` (market/appraised/taxable + owner/legal) ahead of WA FIPS fallback |
+
+### Data-sourcing methods
+- Stevens County RealPropertyParcels_Public — market/appraised_/taxable_va + file_as_na + legal_desc + situs fields.
+
+### Premium / scoring
+No formula change.

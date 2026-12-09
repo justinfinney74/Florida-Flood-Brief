@@ -5861,6 +5861,156 @@ async function querySkagitWaByAddress(
   return json.features?.[0]?.attributes ?? null;
 }
 
+/** Stevens County WA Real Property Parcels — market/appraised/taxable + owner/legal. */
+const STEVENS_WA_PARCELS_URL =
+  "https://gis.stevenscountywa.gov/server/rest/services/RealPropertyParcels_Public/FeatureServer/0/query";
+const STEVENS_WA_OUT_FIELDS =
+  "PARCELN,file_as_na,market,appraised_,market_lan,taxable_va,situs_num,situs_stre,situs_st_1,situs_st_2,situs_city,situs_zip,situs_disp,legal_desc,legal_acre";
+
+async function queryStevensWaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `situs_num='${parts.num}' AND UPPER(situs_st_1) LIKE '%${stem}%'`;
+  const url = new URL(STEVENS_WA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", STEVENS_WA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupStevensWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Stevens County WA Real Property Parcels";
+  try {
+    const attrs =
+      (await queryStevensWaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        STEVENS_WA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Stevens County parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PARCELN");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const market =
+      num(readAttr(attrs, "market")) ??
+      num(readAttr(attrs, "appraised_")) ??
+      num(readAttr(attrs, "market_1"));
+    const taxable = num(readAttr(attrs, "taxable_va"));
+    const land = num(readAttr(attrs, "market_lan"));
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "file_as_na");
+    const situsDisp = readAttr(attrs, "situs_disp");
+    const situsBuilt = [
+      readAttr(attrs, "situs_num"),
+      readAttr(attrs, "situs_stre"),
+      readAttr(attrs, "situs_st_1"),
+      readAttr(attrs, "situs_st_2"),
+      readAttr(attrs, "situs_city"),
+      readAttr(attrs, "situs_zip"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(" ");
+    const situs =
+      situsDisp != null && String(situsDisp).trim()
+        ? String(situsDisp).replace(/\s+/g, " ").trim()
+        : situsBuilt || null;
+    const acres = num(readAttr(attrs, "legal_acre"));
+    const legal = pickLegalDescription(attrs) || readAttr(attrs, "legal_desc");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Stevens",
+        regionCode: "WA",
+        parcelId: parcelIdStr,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: taxable && taxable > 0 ? taxable : market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: taxable && taxable > 0 ? taxable : market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `Stevens market/appraised${land != null ? ` (land ${Math.round(land)})` : ""} — educational Assessed Just Value; not a listing price.`
+                : "Stevens parcel matched; market unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.stevenscountywa.gov/assessor",
+        imapLabel: "Stevens County Assessor",
+        method:
+          "Address/point on RealPropertyParcels_Public — market/appraised/taxable + owner/legal deepen.",
+        disclaimer:
+          "Stevens County market/appraised values are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: legal != null ? String(legal) : null,
+        ownershipHistory:
+          owner != null
+            ? [
+                {
+                  id: "stevens-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: String(owner),
+                  deedRef: null,
+                  source: "Stevens file_as_na",
+                },
+              ]
+            : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Stevens County parcel request failed",
+    };
+  }
+}
+
 async function lookupSkagitWa(
   lat: number,
   lng: number,
@@ -31607,6 +31757,22 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 48.65));
   if (skagitWaHint) {
     return lookupSkagitWa(input.lat, input.lng, input.address);
+  }
+
+  const stevensWaHint =
+    input.regionCode === "WA" &&
+    (county.includes("STEVENS") ||
+      addr.includes("COLVILLE") ||
+      addr.includes("CHEWELAH") ||
+      addr.includes("KETTLE FALLS") ||
+      /\b9911[4]\b/.test(addr) ||
+      /\b9910[9]\b/.test(addr) ||
+      (input.lng >= -118.2 &&
+        input.lng <= -117.4 &&
+        input.lat >= 47.85 &&
+        input.lat <= 49.0));
+  if (stevensWaHint) {
+    return lookupStevensWa(input.lat, input.lng, input.address);
   }
 
   // Remaining WA counties — statewide Current_Parcels extract by FIPS (VALUE_LAND+VALUE_BLDG)
