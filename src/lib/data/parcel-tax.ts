@@ -10591,7 +10591,7 @@ function leonSaleDate(raw: unknown): string | null {
       }
     }
     const dd = Number(s.slice(2, 4));
-    let yy = Number(s.slice(4, 6));
+    const yy = Number(s.slice(4, 6));
     const yyyy = yy >= 50 ? 1900 + yy : 2000 + yy;
     if (yyyy >= 1950 && yyyy <= 2100 && mm >= 1 && mm <= 12) {
       return `${yyyy}-${String(mm).padStart(2, "0")}-${String(Math.min(28, Math.max(1, dd))).padStart(2, "0")}`;
@@ -26627,7 +26627,38 @@ async function lookupParcelTaxAdapters(input: {
         input.lat >= 30.9 &&
         input.lat <= 31.35);
     if (bellTxHint) {
-      return lookupBellTxCad(input.lat, input.lng, input.address);
+      // County Bell CAD first; city extracts remain as fallbacks for edge sites.
+      const bell = await lookupBellTxCad(input.lat, input.lng, input.address);
+      if (bell.status === "ok") return bell;
+      if (addr.includes("HARKER HEIGHTS") || addr.includes("NOLANVILLE")) {
+        const hh = await lookupHarkerHeightsBellTx(
+          input.lat,
+          input.lng,
+          input.address,
+        );
+        if (hh.status === "ok") return hh;
+      }
+      if (addr.includes("KILLEEN")) {
+        const killeen = await lookupKilleenTx(
+          input.lat,
+          input.lng,
+          input.address,
+        );
+        if (killeen.status === "ok") return killeen;
+      }
+      const hhFallback = await lookupHarkerHeightsBellTx(
+        input.lat,
+        input.lng,
+        input.address,
+      );
+      if (hhFallback.status === "ok") return hhFallback;
+      const killeenFallback = await lookupKilleenTx(
+        input.lat,
+        input.lng,
+        input.address,
+      );
+      if (killeenFallback.status === "ok") return killeenFallback;
+      return bell;
     }
     const cleburneJohnsonHint =
       addr.includes("CLEBURNE") ||
