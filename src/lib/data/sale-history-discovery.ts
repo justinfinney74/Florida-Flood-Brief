@@ -217,13 +217,37 @@ async function fetchPalmBeachSales(
 
 function eventsFromParcelTax(tax: ParcelTaxRecord | null | undefined): PropertyHistoryEvent[] {
   if (!tax) return [];
-  if (!tax.lastSalePriceUsd && !tax.lastSaleDate) return [];
-  const deedRef =
-    tax.deedBook || tax.deedPage
-      ? `OR ${tax.deedBook ?? "—"}/${tax.deedPage ?? "—"}`
-      : null;
-  return [
-    {
+  const out: PropertyHistoryEvent[] = [];
+  const seen = new Set<string>();
+  const push = (e: PropertyHistoryEvent) => {
+    const key = `${e.dateLabel ?? ""}|${e.priceUsd ?? ""}|${e.deedRef ?? ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(e);
+  };
+  for (const row of [
+    ...(tax.priorSaleHistory ?? []),
+    ...(tax.ownershipHistory ?? []),
+  ]) {
+    if (!row.dateLabel && row.amountUsd == null) continue;
+    push({
+      id: row.id || `pa-transfer-${out.length}`,
+      kind: "sale",
+      dateLabel: row.dateLabel,
+      priceUsd: row.amountUsd,
+      parties: [row.grantor, row.grantee].filter(Boolean).join(" → ") || null,
+      deedRef: row.deedRef,
+      detail:
+        row.source ||
+        "County PA / assessor public transfer or sale slot (refreshed on each brief lookup).",
+    });
+  }
+  if (!out.length && (tax.lastSalePriceUsd || tax.lastSaleDate)) {
+    const deedRef =
+      tax.deedBook || tax.deedPage
+        ? `OR ${tax.deedBook ?? "—"}/${tax.deedPage ?? "—"}`
+        : null;
+    push({
       id: "pa-last-sale",
       kind: "sale",
       dateLabel: tax.lastSaleDate,
@@ -232,8 +256,9 @@ function eventsFromParcelTax(tax: ParcelTaxRecord | null | undefined): PropertyH
       deedRef,
       detail:
         "Last sale amount/date from county property appraiser / assessor GIS (refreshed on each brief lookup).",
-    },
-  ];
+    });
+  }
+  return out;
 }
 
 async function probeOfficialRecordsUrl(url: string): Promise<boolean> {

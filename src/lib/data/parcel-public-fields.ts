@@ -25,6 +25,7 @@ const OWNER_KEYS = [
   "D_OWNER",
   "OWN_NAME1",
   "NAME_LINE_1",
+  "py_owner_name",
   "NAM",
   "NAME",
   "OWNERNME1",
@@ -36,12 +37,14 @@ const OWNER_KEYS = [
 const LEGAL_KEYS = [
   "LEGAL",
   "LEGAL_DESC",
+  "legal_desc",
   "LEGALDESC",
   "LEGAL_DESCRIPTION",
   "LegalDescription",
   "legal_description",
   "LEGAL1",
   "LEGAL2",
+  "LEGAL_LINE_1",
   "DESLEGAL",
   "PROP_DESC",
   "PROPERTY_DESCRIPTION",
@@ -95,7 +98,17 @@ export function pickLegalDescription(
     const v = asCleanString(readAttr(attrs, key));
     if (v && v.length >= 4) return v;
   }
-  const parts = ["LEGAL1", "LEGAL2", "LEGAL3", "LEGAL4"]
+  const parts = [
+    "LEGAL1",
+    "LEGAL2",
+    "LEGAL3",
+    "LEGAL4",
+    "LEGAL_LINE_1",
+    "LEGAL_LINE_2",
+    "LEGAL_LINE_3",
+    "LEGAL_LINE_4",
+    "LEGAL_LINE_5",
+  ]
     .map((k) => asCleanString(readAttr(attrs, k)))
     .filter(Boolean) as string[];
   if (parts.length) return parts.join(" ");

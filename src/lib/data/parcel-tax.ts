@@ -4669,6 +4669,569 @@ async function lookupPalmBeach(
   }
 }
 
+
+/** Broward BCPA public tax-roll polygons (ArcGIS Online; workaround for null INTERNAL joins). */
+const BROWARD_TAXROLL_URL =
+  "https://services.arcgis.com/JMAJrTsHNLrSsWf5/arcgis/rest/services/PARCEL_POLY_BCPA_TAXROLL/FeatureServer/0/query";
+const BROWARD_OUT_FIELDS = [
+  "FOLIO",
+  "FOLIO_NUMBER",
+  "NAME_LINE_1",
+  "NAME_LINE_2",
+  "SITUS_STREET_NUMBER",
+  "SITUS_STREET_DIRECTION",
+  "SITUS_STREET_NAME",
+  "SITUS_STREET_TYPE",
+  "SITUS_CITY",
+  "SITUS_ZIP_CODE",
+  "SITUS_UNIT_NUMBER",
+  "JUST_LAND_VALUE",
+  "JUST_BUILDING_VALUE",
+  "JUST_OTHER_VALUE",
+  "PRELIM_JUST_VALUE",
+  "COUNTY_TAXABLE",
+  "LEGAL_LINE_1",
+  "LEGAL_LINE_2",
+  "LEGAL_LINE_3",
+  "LEGAL_LINE_4",
+  "LEGAL_LINE_5",
+  "BLDG_YEAR_BUILT",
+  "UNDER_AIR_SQFT",
+  "SALE_DATE_1",
+  "STAMP_AMOUNT_1",
+  "BOOK_1",
+  "PAGE_1",
+  "DEED_TYPE_1",
+  "SALE_DATE_2",
+  "STAMP_AMOUNT_2",
+  "BOOK_2",
+  "PAGE_2",
+  "DEED_TYPE_2",
+  "SALE_DATE_3",
+  "STAMP_AMOUNT_3",
+  "BOOK_3",
+  "PAGE_3",
+  "DEED_TYPE_3",
+  "SALE_DATE_4",
+  "STAMP_AMOUNT_4",
+  "BOOK_4",
+  "PAGE_4",
+  "DEED_TYPE_4",
+  "SALE_DATE_5",
+  "STAMP_AMOUNT_5",
+  "BOOK_5",
+  "PAGE_5",
+  "DEED_TYPE_5",
+].join(",");
+
+function browardEpochDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+/** FL deed documentary stamps → consideration sketch ($0.70 / $100). */
+function browardPriceFromStamp(stamp: number | null): number | null {
+  if (stamp == null || stamp <= 0) return null;
+  const price = Math.round(stamp / 0.007);
+  return price > 0 ? price : null;
+}
+
+function browardSaleSlots(
+  attrs: Record<string, unknown>,
+): Array<{
+  id: string;
+  dateLabel: string | null;
+  amountUsd: number | null;
+  grantor: null;
+  grantee: string | null;
+  deedRef: string | null;
+  source: string;
+}> {
+  const owner = pickOwnerName(attrs);
+  const out: Array<{
+    id: string;
+    dateLabel: string | null;
+    amountUsd: number | null;
+    grantor: null;
+    grantee: string | null;
+    deedRef: string | null;
+    source: string;
+  }> = [];
+  for (let i = 1; i <= 5; i++) {
+    const dateLabel = browardEpochDate(readAttr(attrs, `SALE_DATE_${i}`));
+    const stamp = num(readAttr(attrs, `STAMP_AMOUNT_${i}`));
+    const amountUsd = browardPriceFromStamp(stamp);
+    const book = readAttr(attrs, `BOOK_${i}`);
+    const page = readAttr(attrs, `PAGE_${i}`);
+    if (!dateLabel && amountUsd == null && book == null) continue;
+    out.push({
+      id: `broward-sale-${i}`,
+      dateLabel,
+      amountUsd,
+      grantor: null,
+      grantee: i === 1 ? owner : null,
+      deedRef:
+        book || page
+          ? `OR ${book != null ? String(book) : "—"}/${page != null ? String(page) : "—"}`
+          : null,
+      source:
+        "Broward BCPA PARCEL_POLY_BCPA_TAXROLL (sale dates/books; price from FL doc stamps)",
+    });
+  }
+  return out;
+}
+
+async function queryBrowardByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `SITUS_STREET_NUMBER='${parts.num}' AND UPPER(SITUS_STREET_NAME) LIKE '%${stem}%'`;
+  const url = new URL(BROWARD_TAXROLL_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BROWARD_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "PRELIM_JUST_VALUE DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupBroward(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Broward County BCPA tax roll (PARCEL_POLY_BCPA_TAXROLL ArcGIS Online)";
+  try {
+    const attrs =
+      (await queryBrowardByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(BROWARD_TAXROLL_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Broward BCPA tax-roll parcel matched this address/point.",
+      };
+    }
+    const land = num(readAttr(attrs, "JUST_LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "JUST_BUILDING_VALUE"));
+    const other = num(readAttr(attrs, "JUST_OTHER_VALUE"));
+    const prelim = num(readAttr(attrs, "PRELIM_JUST_VALUE"));
+    const market =
+      prelim != null && prelim > 0
+        ? prelim
+        : (land ?? 0) + (bldg ?? 0) + (other ?? 0) || null;
+    const taxable = num(readAttr(attrs, "COUNTY_TAXABLE"));
+    const folio =
+      readAttr(attrs, "FOLIO") ?? readAttr(attrs, "FOLIO_NUMBER");
+    const folioStr = folio != null ? String(folio).trim() : null;
+    const situsParts = [
+      readAttr(attrs, "SITUS_STREET_NUMBER"),
+      readAttr(attrs, "SITUS_STREET_DIRECTION"),
+      readAttr(attrs, "SITUS_STREET_NAME"),
+      readAttr(attrs, "SITUS_STREET_TYPE"),
+    ]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean);
+    const unit = readAttr(attrs, "SITUS_UNIT_NUMBER");
+    const situs =
+      (situsParts.join(" ") +
+        (unit != null && String(unit).trim() ? ` #${String(unit).trim()}` : ""))
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const owner =
+      pickOwnerName(attrs) ||
+      [readAttr(attrs, "NAME_LINE_1"), readAttr(attrs, "NAME_LINE_2")]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    const legal = pickLegalDescription(attrs);
+    const sales = browardSaleSlots(attrs);
+    const last = sales[0];
+    const yearBuilt = num(readAttr(attrs, "BLDG_YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "UNDER_AIR_SQFT"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Broward",
+        regionCode: "FL",
+        parcelId: folioStr,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (BCPA just values).`
+                : "Broward BCPA just / taxable values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: last?.amountUsd ?? null,
+        lastSaleDate: last?.dateLabel ?? null,
+        deedBook:
+          readAttr(attrs, "BOOK_1") != null
+            ? String(readAttr(attrs, "BOOK_1"))
+            : null,
+        deedPage:
+          readAttr(attrs, "PAGE_1") != null
+            ? String(readAttr(attrs, "PAGE_1"))
+            : null,
+        imapUrl: folioStr
+          ? `https://web.bcpa.net/BcpaClient/#/Record-Search`
+          : "https://web.bcpa.net/BcpaClient/#/Record-Search",
+        imapLabel: folioStr
+          ? `Broward Property Appraiser (folio ${folioStr})`
+          : "Broward County Property Appraiser",
+        method:
+          "Address then point query on public BCPA tax-roll FeatureServer (owner, legal, just values, up to 5 sale slots; sale price derived from FL documentary stamps).",
+        disclaimer:
+          "Broward BCPA tax-roll values and stamp-derived sale amounts are educational public records — not a tax bill or listing price. Confirm on BCPA.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Broward parcel request failed",
+    };
+  }
+}
+
+/** Pinellas County public Parcel_JOIN (owner + just values; no MLS). */
+const PINELLAS_PARCEL_JOIN_URL =
+  "https://services.arcgis.com/f5HgUpxURgEzTccH/arcgis/rest/services/Parcel_JOIN/FeatureServer/0/query";
+const PINELLAS_OUT_FIELDS =
+  "PARCELID,FULLADDRESS,SITE_ADDRESS_NUM,OWNER1,OWNER2,JUST_MARKET_VALUE,ASSESSED_VALUE_SOH_CAP,JUST_LAND,JUST_BUILDING,PARCELACRES";
+
+async function queryPinellasByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `SITE_ADDRESS_NUM=${parts.num} AND UPPER(FULLADDRESS) LIKE '%${stem}%'`;
+  const url = new URL(PINELLAS_PARCEL_JOIN_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", PINELLAS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "JUST_MARKET_VALUE DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupPinellas(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Pinellas County Parcel_JOIN (public ArcGIS Online)";
+  try {
+    const attrs =
+      (await queryPinellasByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PINELLAS_PARCEL_JOIN_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Pinellas County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "JUST_MARKET_VALUE"));
+    const assessed = num(readAttr(attrs, "ASSESSED_VALUE_SOH_CAP"));
+    const land = num(readAttr(attrs, "JUST_LAND"));
+    const bldg = num(readAttr(attrs, "JUST_BUILDING"));
+    const parcelId =
+      readAttr(attrs, "PARCELID") != null
+        ? String(readAttr(attrs, "PARCELID")).trim()
+        : null;
+    const situs =
+      readAttr(attrs, "FULLADDRESS") != null
+        ? String(readAttr(attrs, "FULLADDRESS")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner = pickOwnerName(attrs);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Pinellas",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Pinellas JUST_MARKET_VALUE).`
+                : "Pinellas JUST_MARKET_VALUE / SOH assessed — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "PARCELACRES")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.pcpao.gov/",
+        imapLabel: parcelId
+          ? `Pinellas Property Appraiser (parcel ${parcelId})`
+          : "Pinellas County Property Appraiser",
+        method:
+          "Address (SITE_ADDRESS_NUM + FULLADDRESS) then point query on Pinellas Parcel_JOIN FeatureServer (owner + just/assessed values).",
+        disclaimer:
+          "Pinellas Parcel_JOIN values are educational public records — not a tax bill or listing price. Confirm on PCPAO. Sale history not published on this layer.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: owner
+          ? [
+              {
+                id: "pinellas-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Pinellas Parcel_JOIN OWNER1/OWNER2",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Pinellas parcel request failed",
+    };
+  }
+}
+
+/** Travis Central Appraisal District parcels via Travis County GIS (public). */
+const TRAVIS_TCAD_URL =
+  "https://gis.traviscountytx.gov/server1/rest/services/Boundaries_and_Jurisdictions/TCAD/MapServer/0/query";
+const TRAVIS_OUT_FIELDS =
+  "PROP_ID,geo_id,situs_num,situs_street,situs_address,situs_city,situs_zip,py_owner_name,market_value,appraised_val,assessed_val,imprv_homesite_val,land_homesite_val,deed_date,deed_book_id,deed_book_page,deed_num,legal_desc,tcad_acres,F1year_imprv,land_type_desc";
+
+function travisDeedDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryTravisByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `situs_num='${parts.num}' AND UPPER(situs_street) LIKE '%${stem}%'`;
+  const url = new URL(TRAVIS_TCAD_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", TRAVIS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "market_value DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "market_value"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupTravis(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Travis County TCAD Parcels (gis.traviscountytx.gov)";
+  try {
+    const attrs =
+      (await queryTravisByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(TRAVIS_TCAD_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Travis / TCAD parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "market_value"));
+    const appraised = num(readAttr(attrs, "appraised_val"));
+    const assessed = num(readAttr(attrs, "assessed_val"));
+    const land = num(readAttr(attrs, "land_homesite_val"));
+    const impr = num(readAttr(attrs, "imprv_homesite_val"));
+    const propId = readAttr(attrs, "PROP_ID") ?? readAttr(attrs, "geo_id");
+    const parcelId = propId != null ? String(propId).trim() : null;
+    const situs =
+      readAttr(attrs, "situs_address") != null
+        ? String(readAttr(attrs, "situs_address")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner = pickOwnerName(attrs);
+    const legal = pickLegalDescription(attrs);
+    const deedDate = travisDeedDate(readAttr(attrs, "deed_date"));
+    const book = readAttr(attrs, "deed_book_id");
+    const page = readAttr(attrs, "deed_book_page");
+    const deedNum = readAttr(attrs, "deed_num");
+    const deedRef =
+      book || page || deedNum
+        ? [
+            book || page
+              ? `OR ${book != null ? String(book) : "—"}/${page != null ? String(page).trim() || "—" : "—"}`
+              : null,
+            deedNum != null ? `Deed ${String(deedNum)}` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        : null;
+    const transfer =
+      owner || deedDate
+        ? [
+            {
+              id: "travis-deed",
+              dateLabel: deedDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Travis TCAD deed_date / deed_num / owner (public GIS)",
+            },
+          ]
+        : [];
+    const yearBuilt = num(readAttr(attrs, "F1year_imprv"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Travis",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : appraised ?? market,
+        taxableUsd: null,
+        marketOrJustUsd: market ?? appraised ?? assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : appraised ?? market,
+            taxableUsd: null,
+            marketOrJustUsd: market ?? appraised ?? assessed,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (TCAD market/appraised).`
+                : "Travis TCAD market / appraised / assessed — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "tcad_acres")),
+        landUse:
+          readAttr(attrs, "land_type_desc") != null
+            ? String(readAttr(attrs, "land_type_desc"))
+            : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: book != null ? String(book) : null,
+        deedPage: page != null ? String(page).trim() || null : null,
+        imapUrl: parcelId
+          ? `https://traviscad.org/`
+          : "https://traviscad.org/",
+        imapLabel: parcelId
+          ? `Travis CAD (PROP_ID ${parcelId})`
+          : "Travis Central Appraisal District",
+        method:
+          "Address (situs_num + situs_street) then point query on Travis County TCAD MapServer (owner, legal, market/assessed, deed date).",
+        disclaimer:
+          "Travis TCAD appraisal sketch from county GIS — not a tax bill. Confirm on TCAD for certified values. Sale price not published on this layer.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: transfer,
+        priorSaleHistory: transfer,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Travis TCAD request failed",
+    };
+  }
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -10667,6 +11230,47 @@ async function lookupParcelTaxAdapters(input: {
     return lookupPalmBeach(input.lat, input.lng, input.address);
   }
 
+  const browardHint =
+    input.regionCode === "FL" &&
+    (county.includes("BROWARD") ||
+      addr.includes("FORT LAUDERDALE") ||
+      addr.includes("FT LAUDERDALE") ||
+      addr.includes("HOLLYWOOD") ||
+      addr.includes("PEMBROKE PINES") ||
+      addr.includes("CORAL SPRINGS") ||
+      addr.includes("POMPANO") ||
+      addr.includes("DAVIE") ||
+      addr.includes("PLANTATION") ||
+      /\b333[0-9]{2}\b/.test(addr) ||
+      /\b330[0-9]{2}\b/.test(addr) ||
+      // Broward County approx bbox
+      (input.lng >= -80.45 &&
+        input.lng <= -80.05 &&
+        input.lat >= 25.95 &&
+        input.lat <= 26.35));
+  if (browardHint) {
+    return lookupBroward(input.lat, input.lng, input.address);
+  }
+
+  const pinellasHint =
+    input.regionCode === "FL" &&
+    (county.includes("PINELLAS") ||
+      addr.includes("ST PETERSBURG") ||
+      addr.includes("SAINT PETERSBURG") ||
+      addr.includes("CLEARWATER") ||
+      addr.includes("LARGO") ||
+      addr.includes("PINELLAS") ||
+      addr.includes("PALM HARBOR") ||
+      /\b337[0-9]{2}\b/.test(addr) ||
+      // Pinellas peninsula approx
+      (input.lng >= -82.85 &&
+        input.lng <= -82.55 &&
+        input.lat >= 27.6 &&
+        input.lat <= 28.2));
+  if (pinellasHint) {
+    return lookupPinellas(input.lat, input.lng, input.address);
+  }
+
   const sarasotaHint =
     input.regionCode === "FL" &&
     (county.includes("SARASOTA") ||
@@ -11087,6 +11691,18 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 29.75);
     if (bexarHint) {
       return lookupBexar(input.lat, input.lng, input.address);
+    }
+    const travisHint =
+      county.includes("TRAVIS") ||
+      addr.includes("AUSTIN") ||
+      addr.includes("TRAVIS") ||
+      // Travis / Austin metro approx
+      (input.lng >= -98.05 &&
+        input.lng <= -97.45 &&
+        input.lat >= 30.05 &&
+        input.lat <= 30.55);
+    if (travisHint) {
+      return lookupTravis(input.lat, input.lng, input.address);
     }
   }
 

@@ -2127,3 +2127,20 @@ Truly absent land-use fields do not guess occupancy — gate labeled not applica
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Broward tax-roll + Pinellas JOIN + Travis TCAD adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBroward` (PARCEL_POLY_BCPA_TAXROLL), `lookupPinellas` (Parcel_JOIN), `lookupTravis` (TCAD MapServer) |
+| `src/lib/data/sale-history-discovery.ts` | Emit sale events from `priorSaleHistory` / `ownershipHistory` (covers Broward 5-slot sales) |
+| `src/lib/data/parcel-public-fields.ts` | `LEGAL_LINE_*`, `legal_desc`, `py_owner_name` keys |
+
+### Data-sourcing methods
+- Broward: public ArcGIS Online BCPA tax-roll FeatureServer — owner NAME_LINE_*, LEGAL_LINE_*, just values, SALE_DATE_1..5 / BOOK/PAGE; consideration derived from FL documentary stamp (`STAMP_AMOUNT / 0.007`). Workaround for gisweb.bcpa.net INTERNAL join nulls.
+- Pinellas: ArcGIS Online Parcel_JOIN — OWNER1/2 + JUST_MARKET_VALUE / SOH assessed (sale history not on this layer).
+- Travis: gis.traviscountytx.gov TCAD Parcels — py_owner_name, legal_desc, market/appraised/assessed, deed_date/deed_num.
+
+### Premium / scoring
+No formula change.
