@@ -3,10 +3,11 @@
 **Source of truth for Justin’s standing asks.**  
 When Justin adds work by voice or text, **append it here** immediately. Agents work **down this list in order** without waiting for him to stay on a call or keep the app open. Closing Cursor / ending a call must **not** abandon queued items.
 
-**Detached persistence (all items, including sold-history):**
+**Detached persistence (all items — including #4 sold-history and #8–#10 stamps / share link / print-PDF):**
 - This file is committed/pushed on the working branch and mirrored to `/cursor/stores/self/justin-task-queue/TASK-QUEUE.md`.
 - Cursor once-timer `real-estate-plan-auto-advance` (60s) + plan-runner wake keep draining the queue after logout/call idle.
 - Items stay `pending`/`in_progress` until done — never session-tied; never drop because the app or call closed.
+- Items **8, 9, and 10** use the **same no-idle rule** as Claude chat and sold-history: anchored to run to completion independently if Justin closes the app or the call ends.
 
 **Standing rule — roadblocks (applies to every queue item, including Claude chat and tax auto-pull):**
 1. When any task hits a roadblock, **keep trying repeatedly** to find a workaround (alternate public source, adapter pattern, timeout/fallback path, config tweak, etc.).
@@ -51,6 +52,9 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 | 5 | pending | **Caching layer for repeat address searches** | Cache county tax, ownership, and sale-history results so the same property is not re-queried on every search — save API calls and county lookup volume. Invalidate/refresh on a sensible TTL so auto-update still lands. |
 | 6 | pending | **Fallback handling for poor/missing county online records** | Detect when a jurisdiction’s data is incomplete, poorly formatted, or unavailable; surface a **clear message** in the UI instead of failing silently. Pair with item 3 disclose-when-missing and item 4 sale-history gaps. |
 | 7 | in_progress | **Usability pass for realtors, buyers, and sellers** | Make the app very user-friendly for that audience. **Full authority** to restructure layout and presentation using information the app **already has** — no new data sources required; better organization and display only. **Landed:** strip + unlocked brief reorder — **#1 Property Tax And IMAP**, then Property History / home price / insurance / mortgage / closing / utilities / 1031; **flood, elevation, evac, surge, multi-hazard at bottom**. |
+| 8 | pending | **Source + last-updated stamp on every data field** | **Anchored detached** (same no-idle wake as chat/sold-history). Show which **county source** each record came from and **when it was last refreshed** — county data freshness varies. Apply across tax/ownership/sale/flood fields as available. |
+| 9 | pending | **Shareable brief link** | **Anchored detached.** Generate a clean, client-facing URL for a **single property’s page** that a realtor can text or email without exposing the rest of the app. |
+| 10 | pending | **One-tap print / PDF export** | **Anchored detached.** One-tap print or PDF export of the **full property dossier** for listing packets. |
 
 ---
 
@@ -66,3 +70,5 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-09** — Item 7: tab/section order — tax+property first (#1 Property Tax And IMAP); flood/storm/evac/multi-hazard moved to bottom.
 - **2026-12-09** — Standing data-source rule for tax/property/sale history: **EXCLUDE** all MLS (comps, listing history, DOM, agent remarks, price-change timelines / iRealist). **INCLUDE** public county recorder+assessor: current/past owners, full transfer history w/ dates+amounts, tax payments, legal description, tax ID, assessed values, and any other public county fields nationwide. Updated items 3–4.
 - **2026-12-09** — Justin mandate on items 3–4: exhaust every public-record avenue (assessor, recorder, GIS, other public sources) nationwide so all records pop with no snags/gaps; thoroughness beats speed; no MLS; roadblock rule (retry → document dead ends → advance). Item 3 notes updated in place.
+- **2026-12-09** — Appended items 8–10: source/last-updated stamps on every field; shareable client-facing brief URL; one-tap print/PDF dossier export.
+- **2026-12-09** — Anchored items 8–10 with the same no-idle detached persistence + auto-advance wake as other queue items (survive app/call close).

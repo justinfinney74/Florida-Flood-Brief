@@ -1,0 +1,88 @@
+/**
+ * Exhaust common public PA / recorder GIS attribute names for owner + legal
+ * description (TASK-QUEUE #3 Justin mandate). No MLS fields.
+ */
+
+import { readAttr } from "./arcgis";
+
+const OWNER_KEYS = [
+  "OWNER",
+  "OWNER_NAME",
+  "OWNERNAME",
+  "OWN_NAME",
+  "OWNERNME",
+  "OwnerName",
+  "owner_name",
+  "OWN1",
+  "OWNER1",
+  "PRIMARY_OWNER",
+  "TAXPAYER",
+  "TAX_PAYER",
+  "GRANTEE",
+  "D_OWNER",
+  "OWN_NAME1",
+  "NAM",
+  "NAME",
+  "OWNERNME1",
+  "Owner",
+  "MAIL_NAME",
+  "MAILNAME",
+] as const;
+
+const LEGAL_KEYS = [
+  "LEGAL",
+  "LEGAL_DESC",
+  "LEGALDESC",
+  "LEGAL_DESCRIPTION",
+  "LegalDescription",
+  "legal_description",
+  "LEGAL1",
+  "LEGAL2",
+  "DESLEGAL",
+  "PROP_DESC",
+  "PROPERTY_DESCRIPTION",
+  "PARCEL_DESC",
+  "DESC_",
+  "DESCRIPTION",
+  "SITUS_LEGAL",
+  "Legal",
+] as const;
+
+function asCleanString(v: unknown): string | null {
+  if (v == null) return null;
+  const s = String(v).replace(/\s+/g, " ").trim();
+  if (!s || s === "null" || s === "undefined" || s === "N/A" || s === "NA") {
+    return null;
+  }
+  return s;
+}
+
+/** Try many public GIS owner field names; join OWNER1+OWNER2 when present. */
+export function pickOwnerName(attrs: Record<string, unknown> | null | undefined): string | null {
+  if (!attrs) return null;
+  for (const key of OWNER_KEYS) {
+    const v = asCleanString(readAttr(attrs, key));
+    if (v && v.length >= 2 && !/^\d+$/.test(v)) return v;
+  }
+  const o1 = asCleanString(readAttr(attrs, "OWNER1") ?? readAttr(attrs, "OWN1"));
+  const o2 = asCleanString(readAttr(attrs, "OWNER2") ?? readAttr(attrs, "OWN2"));
+  if (o1 && o2) return `${o1}; ${o2}`;
+  if (o1) return o1;
+  return null;
+}
+
+/** Try many public GIS legal-description field names; concat LEGAL1+LEGAL2. */
+export function pickLegalDescription(
+  attrs: Record<string, unknown> | null | undefined,
+): string | null {
+  if (!attrs) return null;
+  for (const key of LEGAL_KEYS) {
+    const v = asCleanString(readAttr(attrs, key));
+    if (v && v.length >= 4) return v;
+  }
+  const parts = ["LEGAL1", "LEGAL2", "LEGAL3", "LEGAL4"]
+    .map((k) => asCleanString(readAttr(attrs, k)))
+    .filter(Boolean) as string[];
+  if (parts.length) return parts.join(" ");
+  return null;
+}
