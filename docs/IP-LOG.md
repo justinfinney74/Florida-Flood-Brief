@@ -3082,3 +3082,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Adams County CO Property_Sales deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAdamsCo` (Parcels owner/legal + Property_Sales salep/saledt multi-sale) |
+
+### Data-sourcing methods
+- Adams Parcels FeatureServer/0 — owner/legal/situs (no assessed values on extract).
+- Adams Property_Sales table — salep/saledt/grantor/grantee by parcelnb (#4 sold-history deepen).
+
+### Premium / scoring
+No formula change.

@@ -4337,6 +4337,226 @@ async function lookupPuebloCo(
   }
 }
 
+/** Adams County CO — parcels (owner/legal) + Property_Sales table (salep/saledt). */
+const ADAMS_CO_PARCELS_URL =
+  "https://services3.arcgis.com/4PNQOtAivErR7nbT/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const ADAMS_CO_SALES_URL =
+  "https://services3.arcgis.com/4PNQOtAivErR7nbT/arcgis/rest/services/Property_Sales/FeatureServer/0/query";
+const ADAMS_CO_PARCEL_FIELDS =
+  "PARCELNB,PIN,CONCATADDR1,STREETNO,STREETNAME,LOCCITY,LOCZIP,OWNERNAMEFULL,OWNERNAME1,LEGAL";
+const ADAMS_CO_SALE_FIELDS =
+  "parcelnb,saledt,salep,grantor,grantee,deedtype,recptno,book,page";
+
+function adamsCoDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryAdamsCoParcelByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `STREETNO='${parts.num}' AND UPPER(STREETNAME) LIKE '%${stem}%'`;
+  const url = new URL(ADAMS_CO_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ADAMS_CO_PARCEL_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function queryAdamsCoSalesByParcel(
+  parcelNb: string,
+): Promise<
+  Array<{
+    id: string;
+    dateLabel: string | null;
+    amountUsd: number | null;
+    grantor: string | null;
+    grantee: string | null;
+    deedRef: string | null;
+    source: string;
+  }>
+> {
+  const safe = parcelNb.replace(/'/g, "''");
+  const url = new URL(ADAMS_CO_SALES_URL);
+  url.searchParams.set("where", `parcelnb='${safe}'`);
+  url.searchParams.set("outFields", ADAMS_CO_SALE_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "saledt DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return [];
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  const out: Array<{
+    id: string;
+    dateLabel: string | null;
+    amountUsd: number | null;
+    grantor: string | null;
+    grantee: string | null;
+    deedRef: string | null;
+    source: string;
+  }> = [];
+  for (const [idx, f] of (json.features ?? []).entries()) {
+    const a = f.attributes ?? {};
+    const amount = num(readAttr(a, "salep"));
+    const dateLabel = adamsCoDate(readAttr(a, "saledt"));
+    if ((amount == null || amount <= 0) && !dateLabel) continue;
+    const grantor = readAttr(a, "grantor");
+    const grantee = readAttr(a, "grantee");
+    const deed = readAttr(a, "deedtype");
+    const recpt = readAttr(a, "recptno");
+    out.push({
+      id: `adams-sale-${idx + 1}`,
+      dateLabel,
+      amountUsd: amount != null && amount > 0 ? Math.round(amount) : null,
+      grantor: grantor != null ? String(grantor) : null,
+      grantee: grantee != null ? String(grantee) : null,
+      deedRef:
+        deed != null || recpt != null
+          ? `${deed != null ? String(deed) : "DOC"} ${recpt != null ? String(recpt) : ""}`.trim()
+          : null,
+      source: "Adams County Property_Sales salep/saledt",
+    });
+  }
+  return out;
+}
+
+async function lookupAdamsCo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Adams County CO Parcels + Property_Sales";
+  try {
+    const attrs =
+      (await queryAdamsCoParcelByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ADAMS_CO_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Adams County parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PARCELNB") ?? readAttr(attrs, "PIN");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      readAttr(attrs, "OWNERNAMEFULL") ||
+      readAttr(attrs, "OWNERNAME1");
+    const situs =
+      readAttr(attrs, "CONCATADDR1") ||
+      [
+        readAttr(attrs, "STREETNO"),
+        readAttr(attrs, "STREETNAME"),
+        readAttr(attrs, "LOCCITY"),
+        readAttr(attrs, "LOCZIP"),
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .map(String)
+        .join(" ");
+    const legal = pickLegalDescription(attrs) || readAttr(attrs, "LEGAL");
+    const sales = parcelIdStr
+      ? await queryAdamsCoSalesByParcel(parcelIdStr)
+      : [];
+    const last = sales[0];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Adams",
+        regionCode: "CO",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs).trim() : null,
+        assessedUsd: null,
+        taxableUsd: null,
+        marketOrJustUsd: null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: null,
+            taxableUsd: null,
+            marketOrJustUsd: null,
+            taxAmountUsd: null,
+            note:
+              "Adams County public Parcels layer publishes owner/legal/situs but not assessed values on this extract — sale history from Property_Sales when available. Confirm values with the Adams County Assessor.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: last?.amountUsd ?? null,
+        lastSaleDate: last?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.adcogov.org/assessor",
+        imapLabel: "Adams County Assessor",
+        method:
+          "Address/point on Adams Parcels for owner/legal; Property_Sales table by parcelnb for multi-sale deepen (salep/saledt).",
+        disclaimer:
+          "Adams County sale records are for public-record education — not a listing price, appraisal quote, or insurance quote. Assessed values are not on this public parcel extract; confirm with the county assessor.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: legal != null ? String(legal) : null,
+        ownershipHistory: sales.length
+          ? sales
+          : owner != null
+            ? [
+                {
+                  id: "adams-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: String(owner),
+                  deedRef: null,
+                  source: "Adams OWNERNAMEFULL",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Adams County parcel request failed",
+    };
+  }
+}
+
 /** Jefferson County CO (Jeffco) Parcel — TOTACTVAL + up to 4 SLSAMT/SLSDT slots. */
 const JEFFCO_CO_PARCELS_URL =
   "https://services1.arcgis.com/aZEZgA7GEh819dvL/arcgis/rest/services/Parcel/FeatureServer/21/query";
@@ -32059,6 +32279,32 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("BOULDER")));
   if (jeffcoCoHint) {
     return lookupJeffcoCo(input.lat, input.lng, input.address);
+  }
+
+  const adamsCoHint =
+    input.regionCode === "CO" &&
+    (county.includes("ADAMS") ||
+      addr.includes("THORNTON") ||
+      addr.includes("WESTMINSTER") ||
+      addr.includes("BRIGHTON") ||
+      addr.includes("COMMERCE CITY") ||
+      addr.includes("NORTHGLENN") ||
+      addr.includes("FEDERAL HEIGHTS") ||
+      addr.includes("STRASBURG") ||
+      /\b8022[19]\b/.test(addr) ||
+      /\b8023[3]\b/.test(addr) ||
+      /\b8024[1]\b/.test(addr) ||
+      /\b8002[2]\b/.test(addr) ||
+      /\b8060[1]\b/.test(addr) ||
+      (input.lng >= -105.05 &&
+        input.lng <= -104.3 &&
+        input.lat >= 39.75 &&
+        input.lat <= 40.0 &&
+        !county.includes("DENVER") &&
+        !county.includes("JEFFERSON") &&
+        !county.includes("BOULDER")));
+  if (adamsCoHint) {
+    return lookupAdamsCo(input.lat, input.lng, input.address);
   }
 
   const kingHint =
