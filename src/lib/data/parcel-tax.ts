@@ -115,10 +115,42 @@ async function lookupSarasota(
         note: "Current roll fields from ParcelHosted (multi-year history not on this layer).",
       },
     ];
+    const owner = pickOwnerName(attrs);
+    const localDeedRef =
+      deedBook || deedPage
+        ? `OR ${deedBook != null ? String(deedBook) : "—"}/${deedPage != null ? String(deedPage) : "—"}`
+        : null;
+    const localTransfer =
+      saleAmt || lastSaleDate
+        ? [
+            {
+              id: "sarasota-last-sale",
+              dateLabel: lastSaleDate,
+              amountUsd: saleAmt && saleAmt > 0 ? saleAmt : null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef: localDeedRef,
+              source: "Sarasota ParcelHosted SALE_AMT/SALE_DATE/OR_BOOK/OR_PAGE",
+            },
+          ]
+        : [];
+    const flSalesAttrs = await queryFlParcelsSalesByCounty(
+      "Sarasota",
+      address,
+      lat,
+      lng,
+    );
+    const flSales = flSalesAttrs
+      ? fdorSaleSlots(flSalesAttrs, "Sarasota FL_Parcels SALE_PRC1/2 / OR_BOOK")
+      : [];
+    const sales = flSales.length ? flSales : localTransfer;
+    const latest = sales[0] ?? null;
 
     return {
       status: "ok",
-      source,
+      source: flSales.length
+        ? "Sarasota ParcelHosted + FL_Parcels sale slots (public)"
+        : source,
       data: {
         county: "Sarasota",
         regionCode: "FL",
@@ -140,52 +172,23 @@ async function lookupSarasota(
         })(),
         yearBuilt: yrbl && yrbl > 1800 ? yrbl : null,
         livingAreaSqft: living && living > 0 ? living : null,
-        lastSalePriceUsd: saleAmt && saleAmt > 0 ? saleAmt : null,
-        lastSaleDate,
+        lastSalePriceUsd:
+          latest?.amountUsd ?? (saleAmt && saleAmt > 0 ? saleAmt : null),
+        lastSaleDate: latest?.dateLabel ?? lastSaleDate,
         deedBook: deedBook != null ? String(deedBook) : null,
         deedPage: deedPage != null ? String(deedPage) : null,
         imapUrl: hyperlink != null ? String(hyperlink) : null,
         imapLabel: "Sarasota County Property Appraiser parcel card",
         method:
-          "Point/address query against Sarasota ParcelHosted FeatureServer (JUST/ASSD/TXBL + HYPERLINK).",
+          "Sarasota ParcelHosted for JUST/ASSD/TXBL; FL_Parcels SALE_PRC1/2 multi-sale deepen by CountyName=Sarasota.",
         disclaimer:
-          "Public appraisal roll — not a tax bill. Annual tax due is set by the tax collector using millage and exemptions; amount not published on this GIS layer. Last sale belongs in Property history when present.",
-        ownerName: pickOwnerName(attrs),
-        legalDescription: pickLegalDescription(attrs),
-        ownershipHistory:
-          saleAmt || lastSaleDate
-            ? [
-                {
-                  id: "sarasota-last-sale",
-                  dateLabel: lastSaleDate,
-                  amountUsd: saleAmt && saleAmt > 0 ? saleAmt : null,
-                  grantor: null,
-                  grantee: pickOwnerName(attrs),
-                  deedRef:
-                    deedBook || deedPage
-                      ? `OR ${deedBook != null ? String(deedBook) : "—"}/${deedPage != null ? String(deedPage) : "—"}`
-                      : null,
-                  source: "Sarasota ParcelHosted SALE_AMT/SALE_DATE/OR_BOOK/OR_PAGE",
-                },
-              ]
-            : [],
-        priorSaleHistory:
-          saleAmt && saleAmt > 0
-            ? [
-                {
-                  id: "sarasota-prior-sale",
-                  dateLabel: lastSaleDate,
-                  amountUsd: saleAmt,
-                  grantor: null,
-                  grantee: null,
-                  deedRef:
-                    deedBook || deedPage
-                      ? `OR ${deedBook != null ? String(deedBook) : "—"}/${deedPage != null ? String(deedPage) : "—"}`
-                      : null,
-                  source: "Sarasota ParcelHosted sale fields",
-                },
-              ]
-            : [],
+          "Public appraisal roll — not a tax bill. Annual tax due is set by the tax collector using millage and exemptions; amount not published on this GIS layer. Sale slots from FL_Parcels when available.",
+        ownerName: owner,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (flSalesAttrs ? pickLegalDescription(flSalesAttrs) : null),
+        ownershipHistory: sales,
+        priorSaleHistory: sales,
       },
     };
   } catch (e) {
@@ -6178,23 +6181,36 @@ async function lookupOrangeFl(
       null;
     const saleDate = orangeFlSaleDate(readAttr(attrs, "SALE_DATE"));
     const sale = num(readAttr(attrs, "SALE_ADJ_VALUE"));
-    const transfer =
+    const localTransfer =
       owner || saleDate || (sale != null && sale > 0)
         ? [
             {
               id: "orange-fl-last-sale",
               dateLabel: saleDate,
               amountUsd: sale != null && sale > 0 ? sale : null,
-              grantor: null,
+              grantor: null as null,
               grantee: owner,
-              deedRef: null,
+              deedRef: null as null,
               source: "Orange County FL OCPA SALE_DATE / SALE_ADJ_VALUE",
             },
           ]
         : [];
+    const flSalesAttrs = await queryFlParcelsSalesByCounty(
+      "Orange",
+      address,
+      lat,
+      lng,
+    );
+    const flSales = flSalesAttrs
+      ? fdorSaleSlots(flSalesAttrs, "Orange FL_Parcels SALE_PRC1/2 / OR_BOOK")
+      : [];
+    const sales = flSales.length ? flSales : localTransfer;
+    const latest = sales[0] ?? null;
     return {
       status: "ok",
-      source,
+      source: flSales.length
+        ? "Orange County FL OCPA + FL_Parcels sale slots (public)"
+        : source,
       data: {
         county: "Orange",
         regionCode: "FL",
@@ -6234,8 +6250,9 @@ async function lookupOrangeFl(
               : null,
         yearBuilt: null,
         livingAreaSqft: null,
-        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
-        lastSaleDate: saleDate,
+        lastSalePriceUsd:
+          latest?.amountUsd ?? (sale != null && sale > 0 ? sale : null),
+        lastSaleDate: latest?.dateLabel ?? saleDate,
         deedBook: null,
         deedPage: null,
         imapUrl: parcelId
@@ -6245,13 +6262,29 @@ async function lookupOrangeFl(
           ? `Orange County Property Appraiser (parcel ${parcelId})`
           : "Orange County FL Property Appraiser",
         method:
-          "Address (SITUS) then point query on vgispublic.ocpafl.org DYNAMIC/Dynamic_Parcels (owner, LAND_MKT/BLDG_MKT, TAXES, last sale).",
+          "OCPA Dynamic_Parcels for owner/values/tax; FL_Parcels SALE_PRC1/2 multi-sale deepen by CountyName=Orange.",
         disclaimer:
-          "Orange County FL OCPA values and last-sale fields are educational public records — not a tax bill or listing price. Confirm on OCPA. Multi-sale All Sales layer also used in sold-history discovery.",
+          "Orange County FL OCPA values and FL_Parcels sale slots are educational public records — not a tax bill or listing price. Confirm on OCPA.",
         ownerName: owner,
-        legalDescription: pickLegalDescription(attrs),
-        ownershipHistory: transfer,
-        priorSaleHistory: transfer,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (flSalesAttrs ? pickLegalDescription(flSalesAttrs) : null),
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "orange-fl-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Orange County FL OCPA NAME1/2",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
         taxPaymentHistory:
           taxes != null && taxes > 0
             ? [
@@ -6265,7 +6298,9 @@ async function lookupOrangeFl(
                 },
               ]
             : [],
-        sourceLabel: source,
+        sourceLabel: flSales.length
+          ? "Orange County FL OCPA + FL_Parcels sale slots (public)"
+          : source,
         fetchedAt: new Date().toISOString(),
       },
     };
@@ -12882,6 +12917,28 @@ async function lookupHillTxCad(
     source: "Hill CAD WebService (TX)",
     imapUrl: "https://www.hillcad.org/",
     imapLabel: "Hill Central Appraisal District",
+  });
+}
+
+async function lookupBrazosTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Brazos",
+    queryUrl:
+      "https://services5.arcgis.com/ZgRzAvgtfHgf0HWs/arcgis/rest/services/BrazosCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Brazos CAD WebService (TX)",
+    imapUrl: "https://www.brazoscad.org/",
+    imapLabel: "Brazos Central Appraisal District",
   });
 }
 
@@ -20403,10 +20460,39 @@ async function lookupManatee(
       }
     }
     const latestBill = taxBills[0] ?? null;
+    const owner = pickOwnerName(attrs);
+    const saleDateLabel = saleDate != null ? String(saleDate) : null;
+    const localTransfer =
+      sale || saleDate || owner
+        ? [
+            {
+              id: "manatee-last-sale",
+              dateLabel: saleDateLabel,
+              amountUsd: sale && sale > 100 ? sale : null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef: null as null,
+              source: "Manatee County PA GIS (OWNER / SALEPRICE / SALEDATE)",
+            },
+          ]
+        : [];
+    const flSalesAttrs = await queryFlParcelsSalesByCounty(
+      "Manatee",
+      address,
+      lat,
+      lng,
+    );
+    const flSales = flSalesAttrs
+      ? fdorSaleSlots(flSalesAttrs, "Manatee FL_Parcels SALE_PRC1/2 / OR_BOOK")
+      : [];
+    const sales = flSales.length ? flSales : localTransfer;
+    const latest = sales[0] ?? null;
 
     return {
       status: "ok",
-      source,
+      source: flSales.length
+        ? "Manatee PA GIS + Tax Collector + FL_Parcels sale slots (public)"
+        : source,
       data: {
         county: "Manatee",
         regionCode: "FL",
@@ -20447,8 +20533,9 @@ async function lookupManatee(
         landUse,
         yearBuilt: null,
         livingAreaSqft: null,
-        lastSalePriceUsd: sale && sale > 100 ? sale : null,
-        lastSaleDate: saleDate != null ? String(saleDate) : null,
+        lastSalePriceUsd:
+          latest?.amountUsd ?? (sale && sale > 100 ? sale : null),
+        lastSaleDate: latest?.dateLabel ?? saleDateLabel,
         deedBook: null,
         deedPage: null,
         imapUrl: parcelIdStr
@@ -20456,40 +20543,16 @@ async function lookupManatee(
           : "https://www.manateepao.gov/",
         imapLabel: "Manatee County Property Appraiser",
         method: latestBill
-          ? "PA GIS parcel (PRIMARY_ADDRESS / JUSTVAL) plus Manatee Tax Collector property-id search for annual tax bill (Amount Paid + Due)."
-          : "Address then point query on Manatee open General FeatureServer parcels (PRIMARY_ADDRESS / JUSTVAL). Tax bill lookup against the Tax Collector returned no published amount.",
+          ? "PA GIS parcel (PRIMARY_ADDRESS / JUSTVAL) plus Manatee Tax Collector bill; FL_Parcels SALE_PRC1/2 multi-sale deepen."
+          : "Manatee open parcels (PRIMARY_ADDRESS / JUSTVAL); FL_Parcels SALE_PRC1/2 multi-sale deepen by CountyName=Manatee.",
         disclaimer:
           "Manatee JUSTVAL is assessed just value — not a listing price or appraisal. Tax amounts come from the Manatee County Tax Collector when published and are educational, not a payoff quote. Confirm with the Property Appraiser / Tax Collector.",
-        ownerName: pickOwnerName(attrs),
-        legalDescription: pickLegalDescription(attrs),
-        ownershipHistory:
-          sale || saleDate || pickOwnerName(attrs)
-            ? [
-                {
-                  id: "manatee-last-sale",
-                  dateLabel: saleDate != null ? String(saleDate) : null,
-                  amountUsd: sale && sale > 100 ? sale : null,
-                  grantor: null,
-                  grantee: pickOwnerName(attrs),
-                  deedRef: null,
-                  source: "Manatee County PA GIS (OWNER / SALEPRICE / SALEDATE)",
-                },
-              ]
-            : [],
-        priorSaleHistory:
-          sale && sale > 100
-            ? [
-                {
-                  id: "manatee-prior-sale",
-                  dateLabel: saleDate != null ? String(saleDate) : null,
-                  amountUsd: sale,
-                  grantor: null,
-                  grantee: pickOwnerName(attrs),
-                  deedRef: null,
-                  source: "Manatee County PA GIS sale fields",
-                },
-              ]
-            : [],
+        ownerName: owner,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (flSalesAttrs ? pickLegalDescription(flSalesAttrs) : null),
+        ownershipHistory: sales,
+        priorSaleHistory: sales,
       },
     };
   } catch (e) {
@@ -22782,6 +22845,19 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 32.2);
     if (hillTxHint) {
       return lookupHillTxCad(input.lat, input.lng, input.address);
+    }
+    const brazosTxHint =
+      county.includes("BRAZOS") ||
+      addr.includes("COLLEGE STATION") ||
+      (addr.includes("BRYAN") && /\bTX\b/.test(addr)) ||
+      /\b7780[1-8]\b/.test(addr) ||
+      /\b7784[0-5]\b/.test(addr) ||
+      (input.lng >= -96.55 &&
+        input.lng <= -96.2 &&
+        input.lat >= 30.45 &&
+        input.lat <= 30.8);
+    if (brazosTxHint) {
+      return lookupBrazosTxCad(input.lat, input.lng, input.address);
     }
   }
 

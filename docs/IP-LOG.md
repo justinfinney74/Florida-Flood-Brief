@@ -2673,3 +2673,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Brazos CAD + Sarasota/Manatee/Orange FL multi-sale
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBrazosTxCad` + TX routing; Sarasota/Manatee/Orange `queryFlParcelsSalesByCounty` SALE_PRC deepen |
+
+### Data-sourcing methods
+- BrazosCADWebService (~78k): market + Deed_Date (Bryan / College Station).
+- Sarasota ParcelHosted / Manatee PA GIS / Orange OCPA values retained; FL_Parcels SALE_PRC1/2 multi-sale by CountyName when available.
+
+### Premium / scoring
+No formula change.
