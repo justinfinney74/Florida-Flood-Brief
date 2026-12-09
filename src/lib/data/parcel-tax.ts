@@ -7208,6 +7208,411 @@ async function lookupFortBendTx(
 }
 
 
+
+/** Alachua / Gainesville parcels with just value + sale (city layer) and ACPA countywide owner fallback. */
+const GAINESVILLE_PARCELS_URL =
+  "https://services2.arcgis.com/Zzhtlau4ccHkQgTu/arcgis/rest/services/Gainesville_Parcels_35/FeatureServer/0/query";
+const GAINESVILLE_OUT_FIELDS =
+  "parcel,Address1,Address2,firstName1,JustValue,ImpValue,TaxAmount,TaxYear,SaleDate,SaleAmount";
+const ACPA_PARCELS_URL =
+  "https://services.arcgis.com/cNo3jpluyt69V8Ek/arcgis/rest/services/PublicParcel/FeatureServer/0/query";
+const ACPA_OUT_FIELDS =
+  "Name,Prop_ID,Owner_Mail_Name,FULLADDR,INC_MUNI,POST_CODE,StatedArea";
+
+function alachuaSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    if (raw < Date.UTC(1950, 0, 1)) return null;
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryGainesvilleByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(Address1) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(GAINESVILLE_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", GAINESVILLE_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "JustValue DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function queryAcpaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(FULLADDR) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(ACPA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ACPA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupAlachuaFl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const sourceGnv = "Gainesville / Alachua parcels (JustValue + sale)";
+  const sourceAcpa = "Alachua County ACPA PublicParcel (owner/site)";
+  try {
+    const gnv =
+      (await queryGainesvilleByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GAINESVILLE_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (gnv && (num(readAttr(gnv, "JustValue")) || readAttr(gnv, "parcel"))) {
+      const market = num(readAttr(gnv, "JustValue"));
+      const impr = num(readAttr(gnv, "ImpValue"));
+      const taxAmt = num(readAttr(gnv, "TaxAmount"));
+      const year = num(readAttr(gnv, "TaxYear"));
+      const parcelId =
+        readAttr(gnv, "parcel") != null
+          ? String(readAttr(gnv, "parcel")).trim()
+          : null;
+      const situs =
+        readAttr(gnv, "Address1") != null
+          ? String(readAttr(gnv, "Address1")).replace(/\s+/g, " ").trim()
+          : null;
+      const owner =
+        pickOwnerName(gnv) ||
+        (readAttr(gnv, "firstName1") != null
+          ? String(readAttr(gnv, "firstName1")).trim()
+          : null);
+      const saleDate = alachuaSaleDate(readAttr(gnv, "SaleDate"));
+      const sale = num(readAttr(gnv, "SaleAmount"));
+      const transfer =
+        owner || saleDate || (sale != null && sale > 0)
+          ? [
+              {
+                id: "alachua-gnv-sale",
+                dateLabel: saleDate,
+                amountUsd: sale != null && sale > 0 ? sale : null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Gainesville_Parcels SaleDate / SaleAmount",
+              },
+            ]
+          : [];
+      return {
+        status: "ok",
+        source: sourceGnv,
+        data: {
+          county: "Alachua",
+          regionCode: "FL",
+          parcelId,
+          situsAddress: situs,
+          assessedUsd: market,
+          taxableUsd: null,
+          marketOrJustUsd: market,
+          taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+          taxAmountEstimated: false,
+          valuationYear: year && year > 1990 ? year : null,
+          history: [
+            {
+              year: year && year > 1990 ? year : null,
+              assessedUsd: market,
+              taxableUsd: null,
+              marketOrJustUsd: market,
+              taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+              note:
+                impr != null
+                  ? `Improvements $${impr.toLocaleString()} · just $${market?.toLocaleString() ?? "—"} (Gainesville JustValue).`
+                  : "Gainesville JustValue — educational, not a listing price.",
+            },
+          ],
+          acres: null,
+          landUse: null,
+          yearBuilt: null,
+          livingAreaSqft: null,
+          lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+          lastSaleDate: saleDate,
+          deedBook: null,
+          deedPage: null,
+          imapUrl: "https://www.acpafl.org/",
+          imapLabel: parcelId
+            ? `Alachua Property Appraiser (parcel ${parcelId})`
+            : "Alachua County Property Appraiser",
+          method:
+            "Address then point on Gainesville_Parcels_35 (just value, sale amount/date); ACPA used when city layer misses.",
+          disclaimer:
+            "Alachua/Gainesville parcel values and sale fields are educational public records — not a tax bill. Confirm on ACPA.",
+          ownerName: owner,
+          legalDescription: pickLegalDescription(gnv),
+          ownershipHistory: transfer,
+          priorSaleHistory: transfer,
+          taxPaymentHistory:
+            taxAmt != null && taxAmt > 0
+              ? [
+                  {
+                    id: "alachua-tax",
+                    year: year && year > 1990 ? year : null,
+                    amountUsd: taxAmt,
+                    status: "published",
+                    paidDateLabel: null,
+                    source: "Gainesville_Parcels TaxAmount",
+                  },
+                ]
+              : [],
+          sourceLabel: sourceGnv,
+          fetchedAt: new Date().toISOString(),
+        },
+      };
+    }
+
+    const acpa =
+      (await queryAcpaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(ACPA_PARCELS_URL, lat, lng));
+    if (!acpa) {
+      return {
+        status: "unavailable",
+        source: sourceAcpa,
+        note: "No Alachua County parcel matched this address/point.",
+      };
+    }
+    const parcelId =
+      readAttr(acpa, "Name") != null
+        ? String(readAttr(acpa, "Name")).trim()
+        : readAttr(acpa, "Prop_ID") != null
+          ? String(readAttr(acpa, "Prop_ID")).trim()
+          : null;
+    const situs =
+      readAttr(acpa, "FULLADDR") != null
+        ? String(readAttr(acpa, "FULLADDR")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner =
+      pickOwnerName(acpa) ||
+      (readAttr(acpa, "Owner_Mail_Name") != null
+        ? String(readAttr(acpa, "Owner_Mail_Name")).trim()
+        : null);
+    return {
+      status: "ok",
+      source: sourceAcpa,
+      data: {
+        county: "Alachua",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: null,
+        taxableUsd: null,
+        marketOrJustUsd: null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: null,
+            taxableUsd: null,
+            marketOrJustUsd: null,
+            taxAmountUsd: null,
+            note:
+              "ACPA PublicParcel publishes owner/site; just values not on this layer — confirm on ACPA.",
+          },
+        ],
+        acres: num(readAttr(acpa, "StatedArea")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.acpafl.org/",
+        imapLabel: parcelId
+          ? `Alachua Property Appraiser (parcel ${parcelId})`
+          : "Alachua County Property Appraiser",
+        method:
+          "Fallback address/point on ACPA PublicParcel (owner + FULLADDR) after Gainesville value layer miss.",
+        disclaimer:
+          "ACPA PublicParcel is an ownership/site sketch — certified values and sale history are on ACPA. Educational only.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: owner
+          ? [
+              {
+                id: "acpa-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "ACPA PublicParcel Owner_Mail_Name",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: sourceAcpa,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source: sourceGnv,
+      note: e instanceof Error ? e.message : "Alachua parcel request failed",
+    };
+  }
+}
+
+/** Montgomery County TX MCAD tax parcels (owner/legal/situs public view). */
+const MCAD_PARCELS_URL =
+  "https://services1.arcgis.com/PRoAPGnMSUqvTrzq/arcgis/rest/services/Tax_Parcel_view/FeatureServer/0/query";
+const MCAD_OUT_FIELDS =
+  "PIN,pid,ownerName,situs,legalDescription,imprvActualYearBuilt,imprvMainArea,stateCd,taxingUnits,pYear";
+
+async function queryMcadByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(situs) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(MCAD_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MCAD_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupMontgomeryTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Montgomery County MCAD Tax Parcel View (public)";
+  try {
+    const attrs =
+      (await queryMcadByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(MCAD_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Montgomery / MCAD parcel matched this address/point.",
+      };
+    }
+    const parcelId = (() => {
+      const p = readAttr(attrs, "PIN") ?? readAttr(attrs, "pid");
+      return p != null ? String(p).trim() : null;
+    })();
+    const situs =
+      readAttr(attrs, "situs") != null
+        ? String(readAttr(attrs, "situs")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner = pickOwnerName(attrs);
+    const legal = pickLegalDescription(attrs);
+    const yearBuilt = num(readAttr(attrs, "imprvActualYearBuilt"));
+    const sqft = num(readAttr(attrs, "imprvMainArea"));
+    const year = num(readAttr(attrs, "pYear"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Montgomery",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: null,
+        taxableUsd: null,
+        marketOrJustUsd: null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year && year > 1990 ? year : null,
+        history: [
+          {
+            year: year && year > 1990 ? year : null,
+            assessedUsd: null,
+            taxableUsd: null,
+            marketOrJustUsd: null,
+            taxAmountUsd: null,
+            note:
+              "MCAD public Tax Parcel View publishes owner/legal/situs; certified market values not on this layer — confirm on MCAD.",
+          },
+        ],
+        acres: null,
+        landUse:
+          readAttr(attrs, "stateCd") != null
+            ? `State class ${String(readAttr(attrs, "stateCd"))}`
+            : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.mcad-tx.org/",
+        imapLabel: parcelId
+          ? `Montgomery CAD (PIN ${parcelId})`
+          : "Montgomery Central Appraisal District",
+        method:
+          "Address (situs) then point query on MCAD Tax_Parcel_view (owner, legal, situs, year built/sqft).",
+        disclaimer:
+          "MCAD Tax Parcel View is an ownership/legal sketch — certified values and sale history are on MCAD. Educational only.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: owner
+          ? [
+              {
+                id: "mcad-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "MCAD Tax_Parcel_view ownerName",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Montgomery MCAD request failed",
+    };
+  }
+}
+
+
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
 const LA_COUNTY_OUT_FIELDS =
@@ -13787,6 +14192,26 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMarionFl(input.lat, input.lng, input.address);
   }
 
+  const alachuaFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("ALACHUA") ||
+      addr.includes("GAINESVILLE") ||
+      addr.includes("NEWBERRY") ||
+      addr.includes("HIGH SPRINGS") ||
+      addr.includes("ALACHUA") ||
+      /\b3260[0-9]\b/.test(addr) ||
+      /\b3261[0-9]\b/.test(addr) ||
+      /\b3265[0-9]\b/.test(addr) ||
+      /\b3266[0-9]\b/.test(addr) ||
+      // Alachua County approx bbox
+      (input.lng >= -82.7 &&
+        input.lng <= -82.0 &&
+        input.lat >= 29.45 &&
+        input.lat <= 29.9));
+  if (alachuaFlHint) {
+    return lookupAlachuaFl(input.lat, input.lng, input.address);
+  }
+
   const miamiDadeHint =
     input.regionCode === "FL" &&
     (county.includes("MIAMI") ||
@@ -13930,6 +14355,22 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 29.75);
     if (fortBendHint) {
       return lookupFortBendTx(input.lat, input.lng, input.address);
+    }
+    const montgomeryTxHint =
+      county.includes("MONTGOMERY") ||
+      addr.includes("CONROE") ||
+      addr.includes("THE WOODLANDS") ||
+      addr.includes("WILLIS") ||
+      addr.includes("MAGNOLIA") ||
+      addr.includes("NEW CANEY") ||
+      /\b773[0-9]{2}\b/.test(addr) ||
+      // Montgomery County TX approx bbox (N of Houston)
+      (input.lng >= -95.85 &&
+        input.lng <= -95.15 &&
+        input.lat >= 30.05 &&
+        input.lat <= 30.55);
+    if (montgomeryTxHint) {
+      return lookupMontgomeryTx(input.lat, input.lng, input.address);
     }
   }
 

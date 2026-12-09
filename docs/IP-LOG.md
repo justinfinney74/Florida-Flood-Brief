@@ -2236,3 +2236,18 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Alachua FL + Montgomery TX MCAD adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAlachuaFl` (Gainesville_Parcels_35 then ACPA PublicParcel); `lookupMontgomeryTx` (MCAD Tax_Parcel_view) |
+| `src/lib/data/parcel-public-fields.ts` | `ownerName`, `Owner_Mail_Name`, `firstName1` keys |
+
+### Data-sourcing methods
+- Alachua: Gainesville public parcels for JustValue/ImpValue/SaleDate/SaleAmount; ACPA PublicParcel countywide owner/FULLADDR fallback when city layer misses.
+- Montgomery TX: MCAD Tax_Parcel_view — ownerName, situs, legalDescription (market values not published on this view; disclosed).
+
+### Premium / scoring
+No formula change.
