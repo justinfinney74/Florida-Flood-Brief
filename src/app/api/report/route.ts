@@ -194,13 +194,6 @@ export async function POST(req: Request) {
         elevationFt: report.preview.elevationFt,
         sfha: report.preview.sfha,
         regionCode: report.regionCode,
-        county:
-          report.parcelTax?.data?.county ??
-          report.hazards?.data?.county ??
-          null,
-        ownerName: report.parcelTax?.data?.ownerName ?? null,
-        parcelId: report.parcelTax?.data?.parcelId ?? null,
-        taxAmountUsd: report.parcelTax?.data?.taxAmountUsd ?? null,
         sourceNotes,
         unifiedSections,
         listingPriceUsd: report.listing?.data?.priceUsd ?? null,
