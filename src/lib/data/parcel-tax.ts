@@ -3348,6 +3348,9 @@ async function lookupFranklinOh(
 }
 
 const HENNEPIN_PARCELS_URL =
+  "https://gis.hennepin.us/arcgis/rest/services/HennepinData/LAND_PROPERTY/MapServer/1/query";
+/** Legacy Met Council extract — point fallback only if county layer misses. */
+const HENNEPIN_METC_PARCELS_URL =
   "https://arcgis.metc.state.mn.us/data1/rest/services/parcels/Parcels_2025/FeatureServer/3/query";
 
 async function queryHennepinByAddress(
@@ -3362,8 +3365,8 @@ async function queryHennepinByAddress(
   if (!street || street.length < 5) return null;
   const m = street.match(/^(\d+)\s+(?:([NSEW]|NE|NW|SE|SW)\s+)?(.+)$/i);
   if (!m) return null;
-  const num = Number(m[1]);
-  if (!Number.isFinite(num)) return null;
+  const houseNo = Number(m[1]);
+  if (!Number.isFinite(houseNo)) return null;
   const name = (m[3] ?? "")
     .toUpperCase()
     .replace(/\s+(STREET|ST|AVENUE|AVE|BOULEVARD|BLVD|ROAD|RD|DRIVE|DR|LANE|LN|COURT|CT|WAY|PLACE|PL|PARKWAY|PKWY)$/i, "")
@@ -3373,14 +3376,15 @@ async function queryHennepinByAddress(
   const url = new URL(HENNEPIN_PARCELS_URL);
   url.searchParams.set(
     "where",
-    `ANUMBER=${num} AND UPPER(ST_NAME) LIKE '%${safe}%'`,
+    `HOUSE_NO=${houseNo} AND UPPER(STREET_NM) LIKE '%${safe}%'`,
   );
   url.searchParams.set(
     "outFields",
-    "COUNTY_PIN,ANUMBER,ST_PRE_DIR,ST_NAME,ST_POS_TYP,CTU_NAME,ZIP,EMV_TOTAL,TAX_YEAR,SALE_VALUE,SALE_DATE,YEAR_BUILT,FIN_SQ_FT,ACRES_POLY,TOTAL_TAX,USECLASS1",
+    "PID,HOUSE_NO,STREET_NM,MUNIC_NM,ZIP_CD,OWNER_NM,TAXPAYER_NM,MKT_VAL_TOT,TAXABLE_VAL_TOT,TAX_TOT,SALE_DATE,SALE_PRICE,SALE_CODE_NAME,BUILD_YR,PARCEL_AREA,METES_BNDS1,METES_BNDS2,METES_BNDS3,METES_BNDS4,PR_TYP_NM1",
   );
   url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("resultRecordCount", "3");
+  url.searchParams.set("orderByFields", "MKT_VAL_TOT DESC");
   url.searchParams.set("f", "json");
   const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
   if (!res.ok) return null;
@@ -3398,7 +3402,20 @@ function formatEpochSaleDate(v: unknown): string | null {
       return null;
     }
   }
-  if (typeof v === "string" && v.trim()) return v.trim();
+  if (typeof v === "string" && v.trim()) {
+    const s = v.trim();
+    // Hennepin county layer uses YYYYMM
+    const ym = s.match(/^(\d{4})(\d{2})$/);
+    if (ym) {
+      const yyyy = Number(ym[1]);
+      const mm = Number(ym[2]);
+      if (yyyy >= 1950 && yyyy <= 2100 && mm >= 1 && mm <= 12) {
+        return `${yyyy}-${String(mm).padStart(2, "0")}-01`;
+      }
+    }
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    return s;
+  }
   return null;
 }
 
@@ -3407,11 +3424,20 @@ async function lookupHennepin(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Hennepin County parcels (Met Council Parcels_2025)";
+  const source = "Hennepin County LAND_PROPERTY parcels (gis.hennepin.us)";
   try {
     const attrs =
       (await queryHennepinByAddress(address)) ||
-      (await queryArcGisPoint<Record<string, unknown>>(HENNEPIN_PARCELS_URL, lat, lng));
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HENNEPIN_PARCELS_URL,
+        lat,
+        lng,
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HENNEPIN_METC_PARCELS_URL,
+        lat,
+        lng,
+      ));
     if (!attrs) {
       return {
         status: "unavailable",
@@ -3419,27 +3445,84 @@ async function lookupHennepin(
         note: "No Hennepin County parcel matched this address/point.",
       };
     }
-    const pin = readAttr(attrs, "COUNTY_PIN");
+    // County layer uses PID; Met Council fallback uses COUNTY_PIN / EMV_TOTAL.
+    const pin =
+      readAttr(attrs, "PID") ?? readAttr(attrs, "COUNTY_PIN");
     const parcelIdStr = pin != null ? String(pin).trim() : null;
-    const num = readAttr(attrs, "ANUMBER");
-    const pre = readAttr(attrs, "ST_PRE_DIR");
-    const stName = readAttr(attrs, "ST_NAME");
-    const stType = readAttr(attrs, "ST_POS_TYP");
-    const city = readAttr(attrs, "CTU_NAME");
-    const zip = readAttr(attrs, "ZIP");
-    const situs = [num, pre, stName, stType, city, zip]
-      .filter((x) => x != null && String(x).trim())
-      .map(String)
-      .join(" ");
-    const emv = numVal(readAttr(attrs, "EMV_TOTAL"));
-    const taxYear = numVal(readAttr(attrs, "TAX_YEAR"));
-    const sale = numVal(readAttr(attrs, "SALE_VALUE"));
+    const situs =
+      [
+        readAttr(attrs, "HOUSE_NO") ?? readAttr(attrs, "ANUMBER"),
+        readAttr(attrs, "STREET_NM") ??
+          [
+            readAttr(attrs, "ST_PRE_DIR"),
+            readAttr(attrs, "ST_NAME"),
+            readAttr(attrs, "ST_POS_TYP"),
+          ]
+            .filter((x) => x != null && String(x).trim())
+            .join(" "),
+        readAttr(attrs, "MUNIC_NM") ?? readAttr(attrs, "CTU_NAME"),
+        readAttr(attrs, "ZIP_CD") ?? readAttr(attrs, "ZIP"),
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).replace(/\s+/g, " ").trim())
+        .join(" ") || null;
+    const emv =
+      numVal(readAttr(attrs, "MKT_VAL_TOT")) ??
+      numVal(readAttr(attrs, "EMV_TOTAL"));
+    const taxable =
+      numVal(readAttr(attrs, "TAXABLE_VAL_TOT")) ?? emv;
+    const sale =
+      numVal(readAttr(attrs, "SALE_PRICE")) ??
+      numVal(readAttr(attrs, "SALE_VALUE"));
     const saleDate = formatEpochSaleDate(attrs.SALE_DATE);
-    const yearBuilt = numVal(readAttr(attrs, "YEAR_BUILT"));
+    const yearBuilt =
+      numVal(readAttr(attrs, "BUILD_YR")) ??
+      numVal(readAttr(attrs, "YEAR_BUILT"));
     const sqft = numVal(readAttr(attrs, "FIN_SQ_FT"));
-    const acres = numVal(readAttr(attrs, "ACRES_POLY"));
-    const taxAmt = numVal(readAttr(attrs, "TOTAL_TAX"));
-    const landUse = readAttr(attrs, "USECLASS1");
+    const acres =
+      numVal(readAttr(attrs, "ACRES_POLY")) ??
+      (() => {
+        const area = numVal(readAttr(attrs, "PARCEL_AREA"));
+        return area != null && area > 0 ? area / 43560 : null;
+      })();
+    const taxAmt =
+      numVal(readAttr(attrs, "TAX_TOT")) ??
+      numVal(readAttr(attrs, "TOTAL_TAX"));
+    const landUse =
+      readAttr(attrs, "PR_TYP_NM1") ?? readAttr(attrs, "USECLASS1");
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "OWNER_NM") != null
+        ? String(readAttr(attrs, "OWNER_NM")).replace(/\s+/g, " ").trim()
+        : null) ||
+      (readAttr(attrs, "TAXPAYER_NM") != null
+        ? String(readAttr(attrs, "TAXPAYER_NM")).replace(/\s+/g, " ").trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      [1, 2, 3, 4]
+        .map((i) => readAttr(attrs, `METES_BNDS${i}`))
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const saleRow =
+      (sale != null && sale > 100) || saleDate
+        ? [
+            {
+              id: "hennepin-sale",
+              dateLabel: saleDate,
+              amountUsd: sale != null && sale > 100 ? sale : null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef: null as null,
+              source:
+                readAttr(attrs, "SALE_CODE_NAME") != null
+                  ? `Hennepin SALE_PRICE / SALE_DATE (${String(readAttr(attrs, "SALE_CODE_NAME")).trim()})`
+                  : "Hennepin SALE_PRICE / SALE_DATE",
+            },
+          ]
+        : [];
 
     return {
       status: "ok",
@@ -3448,28 +3531,28 @@ async function lookupHennepin(
         county: "Hennepin",
         regionCode: "MN",
         parcelId: parcelIdStr,
-        situsAddress: situs || null,
+        situsAddress: situs,
         assessedUsd: emv,
-        taxableUsd: emv,
+        taxableUsd: taxable,
         marketOrJustUsd: emv,
         taxAmountUsd: taxAmt,
         taxAmountEstimated: false,
-        valuationYear: taxYear != null ? Math.round(taxYear) : null,
+        valuationYear: null,
         history: [
           {
-            year: taxYear != null ? Math.round(taxYear) : null,
+            year: null,
             assessedUsd: emv,
-            taxableUsd: emv,
+            taxableUsd: taxable,
             marketOrJustUsd: emv,
             taxAmountUsd: taxAmt,
             note:
               emv != null
-                ? "Hennepin EMV_TOTAL (estimated market value) — educational Assessed Just Value headline; not a listing price."
-                : "Hennepin parcel matched; EMV_TOTAL unavailable on this feature.",
+                ? "Hennepin MKT_VAL_TOT / TAX_TOT — educational public tax records, not a listing price."
+                : "Hennepin parcel matched; market value unavailable on this feature.",
           },
         ],
         acres,
-        landUse: landUse != null ? String(landUse) : null,
+        landUse: landUse != null ? String(landUse).replace(/\s+/g, " ").trim() : null,
         yearBuilt: yearBuilt != null ? Math.round(yearBuilt) : null,
         livingAreaSqft: sqft && sqft > 0 ? sqft : null,
         lastSalePriceUsd: sale && sale > 100 ? sale : null,
@@ -3480,14 +3563,32 @@ async function lookupHennepin(
           ? `https://gis.hennepin.us/property/`
           : "https://gis.hennepin.us/property/",
         imapLabel: parcelIdStr
-          ? `Hennepin Property Map (PIN ${parcelIdStr})`
+          ? `Hennepin Property Map (PID ${parcelIdStr})`
           : "Hennepin County Property Map",
         method:
-          "Address then point query on Met Council Hennepin Parcels_2025 FeatureServer (EMV_TOTAL).",
+          "Address (HOUSE_NO + STREET_NM) then point on Hennepin LAND_PROPERTY County Parcels; Met Council Parcels_2025 point fallback.",
         disclaimer:
-          "Hennepin EMV_TOTAL is estimated market value for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with Hennepin County Property Tax.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+          "Hennepin market/taxable values and sale fields are educational public records — not a listing price or insurance quote. Confirm with Hennepin County Property Tax.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: saleRow.length
+          ? saleRow
+          : owner
+            ? [
+                {
+                  id: "hennepin-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Hennepin OWNER_NM / TAXPAYER_NM",
+                },
+              ]
+            : [],
+        priorSaleHistory: saleRow,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -3798,7 +3899,7 @@ async function queryWakeByAddress(
   );
   url.searchParams.set(
     "outFields",
-    "PIN_NUM,REID,SITE_ADDRESS,TOTAL_VALUE_ASSD,LAND_VAL,BLDG_VAL,TOTSALPRICE,SALE_DATE,YEAR_BUILT,HEATEDAREA,DEED_ACRES,DEED_BOOK,DEED_PAGE,CITY_DECODE,TYPE_USE_DECODE,LAND_CLASS_DECODE,TYPE_AND_USE,LAND_CLASS",
+    "PIN_NUM,REID,SITE_ADDRESS,OWNER,OWNERSHIP,TOTAL_VALUE_ASSD,LAND_VAL,BLDG_VAL,TOTSALPRICE,SALE_DATE,YEAR_BUILT,HEATEDAREA,DEED_ACRES,DEED_BOOK,DEED_PAGE,DEED_DATE,CITY_DECODE,TYPE_USE_DECODE,LAND_CLASS_DECODE,TYPE_AND_USE,LAND_CLASS",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "1");
@@ -3819,7 +3920,15 @@ function formatWakeSaleDate(v: unknown): string | null {
       return null;
     }
   }
-  if (typeof v === "string" && v.trim()) return v.trim();
+  if (typeof v === "string" && v.trim()) {
+    const s = v.trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (m) {
+      return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+    }
+    return s;
+  }
   return null;
 }
 
@@ -3996,8 +4105,63 @@ async function lookupMeckNc(
           "Address then point query on Mecklenburg TaxParcel_camadata FeatureServer (totmarkval/totalvalue → Assessed Just Value).",
         disclaimer:
           "Mecklenburg CAMA total/market values are for tax assessment — not a listing price, appraisal quote, or insurance quote. Confirm with the Mecklenburg County Assessor.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: (() => {
+          const owner = pickOwnerName(attrs);
+          const deedRef =
+            deedBook != null || deedPage != null
+              ? `OR ${deedBook != null ? String(deedBook) : "—"}/${deedPage != null ? String(deedPage) : "—"}`
+              : null;
+          if ((sale != null && sale > 100) || saleDate || deedRef) {
+            return [
+              {
+                id: "meck-sale",
+                dateLabel: saleDate,
+                amountUsd: sale != null && sale > 100 ? Math.round(sale) : null,
+                grantor: null,
+                grantee: owner,
+                deedRef,
+                source: "Mecklenburg saleprice / saledate / deed_book/page",
+              },
+            ];
+          }
+          return owner
+            ? [
+                {
+                  id: "meck-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Mecklenburg CAMA owner fields",
+                },
+              ]
+            : [];
+        })(),
+        priorSaleHistory: (() => {
+          const owner = pickOwnerName(attrs);
+          if ((sale != null && sale > 100) || saleDate) {
+            return [
+              {
+                id: "meck-prior-sale",
+                dateLabel: saleDate,
+                amountUsd: sale != null && sale > 100 ? Math.round(sale) : null,
+                grantor: null,
+                grantee: owner,
+                deedRef:
+                  deedBook != null || deedPage != null
+                    ? `OR ${deedBook != null ? String(deedBook) : "—"}/${deedPage != null ? String(deedPage) : "—"}`
+                    : null,
+                source: "Mecklenburg saleprice / saledate",
+              },
+            ];
+          }
+          return [];
+        })(),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -4035,12 +4199,40 @@ async function lookupWake(
     const situs = readAttr(attrs, "SITE_ADDRESS");
     const assessed = num(readAttr(attrs, "TOTAL_VALUE_ASSD"));
     const sale = num(readAttr(attrs, "TOTSALPRICE"));
-    const saleDate = formatWakeSaleDate(attrs.SALE_DATE);
+    const saleDate =
+      formatWakeSaleDate(attrs.SALE_DATE) ||
+      formatWakeSaleDate(attrs.DEED_DATE);
     const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
     const heated = num(readAttr(attrs, "HEATEDAREA"));
     const acres = num(readAttr(attrs, "DEED_ACRES"));
     const deedBook = readAttr(attrs, "DEED_BOOK");
     const deedPage = readAttr(attrs, "DEED_PAGE");
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "OWNER") != null
+        ? String(readAttr(attrs, "OWNER")).replace(/\s+/g, " ").trim()
+        : null) ||
+      (readAttr(attrs, "OWNERSHIP") != null
+        ? String(readAttr(attrs, "OWNERSHIP")).replace(/\s+/g, " ").trim()
+        : null);
+    const deedRef =
+      deedBook != null || deedPage != null
+        ? `OR ${deedBook != null ? String(deedBook).trim() : "—"}/${deedPage != null ? String(deedPage).trim() : "—"}`
+        : null;
+    const saleRow =
+      (sale != null && sale > 100) || saleDate || deedRef
+        ? [
+            {
+              id: "wake-sale",
+              dateLabel: saleDate,
+              amountUsd: sale != null && sale > 100 ? sale : null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef,
+              source: "Wake TOTSALPRICE / SALE_DATE / DEED_BOOK/PAGE",
+            },
+          ]
+        : [];
 
     return {
       status: "ok",
@@ -4091,11 +4283,29 @@ async function lookupWake(
           : "https://www.wake.gov/departments-government/tax-administration",
         imapLabel: "Wake County Real Estate / Tax Administration",
         method:
-          "Address then point query on Wake Property/Parcels MapServer (SITE_ADDRESS / TOTAL_VALUE_ASSD + LAND_CLASS_DECODE).",
+          "Address then point query on Wake Property/Parcels MapServer (OWNER, TOTAL_VALUE_ASSD, TOTSALPRICE/SALE_DATE, deed book/page).",
         disclaimer:
           "Wake TOTAL_VALUE_ASSD is county assessed value for tax purposes — not a listing price, appraisal, or insurance quote. Confirm with Wake County Tax Administration.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: saleRow.length
+          ? saleRow
+          : owner
+            ? [
+                {
+                  id: "wake-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef,
+                  source: "Wake OWNER / OWNERSHIP",
+                },
+              ]
+            : [],
+        priorSaleHistory: saleRow,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -10244,6 +10454,25 @@ async function lookupBrazoriaTx(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
+  // Prefer BrazoriaCADWebService (market + Deed_Date/Volume/Page). County maps
+  // Parcel Information lacks sale attrs; keep it as silent fallback via shared helper miss.
+  const cad = await lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Brazoria",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/BrazoriaCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Brazoria CAD WebService",
+    imapUrl: "https://www.brazoriacad.org/",
+    imapLabel: "Brazoria Central Appraisal District",
+  });
+  if (cad.status === "ok") return cad;
+
   const source =
     "Brazoria County Parcel Information (maps.brazoriacountytx.gov)";
   try {
@@ -10255,11 +10484,13 @@ async function lookupBrazoriaTx(
         lng,
       ));
     if (!attrs) {
-      return {
-        status: "unavailable",
-        source,
-        note: "No Brazoria County parcel matched this address/point.",
-      };
+      return cad.status === "unavailable"
+        ? cad
+        : {
+            status: "unavailable",
+            source,
+            note: "No Brazoria County parcel matched this address/point.",
+          };
     }
     // Point hits can return empty attribute shells — require owner or value.
     const market = num(readAttr(attrs, "appraised_val"));
@@ -10339,9 +10570,9 @@ async function lookupBrazoriaTx(
           ? `Brazoria CAD (prop ${parcelId})`
           : "Brazoria Central Appraisal District",
         method:
-          "Address (situs_num + situs_street) then point query on Brazoria Parcel Information (owner, legal, appraised_val).",
+          "CAD WebService preferred; fallback address/point on Brazoria Parcel Information (owner, legal, appraised_val).",
         disclaimer:
-          "Brazoria appraised values are educational public records — sale history is not published on this layer. Confirm on Brazoria CAD.",
+          "Brazoria values are educational public records. CAD layer supplies Deed_Date when available; confirm on Brazoria CAD.",
         ownerName: owner,
         legalDescription: legal,
         ownershipHistory: owner

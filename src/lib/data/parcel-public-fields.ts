@@ -44,6 +44,9 @@ const OWNER_KEYS = [
   "A2OWNAME",
   "NAMEREAL",
   "ownersname",
+  "OWNER_NM",
+  "TAXPAYER_NM",
+  "OWNERSHIP",
 ] as const;
 
 const LEGAL_KEYS = [

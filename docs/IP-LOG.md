@@ -2442,3 +2442,20 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Brazoria CAD deepen + Hennepin/Wake/Meck sale history
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Brazoria CAD WebService preferred + county maps fallback; Hennepin → `LAND_PROPERTY` County Parcels; Wake OWNER/sale arrays; Meck ownership/priorSaleHistory |
+| `src/lib/data/parcel-public-fields.ts` | OWNER_NM, TAXPAYER_NM, OWNERSHIP |
+
+### Data-sourcing methods
+- Brazoria: `BrazoriaCADWebService` file_as_name/market/Deed_Date; fallback maps.brazoriacountytx.gov Parcels.
+- Hennepin: gis.hennepin.us LAND_PROPERTY/1 — HOUSE_NO+STREET_NM, MKT_VAL_TOT, TAX_TOT, SALE_PRICE, SALE_DATE (YYYYMM), METES_BNDS*; Met Council point fallback.
+- Wake: OWNER/OWNERSHIP + TOTSALPRICE/SALE_DATE/DEED_* into ownershipHistory/priorSaleHistory.
+- Meck: existing CAMA saleprice/saledate now populate history arrays (host still 403-prone).
+
+### Premium / scoring
+No formula change.
