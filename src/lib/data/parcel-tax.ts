@@ -670,6 +670,7 @@ async function lookupGalvestonCity(
 
 const BEXAR_PARCELS_URL =
   "https://maps.bexar.org/arcgis/rest/services/Parcels/MapServer/0/query";
+/** Include Owner for taxes-tab current-owner / ownership history. */
 const BEXAR_OUT_FIELDS =
   "PropID,Situs,AcctNumb,TotVal,LandVal,ImprVal,YrBlt,Acres,PropUse,Owner";
 
@@ -777,8 +778,21 @@ async function lookupBexar(
           "Address then point query on maps.bexar.org Parcels MapServer (BCAD TotVal / LandVal / ImprVal).",
         disclaimer:
           "Bexar CAD appraisal sketch from county GIS export — not a tax bill. Confirm on BCAD for certified values.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: pickOwnerName(attrs)
+          ? [
+              {
+                id: "bexar-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: pickOwnerName(attrs),
+                deedRef: null,
+                source: "Bexar CAD Parcels Owner field (maps.bexar.org)",
+              },
+            ]
+          : [],
       },
     };
   } catch (e) {
