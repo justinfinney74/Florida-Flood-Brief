@@ -22597,6 +22597,286 @@ async function lookupBerksPa(
   }
 }
 
+/** Cumberland County PA Tax_Parcels — TOTAL_VAL + SALEPRICE/SALEDATE + TOTALTAX. */
+const CUMBERLAND_PA_PARCELS_URL =
+  "https://services1.arcgis.com/1Cfo0re3un0w6a30/arcgis/rest/services/Tax_Parcels/FeatureServer/0/query";
+const CUMBERLAND_PA_OUT_FIELDS =
+  "OWNER,SITUS,SITUS_ZIP,LAND_DESC,LAND_VAL,BLDG_VAL,TOTAL_VAL,SALEPRICE,SALEDATE,MUNI_NAME,TOTALTAX,DEEDED_AC,TAX_STAT";
+
+function cumberlandPaDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryCumberlandPaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITUS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(CUMBERLAND_PA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CUMBERLAND_PA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "TOTAL_VAL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupCumberlandPa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Cumberland County PA Tax Parcels";
+  try {
+    const attrs =
+      (await queryCumberlandPaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CUMBERLAND_PA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cumberland County PA parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TOTAL_VAL"));
+    const land = num(readAttr(attrs, "LAND_VAL"));
+    const bldg = num(readAttr(attrs, "BLDG_VAL"));
+    const taxAmt = num(readAttr(attrs, "TOTALTAX"));
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "OWNER");
+    const situs = readAttr(attrs, "SITUS");
+    const muni = readAttr(attrs, "MUNI_NAME");
+    const salePrice = num(readAttr(attrs, "SALEPRICE"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 1 ? Math.round(salePrice) : null;
+    const saleDate = cumberlandPaDate(readAttr(attrs, "SALEDATE"));
+    const acres = num(readAttr(attrs, "DEEDED_AC"));
+    const landDesc = readAttr(attrs, "LAND_DESC");
+    const ownershipHistory =
+      owner != null || lastSalePrice != null || saleDate != null
+        ? [
+            {
+              id: "cumberland-pa-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner != null ? String(owner).trim() : null,
+              deedRef: null,
+              source: "Cumberland SALEPRICE/SALEDATE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cumberland",
+        regionCode: "PA",
+        parcelId: null,
+        situsAddress:
+          [situs, muni]
+            .filter((x) => x != null && String(x).trim())
+            .map(String)
+            .join(", ") || null,
+        assessedUsd: market,
+        taxableUsd: market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: taxAmt != null && taxAmt > 0 ? Math.round(taxAmt) : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: market,
+            marketOrJustUsd: market,
+            taxAmountUsd: taxAmt != null && taxAmt > 0 ? Math.round(taxAmt) : null,
+            note:
+              market != null
+                ? `Cumberland TOTAL_VAL${land != null || bldg != null ? ` (land ${land ?? "—"} / bldg ${bldg ?? "—"})` : ""}${taxAmt != null && taxAmt > 0 ? `; TOTALTAX $${Math.round(taxAmt).toLocaleString("en-US")}` : ""} — educational Assessed Just Value; not a listing price.`
+                : "Cumberland parcel matched; values unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landDesc != null ? String(landDesc).trim() || null : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.cumberlandcountypa.gov/148/Assessment",
+        imapLabel: "Cumberland County Assessment",
+        method:
+          "Address/point on Cumberland Tax_Parcels — TOTAL_VAL + SALEPRICE/SALEDATE + TOTALTAX deepen.",
+        disclaimer:
+          "Cumberland County assessed values, taxes, and sale records are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with County Assessment.",
+        ownerName: owner != null ? String(owner).trim() : null,
+        legalDescription: landDesc != null ? String(landDesc).trim() || null : null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Cumberland PA parcel request failed",
+    };
+  }
+}
+
+/** Lehigh County PA LeCo_Parcels_2024 — TAXASMT + SPRICE. */
+const LEHIGH_PA_PARCELS_URL =
+  "https://services3.arcgis.com/eWJXbcaMRoaFxXQs/arcgis/rest/services/LeCo_Parcels_2024/FeatureServer/0/query";
+const LEHIGH_PA_OUT_FIELDS =
+  "ADDRESS,NAMOWN,TAXASMT,TAXAPR,SPRICE,USELAND,AD1OWN";
+
+async function queryLehighPaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(ADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(LEHIGH_PA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", LEHIGH_PA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "TAXASMT DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupLehighPa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lehigh County PA Parcels 2024";
+  try {
+    const attrs =
+      (await queryLehighPaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(LEHIGH_PA_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lehigh County PA parcel matched this address/point.",
+      };
+    }
+    const market =
+      num(readAttr(attrs, "TAXASMT")) ?? num(readAttr(attrs, "TAXAPR"));
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "NAMOWN");
+    const situs = readAttr(attrs, "ADDRESS");
+    const salePrice = num(readAttr(attrs, "SPRICE"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 1 ? Math.round(salePrice) : null;
+    const landUse = readAttr(attrs, "USELAND");
+    const ownershipHistory =
+      owner != null || lastSalePrice != null
+        ? [
+            {
+              id: "lehigh-pa-sale",
+              dateLabel: null,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner != null ? String(owner).trim() : null,
+              deedRef: null,
+              source: "Lehigh SPRICE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lehigh",
+        regionCode: "PA",
+        parcelId: null,
+        situsAddress: situs != null ? String(situs).trim() || null : null,
+        assessedUsd: market,
+        taxableUsd: market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "Lehigh TAXASMT — educational Assessed Just Value; sale date not on this extract."
+                : "Lehigh parcel matched; values unavailable.",
+          },
+        ],
+        acres: null,
+        landUse: landUse != null ? `Land use ${String(landUse)}` : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.lehighcounty.org/Departments/Assessment",
+        imapLabel: "Lehigh County Assessment",
+        method:
+          "Address/point on LeCo_Parcels_2024 — TAXASMT/TAXAPR + SPRICE deepen.",
+        disclaimer:
+          "Lehigh County assessed values and sale amounts are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with County Assessment.",
+        ownerName: owner != null ? String(owner).trim() : null,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.amountUsd != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Lehigh PA parcel request failed",
+    };
+  }
+}
+
 
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
@@ -34474,6 +34754,47 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("LANCASTER")));
   if (berksPaHint) {
     return lookupBerksPa(input.lat, input.lng, input.address);
+  }
+
+  const cumberlandPaHint =
+    input.regionCode === "PA" &&
+    (county.includes("CUMBERLAND") ||
+      addr.includes("CARLISLE") ||
+      addr.includes("MECHANICSBURG") ||
+      addr.includes("CAMP HILL") ||
+      addr.includes("ENOLA") ||
+      addr.includes("NEW CUMBERLAND") ||
+      /\b1701[0-9]\b/.test(addr) ||
+      /\b1705[0-9]\b/.test(addr) ||
+      /\b1707[0-9]\b/.test(addr) ||
+      (input.lng >= -77.55 &&
+        input.lng <= -76.95 &&
+        input.lat >= 40.05 &&
+        input.lat <= 40.35 &&
+        !county.includes("YORK") &&
+        !county.includes("DAUPHIN")));
+  if (cumberlandPaHint) {
+    return lookupCumberlandPa(input.lat, input.lng, input.address);
+  }
+
+  const lehighPaHint =
+    input.regionCode === "PA" &&
+    (county.includes("LEHIGH") ||
+      addr.includes("ALLENTOWN") ||
+      addr.includes("BETHLEHEM") ||
+      addr.includes("EMMAUS") ||
+      addr.includes("WHITEHALL") ||
+      /\b1810[0-9]\b/.test(addr) ||
+      /\b1801[5-9]\b/.test(addr) ||
+      /\b1805[2-5]\b/.test(addr) ||
+      (input.lng >= -75.75 &&
+        input.lng <= -75.35 &&
+        input.lat >= 40.45 &&
+        input.lat <= 40.75 &&
+        !county.includes("NORTHAMPTON") &&
+        !county.includes("BERKS")));
+  if (lehighPaHint) {
+    return lookupLehighPa(input.lat, input.lng, input.address);
   }
 
   const hamiltonOhHint =

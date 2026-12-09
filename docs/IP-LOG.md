@@ -3197,3 +3197,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Cumberland PA + Lehigh PA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCumberlandPa` TOTAL_VAL+SALEPRICE/TOTALTAX; `lookupLehighPa` TAXASMT+SPRICE |
+
+### Data-sourcing methods
+- Cumberland Tax_Parcels — TOTAL_VAL/LAND_VAL/BLDG_VAL + SALEPRICE/SALEDATE + TOTALTAX.
+- LeCo_Parcels_2024 — TAXASMT/TAXAPR + SPRICE (sale date not published; SPRICE≤1 treated as non-arm’s-length).
+
+### Premium / scoring
+No formula change.
