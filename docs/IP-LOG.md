@@ -2762,3 +2762,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — RGV CADs + Baltimore County MD
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWillacy`/`Starr`/`Zapata`/`Brooks` TxCad; `lookupBaltimoreCountyMd` (before MD iMAP) |
+
+### Data-sourcing methods
+- Willacy (~14k) / Starr (~41k) / Zapata (~13k) CAD WebServices — market + Deed_Date; Brooks (~6k) market present (Deed_Date sparse).
+- Baltimore County MD CleanedParcels (~363k): ST_NUM+STREETNAME → FULL_OWNER / TOTAL_VALU / PURCH_PRIC / FORMER_OWN / DEED_REF (preferred over statewide iMAP; ZIP 212xx left to city/iMAP to avoid City collision).
+
+### Premium / scoring
+No formula change.

@@ -1354,6 +1354,191 @@ async function queryPrinceGeorgesMdByAddress(
   return json.features?.[0]?.attributes ?? null;
 }
 
+/** Baltimore County MD CleanedParcels — owner/values/purchase + deed (prefer over statewide iMAP). */
+const BALTIMORE_COUNTY_MD_PARCELS_URL =
+  "https://services5.arcgis.com/njRHYVhl2CMXMsap/arcgis/rest/services/BaltimoreCountyParcels/FeatureServer/0/query";
+const BALTIMORE_COUNTY_MD_OUT_FIELDS =
+  "TAXPIN,FULL_OWNER,OWNER_NA1,OWNER_NA2,FORMER_OWN,PREMISE_AD,ST_NUM,STREETNAME,STREETTYPE,LAND_VALUE,IMPROV_VAL,TOTAL_VALU,PURCH_PRIC,DEED_REF,DESCRIPT1,DESCRIPT2,DESCRIPT3,YEAR_BUILT,STRCT_SQFT,LU_CODE,URL,LAND_AREA";
+
+async function queryBaltimoreCountyMdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `ST_NUM='${parts.num}' AND UPPER(STREETNAME) LIKE '%${stem}%'`;
+  const url = new URL(BALTIMORE_COUNTY_MD_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BALTIMORE_COUNTY_MD_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VALU DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupBaltimoreCountyMd(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Baltimore County MD CleanedParcels (TOTAL_VALU / PURCH_PRIC)";
+  try {
+    const attrs =
+      (await queryBaltimoreCountyMdByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BALTIMORE_COUNTY_MD_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Baltimore County MD parcel matched this address/point.",
+      };
+    }
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const impr = num(readAttr(attrs, "IMPROV_VAL"));
+    const total = num(readAttr(attrs, "TOTAL_VALU"));
+    const assessed =
+      total != null && total > 0
+        ? total
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const parcelId =
+      readAttr(attrs, "TAXPIN") != null
+        ? String(readAttr(attrs, "TAXPIN")).trim()
+        : null;
+    const situs =
+      readAttr(attrs, "PREMISE_AD") != null
+        ? `${String(readAttr(attrs, "PREMISE_AD")).replace(/\s+/g, " ").trim()}, MD`
+        : (() => {
+            const n = readAttr(attrs, "ST_NUM");
+            const st = readAttr(attrs, "STREETNAME");
+            if (n == null || st == null) return null;
+            const typ = readAttr(attrs, "STREETTYPE");
+            return `${String(n).trim()} ${String(st).trim()}${typ != null ? ` ${String(typ).trim()}` : ""}, MD`;
+          })();
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "FULL_OWNER") != null
+        ? String(readAttr(attrs, "FULL_OWNER")).replace(/\s+/g, " ").trim()
+        : readAttr(attrs, "OWNER_NA1") != null
+          ? String(readAttr(attrs, "OWNER_NA1")).replace(/\s+/g, " ").trim()
+          : null);
+    const legal = [
+      readAttr(attrs, "DESCRIPT1"),
+      readAttr(attrs, "DESCRIPT2"),
+      readAttr(attrs, "DESCRIPT3"),
+    ]
+      .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean)
+      .join("; ");
+    const sale = num(readAttr(attrs, "PURCH_PRIC"));
+    const former =
+      readAttr(attrs, "FORMER_OWN") != null
+        ? String(readAttr(attrs, "FORMER_OWN")).replace(/\s+/g, " ").trim()
+        : null;
+    const deedRef =
+      readAttr(attrs, "DEED_REF") != null
+        ? String(readAttr(attrs, "DEED_REF")).replace(/\s+/g, " ").trim()
+        : null;
+    const sales =
+      (sale != null && sale > 0) || former || owner || deedRef
+        ? [
+            {
+              id: "baltimore-county-md-sale",
+              dateLabel: null as null,
+              amountUsd: sale != null && sale > 0 ? sale : null,
+              grantor: former && former.length > 1 ? former : null,
+              grantee: owner,
+              deedRef,
+              source: "Baltimore County MD PURCH_PRIC / FORMER_OWN / DEED_REF",
+            },
+          ]
+        : [];
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "STRCT_SQFT"));
+    const acresRaw = num(readAttr(attrs, "LAND_AREA"));
+    const acres =
+      acresRaw != null && acresRaw > 1000 ? acresRaw / 43560 : acresRaw;
+    const sdat = readAttr(attrs, "URL");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Baltimore",
+        regionCode: "MD",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed,
+        taxableUsd: null,
+        marketOrJustUsd: assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: null,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improv $${impr?.toLocaleString() ?? "—"} (Baltimore TOTAL_VALU).`
+                : "Baltimore County assessed total — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          readAttr(attrs, "LU_CODE") != null
+            ? String(readAttr(attrs, "LU_CODE")).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+        lastSaleDate: null,
+        deedBook: deedRef,
+        deedPage: null,
+        imapUrl:
+          sdat != null && String(sdat).trim()
+            ? String(sdat).trim()
+            : "https://www.baltimorecountymd.gov/",
+        imapLabel: parcelId
+          ? `Baltimore County MD TAXPIN ${parcelId}`
+          : "Baltimore County MD Property",
+        method:
+          "Address (ST_NUM + STREETNAME) then point query on BaltimoreCountyParcels CleanedParcels.",
+        disclaimer:
+          "Baltimore County MD assessed values and purchase fields are educational public records — not a tax bill or listing price. Confirm on SDAT / county.",
+        ownerName: owner,
+        legalDescription: legal || null,
+        ownershipHistory: sales,
+        priorSaleHistory: sale != null && sale > 0 ? sales : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Baltimore County MD parcel request failed",
+    };
+  }
+}
+
 async function lookupPrinceGeorgesMd(
   lat: number,
   lng: number,
@@ -14217,6 +14402,94 @@ async function lookupDuvalTxCad(
   });
 }
 
+async function lookupWillacyTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Willacy",
+    queryUrl:
+      "https://services7.arcgis.com/HXKJeileNKFB6FPd/arcgis/rest/services/WillacyCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Willacy CAD WebService (TX)",
+    imapUrl: "https://www.willacycad.org/",
+    imapLabel: "Willacy Central Appraisal District",
+  });
+}
+
+async function lookupStarrTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Starr",
+    queryUrl:
+      "https://services.arcgis.com/eeOR7tCg5imWJmGV/arcgis/rest/services/StarrCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Starr CAD WebService (TX)",
+    imapUrl: "https://www.starrcad.org/",
+    imapLabel: "Starr Central Appraisal District",
+  });
+}
+
+async function lookupZapataTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Zapata",
+    queryUrl:
+      "https://services6.arcgis.com/poXnfPDnR34RXAaR/arcgis/rest/services/ZapataCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Zapata CAD WebService (TX)",
+    imapUrl: "https://www.zapatacad.com/",
+    imapLabel: "Zapata Central Appraisal District",
+  });
+}
+
+async function lookupBrooksTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Brooks",
+    queryUrl:
+      "https://services8.arcgis.com/wC6vDMSje0egetVY/arcgis/rest/services/BrooksCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Brooks CAD WebService (TX)",
+    imapUrl: "https://www.brookscad.org/",
+    imapLabel: "Brooks Central Appraisal District",
+  });
+}
+
 /** Bell CAD non-Public WebService (~169k) — Public mirror is empty; unlocks Temple/Belton/Killeen. */
 async function lookupBellTxCad(
   lat: number,
@@ -22248,6 +22521,27 @@ async function lookupParcelTaxAdapters(input: {
     return lookupPrinceGeorgesMd(input.lat, input.lng, input.address);
   }
 
+  const baltimoreCountyMdHint =
+    input.regionCode === "MD" &&
+    ((county.includes("BALTIMORE") && !county.includes("CITY")) ||
+      addr.includes("TOWSON") ||
+      addr.includes("CATONSVILLE") ||
+      addr.includes("DUNDALK") ||
+      addr.includes("ESSEX") ||
+      addr.includes("OWINGS MILLS") ||
+      addr.includes("COCKEYSVILLE") ||
+      addr.includes("PARKVILLE") ||
+      addr.includes("WHITE MARSH") ||
+      /\b210[0-9]{2}\b/.test(addr) ||
+      /\b211[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -76.9 &&
+        input.lng <= -76.35 &&
+        input.lat >= 39.2 &&
+        input.lat <= 39.75));
+  if (baltimoreCountyMdHint) {
+    return lookupBaltimoreCountyMd(input.lat, input.lng, input.address);
+  }
+
   if (input.regionCode === "MD") {
     return lookupMarylandImap(input.lat, input.lng, input.address);
   }
@@ -24721,6 +25015,52 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 28.15);
     if (duvalTxHint) {
       return lookupDuvalTxCad(input.lat, input.lng, input.address);
+    }
+    const willacyTxHint =
+      county.includes("WILLACY") ||
+      (addr.includes("RAYMONDVILLE") && /\bTX\b/.test(addr)) ||
+      /\b78580\b/.test(addr) ||
+      (input.lng >= -97.9 &&
+        input.lng <= -97.35 &&
+        input.lat >= 26.35 &&
+        input.lat <= 26.65);
+    if (willacyTxHint) {
+      return lookupWillacyTxCad(input.lat, input.lng, input.address);
+    }
+    const starrTxHint =
+      county.includes("STARR") ||
+      (addr.includes("RIO GRANDE CITY") && /\bTX\b/.test(addr)) ||
+      (addr.includes("ROMA") && /\bTX\b/.test(addr)) ||
+      /\b78582\b/.test(addr) ||
+      /\b78584\b/.test(addr) ||
+      (input.lng >= -99.2 &&
+        input.lng <= -98.4 &&
+        input.lat >= 26.3 &&
+        input.lat <= 26.8);
+    if (starrTxHint) {
+      return lookupStarrTxCad(input.lat, input.lng, input.address);
+    }
+    const zapataTxHint =
+      county.includes("ZAPATA") ||
+      (addr.includes("ZAPATA") && /\bTX\b/.test(addr)) ||
+      /\b78076\b/.test(addr) ||
+      (input.lng >= -99.35 &&
+        input.lng <= -98.9 &&
+        input.lat >= 26.75 &&
+        input.lat <= 27.2);
+    if (zapataTxHint) {
+      return lookupZapataTxCad(input.lat, input.lng, input.address);
+    }
+    const brooksTxHint =
+      county.includes("BROOKS") ||
+      (addr.includes("FALFURRIAS") && /\bTX\b/.test(addr)) ||
+      /\b78355\b/.test(addr) ||
+      (input.lng >= -98.4 &&
+        input.lng <= -98.0 &&
+        input.lat >= 26.9 &&
+        input.lat <= 27.3);
+    if (brooksTxHint) {
+      return lookupBrooksTxCad(input.lat, input.lng, input.address);
     }
   }
 
