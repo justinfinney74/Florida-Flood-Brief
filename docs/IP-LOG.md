@@ -2860,3 +2860,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — NE TX CADs + Lubbock CAD MapServer
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFannin`/`Lamar`/`Cass`/`Marion`/`Titus`/`Camp`/`Franklin`/`Rains`/`Wood`/`Upshur` TxCad; `lookupLubbockCad` |
+
+### Data-sourcing methods
+- Fannin (~29k) / Lamar (~37k) / Cass (~35k) / Marion (~19k) / Titus (~21k) / Camp (~12k) / Franklin (~17k) / Rains (~12k) / Wood (~45k) / Upshur (~29k) CAD WebServices — market + Deed_Date. Cooke/RedRiver token — skipped.
+- Lubbock CAD MapServer Parcels (~137k): SitusSNo+SitusSNm → OName / TotalValue / SaleDate / DeedDate / Legal (custom schema).
+
+### Premium / scoring
+No formula change.

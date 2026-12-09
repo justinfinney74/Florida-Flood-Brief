@@ -16627,6 +16627,394 @@ async function lookupDallamTxCad(
   });
 }
 
+async function lookupFanninTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Fannin",
+    queryUrl:
+      "https://services7.arcgis.com/Ju7oGiDpMOkcpqOt/arcgis/rest/services/FanninCADWebService1/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Fannin CAD WebService (TX)",
+    imapUrl: "https://www.fannincad.org/",
+    imapLabel: "Fannin Central Appraisal District",
+  });
+}
+
+async function lookupLamarTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Lamar",
+    queryUrl:
+      "https://services3.arcgis.com/f4WhMvUzLwYd9QH8/arcgis/rest/services/LamarCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Lamar CAD WebService (TX)",
+    imapUrl: "https://www.lamarcad.org/",
+    imapLabel: "Lamar Central Appraisal District",
+  });
+}
+
+async function lookupCassTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Cass",
+    queryUrl:
+      "https://services7.arcgis.com/UQ45NO3AJLtPpLKi/arcgis/rest/services/CassCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Cass CAD WebService (TX)",
+    imapUrl: "https://www.casscad.org/",
+    imapLabel: "Cass Central Appraisal District",
+  });
+}
+
+async function lookupMarionTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Marion",
+    queryUrl:
+      "https://services3.arcgis.com/yHyk19CrrUYjbLOM/arcgis/rest/services/MarionCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Marion CAD WebService (TX)",
+    imapUrl: "https://www.marioncad.org/",
+    imapLabel: "Marion Central Appraisal District",
+  });
+}
+
+async function lookupTitusTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Titus",
+    queryUrl:
+      "https://services5.arcgis.com/33odzvCca0xzxvGO/arcgis/rest/services/TitusCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Titus CAD WebService (TX)",
+    imapUrl: "https://www.tituscad.org/",
+    imapLabel: "Titus Central Appraisal District",
+  });
+}
+
+async function lookupCampTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Camp",
+    queryUrl:
+      "https://services8.arcgis.com/3ERd7aqQXEjL9i0y/arcgis/rest/services/CampCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Camp CAD WebService (TX)",
+    imapUrl: "https://www.campcad.org/",
+    imapLabel: "Camp Central Appraisal District",
+  });
+}
+
+async function lookupFranklinTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Franklin",
+    queryUrl:
+      "https://services5.arcgis.com/C0GusFTXlVtEh6ie/arcgis/rest/services/FranklinCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Franklin CAD WebService (TX)",
+    imapUrl: "https://www.franklincad.org/",
+    imapLabel: "Franklin Central Appraisal District",
+  });
+}
+
+async function lookupRainsTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Rains",
+    queryUrl:
+      "https://services.arcgis.com/BfnsH81Ljct7mdRF/arcgis/rest/services/RainsCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Rains CAD WebService (TX)",
+    imapUrl: "https://www.rainscad.org/",
+    imapLabel: "Rains Central Appraisal District",
+  });
+}
+
+async function lookupWoodTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Wood",
+    queryUrl:
+      "https://services7.arcgis.com/5u6RvFtqihOOiyUO/arcgis/rest/services/WoodCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Wood CAD WebService (TX)",
+    imapUrl: "https://www.woodcad.org/",
+    imapLabel: "Wood Central Appraisal District",
+  });
+}
+
+async function lookupUpshurTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Upshur",
+    queryUrl:
+      "https://services5.arcgis.com/uTQe835Qm04W5Cjr/arcgis/rest/services/UpshurCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Upshur CAD WebService (TX)",
+    imapUrl: "https://www.upshurcad.org/",
+    imapLabel: "Upshur Central Appraisal District",
+  });
+}
+
+/** Lubbock CAD MapServer Parcels — owner/values/sale/deed (custom schema, not WebService market family). */
+const LUBBOCK_CAD_PARCELS_URL =
+  "https://gis.lubbockcad.org/arcgis/rest/services/LubbockCADWebService/MapServer/129/query";
+const LUBBOCK_CAD_OUT_FIELDS =
+  "PROP_ID,OName,Situs,SitusSNo,SitusPrDir,SitusSNm,SitusSTp,SitusApt,Legal,TotalValue,LandValue,SaleDate,DeedDate,DeedBook,DeedPage,InstrNum,YearBuilt,TotSqftLvg,LandSizeAC,IMPClass";
+
+function lubbockCadDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryLubbockCadByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `SitusSNo='${parts.num}' AND UPPER(SitusSNm) LIKE '%${stem}%'`;
+  const url = new URL(LUBBOCK_CAD_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", LUBBOCK_CAD_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupLubbockCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lubbock CAD MapServer Parcels (TotalValue / SaleDate)";
+  try {
+    const attrs =
+      (await queryLubbockCadByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LUBBOCK_CAD_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lubbock CAD parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TotalValue"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const parcelId =
+      readAttr(attrs, "PROP_ID") != null
+        ? String(readAttr(attrs, "PROP_ID")).trim()
+        : null;
+    const situs =
+      readAttr(attrs, "Situs") != null
+        ? String(readAttr(attrs, "Situs")).replace(/\s+/g, " ").trim()
+        : null;
+    const owner =
+      readAttr(attrs, "OName") != null
+        ? String(readAttr(attrs, "OName")).replace(/\s+/g, " ").trim()
+        : null;
+    const legal =
+      readAttr(attrs, "Legal") != null
+        ? String(readAttr(attrs, "Legal")).replace(/\s+/g, " ").trim()
+        : null;
+    const saleDate =
+      lubbockCadDate(readAttr(attrs, "SaleDate")) ||
+      lubbockCadDate(readAttr(attrs, "DeedDate"));
+    const deedBook = readAttr(attrs, "DeedBook");
+    const deedPage = readAttr(attrs, "DeedPage");
+    const instr = readAttr(attrs, "InstrNum");
+    const deedRef =
+      deedBook || deedPage
+        ? `${deedBook != null ? String(deedBook) : "—"}/${deedPage != null ? String(deedPage) : "—"}`
+        : instr != null
+          ? String(instr)
+          : null;
+    const sales =
+      saleDate || owner || deedRef
+        ? [
+            {
+              id: "lubbock-cad-sale",
+              dateLabel: saleDate,
+              amountUsd: null as null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef,
+              source: "Lubbock CAD SaleDate / DeedDate / InstrNum",
+            },
+          ]
+        : [];
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const sqft = num(readAttr(attrs, "TotSqftLvg"));
+    const acres = num(readAttr(attrs, "LandSizeAC"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lubbock",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land $${land.toLocaleString()} · total $${market?.toLocaleString() ?? "—"} (Lubbock CAD TotalValue).`
+                : "Lubbock CAD TotalValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          readAttr(attrs, "IMPClass") != null
+            ? String(readAttr(attrs, "IMPClass")).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: deedBook != null ? String(deedBook) : null,
+        deedPage: deedPage != null ? String(deedPage) : null,
+        imapUrl: "https://www.lubbockcad.org/",
+        imapLabel: parcelId
+          ? `Lubbock CAD ${parcelId}`
+          : "Lubbock Central Appraisal District",
+        method:
+          "Address (SitusSNo + SitusSNm) then point query on LubbockCADWebService MapServer Parcels.",
+        disclaimer:
+          "Lubbock CAD values and sale/deed dates are educational public records — not a tax bill or listing price. Confirm on CAD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate ? sales : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Lubbock CAD parcel request failed",
+    };
+  }
+}
+
 /** Bell CAD non-Public WebService (~169k) — Public mirror is empty; unlocks Temple/Belton/Killeen. */
 async function lookupBellTxCad(
   lat: number,
@@ -27845,6 +28233,136 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.5);
     if (dallamTxHint) {
       return lookupDallamTxCad(input.lat, input.lng, input.address);
+    }
+    const fanninTxHint =
+      county.includes("FANNIN") ||
+      (addr.includes("BONHAM") && /\bTX\b/.test(addr)) ||
+      /\b75418\b/.test(addr) ||
+      (input.lng >= -96.45 &&
+        input.lng <= -95.95 &&
+        input.lat >= 33.4 &&
+        input.lat <= 33.75);
+    if (fanninTxHint) {
+      return lookupFanninTxCad(input.lat, input.lng, input.address);
+    }
+    const lamarTxHint =
+      county.includes("LAMAR") ||
+      (addr.includes("PARIS") && /\bTX\b/.test(addr)) ||
+      /\b75460\b/.test(addr) ||
+      (input.lng >= -95.8 &&
+        input.lng <= -95.35 &&
+        input.lat >= 33.45 &&
+        input.lat <= 33.8);
+    if (lamarTxHint) {
+      return lookupLamarTxCad(input.lat, input.lng, input.address);
+    }
+    const cassTxHint =
+      county.includes("CASS") ||
+      (addr.includes("LINDEN") && /\bTX\b/.test(addr)) ||
+      (addr.includes("ATLANTA") && /\bTX\b/.test(addr)) ||
+      /\b75563\b/.test(addr) ||
+      /\b75551\b/.test(addr) ||
+      (input.lng >= -94.55 &&
+        input.lng <= -94.05 &&
+        input.lat >= 32.9 &&
+        input.lat <= 33.3);
+    if (cassTxHint) {
+      return lookupCassTxCad(input.lat, input.lng, input.address);
+    }
+    const marionTxHint =
+      county.includes("MARION") ||
+      (addr.includes("JEFFERSON") && /\bTX\b/.test(addr)) ||
+      /\b75657\b/.test(addr) ||
+      (input.lng >= -94.7 &&
+        input.lng <= -94.25 &&
+        input.lat >= 32.65 &&
+        input.lat <= 32.95);
+    if (marionTxHint) {
+      return lookupMarionTxCad(input.lat, input.lng, input.address);
+    }
+    const titusTxHint =
+      county.includes("TITUS") ||
+      (addr.includes("MOUNT PLEASANT") && /\bTX\b/.test(addr)) ||
+      /\b75455\b/.test(addr) ||
+      (input.lng >= -95.15 &&
+        input.lng <= -94.75 &&
+        input.lat >= 33.0 &&
+        input.lat <= 33.3);
+    if (titusTxHint) {
+      return lookupTitusTxCad(input.lat, input.lng, input.address);
+    }
+    const campTxHint =
+      county.includes("CAMP") ||
+      (addr.includes("PITTSBURG") && /\bTX\b/.test(addr)) ||
+      /\b75686\b/.test(addr) ||
+      (input.lng >= -95.1 &&
+        input.lng <= -94.8 &&
+        input.lat >= 32.9 &&
+        input.lat <= 33.1);
+    if (campTxHint) {
+      return lookupCampTxCad(input.lat, input.lng, input.address);
+    }
+    const franklinTxHint =
+      county.includes("FRANKLIN") ||
+      (addr.includes("MOUNT VERNON") && /\bTX\b/.test(addr)) ||
+      /\b75457\b/.test(addr) ||
+      (input.lng >= -95.35 &&
+        input.lng <= -95.05 &&
+        input.lat >= 33.05 &&
+        input.lat <= 33.3);
+    if (franklinTxHint) {
+      return lookupFranklinTxCad(input.lat, input.lng, input.address);
+    }
+    const rainsTxHint =
+      county.includes("RAINS") ||
+      (addr.includes("EMORY") && /\bTX\b/.test(addr)) ||
+      /\b75440\b/.test(addr) ||
+      (input.lng >= -95.9 &&
+        input.lng <= -95.55 &&
+        input.lat >= 32.75 &&
+        input.lat <= 32.95);
+    if (rainsTxHint) {
+      return lookupRainsTxCad(input.lat, input.lng, input.address);
+    }
+    const woodTxHint =
+      county.includes("WOOD") ||
+      (addr.includes("QUITMAN") && /\bTX\b/.test(addr)) ||
+      (addr.includes("MINEOLA") && /\bTX\b/.test(addr)) ||
+      /\b75783\b/.test(addr) ||
+      /\b75773\b/.test(addr) ||
+      (input.lng >= -95.6 &&
+        input.lng <= -95.15 &&
+        input.lat >= 32.6 &&
+        input.lat <= 32.95);
+    if (woodTxHint) {
+      return lookupWoodTxCad(input.lat, input.lng, input.address);
+    }
+    const upshurTxHint =
+      county.includes("UPSHUR") ||
+      (addr.includes("GILMER") && /\bTX\b/.test(addr)) ||
+      /\b75644\b/.test(addr) ||
+      (input.lng >= -95.15 &&
+        input.lng <= -94.75 &&
+        input.lat >= 32.55 &&
+        input.lat <= 32.9);
+    if (upshurTxHint) {
+      return lookupUpshurTxCad(input.lat, input.lng, input.address);
+    }
+    const lubbockTxHint =
+      county.includes("LUBBOCK") ||
+      (addr.includes("LUBBOCK") && /\bTX\b/.test(addr)) ||
+      (addr.includes("ABERNATHY") && /\bTX\b/.test(addr)) ||
+      (addr.includes("SLATON") && /\bTX\b/.test(addr)) ||
+      /\b7940[0-9]\b/.test(addr) ||
+      /\b7941[0-9]\b/.test(addr) ||
+      /\b7942[0-9]\b/.test(addr) ||
+      /\b7931[1]\b/.test(addr) ||
+      (input.lng >= -102.15 &&
+        input.lng <= -101.7 &&
+        input.lat >= 33.4 &&
+        input.lat <= 33.75);
+    if (lubbockTxHint) {
+      return lookupLubbockCad(input.lat, input.lng, input.address);
     }
   }
 
