@@ -2962,3 +2962,16 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — El Paso County CO PPACG PropValue
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupElPasoCo` (PPACG_Parcels PropValue; distinct from El Paso TX) |
+
+### Data-sourcing methods
+- PPACG Parcels (~265k) for Colorado Springs / El Paso County CO — PropValue + address/building year/sqft. Sale history not on extract.
+
+### Premium / scoring
+No formula change.

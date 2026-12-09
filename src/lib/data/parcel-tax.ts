@@ -4042,6 +4042,133 @@ async function lookupArapahoeCo(
   }
 }
 
+/** El Paso County CO (Colorado Springs) — PPACG Parcels PropValue. */
+const EL_PASO_CO_PARCELS_URL =
+  "https://services1.arcgis.com/0plDVQODvYjBRQXP/arcgis/rest/services/PPACG_Parcels/FeatureServer/0/query";
+const EL_PASO_CO_OUT_FIELDS =
+  "Parcel_ID,LandUse,LU_Dscrptn,PropValue,StAddress,City,ZIP,Area_acres,BldSqFt,BldConstYr";
+
+async function queryElPasoCoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(StAddress) LIKE '%${parts.num}%${stem}%'`;
+  const url = new URL(EL_PASO_CO_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", EL_PASO_CO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupElPasoCo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "El Paso County CO PPACG Parcels";
+  try {
+    const attrs =
+      (await queryElPasoCoByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        EL_PASO_CO_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No El Paso County CO parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "Parcel_ID");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const market = num(readAttr(attrs, "PropValue"));
+    const situs = readAttr(attrs, "StAddress");
+    const city = readAttr(attrs, "City");
+    const zip = readAttr(attrs, "ZIP");
+    const situsFull = [situs, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(", ");
+    const acres = num(readAttr(attrs, "Area_acres"));
+    const sqft = num(readAttr(attrs, "BldSqFt"));
+    const yearBuilt = num(readAttr(attrs, "BldConstYr"));
+    const landUse =
+      readAttr(attrs, "LU_Dscrptn") || readAttr(attrs, "LandUse");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "El Paso",
+        regionCode: "CO",
+        parcelId: parcelIdStr,
+        situsAddress: situsFull || null,
+        assessedUsd: market,
+        taxableUsd: market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "PPACG PropValue — educational Assessed Just Value; not a listing price."
+                : "El Paso CO parcel matched; PropValue unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://assessor.elpasoco.com/",
+        imapLabel: "El Paso County CO Assessor",
+        method:
+          "Address/point on PPACG_Parcels — PropValue market deepen for El Paso County CO.",
+        disclaimer:
+          "El Paso County CO / PPACG property values are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor. Sale history is not on this extract.",
+        ownerName: null,
+        legalDescription: null,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "El Paso County CO parcel request failed",
+    };
+  }
+}
+
 const CLARK_NV_GISMO_URL =
   "https://maps.clarkcountynv.gov/arcgis/rest/services/GISMO/AssessorMapv2/FeatureServer/1/query";
 const CLARK_NV_AOEXT_URL =
@@ -30317,6 +30444,26 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("DENVER")));
   if (arapahoeHint) {
     return lookupArapahoeCo(input.lat, input.lng, input.address);
+  }
+
+  const elPasoCoHint =
+    input.regionCode === "CO" &&
+    (county.includes("EL PASO") ||
+      addr.includes("COLORADO SPRINGS") ||
+      addr.includes("FOUNTAIN") ||
+      addr.includes("MANITOU") ||
+      addr.includes("SECURITY") ||
+      addr.includes("WIDEFIELD") ||
+      /\b8090[0-9]\b/.test(addr) ||
+      /\b8091[0-9]\b/.test(addr) ||
+      /\b8092[0-9]\b/.test(addr) ||
+      /\b8081[7]\b/.test(addr) ||
+      (input.lng >= -105.15 &&
+        input.lng <= -104.3 &&
+        input.lat >= 38.7 &&
+        input.lat <= 39.15));
+  if (elPasoCoHint) {
+    return lookupElPasoCo(input.lat, input.lng, input.address);
   }
 
   const kingHint =
