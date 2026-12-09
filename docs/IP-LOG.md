@@ -2703,3 +2703,18 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Central/East TX CAD belt + Monroe NY + Charlotte multi-sale
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBlanco`/`Caldwell`/`Fayette`/`Lavaca`/`Colorado`/`AustinCounty`/`Madison`/`Cherokee`/`Angelina` TxCad; `lookupMonroeNy`; Charlotte FL_Parcels SALE_PRC deepen |
+
+### Data-sourcing methods
+- Blanco/Caldwell/Fayette/Lavaca/Colorado/Austin County/Madison/Cherokee/Angelina CAD WebServices — market + Deed_Date.
+- Monroe County NY Parcels: PARCELADDRESSNUMBER+STREETNAME → OWNERNAME / TOTALASSESSEDVALUE / DESCRIPTION (sale history not on layer).
+- Charlotte CCGIS totvalue + FL_Parcels SALE_PRC1/2 multi-sale (fills sale amounts missing on CCGIS).
+
+### Premium / scoring
+No formula change.

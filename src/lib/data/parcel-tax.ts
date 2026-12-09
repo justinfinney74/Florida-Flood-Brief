@@ -11255,7 +11255,7 @@ async function lookupCharlotteFl(
       (readAttr(attrs, "shortlegal") != null
         ? String(readAttr(attrs, "shortlegal")).trim()
         : null);
-    const sales = saleDate
+    const localSales = saleDate
       ? [
           {
             id: "charlotte-last-sale",
@@ -11269,9 +11269,22 @@ async function lookupCharlotteFl(
           },
         ]
       : [];
+    const flSalesAttrs = await queryFlParcelsSalesByCounty(
+      "Charlotte",
+      address,
+      lat,
+      lng,
+    );
+    const flSales = flSalesAttrs
+      ? fdorSaleSlots(flSalesAttrs, "Charlotte FL_Parcels SALE_PRC1/2 / OR_BOOK")
+      : [];
+    const sales = flSales.length ? flSales : localSales;
+    const latest = sales[0] ?? null;
     return {
       status: "ok",
-      source,
+      source: flSales.length
+        ? "Charlotte CCGIS + FL_Parcels sale slots (public)"
+        : source,
       data: {
         county: "Charlotte",
         regionCode: "FL",
@@ -11306,8 +11319,8 @@ async function lookupCharlotteFl(
             : null,
         yearBuilt: null,
         livingAreaSqft: null,
-        lastSalePriceUsd: null,
-        lastSaleDate: saleDate,
+        lastSalePriceUsd: latest?.amountUsd ?? null,
+        lastSaleDate: latest?.dateLabel ?? saleDate,
         deedBook: null,
         deedPage: null,
         imapUrl: "https://www.ccappraiser.com/",
@@ -11315,11 +11328,12 @@ async function lookupCharlotteFl(
           ? `Charlotte County Property Appraiser (${parcelId})`
           : "Charlotte County Property Appraiser",
         method:
-          "Address (streetnumber + propertyaddress) then point query on Charlotte Prior Year Certified Just Values (owner, legal, totvalue, lastsaleno70cent).",
+          "Charlotte CCGIS for owner/totvalue; FL_Parcels SALE_PRC1/2 multi-sale deepen by CountyName=Charlotte.",
         disclaimer:
-          "Charlotte values and last-sale date are educational public records — sale amount is not published on this layer. Confirm on Charlotte PA.",
+          "Charlotte values and FL_Parcels sale slots are educational public records — not a tax bill or listing price. Confirm on Charlotte PA.",
         ownerName: owner,
-        legalDescription: legal,
+        legalDescription:
+          legal || (flSalesAttrs ? pickLegalDescription(flSalesAttrs) : null),
         ownershipHistory: sales.length
           ? sales
           : owner
@@ -11336,7 +11350,9 @@ async function lookupCharlotteFl(
               ]
             : [],
         priorSaleHistory: sales,
-        sourceLabel: source,
+        sourceLabel: flSales.length
+          ? "Charlotte CCGIS + FL_Parcels sale slots (public)"
+          : source,
         fetchedAt: new Date().toISOString(),
       },
     };
@@ -13253,6 +13269,204 @@ async function lookupGillespieTxCad(
     source: "Gillespie CAD WebService (TX)",
     imapUrl: "https://www.gillespiecad.org/",
     imapLabel: "Gillespie Central Appraisal District",
+  });
+}
+
+async function lookupBlancoTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Blanco",
+    queryUrl:
+      "https://services7.arcgis.com/GsFOwV8KcywEbxTn/arcgis/rest/services/BlancoCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Blanco CAD WebService (TX)",
+    imapUrl: "https://www.blancocad.com/",
+    imapLabel: "Blanco Central Appraisal District",
+  });
+}
+
+async function lookupCaldwellTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Caldwell",
+    queryUrl:
+      "https://services.arcgis.com/rVxY74DxxIDrDbc0/arcgis/rest/services/CaldwellCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Caldwell CAD WebService (TX)",
+    imapUrl: "https://www.caldwellcad.org/",
+    imapLabel: "Caldwell Central Appraisal District",
+  });
+}
+
+async function lookupFayetteTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Fayette",
+    queryUrl:
+      "https://services7.arcgis.com/INOomfRKQGxc9OW4/arcgis/rest/services/FayetteCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Fayette CAD WebService (TX)",
+    imapUrl: "https://www.fayettecad.org/",
+    imapLabel: "Fayette Central Appraisal District",
+  });
+}
+
+async function lookupLavacaTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Lavaca",
+    queryUrl:
+      "https://services.arcgis.com/NIfETzIj7kHquibp/arcgis/rest/services/LavacaCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Lavaca CAD WebService (TX)",
+    imapUrl: "https://www.lavacacad.com/",
+    imapLabel: "Lavaca Central Appraisal District",
+  });
+}
+
+async function lookupColoradoTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Colorado",
+    queryUrl:
+      "https://services8.arcgis.com/kLPk1FdZyvjjB3o2/arcgis/rest/services/ColoradoCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Colorado CAD WebService (TX)",
+    imapUrl: "https://www.coloradocad.org/",
+    imapLabel: "Colorado Central Appraisal District (TX)",
+  });
+}
+
+async function lookupAustinCountyTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Austin",
+    queryUrl:
+      "https://services7.arcgis.com/rNakmFefTO1XjYg4/arcgis/rest/services/AustinCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Austin County CAD WebService (TX)",
+    imapUrl: "https://www.austincad.org/",
+    imapLabel: "Austin County Central Appraisal District",
+  });
+}
+
+async function lookupMadisonTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Madison",
+    queryUrl:
+      "https://services.arcgis.com/sJX80aHNsEoY9Kif/arcgis/rest/services/MadisonCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Madison CAD WebService (TX)",
+    imapUrl: "https://www.madisoncad.org/",
+    imapLabel: "Madison Central Appraisal District (TX)",
+  });
+}
+
+async function lookupCherokeeTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Cherokee",
+    queryUrl:
+      "https://services5.arcgis.com/tyTfZP6fpe41IyyO/arcgis/rest/services/CherokeeCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Cherokee CAD WebService (TX)",
+    imapUrl: "https://www.cherokeecad.com/",
+    imapLabel: "Cherokee Central Appraisal District",
+  });
+}
+
+async function lookupAngelinaTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Angelina",
+    queryUrl:
+      "https://services3.arcgis.com/Ku30AWcUhD95wd6b/arcgis/rest/services/AngelinaCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Angelina CAD WebService (TX)",
+    imapUrl: "https://www.angelinacad.org/",
+    imapLabel: "Angelina Central Appraisal District",
   });
 }
 
@@ -15245,6 +15459,163 @@ async function lookupNycPluto(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "NYC PLUTO request failed",
+    };
+  }
+}
+
+/** Monroe County NY (Rochester metro) public parcels — assessed + owner/legal. */
+const MONROE_NY_PARCELS_URL =
+  "https://services1.arcgis.com/yisUfwZZ4fyubK3R/arcgis/rest/services/Monroe_County_Parcels/FeatureServer/0/query";
+const MONROE_NY_OUT_FIELDS =
+  "PRINTKEY,COUNTYSBL,PARCELADDRESS,PARCELADDRESSNUMBER,PARCELADDRESSSTREETNAME,PARCELADDRESSSTREETSUFFIX,PARCELADDRESSCITY,PARCELADDRESSZIPCODE,TOTALASSESSEDVALUE,LANDASSESSEDVALUE,OWNERNAME1,OWNERNAME2,DESCRIPTION1,DESCRIPTION2,DESCRIPTION3,YEARBUILT,SQUAREFEETLIVINGAREA,ACRES,PROPERTYCLASSDESCRIPTION,ROLLYEAR";
+
+async function queryMonroeNyByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `PARCELADDRESSNUMBER='${parts.num}' AND UPPER(PARCELADDRESSSTREETNAME) LIKE '%${stem}%'`;
+  const url = new URL(MONROE_NY_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MONROE_NY_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTALASSESSEDVALUE DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupMonroeNy(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Monroe County NY Parcels (TOTALASSESSEDVALUE)";
+  try {
+    const attrs =
+      (await queryMonroeNyByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MONROE_NY_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Monroe County NY parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "TOTALASSESSEDVALUE"));
+    const land = num(readAttr(attrs, "LANDASSESSEDVALUE"));
+    const market = assessed != null && assessed > 0 ? assessed : null;
+    const parcelId =
+      readAttr(attrs, "PRINTKEY") != null
+        ? String(readAttr(attrs, "PRINTKEY")).trim()
+        : readAttr(attrs, "COUNTYSBL") != null
+          ? String(readAttr(attrs, "COUNTYSBL")).trim()
+          : null;
+    const situs =
+      readAttr(attrs, "PARCELADDRESS") != null
+        ? `${String(readAttr(attrs, "PARCELADDRESS")).replace(/\s+/g, " ").trim()}, NY`
+        : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      [readAttr(attrs, "OWNERNAME1"), readAttr(attrs, "OWNERNAME2")]
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    const legal =
+      pickLegalDescription(attrs) ||
+      ["DESCRIPTION1", "DESCRIPTION2", "DESCRIPTION3"]
+        .map((k) => readAttr(attrs, k))
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const year = num(readAttr(attrs, "ROLLYEAR"));
+    const yearBuilt = num(readAttr(attrs, "YEARBUILT"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Monroe",
+        regionCode: "NY",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1990 ? Math.trunc(year) : null,
+        history: [
+          {
+            year: year != null && year > 1990 ? Math.trunc(year) : null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land assessed $${land.toLocaleString()} · total $${market?.toLocaleString() ?? "—"} (Monroe TOTALASSESSEDVALUE).`
+                : "Monroe County TOTALASSESSEDVALUE — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "ACRES")),
+        landUse:
+          readAttr(attrs, "PROPERTYCLASSDESCRIPTION") != null
+            ? String(readAttr(attrs, "PROPERTYCLASSDESCRIPTION")).replace(
+                /\s+/g,
+                " ",
+              ).trim()
+            : null,
+        yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: num(readAttr(attrs, "SQUAREFEETLIVINGAREA")),
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.monroecounty.gov/property",
+        imapLabel: parcelId
+          ? `Monroe NY parcel ${parcelId}`
+          : "Monroe County NY Property",
+        method:
+          "Address (PARCELADDRESSNUMBER + PARCELADDRESSSTREETNAME) then point query on Monroe County Parcels (owner, assessed, legal).",
+        disclaimer:
+          "Monroe NY assessed values are for tax purposes — not a listing price or appraisal. Sale history not on this layer; confirm with Monroe County.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: owner
+          ? [
+              {
+                id: "monroe-ny-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Monroe NY OWNERNAME1/2",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Monroe County NY parcel request failed",
     };
   }
 }
@@ -21231,6 +21602,25 @@ async function lookupParcelTaxAdapters(input: {
     return lookupNycPluto(input.lat, input.lng, input.address);
   }
 
+  const monroeNyHint =
+    input.regionCode === "NY" &&
+    (county.includes("MONROE") ||
+      addr.includes("ROCHESTER") ||
+      addr.includes("GREECE") ||
+      addr.includes("IRONDEQUOIT") ||
+      addr.includes("SPENCERPORT") ||
+      addr.includes("BROCKPORT") ||
+      addr.includes("WEBSTER") ||
+      /\b146[0-9]{2}\b/.test(addr) ||
+      /\b145[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -77.95 &&
+        input.lng <= -77.35 &&
+        input.lat >= 43.0 &&
+        input.lat <= 43.35));
+  if (monroeNyHint) {
+    return lookupMonroeNy(input.lat, input.lng, input.address);
+  }
+
   const alexandriaVaHint =
     input.regionCode === "VA" &&
     (county.includes("ALEXANDRIA") ||
@@ -23230,6 +23620,116 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 30.45);
     if (gillespieTxHint) {
       return lookupGillespieTxCad(input.lat, input.lng, input.address);
+    }
+    const blancoTxHint =
+      county.includes("BLANCO") ||
+      (addr.includes("BLANCO") && /\bTX\b/.test(addr)) ||
+      (addr.includes("JOHNSON CITY") && /\bTX\b/.test(addr)) ||
+      /\b78606\b/.test(addr) ||
+      /\b78636\b/.test(addr) ||
+      (input.lng >= -98.6 &&
+        input.lng <= -98.2 &&
+        input.lat >= 30.05 &&
+        input.lat <= 30.45);
+    if (blancoTxHint) {
+      return lookupBlancoTxCad(input.lat, input.lng, input.address);
+    }
+    const caldwellTxHint =
+      county.includes("CALDWELL") ||
+      (addr.includes("LOCKHART") && /\bTX\b/.test(addr)) ||
+      (addr.includes("LULING") && /\bTX\b/.test(addr)) ||
+      /\b78644\b/.test(addr) ||
+      /\b78648\b/.test(addr) ||
+      (input.lng >= -97.85 &&
+        input.lng <= -97.4 &&
+        input.lat >= 29.7 &&
+        input.lat <= 30.05);
+    if (caldwellTxHint) {
+      return lookupCaldwellTxCad(input.lat, input.lng, input.address);
+    }
+    const fayetteTxHint =
+      county.includes("FAYETTE") ||
+      (addr.includes("LA GRANGE") && /\bTX\b/.test(addr)) ||
+      (addr.includes("LAGRANGE") && /\bTX\b/.test(addr)) ||
+      /\b78945\b/.test(addr) ||
+      (input.lng >= -97.15 &&
+        input.lng <= -96.7 &&
+        input.lat >= 29.75 &&
+        input.lat <= 30.1);
+    if (fayetteTxHint) {
+      return lookupFayetteTxCad(input.lat, input.lng, input.address);
+    }
+    const lavacaTxHint =
+      county.includes("LAVACA") ||
+      (addr.includes("HALLETTSVILLE") && /\bTX\b/.test(addr)) ||
+      /\b77964\b/.test(addr) ||
+      (input.lng >= -97.05 &&
+        input.lng <= -96.55 &&
+        input.lat >= 29.25 &&
+        input.lat <= 29.6);
+    if (lavacaTxHint) {
+      return lookupLavacaTxCad(input.lat, input.lng, input.address);
+    }
+    const coloradoTxHint =
+      county.includes("COLORADO") ||
+      (addr.includes("COLUMBUS") && /\bTX\b/.test(addr)) ||
+      (addr.includes("EAGLE LAKE") && /\bTX\b/.test(addr)) ||
+      /\b78934\b/.test(addr) ||
+      /\b77434\b/.test(addr) ||
+      (input.lng >= -96.7 &&
+        input.lng <= -96.3 &&
+        input.lat >= 29.5 &&
+        input.lat <= 29.85);
+    if (coloradoTxHint) {
+      return lookupColoradoTxCad(input.lat, input.lng, input.address);
+    }
+    const austinCountyTxHint =
+      county.includes("AUSTIN") ||
+      (addr.includes("SEALY") && /\bTX\b/.test(addr)) ||
+      (addr.includes("BELLVILLE") && /\bTX\b/.test(addr)) ||
+      /\b77418\b/.test(addr) ||
+      /\b77474\b/.test(addr) ||
+      (input.lng >= -96.45 &&
+        input.lng <= -96.05 &&
+        input.lat >= 29.75 &&
+        input.lat <= 30.15);
+    if (austinCountyTxHint) {
+      return lookupAustinCountyTxCad(input.lat, input.lng, input.address);
+    }
+    const madisonTxHint =
+      county.includes("MADISON") ||
+      (addr.includes("MADISONVILLE") && /\bTX\b/.test(addr)) ||
+      /\b77864\b/.test(addr) ||
+      (input.lng >= -96.1 &&
+        input.lng <= -95.7 &&
+        input.lat >= 30.85 &&
+        input.lat <= 31.15);
+    if (madisonTxHint) {
+      return lookupMadisonTxCad(input.lat, input.lng, input.address);
+    }
+    const cherokeeTxHint =
+      county.includes("CHEROKEE") ||
+      (addr.includes("RUSK") && /\bTX\b/.test(addr)) ||
+      (addr.includes("JACKSONVILLE") && /\bTX\b/.test(addr)) ||
+      /\b75785\b/.test(addr) ||
+      /\b75766\b/.test(addr) ||
+      (input.lng >= -95.35 &&
+        input.lng <= -94.95 &&
+        input.lat >= 31.6 &&
+        input.lat <= 32.05);
+    if (cherokeeTxHint) {
+      return lookupCherokeeTxCad(input.lat, input.lng, input.address);
+    }
+    const angelinaTxHint =
+      county.includes("ANGELINA") ||
+      (addr.includes("LUFKIN") && /\bTX\b/.test(addr)) ||
+      /\b7590[14]\b/.test(addr) ||
+      (input.lng >= -94.9 &&
+        input.lng <= -94.5 &&
+        input.lat >= 31.15 &&
+        input.lat <= 31.5);
+    if (angelinaTxHint) {
+      return lookupAngelinaTxCad(input.lat, input.lng, input.address);
     }
   }
 
