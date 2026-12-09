@@ -33,6 +33,7 @@ Always append to `docs/IP-LOG.md` at meaningful milestones.
 - Do **not** wait for him to stay on a call or keep the app open; finish/commit/push queued items independently.
 - On wake: process `TASK-QUEUE.md` first, then continue nationwide parity from `docs/CONTINUOUS-PLAN.md` when the Justin queue is idle or only human-gated.
 - **Roadblocks:** keep trying workarounds repeatedly; if still stuck after persistent attempts, document what was tried and why it failed in `TASK-QUEUE.md`, then move to the next queued item (applies to chat, tax auto-pull, and every other item).
+- **Tax/property/sale history sources:** **EXCLUDE** all MLS (comps, listing history, DOM, agent remarks, price-change timelines, iRealist or any MLS feed). **INCLUDE** public county recorder + assessor only — current/past owners, full transfers with dates+amounts, tax payment history, legal description, tax/parcel ID, assessed values, and any other public county fields for every searched address nationwide.
 
 ## Standing rule: continuous nationwide upgrade mode
 

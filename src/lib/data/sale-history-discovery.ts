@@ -4,11 +4,13 @@
  * Same auto-update posture as tax-bill discovery: every report re-runs discovery
  * so history stays fresh without manual re-entry.
  *
- * Public sources only (no paid parcel APIs unless Justin reopens them):
- *  1. County PA GIS last-sale fields already on the parcel tax adapter
+ * Public county recorder/assessor only (TASK-QUEUE standing rule):
+ *  1. County PA GIS last-sale / transfer fields on the parcel tax adapter
  *  2. Constructed official-records / clerk search URLs (county + state patterns)
- *  3. Optional public MLS/listing stub history when MLS_LISTING_API_URL returns sales
- *  4. Hooks for county sales MapServer / open CSV extracts as adapters land
+ *  3. Hooks for county sales MapServer / open CSV extracts as adapters land
+ *
+ * EXCLUDE: all MLS-sourced data (comps, listing history, DOM, agent remarks,
+ * price-change timelines, iRealist or any MLS/IDX feed).
  */
 
 import type { ParcelTaxRecord, PropertyHistoryEvent } from "../types";
@@ -130,56 +132,8 @@ async function probeOfficialRecordsUrl(url: string): Promise<boolean> {
 }
 
 /**
- * Optional public listing/MLS history when an env endpoint is configured.
- * Expects JSON: { sales?: Array<{ date?, priceUsd?, parties?, detail? }> }
- */
-async function fetchMlsPublicSales(
-  address: string | null | undefined,
-  regionCode: string,
-): Promise<PropertyHistoryEvent[]> {
-  const base = process.env.MLS_LISTING_API_URL?.trim();
-  if (!base || !address) return [];
-  try {
-    const u = new URL(base);
-    u.searchParams.set("address", address);
-    u.searchParams.set("state", regionCode);
-    u.searchParams.set("history", "1");
-    const headers: Record<string, string> = {
-      accept: "application/json",
-      "user-agent": UA,
-    };
-    const key = process.env.MLS_LISTING_API_KEY?.trim();
-    if (key) headers.authorization = `Bearer ${key}`;
-    const res = await fetch(u.toString(), {
-      headers,
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (!res.ok) return [];
-    const raw = (await res.json()) as {
-      sales?: Array<{
-        date?: string | null;
-        priceUsd?: number | null;
-        parties?: string | null;
-        detail?: string | null;
-      }>;
-    };
-    const sales = Array.isArray(raw.sales) ? raw.sales : [];
-    return sales.slice(0, 12).map((s, i) => ({
-      id: `mls-sale-${i}`,
-      kind: "sale" as const,
-      dateLabel: s.date ?? null,
-      priceUsd: s.priceUsd ?? null,
-      parties: s.parties ?? null,
-      deedRef: null,
-      detail: s.detail || "Sale/listing history from configured public MLS/listing endpoint.",
-    }));
-  } catch {
-    return [];
-  }
-}
-
-/**
- * Discover sold history for a parcel. Re-run on every report (auto-update).
+ * Discover sold history for a parcel from county public records only.
+ * Re-run on every report (auto-update). MLS feeds are excluded by standing rule.
  */
 export async function discoverSaleHistory(input: {
   regionCode: string;
@@ -187,7 +141,8 @@ export async function discoverSaleHistory(input: {
   parcelTax: ParcelTaxRecord | null | undefined;
   situsAddress?: string | null;
 }): Promise<SaleHistoryDiscovery> {
-  const sourcesTried: string[] = [];
+  void input.situsAddress;
+  const sourcesTried: string[] = ["mls:excluded-by-standing-rule"];
   const events: PropertyHistoryEvent[] = [];
 
   const fromPa = eventsFromParcelTax(input.parcelTax);
@@ -196,25 +151,6 @@ export async function discoverSaleHistory(input: {
     events.push(...fromPa);
   } else {
     sourcesTried.push("county-pa-gis-last-sale:empty");
-  }
-
-  const mls = await fetchMlsPublicSales(
-    input.situsAddress || input.parcelTax?.situsAddress,
-    input.regionCode,
-  );
-  if (mls.length) {
-    sourcesTried.push("mls-listing-api-history");
-    for (const e of mls) {
-      if (!events.some((x) => x.dateLabel === e.dateLabel && x.priceUsd === e.priceUsd)) {
-        events.push(e);
-      }
-    }
-  } else {
-    sourcesTried.push(
-      process.env.MLS_LISTING_API_URL?.trim()
-        ? "mls-listing-api-history:empty"
-        : "mls-listing-api-history:not-configured",
-    );
   }
 
   let officialRecordsUrl: string | null = input.parcelTax?.imapUrl ?? null;
@@ -236,6 +172,6 @@ export async function discoverSaleHistory(input: {
     officialRecordsUrl,
     sourcesTried,
     method:
-      "Nationwide sale-history auto-discovery: county PA last-sale fields + official-records URL probe + optional public MLS history endpoint; refreshed on each brief lookup (same posture as tax-bill discovery).",
+      "Nationwide sale-history auto-discovery from public county PA / recorder only (MLS excluded); refreshed on each brief lookup (same posture as tax-bill discovery).",
   };
 }
