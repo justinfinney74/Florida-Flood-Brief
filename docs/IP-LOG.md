@@ -2536,3 +2536,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — King WA 3yr multi-sale + Oklahoma sale history
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `queryKingWaSalesByPin` via KingCo_PropertyInfo MapServer/3; deepen `lookupKingWa`; Oklahoma SalePrice/saledate ownershipHistory |
+
+### Data-sourcing methods
+- King: PARCEL_ADDRESS_PUB values + gismaps.kingcounty.gov Property/KingCo_PropertyInfo/3 (SaleDate/SalePrice/Sellername/buyername/RecNumber) multi-sale by PIN.
+- Oklahoma County: TaxParcelsPublics_view SalePrice + saledate (year) into ownershipHistory/priorSaleHistory.
+
+### Premium / scoring
+No formula change.

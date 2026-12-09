@@ -1588,7 +1588,36 @@ async function lookupOklahomaCounty(
     const site = readAttr(attrs, "location");
     const acres = num(readAttr(attrs, "acres"));
     const sale = num(readAttr(attrs, "SalePrice")) ?? num(readAttr(attrs, "saleprice"));
+    const saleDateRaw = readAttr(attrs, "saledate") ?? readAttr(attrs, "SaleDate");
+    const saleDate = (() => {
+      if (saleDateRaw == null) return null;
+      if (typeof saleDateRaw === "number" && Number.isFinite(saleDateRaw)) {
+        if (saleDateRaw > 1900 && saleDateRaw < 2100) {
+          return String(Math.round(saleDateRaw));
+        }
+        if (saleDateRaw > Date.UTC(1950, 0, 1)) {
+          return new Date(saleDateRaw).toISOString().slice(0, 10);
+        }
+      }
+      const s = String(saleDateRaw).trim();
+      return s || null;
+    })();
+    const owner = pickOwnerName(attrs);
     const acctStr = acct != null ? String(acct).trim() : null;
+    const saleRow =
+      (sale != null && sale > 0) || saleDate
+        ? [
+            {
+              id: "oklahoma-sale",
+              dateLabel: saleDate,
+              amountUsd: sale != null && sale > 0 ? sale : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Oklahoma County TaxParcelsPublics_view SalePrice / saledate",
+            },
+          ]
+        : [];
     return {
       status: "ok",
       source,
@@ -1626,7 +1655,7 @@ async function lookupOklahomaCounty(
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: sale && sale > 0 ? sale : null,
-        lastSaleDate: null,
+        lastSaleDate: saleDate,
         deedBook: null,
         deedPage: null,
         imapUrl: acctStr
@@ -1634,11 +1663,29 @@ async function lookupOklahomaCounty(
           : "https://okassessor.oklahomacounty.org/",
         imapLabel: "Oklahoma County Assessor",
         method:
-          "Address then point query on public Oklahoma County TaxParcelsPublics_view FeatureServer (ArcGIS Online org Ok-Co). Replaces dead gis.oklahomacounty.org / maps.oklahomacounty.org DNS hosts.",
+          "Address then point query on Oklahoma County TaxParcelsPublics_view (SalePrice / saledate + assessed/market).",
         disclaimer:
           "Oklahoma County appraisal sketch — not a tax bill. Confirm with the County Assessor / Treasurer for billing.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: saleRow.length
+          ? saleRow
+          : owner
+            ? [
+                {
+                  id: "oklahoma-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Oklahoma County owner fields",
+                },
+              ]
+            : [],
+        priorSaleHistory: saleRow,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -2518,6 +2565,18 @@ async function queryManateeByAddress(
 
 const KING_WA_PARCELS_URL =
   "https://services.arcgis.com/Ej0PsM5Aw677QF1W/arcgis/rest/services/PARCEL_ADDRESS_PUB_AREA_3069/FeatureServer/0/query";
+const KING_WA_SALES_URL =
+  "https://gismaps.kingcounty.gov/arcgis/rest/services/Property/KingCo_PropertyInfo/MapServer/3/query";
+
+type KingSaleRow = {
+  id: string;
+  dateLabel: string | null;
+  amountUsd: number | null;
+  grantor: string | null;
+  grantee: string | null;
+  deedRef: string | null;
+  source: string;
+};
 
 async function queryKingWaByAddress(
   address: string,
@@ -2550,12 +2609,81 @@ async function queryKingWaByAddress(
   return json.features?.[0]?.attributes ?? null;
 }
 
+/** Public KingCo_PropertyInfo layer 3 — sales in the last 3 years by PIN. */
+async function queryKingWaSalesByPin(pin: string): Promise<KingSaleRow[]> {
+  const safe = pin.replace(/'/g, "''");
+  const url = new URL(KING_WA_SALES_URL);
+  url.searchParams.set("where", `PIN='${safe}'`);
+  url.searchParams.set(
+    "outFields",
+    "PIN,SaleDate,SalePrice,Sellername,buyername,RecNumber,RecVolume,RecPage,ExciseTaxNum",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("orderByFields", "SaleDate DESC");
+  url.searchParams.set("resultRecordCount", "12");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return [];
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  const out: KingSaleRow[] = [];
+  for (const feat of json.features ?? []) {
+    const a = feat.attributes;
+    const saleMs = num(readAttr(a, "SaleDate"));
+    const dateLabel =
+      saleMs != null && saleMs > 0
+        ? new Date(saleMs).toISOString().slice(0, 10)
+        : null;
+    const amount = num(readAttr(a, "SalePrice"));
+    const grantor =
+      readAttr(a, "Sellername") != null
+        ? String(readAttr(a, "Sellername")).replace(/\s+/g, " ").trim() || null
+        : null;
+    const grantee =
+      readAttr(a, "buyername") != null
+        ? String(readAttr(a, "buyername")).replace(/\s+/g, " ").trim() || null
+        : null;
+    const rec =
+      readAttr(a, "RecNumber") != null
+        ? String(readAttr(a, "RecNumber")).trim()
+        : null;
+    const vol =
+      readAttr(a, "RecVolume") != null
+        ? String(readAttr(a, "RecVolume")).trim()
+        : null;
+    const page =
+      readAttr(a, "RecPage") != null
+        ? String(readAttr(a, "RecPage")).trim()
+        : null;
+    const deedParts = [
+      rec && rec.replace(/\s+/g, "") ? `Rec ${rec.trim()}` : null,
+      vol && vol.replace(/\s+/g, "") ? `Vol ${vol.trim()}` : null,
+      page && page.replace(/\s+/g, "") ? `Pg ${page.trim()}` : null,
+    ].filter(Boolean);
+    if (!dateLabel && !(amount != null && amount > 0) && !grantor && !grantee) {
+      continue;
+    }
+    out.push({
+      id: `king-sale-${out.length}-${rec ?? dateLabel ?? out.length}`,
+      dateLabel,
+      amountUsd: amount != null && amount > 0 ? amount : null,
+      grantor,
+      grantee,
+      deedRef: deedParts.length ? deedParts.join(" · ") : null,
+      source: "KingCo_PropertyInfo sales last 3 years (Sellername / buyername)",
+    });
+  }
+  return out;
+}
+
 async function lookupKingWa(
   lat: number,
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "King County WA PARCEL_ADDRESS_PUB (Assessor open data)";
+  const source =
+    "King County WA PARCEL_ADDRESS_PUB + PropertyInfo sales (3yr)";
   try {
     const attrs =
       (await queryKingWaByAddress(address)) ||
@@ -2590,6 +2718,14 @@ async function lookupKingWa(
       .filter((x) => x != null && String(x).trim())
       .map(String)
       .join(", ");
+    const sales = parcelIdStr
+      ? await queryKingWaSalesByPin(parcelIdStr)
+      : [];
+    const latest = sales[0] ?? null;
+    const owner =
+      pickOwnerName(attrs) ||
+      latest?.grantee ||
+      null;
 
     return {
       status: "ok",
@@ -2622,8 +2758,8 @@ async function lookupKingWa(
         landUse: landUse != null ? String(landUse) : null,
         yearBuilt: null,
         livingAreaSqft: null,
-        lastSalePriceUsd: null,
-        lastSaleDate: null,
+        lastSalePriceUsd: latest?.amountUsd ?? null,
+        lastSaleDate: latest?.dateLabel ?? null,
         deedBook: null,
         deedPage: null,
         imapUrl: parcelIdStr
@@ -2633,11 +2769,29 @@ async function lookupKingWa(
           ? `King County eRealProperty (PIN ${parcelIdStr})`
           : "King County Assessor",
         method:
-          "Address then point query on King County PARCEL_ADDRESS_PUB_AREA FeatureServer (APPRLNDVAL + APPR_IMPR).",
+          "Address on PARCEL_ADDRESS_PUB_AREA; multi-sale deepen via KingCo_PropertyInfo MapServer/3 (last 3 years) by PIN — Sellername/buyername/SalePrice.",
         disclaimer:
-          "King County appraised land+improvement values are for tax assessment — not a listing price, appraisal quote, or insurance quote. Confirm with the King County Assessor.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+          "King County appraised land+improvement values and recorder sales are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the King County Assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "king-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "King County parcel owner fields",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
