@@ -2747,3 +2747,18 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Coastal Bend CADs + Prince George's MD sales
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBee`/`Aransas`/`SanPatricio`/`Kleberg`/`Duval` TxCad; `lookupPrinceGeorgesMd` (before MD iMAP) |
+
+### Data-sourcing methods
+- Bee (~23k) / Aransas (~26k) / San Patricio (~49k) / Kleberg (~15k) / Duval TX (~15k) CAD WebServices — market + Deed_Date (TX-only routing for Duval).
+- Live Oak / Goliad public utility mirrors disabled; Jim Wells truncated field names (no market); FrioCADTaxParcels sparse — skipped this pass.
+- Prince George's MD Property_Flattened (~353k): HOUSE_NUMBER+STREET_NAME → OWNER_NAME / CURR_ASSESS / SALES_PRICE / TRANSFER_DATE (YYYYMMDD) / LIBER-FOLIO / SDAT URL.
+
+### Premium / scoring
+No formula change.

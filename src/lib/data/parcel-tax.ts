@@ -1313,6 +1313,196 @@ async function lookupMontgomeryMd(
   }
 }
 
+/** Prince George's County MD Property_Flattened — assessed + sale/transfer (prefer over statewide iMAP). */
+const PRINCE_GEORGES_MD_PARCELS_URL =
+  "https://gis.princegeorgescountymd.gov/arcgis/rest/services/Property/Property_Flattened/MapServer/0/query";
+const PRINCE_GEORGES_MD_OUT_FIELDS =
+  "ACCOUNT,OWNER_NAME,PROPERTY_DESC,HOUSE_NUMBER,HOUSE_SUFFIX,STREET_DIRECTION,STREET_NAME,STREET_TYPE,CITY,ZIP5,CURR_ASSESS,PREF_ASSESS,SALES_PRICE,TRANSFER_DATE,LIBER,FOLIO,SDAT_ACCOUNT_URL";
+
+function princeGeorgesMdSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (/^\d{8}$/.test(s)) {
+    return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  }
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryPrinceGeorgesMdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const padded = parts.num.padStart(6, "0");
+  const where = `(HOUSE_NUMBER='${padded}' OR HOUSE_NUMBER='${parts.num}' OR HOUSE_NUMBER LIKE '%${parts.num}') AND UPPER(STREET_NAME) LIKE '%${stem}%'`;
+  const url = new URL(PRINCE_GEORGES_MD_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", PRINCE_GEORGES_MD_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "CURR_ASSESS DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupPrinceGeorgesMd(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Prince George's County MD Property_Flattened (CURR_ASSESS / SALES_PRICE)";
+  try {
+    const attrs =
+      (await queryPrinceGeorgesMdByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PRINCE_GEORGES_MD_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Prince George's County MD parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "CURR_ASSESS"));
+    const pref = num(readAttr(attrs, "PREF_ASSESS"));
+    const assessed =
+      market != null && market > 0
+        ? market
+        : pref != null && pref > 0
+          ? pref
+          : null;
+    const parcelId =
+      readAttr(attrs, "ACCOUNT") != null
+        ? String(readAttr(attrs, "ACCOUNT")).trim()
+        : null;
+    const situs = (() => {
+      const n = readAttr(attrs, "HOUSE_NUMBER");
+      const st = readAttr(attrs, "STREET_NAME");
+      if (n == null || st == null) return null;
+      const house = String(n).replace(/^0+/, "") || "0";
+      const dir = readAttr(attrs, "STREET_DIRECTION");
+      const typ = readAttr(attrs, "STREET_TYPE");
+      const city = readAttr(attrs, "CITY");
+      const zip = readAttr(attrs, "ZIP5");
+      const line = [
+        house,
+        dir != null ? String(dir).trim() : "",
+        String(st).replace(/\s+/g, " ").trim(),
+        typ != null ? String(typ).trim() : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      return `${line}${city != null ? `, ${String(city).trim()}` : ""}${zip != null ? ` ${String(zip).trim()}` : ""}, MD`;
+    })();
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "OWNER_NAME") != null
+        ? String(readAttr(attrs, "OWNER_NAME")).replace(/\s+/g, " ").trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "PROPERTY_DESC") != null
+        ? String(readAttr(attrs, "PROPERTY_DESC")).replace(/\s+/g, " ").trim()
+        : null);
+    const saleDate = princeGeorgesMdSaleDate(readAttr(attrs, "TRANSFER_DATE"));
+    const sale = num(readAttr(attrs, "SALES_PRICE"));
+    const liber = readAttr(attrs, "LIBER");
+    const folio = readAttr(attrs, "FOLIO");
+    const deedRef =
+      liber || folio
+        ? `Liber ${liber != null ? String(liber) : "—"}/${folio != null ? String(folio) : "—"}`
+        : null;
+    const sales =
+      saleDate || (sale != null && sale > 0) || owner
+        ? [
+            {
+              id: "prince-georges-md-sale",
+              dateLabel: saleDate,
+              amountUsd: sale != null && sale > 0 ? sale : null,
+              grantor: null as null,
+              grantee: owner,
+              deedRef,
+              source: "Prince George's MD TRANSFER_DATE / SALES_PRICE",
+            },
+          ]
+        : [];
+    const sdat = readAttr(attrs, "SDAT_ACCOUNT_URL");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Prince George's",
+        regionCode: "MD",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed,
+        taxableUsd: pref != null && pref > 0 ? pref : null,
+        marketOrJustUsd: assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: pref != null && pref > 0 ? pref : null,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note:
+              "Prince George's CURR_ASSESS / PREF_ASSESS — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale != null && sale > 0 ? sale : null,
+        lastSaleDate: saleDate,
+        deedBook: liber != null ? String(liber) : null,
+        deedPage: folio != null ? String(folio) : null,
+        imapUrl:
+          sdat != null && String(sdat).trim()
+            ? String(sdat).trim()
+            : "https://www.princegeorgescountymd.gov/",
+        imapLabel: parcelId
+          ? `Prince George's MD account ${parcelId}`
+          : "Prince George's County MD Property",
+        method:
+          "Address (HOUSE_NUMBER + STREET_NAME) then point query on Property_Flattened (owner, assessed, sale/transfer).",
+        disclaimer:
+          "Prince George's MD assessed values and sales are educational public records — not a tax bill or listing price. Confirm on SDAT / county.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate || (sale != null && sale > 0) ? sales : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Prince George's MD parcel request failed",
+    };
+  }
+}
+
 async function lookupMarylandImap(
   lat: number,
   lng: number,
@@ -13916,6 +14106,117 @@ async function lookupKendallTxCad(
   });
 }
 
+async function lookupBeeTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Bee",
+    queryUrl:
+      "https://services3.arcgis.com/UCyyWODS30HHeveq/arcgis/rest/services/BeeCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Bee CAD WebService (TX)",
+    imapUrl: "https://www.beecad.org/",
+    imapLabel: "Bee Central Appraisal District",
+  });
+}
+
+async function lookupAransasTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Aransas",
+    queryUrl:
+      "https://services8.arcgis.com/91dtIBbR8eaxrmHR/arcgis/rest/services/AransasCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Aransas CAD WebService (TX)",
+    imapUrl: "https://www.aransascad.org/",
+    imapLabel: "Aransas Central Appraisal District",
+  });
+}
+
+async function lookupSanPatricioTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "San Patricio",
+    queryUrl:
+      "https://services8.arcgis.com/EPyTHdGc5BhnbNty/arcgis/rest/services/SanPatricioCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "San Patricio CAD WebService (TX)",
+    imapUrl: "https://www.sanpatriciocad.com/",
+    imapLabel: "San Patricio Central Appraisal District",
+  });
+}
+
+async function lookupKlebergTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Kleberg",
+    queryUrl:
+      "https://services6.arcgis.com/j94FvPaik4etwHFk/arcgis/rest/services/KlebergCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Kleberg CAD WebService (TX)",
+    imapUrl: "https://www.klebergcad.org/",
+    imapLabel: "Kleberg Central Appraisal District",
+  });
+}
+
+/** Duval County TX CAD (not Duval/Jacksonville FL) — TX region routing only. */
+async function lookupDuvalTxCad(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTxCadMarketCounty({
+    lat,
+    lng,
+    address,
+    county: "Duval",
+    queryUrl:
+      "https://services8.arcgis.com/RAxb9SOLfINbVMkC/arcgis/rest/services/DuvalCADWebService/FeatureServer/0/query",
+    outFields:
+      "prop_id,file_as_name,legal_desc,legal_desc2,land_val,imprv_val,market,situs_num,situs_street_prefx,situs_street,situs_street_sufix,situs_city,situs_zip,Deed_Date,Volume,Page,legal_acreage",
+    streetField: "situs_street",
+    ownerField: "file_as_name",
+    source: "Duval CAD WebService (TX)",
+    imapUrl: "https://www.duvalcad.org/",
+    imapLabel: "Duval Central Appraisal District (TX)",
+  });
+}
+
 /** Bell CAD non-Public WebService (~169k) — Public mirror is empty; unlocks Temple/Belton/Killeen. */
 async function lookupBellTxCad(
   lat: number,
@@ -21924,6 +22225,29 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMontgomeryMd(input.lat, input.lng, input.address);
   }
 
+  const princeGeorgesMdHint =
+    input.regionCode === "MD" &&
+    (county.includes("PRINCE GEORGE") ||
+      county.includes("PRINCE GEORGE'S") ||
+      addr.includes("BOWIE") ||
+      addr.includes("LAUREL") ||
+      addr.includes("HYATTSVILLE") ||
+      addr.includes("COLLEGE PARK") ||
+      addr.includes("UPPER MARLBORO") ||
+      addr.includes("OXON HILL") ||
+      addr.includes("FORT WASHINGTON") ||
+      addr.includes("SUITLAND") ||
+      addr.includes("LANDOVER") ||
+      /\b206[0-9]{2}\b/.test(addr) ||
+      /\b207[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -77.1 &&
+        input.lng <= -76.65 &&
+        input.lat >= 38.6 &&
+        input.lat <= 39.15));
+  if (princeGeorgesMdHint) {
+    return lookupPrinceGeorgesMd(input.lat, input.lng, input.address);
+  }
+
   if (input.regionCode === "MD") {
     return lookupMarylandImap(input.lat, input.lng, input.address);
   }
@@ -24336,6 +24660,67 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 30.0);
     if (kendallTxHint) {
       return lookupKendallTxCad(input.lat, input.lng, input.address);
+    }
+    const beeTxHint =
+      county.includes("BEE") ||
+      (addr.includes("BEEVILLE") && /\bTX\b/.test(addr)) ||
+      /\b78102\b/.test(addr) ||
+      (input.lng >= -98.0 &&
+        input.lng <= -97.45 &&
+        input.lat >= 28.2 &&
+        input.lat <= 28.65);
+    if (beeTxHint) {
+      return lookupBeeTxCad(input.lat, input.lng, input.address);
+    }
+    const aransasTxHint =
+      county.includes("ARANSAS") ||
+      (addr.includes("ROCKPORT") && /\bTX\b/.test(addr)) ||
+      (addr.includes("FULTON") && /\bTX\b/.test(addr)) ||
+      /\b78382\b/.test(addr) ||
+      (input.lng >= -97.25 &&
+        input.lng <= -96.85 &&
+        input.lat >= 27.95 &&
+        input.lat <= 28.25);
+    if (aransasTxHint) {
+      return lookupAransasTxCad(input.lat, input.lng, input.address);
+    }
+    const sanPatricioTxHint =
+      county.includes("SAN PATRICIO") ||
+      (addr.includes("SINTON") && /\bTX\b/.test(addr)) ||
+      (addr.includes("PORTLAND") && /\bTX\b/.test(addr)) ||
+      (addr.includes("INGLESIDE") && /\bTX\b/.test(addr)) ||
+      /\b78387\b/.test(addr) ||
+      /\b78374\b/.test(addr) ||
+      (input.lng >= -97.7 &&
+        input.lng <= -97.1 &&
+        input.lat >= 27.85 &&
+        input.lat <= 28.25);
+    if (sanPatricioTxHint) {
+      return lookupSanPatricioTxCad(input.lat, input.lng, input.address);
+    }
+    const klebergTxHint =
+      county.includes("KLEBERG") ||
+      (addr.includes("KINGSVILLE") && /\bTX\b/.test(addr)) ||
+      /\b78363\b/.test(addr) ||
+      (input.lng >= -98.0 &&
+        input.lng <= -97.35 &&
+        input.lat >= 27.25 &&
+        input.lat <= 27.65);
+    if (klebergTxHint) {
+      return lookupKlebergTxCad(input.lat, input.lng, input.address);
+    }
+    const duvalTxHint =
+      county.includes("DUVAL") ||
+      (addr.includes("SAN DIEGO") && /\bTX\b/.test(addr)) ||
+      (addr.includes("FREER") && /\bTX\b/.test(addr)) ||
+      /\b78384\b/.test(addr) ||
+      /\b78357\b/.test(addr) ||
+      (input.lng >= -98.75 &&
+        input.lng <= -98.15 &&
+        input.lat >= 27.5 &&
+        input.lat <= 28.15);
+    if (duvalTxHint) {
+      return lookupDuvalTxCad(input.lat, input.lng, input.address);
     }
   }
 
