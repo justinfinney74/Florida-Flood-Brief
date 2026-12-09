@@ -7,6 +7,12 @@
 
 ---
 
+## 2026-12-09 — Shareable brief URL + print/PDF dossier
+
+**Original code**
+- `POST /api/share`, `createBriefShare` / `getBriefShare`, migration `003_brief_shares.sql`, page `/b/[shareId]`, `BriefShareActions` (copy link + print).
+- Print CSS in `globals.css` for listing-packet PDF via browser print.
+
 ## 2026-12-09 — Brief section order: tax/property first, flood/evac last
 
 **UI**

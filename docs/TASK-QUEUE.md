@@ -72,8 +72,8 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 | 6 | in_progress | **Fallback handling for poor/missing county online records** | Taxes tab already discloses missing owner/legal/ownership/tax/sale blocks. Keep strengthening clear empty states as adapters expand. |
 | 7 | done | **Usability pass for realtors, buyers, and sellers** | **Landed:** strip + unlocked brief reorder — **#1 Property Tax And IMAP**, then Property History / home price / insurance / mortgage / closing / utilities / 1031; **flood, elevation, evac, surge, multi-hazard at bottom**. Further polish can reopen if Justin asks. |
 | 8 | in_progress | **Source + last-updated stamp on every data field** | **Progress:** parcel-tax tab shows `sourceLabel` + `fetchedAt` stamp. Extend stamps to flood/evac/sale sections next. |
-| 9 | pending | **Shareable brief link** | **Anchored detached.** Generate a clean, client-facing URL for a **single property’s page** that a realtor can text or email without exposing the rest of the app. |
-| 10 | pending | **One-tap print / PDF export** | **Anchored detached.** One-tap print or PDF export of the **full property dossier** for listing packets. |
+| 9 | in_progress | **Shareable brief link** | **Progress:** `POST /api/share` + `/b/[shareId]` client-facing page + **Copy share link** on unlocked brief (`brief_shares` migration / memory). Harden durability + strip app chrome further as needed. |
+| 10 | in_progress | **One-tap print / PDF export** | **Progress:** **Print / PDF** button + `@media print` styles on dossier. Browser print-to-PDF path for listing packets. |
 | 11 | pending | **Saved-search alerts** | Notify when a tracked property’s **ownership or tax record** changes. Covered by **BLANKET NO-IDLE** (detached + 60s auto-advance). |
 | 12 | pending | **Comparison mode** | Stack **two or three addresses** side by side for buyers touring options. Covered by **BLANKET NO-IDLE**. |
 | 13 | pending | **Search audit log** | Audit log of **every search run** — what was pulled and when — for client accountability. Covered by **BLANKET NO-IDLE**. |

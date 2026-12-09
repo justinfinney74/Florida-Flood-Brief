@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { BriefChat } from "./BriefChat";
+import { BriefShareActions } from "./BriefShareActions";
 import { MapPreview } from "./MapPreview";
 import { justin } from "@/lib/justin";
 import {
@@ -522,11 +523,16 @@ export function FloodFunnel() {
           )}
 
           {step === "report" && report && (
-            <ReportPanel report={report} emailNotify={emailNotify} />
+            <ReportPanel
+              report={report}
+              emailNotify={emailNotify}
+              searchId={searchId}
+              reportToken={reportToken}
+            />
           )}
           <button
             type="button"
-            className="justify-self-start text-sm text-[#2a9d8f] underline-offset-4 hover:underline lg:col-span-2"
+            className="no-print justify-self-start text-sm text-[#2a9d8f] underline-offset-4 hover:underline lg:col-span-2"
             onClick={() => {
               setStep("search");
               setPreview(null);
@@ -588,22 +594,35 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function ReportPanel({
+export function ReportPanel({
   report,
   emailNotify,
+  searchId,
+  reportToken,
+  shareMode = false,
 }: {
   report: RiskReport;
-  emailNotify: { sent: boolean; reason?: string } | null;
+  emailNotify?: { sent: boolean; reason?: string } | null;
+  searchId?: string | null;
+  reportToken?: string | null;
+  shareMode?: boolean;
 }) {
   const county = resolveReportCounty(report);
   return (
-    <div className="glass space-y-4 rounded-2xl p-5 sm:p-6">
+    <div className="glass print-dossier space-y-4 rounded-2xl p-5 sm:p-6">
       <div>
-        <h3 className="font-display text-2xl text-[#f4f7f5]">Your flood brief</h3>
+        <h3 className="font-display text-2xl text-[#f4f7f5]">
+          {shareMode ? "Property dossier" : "Your flood brief"}
+        </h3>
         <p className="mt-1 max-w-2xl text-[10px] leading-snug tracking-wide text-[#9bb0b8]/55">
           {IP_SHORT}
         </p>
       </div>
+      <BriefShareActions
+        report={report}
+        searchId={searchId}
+        reportToken={reportToken}
+      />
       {emailNotify && !emailNotify.sent && (
         <p className="rounded-lg border border-[#e8dcc8]/15 bg-[#0b1c24]/70 px-3 py-2 text-xs text-[#9bb0b8]">
           Lead saved for this session

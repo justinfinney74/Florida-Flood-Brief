@@ -78,3 +78,26 @@ body {
 .anim-pulse {
   animation: pulse-soft 2.2s ease-in-out infinite;
 }
+
+/* One-tap print / PDF dossier (TASK-QUEUE #10) */
+@media print {
+  body {
+    background: #fff !important;
+    color: #111 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .glass,
+  .print-dossier {
+    background: #fff !important;
+    border: none !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    color: #111 !important;
+  }
+  a {
+    color: #111 !important;
+    text-decoration: underline;
+  }
+}

@@ -23,16 +23,30 @@ type SearchRecord = {
   createdAt: string;
 };
 
+type ShareRecord = {
+  id: string;
+  searchId: string | null;
+  address: string;
+  report: RiskReport;
+  createdAt: string;
+};
+
 type MemoryBag = {
   searches: Map<string, SearchRecord>;
   leads: Map<string, LeadRecord>;
+  shares: Map<string, ShareRecord>;
 };
 
 function memory(): MemoryBag {
   const g = globalThis as typeof globalThis & { __justinFloodStore?: MemoryBag };
   if (!g.__justinFloodStore) {
-    g.__justinFloodStore = { searches: new Map(), leads: new Map() };
+    g.__justinFloodStore = {
+      searches: new Map(),
+      leads: new Map(),
+      shares: new Map(),
+    };
   }
+  if (!g.__justinFloodStore.shares) g.__justinFloodStore.shares = new Map();
   return g.__justinFloodStore;
 }
 
@@ -356,6 +370,80 @@ export async function requestLeadDeletion(input: {
     leadsDeleted,
     searchesUpdated,
     requestId,
+  };
+}
+
+/** Create a client-facing shareable brief (TASK-QUEUE #9). */
+export async function createBriefShare(input: {
+  report: RiskReport;
+  searchId?: string | null;
+}): Promise<{ shareId: string; path: string }> {
+  const shareId = newId().replace(/-/g, "").slice(0, 16);
+  const createdAt = new Date().toISOString();
+  const address = input.report.geocode.address;
+
+  if (hasPostgres()) {
+    try {
+      await sql(
+        `INSERT INTO brief_shares (id, search_id, address, report_json)
+         VALUES ($1, $2, $3, $4)`,
+        [
+          shareId,
+          input.searchId ?? null,
+          address,
+          JSON.stringify(input.report),
+        ],
+      );
+      return { shareId, path: `/b/${shareId}` };
+    } catch {
+      // fall through to memory
+    }
+  }
+
+  memory().shares.set(shareId, {
+    id: shareId,
+    searchId: input.searchId ?? null,
+    address,
+    report: input.report,
+    createdAt,
+  });
+  return { shareId, path: `/b/${shareId}` };
+}
+
+export async function getBriefShare(
+  shareId: string,
+): Promise<{ report: RiskReport; address: string; createdAt: string } | null> {
+  const id = shareId.trim();
+  if (!id) return null;
+
+  if (hasPostgres()) {
+    try {
+      const rows = await sql<{
+        address: string;
+        report_json: string;
+        created_at: string;
+      }>(
+        `SELECT address, report_json, created_at FROM brief_shares WHERE id = $1`,
+        [id],
+      );
+      if (rows[0]) {
+        return {
+          address: rows[0].address,
+          report: JSON.parse(rows[0].report_json) as RiskReport,
+          createdAt: rows[0].created_at,
+        };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const mem = memory().shares.get(id);
+  if (!mem) return null;
+  return {
+    report: mem.report,
+    address: mem.address,
+    createdAt: mem.createdAt,
   };
 }
 
