@@ -22299,6 +22299,304 @@ async function lookupLancasterPa(
   }
 }
 
+/** York County PA Parcels — AprTotVal + SalePrice + PreviousOwner. */
+const YORK_PA_PARCELS_URL =
+  "https://services1.arcgis.com/2AGLxyiJoNiVHKwq/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const YORK_PA_OUT_FIELDS =
+  "ParcelID,PropertyAddress,Owner1,Owner2,PreviousOwner,AprTotVal,AprLandVal,AprBldgVal,TaxTotVal,SalePrice,LandUseDesc,deededacres";
+
+async function queryYorkPaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(YORK_PA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", YORK_PA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "AprTotVal DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupYorkPa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "York County PA Parcels";
+  try {
+    const attrs =
+      (await queryYorkPaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(YORK_PA_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No York County PA parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "ParcelID");
+    const market = num(readAttr(attrs, "AprTotVal"));
+    const taxable = num(readAttr(attrs, "TaxTotVal"));
+    const land = num(readAttr(attrs, "AprLandVal"));
+    const bldg = num(readAttr(attrs, "AprBldgVal"));
+    const owner =
+      pickOwnerName(attrs) ||
+      [readAttr(attrs, "Owner1"), readAttr(attrs, "Owner2")]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    const prev = readAttr(attrs, "PreviousOwner");
+    const situs = readAttr(attrs, "PropertyAddress");
+    const salePrice = num(readAttr(attrs, "SalePrice"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const acres = num(readAttr(attrs, "deededacres"));
+    const landUse = readAttr(attrs, "LandUseDesc");
+    const ownershipHistory: Array<{
+      id: string;
+      dateLabel: string | null;
+      amountUsd: number | null;
+      grantor: string | null;
+      grantee: string | null;
+      deedRef: string | null;
+      source: string;
+    }> = [];
+    if (lastSalePrice != null || owner || prev) {
+      ownershipHistory.push({
+        id: "york-pa-sale",
+        dateLabel: null,
+        amountUsd: lastSalePrice,
+        grantor: prev != null ? String(prev).trim() : null,
+        grantee: owner,
+        deedRef: null,
+        source: "York SalePrice + PreviousOwner",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "York",
+        regionCode: "PA",
+        parcelId: parcelId != null ? String(parcelId).trim() : null,
+        situsAddress: situs != null ? String(situs).trim() || null : null,
+        assessedUsd: market,
+        taxableUsd: taxable && taxable > 0 ? taxable : market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: taxable && taxable > 0 ? taxable : market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `York AprTotVal${land != null || bldg != null ? ` (land ${land ?? "—"} / bldg ${bldg ?? "—"})` : ""} — educational Assessed Just Value; sale date not on this extract.`
+                : "York parcel matched; values unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://yorkcountypa.gov/661/Assessment",
+        imapLabel: "York County Assessment",
+        method:
+          "Address/point on York Parcels — AprTotVal/TaxTotVal + SalePrice/PreviousOwner deepen.",
+        disclaimer:
+          "York County assessed values and sale price are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with County Assessment.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.grantor != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "York PA parcel request failed",
+    };
+  }
+}
+
+/** Berks County PA Parcels V2 — VALUTOTAL + DEEDAMOUNT/DEED_DATE. */
+const BERKS_PA_PARCELS_URL =
+  "https://services3.arcgis.com/dGYe1jDYrTw1wwpc/arcgis/rest/services/Berks_County_Parcels_V2/FeatureServer/2/query";
+const BERKS_PA_OUT_FIELDS =
+  "PIN,NAME1,FULLSITEADDRESS,VALUTOTAL,VALULAND,VALUBLDG,DEEDAMOUNT,DEED_DATE,DEEDBOOK,DEEDPAGE,LANDUSE,MUNICIPALNAME";
+
+function berksPaDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s && s !== "00000000" ? s.slice(0, 10) : null;
+}
+
+async function queryBerksPaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(FULLSITEADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(BERKS_PA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BERKS_PA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "VALUTOTAL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupBerksPa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Berks County PA Parcels V2";
+  try {
+    const attrs =
+      (await queryBerksPaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(BERKS_PA_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Berks County PA parcel matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "PIN");
+    const market = num(readAttr(attrs, "VALUTOTAL"));
+    const land = num(readAttr(attrs, "VALULAND"));
+    const bldg = num(readAttr(attrs, "VALUBLDG"));
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "NAME1");
+    const situs = readAttr(attrs, "FULLSITEADDRESS");
+    const salePrice = num(readAttr(attrs, "DEEDAMOUNT"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const saleDate = berksPaDate(readAttr(attrs, "DEED_DATE"));
+    const book = readAttr(attrs, "DEEDBOOK");
+    const page = readAttr(attrs, "DEEDPAGE");
+    const landUse = readAttr(attrs, "LANDUSE");
+    const muni = readAttr(attrs, "MUNICIPALNAME");
+    const ownershipHistory =
+      owner != null || lastSalePrice != null || saleDate != null
+        ? [
+            {
+              id: "berks-pa-deed",
+              dateLabel: saleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner != null ? String(owner).trim() : null,
+              deedRef:
+                book != null || page != null
+                  ? `Book ${book ?? "—"} / Page ${page ?? "—"}`
+                  : null,
+              source: "Berks DEEDAMOUNT/DEED_DATE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Berks",
+        regionCode: "PA",
+        parcelId: parcelId != null ? String(parcelId).trim() : null,
+        situsAddress: [situs, muni]
+          .filter((x) => x != null && String(x).trim())
+          .map(String)
+          .join(", ") || null,
+        assessedUsd: market,
+        taxableUsd: market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `Berks VALUTOTAL${land != null || bldg != null ? ` (land ${land ?? "—"} / bldg ${bldg ?? "—"})` : ""} — educational Assessed Just Value; not a listing price.`
+                : "Berks parcel matched; values unavailable.",
+          },
+        ],
+        acres: null,
+        landUse: landUse != null ? `Land use ${String(landUse)}` : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book) : null,
+        deedPage: page != null ? String(page) : null,
+        imapUrl: "https://www.berkspa.gov/departments/assessment/",
+        imapLabel: "Berks County Assessment",
+        method:
+          "Address/point on Berks_County_Parcels_V2 — VALUTOTAL + DEEDAMOUNT/DEED_DATE deepen.",
+        disclaimer:
+          "Berks County assessed values and deed amounts are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with County Assessment.",
+        ownerName: owner != null ? String(owner).trim() : null,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Berks PA parcel request failed",
+    };
+  }
+}
+
 
 const LA_COUNTY_PARCELS_URL =
   "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query";
@@ -34138,6 +34436,44 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.3));
   if (lancasterPaHint) {
     return lookupLancasterPa(input.lat, input.lng, input.address);
+  }
+
+  const yorkPaHint =
+    input.regionCode === "PA" &&
+    (county.includes("YORK") ||
+      addr.includes("YORK") ||
+      addr.includes("HANOVER") ||
+      addr.includes("RED LION") ||
+      addr.includes("DALLASTOWN") ||
+      /\b1740[0-9]\b/.test(addr) ||
+      /\b1733[0-9]\b/.test(addr) ||
+      /\b1736[0-9]\b/.test(addr) ||
+      (input.lng >= -76.95 &&
+        input.lng <= -76.4 &&
+        input.lat >= 39.75 &&
+        input.lat <= 40.15 &&
+        !county.includes("LANCASTER")));
+  if (yorkPaHint) {
+    return lookupYorkPa(input.lat, input.lng, input.address);
+  }
+
+  const berksPaHint =
+    input.regionCode === "PA" &&
+    (county.includes("BERKS") ||
+      addr.includes("READING") ||
+      addr.includes("WYOMISSING") ||
+      addr.includes("EXETER") ||
+      addr.includes("SHILLINGTON") ||
+      /\b1960[0-9]\b/.test(addr) ||
+      /\b1950[0-9]\b/.test(addr) ||
+      (input.lng >= -76.25 &&
+        input.lng <= -75.7 &&
+        input.lat >= 40.2 &&
+        input.lat <= 40.6 &&
+        !county.includes("LEHIGH") &&
+        !county.includes("LANCASTER")));
+  if (berksPaHint) {
+    return lookupBerksPa(input.lat, input.lng, input.address);
   }
 
   const hamiltonOhHint =

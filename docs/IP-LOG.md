@@ -3183,3 +3183,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — York PA + Berks PA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupYorkPa` AprTotVal+SalePrice/PreviousOwner; `lookupBerksPa` VALUTOTAL+DEEDAMOUNT |
+
+### Data-sourcing methods
+- York Parcels — AprTotVal/TaxTotVal + SalePrice + PreviousOwner (sale date not on extract).
+- Berks_County_Parcels_V2 — VALUTOTAL/VALULAND/VALUBLDG + DEEDAMOUNT/DEED_DATE + book/page.
+
+### Premium / scoring
+No formula change.
