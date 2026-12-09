@@ -213,10 +213,7 @@ async function queryMiamiDadeByAddress(
     "https://gis.miamidade.gov/arcgis/rest/services/MD_Communications/MapServer/1/query",
   );
   url.searchParams.set("where", where);
-  url.searchParams.set(
-    "outFields",
-    "FOLIO,TRUE_SITE_ADDR,TRUE_SITE_CITY,TRUE_SITE_ZIP_CODE,ASSESSED_VAL_CUR,ASSESSED_VAL_PRI,ASSESSED_VAL_2_PRI,CNTY_TAXABLE_VAL_CUR,TOTAL_VAL_CUR,ASSESSMENT_YEAR_CUR,ASSESSMENT_YEAR_PRI,ASSESSMENT_YEAR_2_PRI,YEAR_BUILT,DOR_DESC,CLUC_CODE_CUR,PRIMARY_ZONE",
-  );
+  url.searchParams.set("outFields", "*");
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "5");
   url.searchParams.set("f", "json");
@@ -337,8 +334,45 @@ async function lookupMiamiDade(
           "Address/point query on Miami-Dade MD_Communications PaParcel (multi-year ASSESSED_VAL_* + CNTY_TAXABLE_VAL_CUR + DOR_DESC land use).",
         disclaimer:
           "Public appraisal roll with multi-year assessed values — not a tax bill. Confirm millage and amounts with the tax collector.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: (() => {
+          const rows: Array<{
+            id: string;
+            dateLabel: string | null;
+            amountUsd: number | null;
+            grantor: string | null;
+            grantee: string | null;
+            deedRef: string | null;
+            source: string;
+          }> = [];
+          for (const i of [1, 2, 3] as const) {
+            const grantor = readAttr(attrs, `GRANTOR_${i}`);
+            const grantee = readAttr(attrs, `GRANTEE_${i}`);
+            if (grantor == null && grantee == null) continue;
+            rows.push({
+              id: `miami-dade-transfer-${i}`,
+              dateLabel: null,
+              amountUsd: null,
+              grantor: grantor != null ? String(grantor) : null,
+              grantee: grantee != null ? String(grantee) : null,
+              deedRef: null,
+              source: "Miami-Dade PaParcel GRANTOR_/GRANTEE_ public fields",
+            });
+          }
+          if (!rows.length && pickOwnerName(attrs)) {
+            rows.push({
+              id: "miami-dade-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: pickOwnerName(attrs),
+              deedRef: null,
+              source: "Miami-Dade TRUE_OWNER* public fields",
+            });
+          }
+          return rows;
+        })(),
       },
     };
   } catch (e) {
