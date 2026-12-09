@@ -3002,3 +3002,17 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — MN Open Parcels statewide + Bay FL sale merge
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMnOpenParcels` (emv_total + sale_value); Bay merges FL_Parcels SALE_PRC1/2 when local sales thin |
+
+### Data-sourcing methods
+- MnGeo Open Parcels statewide — EMV land/bldg/total, total_tax, sale_date/sale_value for all MN counties after Hennepin-specific adapter.
+- Bay County FL: local 3 sale slots; if fewer than 2, merge FDOR FL_Parcels SALE_PRC1/2 (#4 deepen).
+
+### Premium / scoring
+No formula change.

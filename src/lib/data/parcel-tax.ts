@@ -7663,6 +7663,185 @@ async function lookupHennepin(
   }
 }
 
+/** Minnesota statewide Open Parcels (MnGeo) — EMV + sale_value for counties beyond Hennepin. */
+const MN_OPEN_PARCELS_URL =
+  "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_mngeo/plan_parcels_open/FeatureServer/0/query";
+const MN_OPEN_OUT_FIELDS =
+  "county_pin,state_pin,co_name,owner_name,anumber,st_pre_dir,st_name,st_pos_typ,st_pos_dir,ctu_name,zip,emv_land,emv_bldg,emv_total,tax_year,total_tax,sale_date,sale_value,acres_poly";
+
+function mnOpenDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryMnOpenByAddress(
+  address: string,
+  countyHint?: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const countyClause =
+    countyHint && countyHint.trim()
+      ? ` AND UPPER(co_name) LIKE '%${countyHint.replace(/'/g, "''").toUpperCase()}%'`
+      : "";
+  const where = `anumber=${Number(parts.num) || 0} AND UPPER(st_name) LIKE '%${stem}%'${countyClause}`;
+  const url = new URL(MN_OPEN_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MN_OPEN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "emv_total DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupMnOpenParcels(
+  lat: number,
+  lng: number,
+  address: string,
+  countyHint: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Minnesota Open Parcels (MnGeo statewide)";
+  try {
+    const attrs =
+      (await queryMnOpenByAddress(address, countyHint)) ||
+      (await queryMnOpenByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MN_OPEN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Minnesota Open Parcels feature matched this address/point.",
+      };
+    }
+    const parcelId =
+      readAttr(attrs, "county_pin") ?? readAttr(attrs, "state_pin");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const emv = num(readAttr(attrs, "emv_total"));
+    const land = num(readAttr(attrs, "emv_land"));
+    const bldg = num(readAttr(attrs, "emv_bldg"));
+    const taxAmt = num(readAttr(attrs, "total_tax"));
+    const year = num(readAttr(attrs, "tax_year"));
+    const owner = pickOwnerName(attrs) || readAttr(attrs, "owner_name");
+    const situs = [
+      readAttr(attrs, "anumber"),
+      readAttr(attrs, "st_pre_dir"),
+      readAttr(attrs, "st_name"),
+      readAttr(attrs, "st_pos_typ"),
+      readAttr(attrs, "st_pos_dir"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(" ");
+    const city = readAttr(attrs, "ctu_name");
+    const zip = readAttr(attrs, "zip");
+    const situsFull = [situs || null, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map(String)
+      .join(", ");
+    const countyName = readAttr(attrs, "co_name");
+    const salePrice = num(readAttr(attrs, "sale_value"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const saleDate = mnOpenDate(readAttr(attrs, "sale_date"));
+    const acres = num(readAttr(attrs, "acres_poly"));
+    const ownershipHistory =
+      owner != null || lastSalePrice != null || saleDate != null
+        ? [
+            {
+              id: "mn-open-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner != null ? String(owner) : null,
+              deedRef: null,
+              source: "MnGeo Open Parcels sale_date/sale_value",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county:
+          countyName != null
+            ? String(countyName)
+            : countyHint || "Minnesota",
+        regionCode: "MN",
+        parcelId: parcelIdStr,
+        situsAddress: situsFull || null,
+        assessedUsd: emv,
+        taxableUsd: emv,
+        marketOrJustUsd: emv && emv > 0 ? emv : null,
+        taxAmountUsd: taxAmt != null && taxAmt > 0 ? Math.round(taxAmt) : null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: emv,
+            taxableUsd: emv,
+            marketOrJustUsd: emv,
+            taxAmountUsd: taxAmt != null && taxAmt > 0 ? Math.round(taxAmt) : null,
+            note:
+              emv != null
+                ? `MnGeo EMV_TOTAL${land != null || bldg != null ? ` (land ${land ?? "—"} / bldg ${bldg ?? "—"})` : ""} — educational Assessed Just Value; not a listing price.`
+                : "MnGeo Open Parcels matched; EMV unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.mngeo.state.mn.us/",
+        imapLabel: "Minnesota Geospatial Commons Open Parcels",
+        method:
+          "Address/point on MnGeo Open Parcels statewide — emv_total + sale_date/sale_value deepen for non-Hennepin MN counties.",
+        disclaimer:
+          "Minnesota Open Parcels estimated market values and sale fields are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: owner != null ? String(owner) : null,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Minnesota Open Parcels request failed",
+    };
+  }
+}
+
 /** Local alias so inserted block can call existing num() helper. */
 function numVal(v: unknown): number | null {
   return num(v);
@@ -13460,7 +13639,31 @@ async function lookupBayFl(
         ? String(readAttr(attrs, "A2OWNAME")).trim()
         : null);
     const legal = pickLegalDescription(attrs);
-    const sales = baySaleSlots(attrs);
+    let sales = baySaleSlots(attrs);
+    // #4 deepen: merge FL_Parcels SALE_PRC1/2 when local Bay sale slots are thin
+    if (sales.length < 2) {
+      const flSalesAttrs = await queryFlParcelsSalesByCounty(
+        "Bay",
+        address,
+        lat,
+        lng,
+      );
+      if (flSalesAttrs) {
+        const fdor = fdorSaleSlots(
+          flSalesAttrs,
+          "Bay FL_Parcels SALE_PRC1/2 / OR_BOOK",
+        );
+        const seen = new Set(
+          sales.map((s) => `${s.dateLabel ?? ""}|${s.amountUsd ?? ""}`),
+        );
+        for (const s of fdor) {
+          const key = `${s.dateLabel ?? ""}|${s.amountUsd ?? ""}`;
+          if (seen.has(key)) continue;
+          sales.push(s);
+          seen.add(key);
+        }
+      }
+    }
     const last = sales[0];
     const yearBuilt = num(readAttr(attrs, "S1YRBLTACT"));
     const sqft = num(readAttr(attrs, "S1AREAHEAT"));
@@ -13508,7 +13711,7 @@ async function lookupBayFl(
           ? `Bay County Property Appraiser (${parcelId})`
           : "Bay County Property Appraiser",
         method:
-          "Address (AHSENO + ASTNAME) then point query on Bay TEST_Parcels (owner, legal, VASJUST, three sale slots).",
+          "Address/point on Bay TEST_Parcels (VASJUST + local sale slots); FL_Parcels SALE_PRC1/2 merge when local sales thin.",
         disclaimer:
           "Bay County values and sale fields are educational public records — not a tax bill or listing price. Some SALE#PRADJ amounts are multi-parcel; confirm on Bay PA.",
         ownerName: owner,
@@ -31334,6 +31537,15 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 45.25));
   if (hennepinHint) {
     return lookupHennepin(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "MN") {
+    return lookupMnOpenParcels(
+      input.lat,
+      input.lng,
+      input.address,
+      county,
+    );
   }
 
   const milwaukeeHint =
