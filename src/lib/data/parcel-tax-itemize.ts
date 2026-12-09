@@ -73,10 +73,30 @@ function lastSaleAsTransfer(tax: ParcelTaxRecord): ParcelOwnershipTransfer[] {
 
 export function itemizeParcelTaxRecord(tax: ParcelTaxRecord): ParcelTaxRecord {
   const fromLastSale = lastSaleAsTransfer(tax);
+  const fromOwnerOnly: ParcelOwnershipTransfer[] =
+    tax.ownerName &&
+    !(tax.ownershipHistory && tax.ownershipHistory.length) &&
+    !fromLastSale.length
+      ? [
+          {
+            id: "owner-current",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: tax.ownerName,
+            deedRef:
+              tax.deedBook || tax.deedPage
+                ? `OR ${tax.deedBook ?? "—"}/${tax.deedPage ?? "—"}`
+                : null,
+            source: "County assessor current owner (no sale slots on this extract)",
+          },
+        ]
+      : [];
 
   const ownershipHistory = mergeTransfers(
     tax.ownershipHistory,
     fromLastSale,
+    fromOwnerOnly,
   );
 
   const taxPaymentHistory: ParcelTaxPayment[] =

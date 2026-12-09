@@ -3257,3 +3257,15 @@ No formula change.
 ### Data-sourcing methods
 - Galveston city Parcel FS — `NAME` owner (sale amounts not on layer).
 - DC OTR Owner Polygons — `OWNERNAME` + `SALEPRICE`/`SALEDATE`.
+
+## 2026-12-09 — Orleans LA + Mobile/Hinds ownership harden
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOrleansLa` TaxParcel; Mobile AL + Hinds MS ownershipHistory stubs |
+| `src/lib/data/parcel-tax-itemize.ts` | Owner-only ownership backfill when adapters omit history arrays |
+| `src/lib/data/parcel-public-fields.ts` | OWNNAME / OWNERNME1/2 keys |
+
+### Data-sourcing methods
+- Orleans NOLA LandBaseServices TaxParcel — SITEADDRESS + OWNERNME1 + LNDVALUE/CNTASSDVAL (outFields `*`; sale amounts not published).

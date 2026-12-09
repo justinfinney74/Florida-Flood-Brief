@@ -23701,9 +23701,27 @@ async function lookupMobileAl(
         method:
           "Address_Points_MS (hsn+roadname→keyx) joined to EG_Data_MS Parcels; point fallback. Values: fmkt_value or land+improv.",
         disclaimer:
-          "Mobile parcel values are county/city assessment sketches for tax purposes — not a listing price or appraisal.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+          "Mobile parcel values are county/city assessment sketches for tax purposes — not a listing price or appraisal. Sale amounts not published on this EG extract — confirm with Mobile County Revenue.",
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: (() => {
+          const owner = pickOwnerName(attrs);
+          return owner
+            ? [
+                {
+                  id: "mobile-al-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source:
+                    "Mobile EG parcels owner (sale amount/date not on this layer)",
+                },
+              ]
+            : [];
+        })(),
+        priorSaleHistory: [],
       },
     };
   } catch (e) {
@@ -29477,6 +29495,171 @@ async function queryEbrByAddress(
   return feats[0]?.attrs ?? null;
 }
 
+/** Orleans Parish (New Orleans) TaxParcel — OWNERNME1 + LNDVALUE/CNTASSDVAL; sale amounts not on layer. */
+const ORLEANS_LA_TAXPARCEL_URL =
+  "https://gis.nola.gov/arcgis/rest/services/GovernmentServices/LandBaseServices/MapServer/0/query";
+
+async function queryOrleansLaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  // Attribute outFields lists 400 on this service — use * and filter client-side.
+  const where = `SITEADDRESS LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(ORLEANS_LA_TAXPARCEL_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? [])
+    .map((f) => f.attributes)
+    .filter((a): a is Record<string, unknown> => Boolean(a));
+  if (!feats.length) return null;
+  const ranked = [...feats].sort((a, b) => {
+    const va =
+      (num(readAttr(a, "CNTASSDVAL")) ?? 0) + (num(readAttr(a, "LNDVALUE")) ?? 0);
+    const vb =
+      (num(readAttr(b, "CNTASSDVAL")) ?? 0) + (num(readAttr(b, "LNDVALUE")) ?? 0);
+    return vb - va;
+  });
+  return ranked[0] ?? null;
+}
+
+async function lookupOrleansLa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Orleans Parish LA TaxParcel (NOLA GIS)";
+  try {
+    const attrs =
+      (await queryOrleansLaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ORLEANS_LA_TAXPARCEL_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Orleans Parish tax parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "CNTASSDVAL"));
+    const taxable = num(readAttr(attrs, "CNTTXBLVAL"));
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    const market =
+      assessed != null && assessed > 0
+        ? assessed
+        : land != null && land > 0
+          ? land
+          : null;
+    const owner1 = readAttr(attrs, "OWNERNME1");
+    const owner2 = readAttr(attrs, "OWNERNME2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [owner1, owner2]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join("; ") ||
+      null;
+    const site = readAttr(attrs, "SITEADDRESS") ?? readAttr(attrs, "SITEADDR");
+    const parcelId =
+      readAttr(attrs, "PARCELID") ??
+      readAttr(attrs, "TAXBILLID") ??
+      readAttr(attrs, "PARID");
+    const legal = pickLegalDescription(attrs) || readAttr(attrs, "PRPRTYDSCRP");
+    const ownershipHistory = owner
+      ? [
+          {
+            id: "orleans-la-owner",
+            dateLabel: null as string | null,
+            amountUsd: null as number | null,
+            grantor: null as string | null,
+            grantee: owner,
+            deedRef: null as string | null,
+            source:
+              "Orleans TaxParcel OWNERNME1 (sale amount/date not published on this layer)",
+          },
+        ]
+      : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Orleans",
+        regionCode: "LA",
+        parcelId: parcelId != null ? String(parcelId).trim() : null,
+        situsAddress: site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land $${land.toLocaleString()} · assessed $${market?.toLocaleString() ?? "—"} (Orleans TaxParcel).`
+                : "Orleans Parish assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: (() => {
+          const sq = num(readAttr(attrs, "ASS_SQFT"));
+          return sq != null && sq > 0 ? sq / 43560 : null;
+        })(),
+        landUse: (() => {
+          const u = readAttr(attrs, "USEDSCRP") ?? readAttr(attrs, "CLASSDSCRP");
+          return u != null && String(u).trim() ? String(u).trim() : null;
+        })(),
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.nolaassessor.com/property-search/",
+        imapLabel: "Orleans Parish Assessor property search",
+        method:
+          "Address SITEADDRESS LIKE on NOLA LandBaseServices TaxParcel (outFields *); point fallback. Sale amounts not on this extract.",
+        disclaimer:
+          "Orleans Parish assessed values are for tax purposes — not a listing price or appraisal. Prior sale amounts are not published on TaxParcel; confirm with the Assessor / Recorder.",
+        ownerName: owner,
+        legalDescription: legal != null ? String(legal).trim() : null,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Orleans Parish parcel request failed",
+    };
+  }
+}
+
 async function lookupEbrLa(
   lat: number,
   lng: number,
@@ -29707,9 +29890,31 @@ async function lookupHindsMs(
         method:
           "Address (SITEADD) then point query on Hinds CAMA values; CMPDD Jackson Existing Land Use (layer 19, exlu2019; TLS-insecure host) for land-use.",
         disclaimer:
-          "Hinds CAMA values are for tax purposes — not a listing price or appraisal. Confirm with the county tax assessor.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+          "Hinds CAMA values are for tax purposes — not a listing price or appraisal. Sale amounts not on this extract — confirm with the county tax assessor.",
+        ownerName: pickOwnerName(attrs) || (readAttr(attrs, "OWNNAME") != null ? String(readAttr(attrs, "OWNNAME")).trim() : null),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: (() => {
+          const owner =
+            pickOwnerName(attrs) ||
+            (readAttr(attrs, "OWNNAME") != null
+              ? String(readAttr(attrs, "OWNNAME")).trim()
+              : null);
+          return owner
+            ? [
+                {
+                  id: "hinds-ms-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source:
+                    "Hinds OWNNAME (sale amount/date not published on this layer)",
+                },
+              ]
+            : [];
+        })(),
+        priorSaleHistory: [],
       },
     };
   } catch (e) {
@@ -31275,6 +31480,23 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 38.86));
   if (alexandriaVaHint) {
     return lookupAlexandriaVa(input.lat, input.lng, input.address);
+  }
+
+  const orleansLaHint =
+    input.regionCode === "LA" &&
+    (county.includes("ORLEANS") ||
+      addr.includes("NEW ORLEANS") ||
+      addr.includes("NOLA") ||
+      /\b7011[0-9]\b/.test(addr) ||
+      /\b7011[2-9]\b/.test(addr) ||
+      /\b7012[0-9]\b/.test(addr) ||
+      /\b7013[0-9]\b/.test(addr) ||
+      (input.lng >= -90.15 &&
+        input.lng <= -89.85 &&
+        input.lat >= 29.88 &&
+        input.lat <= 30.08));
+  if (orleansLaHint) {
+    return lookupOrleansLa(input.lat, input.lng, input.address);
   }
 
   const ebrHint =
