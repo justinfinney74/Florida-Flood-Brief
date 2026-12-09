@@ -4,9 +4,10 @@
 
 **Nothing in this project goes idle when Justin closes the app or ends the call.**
 
-This rule covers **EVERY** item in the queue below (1–10 and any later appends) **and** every piece of work discussed on the call that produced or updated this file, including:
+This rule covers **EVERY** item in the queue below (1–13 and any later appends) **and** every piece of work discussed on the call that produced or updated this file, including:
 - All original items (Claude chat, visitor DB + deletion, nationwide tax auto-pull, sold-history, caching, county-fallback UX, realtor usability)
 - Items **8–10** (source/last-updated stamps, shareable brief link, print/PDF export)
+- Items **11–13** (saved-search alerts, comparison mode, search audit log)
 - The **tab/section reorder** (tax/property first; flood/evac last)
 - The **MLS exclusion** and **public-record inclusion** rules
 - The nationwide **thoroughness mandate** (exhaust assessor / recorder / GIS / public portals; thoroughness > speed)
@@ -72,6 +73,9 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 | 8 | pending | **Source + last-updated stamp on every data field** | **Anchored detached** (same no-idle wake as chat/sold-history). Show which **county source** each record came from and **when it was last refreshed** — county data freshness varies. Apply across tax/ownership/sale/flood fields as available. |
 | 9 | pending | **Shareable brief link** | **Anchored detached.** Generate a clean, client-facing URL for a **single property’s page** that a realtor can text or email without exposing the rest of the app. |
 | 10 | pending | **One-tap print / PDF export** | **Anchored detached.** One-tap print or PDF export of the **full property dossier** for listing packets. |
+| 11 | pending | **Saved-search alerts** | Notify when a tracked property’s **ownership or tax record** changes. Covered by **BLANKET NO-IDLE** (detached + 60s auto-advance). |
+| 12 | pending | **Comparison mode** | Stack **two or three addresses** side by side for buyers touring options. Covered by **BLANKET NO-IDLE**. |
+| 13 | pending | **Search audit log** | Audit log of **every search run** — what was pulled and when — for client accountability. Covered by **BLANKET NO-IDLE**. |
 
 ---
 
@@ -90,3 +94,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-09** — Appended items 8–10: source/last-updated stamps on every field; shareable client-facing brief URL; one-tap print/PDF dossier export.
 - **2026-12-09** — Anchored items 8–10 with the same no-idle detached persistence + auto-advance wake as other queue items (survive app/call close).
 - **2026-12-09** — **BLANKET NO-IDLE RULE** written at top of this file: entire queue (1–10) + call work (tab reorder, MLS exclusion, public-record inclusion, thoroughness mandate) must run to completion via detached execution + 60s auto-advance; nothing idles on app/call close.
+- **2026-12-09** — Appended items 11–13 under blanket no-idle: saved-search ownership/tax alerts; 2–3 address comparison mode; search audit log (what/when) for client accountability.
