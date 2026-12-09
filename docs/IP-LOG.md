@@ -3109,3 +3109,21 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Claude Haiku chat hardening
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/app/api/chat/route.ts` | Strip trailing user turns; lean Zod report schema; 400 vs 502/504 split |
+| `src/components/BriefChat.tsx` | Send prior history only; surface 5xx error text |
+| `src/lib/chat-rate-limit.ts` | Guard `CHAT_MAX_PER_HOUR` against NaN/non-positive |
+
+### Data-sourcing methods
+No assessor change.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+Chat still collapses to a single grounded user turn before Anthropic so roles never go user→user.

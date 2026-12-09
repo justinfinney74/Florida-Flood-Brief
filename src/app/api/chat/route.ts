@@ -11,15 +11,64 @@ const messageSchema = z.object({
   content: z.string().min(1).max(4000),
 });
 
+/** Lean report checks — enough for grounding without re-spec'ing the full RiskReport. */
+const sourceResultSchema = z
+  .object({
+    status: z.string().min(1),
+    note: z.string().optional(),
+    data: z.unknown().nullable().optional(),
+  })
+  .passthrough();
+
+const reportSchema = z
+  .object({
+    geocode: z
+      .object({
+        address: z.string().min(1),
+        lat: z.number().finite(),
+        lng: z.number().finite(),
+        zip: z.string().nullable().optional(),
+      })
+      .passthrough(),
+    regionCode: z.string().min(1),
+    floodZone: sourceResultSchema,
+    elevation: sourceResultSchema,
+    evacuation: sourceResultSchema,
+    surge: sourceResultSchema,
+    hazards: sourceResultSchema,
+    premium: sourceResultSchema,
+    homeowners: sourceResultSchema,
+    parcelTax: sourceResultSchema,
+    preview: z
+      .object({
+        floodZoneLabel: z.string(),
+        elevationFt: z.number().finite().nullable(),
+        sfha: z.boolean().nullable(),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+
 const bodySchema = z.object({
   sessionId: z.string().min(8).max(80),
   message: z.string().min(1).max(2000),
-  report: z.custom<RiskReport>(),
+  report: reportSchema,
   history: z.array(messageSchema).max(20).optional().default([]),
 });
 
 function anthropicModel(): string {
   return process.env.CLAUDE_MODEL?.trim() || "claude-haiku-5-5";
+}
+
+/** Drop trailing user turns so the grounded question is the only latest user message. */
+function historyWithoutTrailingUser(
+  history: Array<{ role: "user" | "assistant"; content: string }>,
+): Array<{ role: "user" | "assistant"; content: string }> {
+  const out = history.slice();
+  while (out.length > 0 && out[out.length - 1]?.role === "user") {
+    out.pop();
+  }
+  return out;
 }
 
 export async function POST(req: Request) {
@@ -34,23 +83,37 @@ export async function POST(req: Request) {
     );
   }
 
+  let body: z.infer<typeof bodySchema>;
   try {
-    const body = bodySchema.parse(await req.json());
-    const limit = chatRateLimit(body.sessionId);
-    if (!limit.ok) {
-      return NextResponse.json(
-        {
-          error: `Chat limit reached for this session. Try again in ~${limit.retryAfterSec}s.`,
-        },
-        { status: 429 },
-      );
-    }
+    body = bodySchema.parse(await req.json());
+  } catch (e) {
+    const message =
+      e instanceof z.ZodError
+        ? e.issues[0]?.message || "Invalid chat request"
+        : e instanceof Error
+          ? e.message
+          : "Invalid chat request";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
 
-    const grounding = buildChatGrounding(body.report);
-    const history = body.history
-      .filter((m) => m.role === "user" || m.role === "assistant")
-      .slice(-12)
-      .map((m) => ({ role: m.role, content: m.content }));
+  const limit = chatRateLimit(body.sessionId);
+  if (!limit.ok) {
+    return NextResponse.json(
+      {
+        error: `Chat limit reached for this session. Try again in ~${limit.retryAfterSec}s.`,
+      },
+      { status: 429 },
+    );
+  }
+
+  try {
+    const grounding = buildChatGrounding(body.report as RiskReport);
+    const history = historyWithoutTrailingUser(
+      body.history
+        .filter((m) => m.role === "user" || m.role === "assistant")
+        .slice(-12)
+        .map((m) => ({ role: m.role, content: m.content })),
+    );
 
     const messages = [
       ...history,
@@ -76,11 +139,21 @@ export async function POST(req: Request) {
       signal: AbortSignal.timeout(45_000),
     });
 
-    const raw = (await res.json()) as {
+    let raw: {
       content?: Array<{ type?: string; text?: string }>;
       error?: { message?: string };
       usage?: { input_tokens?: number; output_tokens?: number };
     };
+    try {
+      raw = (await res.json()) as typeof raw;
+    } catch {
+      return NextResponse.json(
+        {
+          error: `Anthropic returned a non-JSON response (${res.status})`,
+        },
+        { status: 502 },
+      );
+    }
 
     if (!res.ok) {
       return NextResponse.json(
@@ -106,6 +179,14 @@ export async function POST(req: Request) {
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Chat failed";
-    return NextResponse.json({ error: message }, { status: 400 });
+    const timedOut =
+      e instanceof Error &&
+      (e.name === "TimeoutError" ||
+        e.name === "AbortError" ||
+        /timeout|aborted/i.test(e.message));
+    return NextResponse.json(
+      { error: message },
+      { status: timedOut ? 504 : 502 },
+    );
   }
 }

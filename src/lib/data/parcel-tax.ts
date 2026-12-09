@@ -5015,7 +5015,7 @@ async function lookupBoulderCo(
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source = "Boulder County CO CamaView ParcelProperty/Value";
   try {
-    let prop =
+    const prop =
       (await queryBoulderCoPropByAddress(address)) ||
       (await queryArcGisPoint<Record<string, unknown>>(
         BOULDER_CO_PROP_URL,
@@ -6415,22 +6415,302 @@ async function lookupIslandWa(
   });
 }
 
+/** Pierce County WA Tax Parcels — Land_Value + Improvement_Value + situs (prefer over DNR extract). */
+const PIERCE_WA_TAX_PARCELS_URL =
+  "https://services2.arcgis.com/1UvBaQ5y1ubjUPmd/arcgis/rest/services/Tax_Parcels/FeatureServer/0/query";
+const PIERCE_WA_TAX_OUT_FIELDS =
+  "TaxParcelNumber,Site_Address,Delivery_Address,Land_Acres,Land_Value,Improvement_Value,Taxable_Value,Landuse_Description,Tax_Area_Code";
+
+async function queryPierceWaTaxByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(Site_Address) LIKE '%${parts.num}%${stem}%'`;
+  const url = new URL(PIERCE_WA_TAX_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", PIERCE_WA_TAX_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
 async function lookupPierceWa(
   lat: number,
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupWaValueParcelsCounty({
-    lat,
-    lng,
-    address,
-    county: "Pierce",
-    queryUrl:
-      "https://services3.arcgis.com/0IbpLwS460cn4psv/arcgis/rest/services/PierceCountyParcels/FeatureServer/0/query",
-    source: "Pierce County WA Parcels (ArcGIS)",
-    imapFallback: "https://www.piercecountywa.gov/120/Assessor-Treasurer",
-    imapLabel: "Pierce County Assessor-Treasurer",
+  const source = "Pierce County WA Tax Parcels";
+  try {
+    const attrs =
+      (await queryPierceWaTaxByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PIERCE_WA_TAX_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      // Fallback to DNR-style VALUE_LAND extract
+      return lookupWaValueParcelsCounty({
+        lat,
+        lng,
+        address,
+        county: "Pierce",
+        queryUrl:
+          "https://services3.arcgis.com/0IbpLwS460cn4psv/arcgis/rest/services/PierceCountyParcels/FeatureServer/0/query",
+        source: "Pierce County WA Parcels (ArcGIS VALUE extract)",
+        imapFallback: "https://www.piercecountywa.gov/120/Assessor-Treasurer",
+        imapLabel: "Pierce County Assessor-Treasurer",
+      });
+    }
+    const parcelId = readAttr(attrs, "TaxParcelNumber");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const land = num(readAttr(attrs, "Land_Value"));
+    const impr = num(readAttr(attrs, "Improvement_Value"));
+    const taxable = num(readAttr(attrs, "Taxable_Value"));
+    const market =
+      land != null || impr != null
+        ? Math.round((land ?? 0) + (impr ?? 0))
+        : null;
+    const situs =
+      readAttr(attrs, "Site_Address") || readAttr(attrs, "Delivery_Address");
+    const acres = num(readAttr(attrs, "Land_Acres"));
+    const landUse = readAttr(attrs, "Landuse_Description");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Pierce",
+        regionCode: "WA",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs) : null,
+        assessedUsd: market,
+        taxableUsd: taxable && taxable > 0 ? taxable : market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: taxable && taxable > 0 ? taxable : market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? "Pierce Land_Value+Improvement_Value — educational Assessed Just Value; not a listing price."
+                : "Pierce Tax Parcel matched; values unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.piercecountywa.gov/120/Assessor-Treasurer",
+        imapLabel: "Pierce County Assessor-Treasurer",
+        method:
+          "Address/point on Pierce Tax_Parcels — Land_Value+Improvement_Value market deepen (VALUE extract fallback).",
+        disclaimer:
+          "Pierce County land/improvement values are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the Assessor-Treasurer.",
+        ownerName: null,
+        legalDescription: null,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Pierce Tax Parcels request failed",
+    };
+  }
+}
+
+/** Clark County WA Taxlots for Public Use — MktTotVal + SaleDate/SaleAmount + LegalShort. */
+const CLARK_WA_TAXLOTS_URL =
+  "https://services2.arcgis.com/ylxwjFBdCPBzP16d/arcgis/rest/services/TaxlotsforPublicUse/FeatureServer/0/query";
+const CLARK_WA_TAXLOT_OUT_FIELDS =
+  "Prop_id,LandProp_id,SitusHsNum,SitusStDir,SitusStName,SitusStType,SitusAddrs,SitusAddrsFull,SitusCity,SitusZip1,MktLandVal,MktBldgVal,MktTotVal,TaxTotVal,TaxYear,SaleDate,SaleAmount,SaleExcise,LegalShort,BldgYrBlt,BldgSqft,PropertyUseClass,AcctTypeDesc";
+
+function clarkWaDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryClarkWaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `SitusHsNum=${parts.num} AND UPPER(SitusStName) LIKE '%${stem}%'`;
+  const url = new URL(CLARK_WA_TAXLOTS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CLARK_WA_TAXLOT_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
   });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupClarkWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Clark County WA Taxlots for Public Use";
+  try {
+    const attrs =
+      (await queryClarkWaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CLARK_WA_TAXLOTS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Clark County WA taxlot matched this address/point.",
+      };
+    }
+    const parcelId = readAttr(attrs, "Prop_id") ?? readAttr(attrs, "LandProp_id");
+    const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
+    const market = num(readAttr(attrs, "MktTotVal"));
+    const land = num(readAttr(attrs, "MktLandVal"));
+    const bldg = num(readAttr(attrs, "MktBldgVal"));
+    const taxable = num(readAttr(attrs, "TaxTotVal"));
+    const year = num(readAttr(attrs, "TaxYear"));
+    const situs =
+      readAttr(attrs, "SitusAddrsFull") ||
+      readAttr(attrs, "SitusAddrs") ||
+      [
+        readAttr(attrs, "SitusHsNum"),
+        readAttr(attrs, "SitusStDir"),
+        readAttr(attrs, "SitusStName"),
+        readAttr(attrs, "SitusStType"),
+        readAttr(attrs, "SitusCity"),
+        readAttr(attrs, "SitusZip1"),
+      ]
+        .filter((x) => x != null && String(x).trim() && String(x) !== "0")
+        .map(String)
+        .join(" ");
+    const salePrice = num(readAttr(attrs, "SaleAmount"));
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const saleDate = clarkWaDate(readAttr(attrs, "SaleDate"));
+    const legal = readAttr(attrs, "LegalShort");
+    const acres = null;
+    const yearBuilt = num(readAttr(attrs, "BldgYrBlt"));
+    const living = num(readAttr(attrs, "BldgSqft"));
+    const landUse = readAttr(attrs, "PropertyUseClass");
+    const ownershipHistory =
+      lastSalePrice != null || saleDate != null
+        ? [
+            {
+              id: "clark-wa-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: null,
+              deedRef:
+                readAttr(attrs, "SaleExcise") != null
+                  ? `Excise ${String(readAttr(attrs, "SaleExcise"))}`
+                  : null,
+              source: "Clark Taxlots SaleDate/SaleAmount",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Clark",
+        regionCode: "WA",
+        parcelId: parcelIdStr,
+        situsAddress: situs != null ? String(situs).trim() || null : null,
+        assessedUsd: market,
+        taxableUsd: taxable && taxable > 0 ? taxable : market,
+        marketOrJustUsd: market && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1990 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1990 ? Math.round(year) : null,
+            assessedUsd: market,
+            taxableUsd: taxable && taxable > 0 ? taxable : market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `Clark MktTotVal${land != null || bldg != null ? ` (land ${land ?? "—"} / bldg ${bldg ?? "—"})` : ""} — educational Assessed Just Value; not a listing price.`
+                : "Clark taxlot matched; market values unavailable.",
+          },
+        ],
+        acres,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://clark.wa.gov/assessor",
+        imapLabel: parcelIdStr
+          ? `Clark County Assessor (Prop ${parcelIdStr})`
+          : "Clark County Assessor",
+        method:
+          "Address/point on Clark TaxlotsforPublicUse — MktTotVal + SaleDate/SaleAmount deepen (ahead of WA FIPS extract).",
+        disclaimer:
+          "Clark County market/taxable values and recorded sales are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the Clark County Assessor.",
+        ownerName: null,
+        legalDescription: legal != null ? String(legal).trim() || null : null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Clark County WA taxlot request failed",
+    };
+  }
 }
 
 /** Statewide WA Current_Parcels extract — FIPS-filtered VALUE_LAND+VALUE_BLDG for counties without a dedicated adapter. */
@@ -14359,7 +14639,7 @@ async function lookupFlaglerFl(
       (readAttr(attrs, "Legal") != null
         ? String(readAttr(attrs, "Legal")).trim()
         : null);
-    let sales: Array<{
+    const sales: Array<{
       id: string;
       dateLabel: string | null;
       amountUsd: number | null;
@@ -14604,7 +14884,7 @@ async function lookupBayFl(
         ? String(readAttr(attrs, "A2OWNAME")).trim()
         : null);
     const legal = pickLegalDescription(attrs);
-    let sales: Array<{
+    const sales: Array<{
       id: string;
       dateLabel: string | null;
       amountUsd: number | null;
@@ -32667,6 +32947,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 49.0));
   if (stevensWaHint) {
     return lookupStevensWa(input.lat, input.lng, input.address);
+  }
+
+  const clarkWaHint =
+    input.regionCode === "WA" &&
+    (county.includes("CLARK") ||
+      addr.includes("VANCOUVER") ||
+      addr.includes("CAMAS") ||
+      addr.includes("WASHOUGAL") ||
+      addr.includes("BATTLE GROUND") ||
+      addr.includes("RIDGEFIELD") ||
+      /\b9866[0-9]\b/.test(addr) ||
+      /\b9860[47]\b/.test(addr) ||
+      /\b9862[9]\b/.test(addr) ||
+      /\b9864[2]\b/.test(addr) ||
+      /\b9867[45]\b/.test(addr) ||
+      (input.lng >= -122.8 &&
+        input.lng <= -122.25 &&
+        input.lat >= 45.55 &&
+        input.lat <= 46.0));
+  if (clarkWaHint) {
+    return lookupClarkWa(input.lat, input.lng, input.address);
   }
 
   // Remaining WA counties — statewide Current_Parcels extract by FIPS (VALUE_LAND+VALUE_BLDG)

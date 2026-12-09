@@ -36,6 +36,10 @@ export function BriefChat({ report }: { report: RiskReport }) {
     setMessages(nextHistory);
     setLoading(true);
     try {
+      // Send prior turns only — `message` is the new user turn (avoids consecutive user roles).
+      const priorHistory = messages
+        .filter((m) => m.role === "user" || m.role === "assistant")
+        .slice(-12);
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -43,11 +47,21 @@ export function BriefChat({ report }: { report: RiskReport }) {
           sessionId,
           message: text,
           report,
-          history: nextHistory.filter((m) => m.role === "user" || m.role === "assistant").slice(-12),
+          history: priorHistory,
         }),
       });
-      const data = (await res.json()) as { reply?: string; error?: string };
-      if (!res.ok) throw new Error(data.error || "Chat failed");
+      const data = (await res.json().catch(() => ({}))) as {
+        reply?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(
+          data.error ||
+            (res.status >= 500
+              ? `Chat service error (${res.status})`
+              : "Chat failed"),
+        );
+      }
       setMessages((prev) => [
         ...prev,
         { role: "assistant", content: data.reply || "No reply." },
