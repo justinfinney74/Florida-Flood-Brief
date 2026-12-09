@@ -9775,9 +9775,20 @@ async function lookupWashingtonFl(
   });
 }
 
-/** Charlotte County FL Property Ownership (CCGIS web layers). */
+/** Charlotte County FL Prior Year Certified Just Values (includes last-sale epoch). */
 const CHARLOTTE_PARCELS_URL =
-  "https://agis.charlottecountyfl.gov/arcgis/rest/services/Essentials/CCGIS_Web_Layers2022/MapServer/17/query";
+  "https://agis.charlottecountyfl.gov/arcgis/rest/services/Essentials/CCGIS_Web_Layers2022/MapServer/32/query";
+
+function charlotteSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const ms = raw > 1e12 ? raw : raw * 1000;
+    if (ms < Date.UTC(1950, 0, 1) || ms > Date.UTC(2100, 0, 1)) return null;
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
 
 async function queryCharlotteFlByAddress(
   address: string,
@@ -9808,7 +9819,7 @@ async function lookupCharlotteFl(
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source =
-    "Charlotte County Property Ownership (agis CCGIS_Web_Layers2022)";
+    "Charlotte County Prior Year Certified Just Values (agis CCGIS layer 32)";
   try {
     const attrs =
       (await queryCharlotteFlByAddress(address)) ||
@@ -9829,6 +9840,7 @@ async function lookupCharlotteFl(
     const land = num(readAttr(attrs, "totlandvalue"));
     const bldg = num(readAttr(attrs, "totbuildvalue"));
     const priorJv = num(readAttr(attrs, "prioryearcertjv"));
+    const saleDate = charlotteSaleDate(readAttr(attrs, "lastsaleno70cent"));
     const parcelId =
       readAttr(attrs, "ACCOUNT") != null
         ? String(readAttr(attrs, "ACCOUNT")).trim()
@@ -9856,6 +9868,20 @@ async function lookupCharlotteFl(
       (readAttr(attrs, "shortlegal") != null
         ? String(readAttr(attrs, "shortlegal")).trim()
         : null);
+    const sales = saleDate
+      ? [
+          {
+            id: "charlotte-last-sale",
+            dateLabel: saleDate,
+            amountUsd: null as number | null,
+            grantor: null as null,
+            grantee: owner,
+            deedRef: null as string | null,
+            source:
+              "Charlotte lastsaleno70cent (sale amount not published on layer)",
+          },
+        ]
+      : [];
     return {
       status: "ok",
       source,
@@ -9894,7 +9920,7 @@ async function lookupCharlotteFl(
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
-        lastSaleDate: null,
+        lastSaleDate: saleDate,
         deedBook: null,
         deedPage: null,
         imapUrl: "https://www.ccappraiser.com/",
@@ -9902,25 +9928,27 @@ async function lookupCharlotteFl(
           ? `Charlotte County Property Appraiser (${parcelId})`
           : "Charlotte County Property Appraiser",
         method:
-          "Address (streetnumber + propertyaddress) then point query on Charlotte Property Ownership layer (owner, legal, totvalue).",
+          "Address (streetnumber + propertyaddress) then point query on Charlotte Prior Year Certified Just Values (owner, legal, totvalue, lastsaleno70cent).",
         disclaimer:
-          "Charlotte ownership-layer values are educational public records — sale history is not published on this layer. Confirm on Charlotte PA.",
+          "Charlotte values and last-sale date are educational public records — sale amount is not published on this layer. Confirm on Charlotte PA.",
         ownerName: owner,
         legalDescription: legal,
-        ownershipHistory: owner
-          ? [
-              {
-                id: "charlotte-owner",
-                dateLabel: null,
-                amountUsd: null,
-                grantor: null,
-                grantee: owner,
-                deedRef: null,
-                source: "Charlotte Property Ownership ownersname",
-              },
-            ]
-          : [],
-        priorSaleHistory: [],
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "charlotte-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Charlotte ownersname",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
         sourceLabel: source,
         fetchedAt: new Date().toISOString(),
       },
@@ -10100,6 +10128,168 @@ async function lookupCameronTx(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Cameron CAD request failed",
+    };
+  }
+}
+
+
+
+/** Brazoria County TX Parcel Information (maps.brazoriacountytx.gov). */
+const BRAZORIA_PARCELS_URL =
+  "https://maps.brazoriacountytx.gov/arcgis/rest/services/general/Parcels/MapServer/1/query";
+const BRAZORIA_OUT_FIELDS =
+  "prop_id,py_owner_name,legal_desc,legal_desc2,appraised_val,SITUS,situs_num,situs_street_prefx,situs_street,situs_street_suffix,situs_city,situs_zip,legal_acreage";
+
+async function queryBrazoriaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `situs_num='${parts.num}' AND UPPER(situs_street) LIKE '%${stem}%'`;
+  const url = new URL(BRAZORIA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BRAZORIA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "appraised_val DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function lookupBrazoriaTx(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Brazoria County Parcel Information (maps.brazoriacountytx.gov)";
+  try {
+    const attrs =
+      (await queryBrazoriaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BRAZORIA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Brazoria County parcel matched this address/point.",
+      };
+    }
+    // Point hits can return empty attribute shells — require owner or value.
+    const market = num(readAttr(attrs, "appraised_val"));
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "py_owner_name") != null
+        ? String(readAttr(attrs, "py_owner_name")).replace(/\s+/g, " ").trim()
+        : null);
+    if ((market == null || market <= 0) && !owner) {
+      return {
+        status: "unavailable",
+        source,
+        note: "Brazoria parcel geometry matched but appraisal attributes were empty.",
+      };
+    }
+    const parcelId =
+      readAttr(attrs, "prop_id") != null
+        ? String(readAttr(attrs, "prop_id")).trim()
+        : null;
+    const situs =
+      (readAttr(attrs, "SITUS") != null
+        ? String(readAttr(attrs, "SITUS")).replace(/\s+/g, " ").trim()
+        : null) ||
+      [
+        readAttr(attrs, "situs_num"),
+        readAttr(attrs, "situs_street_prefx"),
+        readAttr(attrs, "situs_street"),
+        readAttr(attrs, "situs_street_suffix"),
+        readAttr(attrs, "situs_city"),
+        readAttr(attrs, "situs_zip"),
+      ]
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const legal =
+      pickLegalDescription(attrs) ||
+      [readAttr(attrs, "legal_desc"), readAttr(attrs, "legal_desc2")]
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Brazoria",
+        regionCode: "TX",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note: "Brazoria appraised_val — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "legal_acreage")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.brazoriacad.org/",
+        imapLabel: parcelId
+          ? `Brazoria CAD (prop ${parcelId})`
+          : "Brazoria Central Appraisal District",
+        method:
+          "Address (situs_num + situs_street) then point query on Brazoria Parcel Information (owner, legal, appraised_val).",
+        disclaimer:
+          "Brazoria appraised values are educational public records — sale history is not published on this layer. Confirm on Brazoria CAD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: owner
+          ? [
+              {
+                id: "brazoria-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Brazoria py_owner_name",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Brazoria parcel request failed",
     };
   }
 }
@@ -17692,6 +17882,26 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 26.35);
     if (cameronHint) {
       return lookupCameronTx(input.lat, input.lng, input.address);
+    }
+    const brazoriaHint =
+      county.includes("BRAZORIA") ||
+      addr.includes("LAKE JACKSON") ||
+      addr.includes("ANGLETON") ||
+      addr.includes("PEARLAND") ||
+      addr.includes("ALVIN") ||
+      addr.includes("FREEPORT") ||
+      addr.includes("CLUTE") ||
+      /\b7751[1-5]\b/.test(addr) ||
+      /\b7753[1]\b/.test(addr) ||
+      /\b7756[6]\b/.test(addr) ||
+      /\b7758[1]\b/.test(addr) ||
+      // Brazoria County approx bbox (S of Houston / N of Gulf)
+      (input.lng >= -95.75 &&
+        input.lng <= -95.05 &&
+        input.lat >= 28.85 &&
+        input.lat <= 29.6);
+    if (brazoriaHint) {
+      return lookupBrazoriaTx(input.lat, input.lng, input.address);
     }
   }
 

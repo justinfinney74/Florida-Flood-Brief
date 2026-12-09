@@ -2356,3 +2356,18 @@ No formula change.
 
 ### Premium / scoring
 No formula change.
+
+## 2026-12-09 — Charlotte sale-date deepen + Brazoria TX adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Charlotte URL → CCGIS layer 32 + `lastsaleno70cent` parser; `lookupBrazoriaTx` |
+
+### Data-sourcing methods
+- Charlotte: Prior Year Certified Just Values layer exposes last-sale epoch (`lastsaleno70cent`); sale amount still unpublished.
+- Brazoria: maps.brazoriacountytx.gov general/Parcels MapServer/1 — py_owner_name, legal_desc, appraised_val, situs_*.
+- Nueces: Corpus Christi OpenData `NCad_Parcels` is county boundary polygons only — not a workable CAD workaround.
+
+### Premium / scoring
+No formula change.
