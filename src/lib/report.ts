@@ -373,13 +373,11 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
   });
   const propertyHistory = await buildPropertyHistory({ regionCode, parcelTax });
 
-  // Mirror public sale/transfer events onto the taxes-tab ownership/prior-sale
-  // blocks when the assessor adapter only had a thin last-sale (TASK-QUEUE #3/#4).
-  if (
-    parcelTax.data &&
-    propertyHistory.data?.events?.length &&
-    !(parcelTax.data.ownershipHistory && parcelTax.data.ownershipHistory.length > 1)
-  ) {
+  // Nationwide: always MERGE public sale/transfer events into taxes-tab
+  // ownership + prior-sale (dedupe). Never replace a richer assessor chain with
+  // a thinner history list, and never leave priorSaleHistory blank when events
+  // or assessor last-sale rows already exist (TASK-QUEUE #3/#4).
+  if (parcelTax.data && propertyHistory.data?.events?.length) {
     const transfers = propertyHistory.data.events
       .filter((e) => e.kind === "sale" || e.kind === "transfer")
       .map((e, i) => ({
@@ -396,13 +394,34 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
         source: e.detail || propertyHistory.source,
       }));
     if (transfers.length) {
+      const keyOf = (t: {
+        dateLabel: string | null;
+        amountUsd: number | null;
+        deedRef: string | null;
+      }) => `${t.dateLabel ?? ""}|${t.amountUsd ?? ""}|${t.deedRef ?? ""}`;
+      const merge = <T extends { dateLabel: string | null; amountUsd: number | null; deedRef: string | null }>(
+        a: T[] | undefined,
+        b: T[],
+      ): T[] => {
+        const out = [...(a ?? [])];
+        const seen = new Set(out.map(keyOf));
+        for (const row of b) {
+          const k = keyOf(row);
+          if (seen.has(k)) continue;
+          seen.add(k);
+          out.push(row);
+        }
+        return out;
+      };
+      const mergedData = {
+        ...parcelTax.data,
+        ownershipHistory: merge(parcelTax.data.ownershipHistory, transfers),
+        priorSaleHistory: merge(parcelTax.data.priorSaleHistory, transfers),
+      };
+      // Re-itemize so empty prior arrays cannot survive after merge.
       parcelTax = {
         ...parcelTax,
-        data: {
-          ...parcelTax.data,
-          ownershipHistory: transfers,
-          priorSaleHistory: transfers,
-        },
+        data: itemizeParcelTaxRecord(mergedData),
       };
     }
   }

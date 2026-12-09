@@ -1499,25 +1499,58 @@ function ParcelTaxSection({
           <p className="text-xs uppercase tracking-[0.14em] text-[#2a9d8f]">
             Prior sale history
           </p>
-          {(data.priorSaleHistory?.length ?? 0) === 0 ? (
-            <p className="mt-1 text-[#9bb0b8]">
-              Prior sale history not published by county on this lookup.
-            </p>
-          ) : (
-            <ul className="mt-1 space-y-1 text-[#9bb0b8]">
-              {data.priorSaleHistory!.map((s) => (
-                <li key={`sale-${s.id}`}>
-                  <span className="text-[#e8dcc8]">
-                    {s.dateLabel ?? "date n/a"}
-                    {s.amountUsd != null
-                      ? ` · $${Math.round(s.amountUsd).toLocaleString()}`
-                      : " · amount n/a"}
-                  </span>
-                  {s.deedRef ? ` · ${s.deedRef}` : ""}
-                </li>
-              ))}
-            </ul>
-          )}
+          {(() => {
+            // Nationwide UI fallback: some adapters / older tokens ship ownership
+            // rows but leave priorSaleHistory empty — never show a blank prior
+            // block when a sale signal is already on the parcel tax record.
+            const priorRows =
+              (data.priorSaleHistory?.length ?? 0) > 0
+                ? data.priorSaleHistory!
+                : (data.ownershipHistory ?? []).filter(
+                    (t) =>
+                      t.amountUsd != null ||
+                      t.dateLabel != null ||
+                      Boolean(t.deedRef),
+                  );
+            const fallbackLastSale =
+              priorRows.length === 0 &&
+              (data.lastSalePriceUsd != null || data.lastSaleDate)
+                ? [
+                    {
+                      id: "ui-last-sale",
+                      dateLabel: data.lastSaleDate,
+                      amountUsd: data.lastSalePriceUsd,
+                      deedRef:
+                        data.deedBook || data.deedPage
+                          ? `OR ${data.deedBook ?? "—"}/${data.deedPage ?? "—"}`
+                          : null,
+                    },
+                  ]
+                : [];
+            const rows = priorRows.length ? priorRows : fallbackLastSale;
+            if (rows.length === 0) {
+              return (
+                <p className="mt-1 text-[#9bb0b8]">
+                  Prior sale history not published by county on this lookup.
+                </p>
+              );
+            }
+            return (
+              <ul className="mt-1 space-y-1 text-[#9bb0b8]">
+                {rows.map((s) => (
+                  <li key={`sale-${s.id}`}>
+                    <span className="text-[#e8dcc8]">
+                      {s.dateLabel ?? "date n/a"}
+                      {s.amountUsd != null
+                        ? ` · $${Math.round(s.amountUsd).toLocaleString()}`
+                        : " · amount n/a"}
+                    </span>
+                    {"deedRef" in s && s.deedRef ? ` · ${s.deedRef}` : ""}
+                  </li>
+                ))}
+              </ul>
+            );
+          })()}
         </div>
       </div>
 

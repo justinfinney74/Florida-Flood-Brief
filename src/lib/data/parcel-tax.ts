@@ -30,6 +30,140 @@ function num(v: unknown): number | null {
   return null;
 }
 
+type ParcelTransferRow = {
+  id: string;
+  dateLabel: string | null;
+  amountUsd: number | null;
+  grantor: string | null;
+  grantee: string | null;
+  deedRef: string | null;
+  source: string;
+};
+
+function mergeParcelTransfers(
+  ...lists: Array<ParcelTransferRow[] | null | undefined>
+): ParcelTransferRow[] {
+  const out: ParcelTransferRow[] = [];
+  const seen = new Set<string>();
+  for (const list of lists) {
+    if (!list?.length) continue;
+    for (const row of list) {
+      if (row.amountUsd == null && !row.dateLabel && !row.deedRef) continue;
+      const key = `${row.dateLabel ?? ""}|${row.amountUsd ?? ""}|${row.deedRef ?? ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(row);
+    }
+  }
+  // Newest first when date labels parse as ISO/YYYY-MM-DD.
+  return out.sort((a, b) => {
+    const da = a.dateLabel ?? "";
+    const db = b.dateLabel ?? "";
+    return db.localeCompare(da);
+  });
+}
+
+/** Sarasota County PAO public sales polygons — ACCOUNT keyed, spatial fallback. */
+const SARASOTA_PROPERTY_SALES_URL =
+  "https://services3.arcgis.com/icrWMv7eBkctFu1f/arcgis/rest/services/PropertySalesPublic_Scpao/FeatureServer/0/query";
+
+async function querySarasotaPropertySalesPublic(
+  account: string | null,
+  lat: number,
+  lng: number,
+): Promise<ParcelTransferRow[]> {
+  const rowsFromFeatures = (
+    features: Array<{ attributes: Record<string, unknown> }> | undefined,
+  ): ParcelTransferRow[] => {
+    const out: ParcelTransferRow[] = [];
+    for (const feat of features ?? []) {
+      const a = feat.attributes;
+      const amt = num(readAttr(a, "Sales_Amount"));
+      const rawDate = readAttr(a, "Sales_Date");
+      const dateLabel =
+        rawDate == null
+          ? null
+          : typeof rawDate === "number"
+            ? new Date(rawDate).toISOString().slice(0, 10)
+            : String(rawDate).slice(0, 10);
+      if ((amt == null || amt <= 0) && !dateLabel) continue;
+      const acct = readAttr(a, "ACCOUNT");
+      out.push({
+        id: `scpao-sale-${acct ?? out.length}-${dateLabel ?? "na"}-${amt ?? 0}`,
+        dateLabel,
+        amountUsd: amt != null && amt > 0 ? amt : null,
+        grantor: null,
+        grantee: null,
+        deedRef: null,
+        source: "Sarasota PropertySalesPublic_Scpao Sales_Amount/Sales_Date",
+      });
+    }
+    return out;
+  };
+
+  try {
+    if (account) {
+      const url = new URL(SARASOTA_PROPERTY_SALES_URL);
+      url.searchParams.set("where", `ACCOUNT='${String(account).replace(/'/g, "''")}'`);
+      url.searchParams.set("outFields", "ACCOUNT,Sales_Amount,Sales_Date,Qual_Code");
+      url.searchParams.set("returnGeometry", "false");
+      url.searchParams.set("resultRecordCount", "25");
+      url.searchParams.set("orderByFields", "Sales_Date DESC");
+      url.searchParams.set("f", "json");
+      const res = await fetch(url.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{ attributes: Record<string, unknown> }>;
+        };
+        const rows = rowsFromFeatures(json.features);
+        if (rows.length) return rows;
+      }
+    }
+    // Small envelope around the geocode — point intersect often misses polygon edges.
+    const pad = 0.00035;
+    const url = new URL(SARASOTA_PROPERTY_SALES_URL);
+    url.searchParams.set(
+      "geometry",
+      JSON.stringify({
+        xmin: lng - pad,
+        ymin: lat - pad,
+        xmax: lng + pad,
+        ymax: lat + pad,
+        spatialReference: { wkid: 4326 },
+      }),
+    );
+    url.searchParams.set("geometryType", "esriGeometryEnvelope");
+    url.searchParams.set("inSR", "4326");
+    url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+    url.searchParams.set("outFields", "ACCOUNT,Sales_Amount,Sales_Date,Qual_Code");
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "25");
+    url.searchParams.set("orderByFields", "Sales_Date DESC");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    // Prefer exact ACCOUNT match when present; otherwise keep envelope hits only
+    // if ACCOUNT matches the searched parcel.
+    const feats = (json.features ?? []).filter((f) => {
+      if (!account) return true;
+      const acct = readAttr(f.attributes, "ACCOUNT");
+      return acct != null && String(acct) === String(account);
+    });
+    return rowsFromFeatures(feats.length ? feats : account ? [] : json.features);
+  } catch {
+    return [];
+  }
+}
+
 async function querySarasotaByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -143,13 +277,24 @@ async function lookupSarasota(
     const flSales = flSalesAttrs
       ? fdorSaleSlots(flSalesAttrs, "Sarasota FL_Parcels SALE_PRC1/2 / OR_BOOK")
       : [];
-    const sales = flSales.length ? flSales : localTransfer;
+    const scpaoSales = await querySarasotaPropertySalesPublic(
+      account != null ? String(account) : null,
+      lat,
+      lng,
+    );
+    // Merge (do not either/or): ParcelHosted last-sale + FL slots + SCPA sales layer.
+    const sales = mergeParcelTransfers(localTransfer, flSales, scpaoSales);
     const latest = sales[0] ?? null;
 
+    const saleSources = [
+      localTransfer.length ? "ParcelHosted" : null,
+      flSales.length ? "FL_Parcels" : null,
+      scpaoSales.length ? "PropertySalesPublic_Scpao" : null,
+    ].filter(Boolean);
     return {
       status: "ok",
-      source: flSales.length
-        ? "Sarasota ParcelHosted + FL_Parcels sale slots (public)"
+      source: saleSources.length
+        ? `Sarasota ${saleSources.join(" + ")} (public)`
         : source,
       data: {
         county: "Sarasota",
@@ -180,9 +325,9 @@ async function lookupSarasota(
         imapUrl: hyperlink != null ? String(hyperlink) : null,
         imapLabel: "Sarasota County Property Appraiser parcel card",
         method:
-          "Sarasota ParcelHosted for JUST/ASSD/TXBL; FL_Parcels SALE_PRC1/2 multi-sale deepen by CountyName=Sarasota.",
+          "Sarasota ParcelHosted for JUST/ASSD/TXBL; merge FL_Parcels SALE_PRC1/2 + PropertySalesPublic_Scpao by ACCOUNT (point-first FL deepen).",
         disclaimer:
-          "Public appraisal roll — not a tax bill. Annual tax due is set by the tax collector using millage and exemptions; amount not published on this GIS layer. Sale slots from FL_Parcels when available.",
+          "Public appraisal roll — not a tax bill. Annual tax due is set by the tax collector using millage and exemptions; amount not published on this GIS layer. Prior sales merged from ParcelHosted, FL_Parcels, and SCPA sales layer when published.",
         ownerName: owner,
         legalDescription:
           pickLegalDescription(attrs) ||
@@ -12871,52 +13016,55 @@ async function queryBrevardByAddress(
   return json.features?.[0]?.attributes ?? null;
 }
 
-/** Address-then-point FL_Parcels SALE_PRC1/2 deepen for a named county (12s timeout). */
+/** Point-first FL_Parcels SALE_PRC1/2 deepen (attribute WHERE is flaky / slow). */
 async function queryFlParcelsSalesByCounty(
   countyName: string,
   address: string,
   lat?: number,
   lng?: number,
 ): Promise<Record<string, unknown> | null> {
-  const parts = parseStreetParts(address);
-  if (parts) {
-    const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-    const where = `CountyName='${countyName.replace(/'/g, "''")}' AND UPPER(PHY_ADDR1) LIKE '${parts.num} %${stem}%'`;
-    const url = new URL(FL_PARCELS_URL);
-    url.searchParams.set("where", where);
-    url.searchParams.set("outFields", FL_PARCELS_OUT_FIELDS);
-    url.searchParams.set("returnGeometry", "false");
-    url.searchParams.set("resultRecordCount", "5");
-    url.searchParams.set("orderByFields", "JV DESC");
-    url.searchParams.set("f", "json");
+  // Prefer spatial hit — attribute filters on this statewide layer often 400/timeout.
+  if (lat != null && lng != null) {
     try {
-      const res = await fetch(url.toString(), {
-        next: { revalidate: 86400 },
-        signal: AbortSignal.timeout(12000),
-      });
-      if (res.ok) {
-        const json = (await res.json()) as {
-          features?: Array<{ attributes: Record<string, unknown> }>;
-        };
-        const hit = json.features?.[0]?.attributes;
-        if (hit) return hit;
+      const pt = await queryArcGisPoint<Record<string, unknown>>(
+        FL_PARCELS_URL,
+        lat,
+        lng,
+      );
+      const name = readAttr(pt, "CountyName");
+      if (
+        name != null &&
+        String(name).trim().toUpperCase() === countyName.toUpperCase()
+      ) {
+        return pt;
       }
     } catch {
-      /* fall through to point */
+      /* fall through to address */
     }
   }
-  if (lat == null || lng == null) return null;
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `CountyName='${countyName.replace(/'/g, "''")}' AND UPPER(PHY_ADDR1) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(FL_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", FL_PARCELS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "JV DESC");
+  url.searchParams.set("f", "json");
   try {
-    const pt = await queryArcGisPoint<Record<string, unknown>>(
-      FL_PARCELS_URL,
-      lat,
-      lng,
-    );
-    const name = readAttr(pt, "CountyName");
-    return name != null &&
-      String(name).trim().toUpperCase() === countyName.toUpperCase()
-      ? pt
-      : null;
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
   } catch {
     return null;
   }

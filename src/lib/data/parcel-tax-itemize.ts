@@ -5,6 +5,11 @@
  *
  * Exhaust public assessor/recorder/GIS avenues before disclosing gaps.
  * Thoroughness > speed. No MLS. Re-run on every report lookup (auto-update).
+ *
+ * Nationwide binding rule: many state/county adapters leave `priorSaleHistory`
+ * empty (`[]`) even when last-sale / ownership rows exist. Always backfill and
+ * merge so the taxes-tab Prior Sale History block cannot go blank when the
+ * assessor already returned a usable sale signal.
  */
 
 import type {
@@ -13,26 +18,56 @@ import type {
   ParcelTaxRecord,
 } from "../types";
 
+function transferKey(t: ParcelOwnershipTransfer): string {
+  return `${t.dateLabel ?? ""}|${t.amountUsd ?? ""}|${t.deedRef ?? ""}|${t.grantee ?? ""}`;
+}
+
+function mergeTransfers(
+  ...lists: Array<ParcelOwnershipTransfer[] | null | undefined>
+): ParcelOwnershipTransfer[] {
+  const out: ParcelOwnershipTransfer[] = [];
+  const seen = new Set<string>();
+  for (const list of lists) {
+    if (!list?.length) continue;
+    for (const row of list) {
+      if (!row) continue;
+      if (row.amountUsd == null && !row.dateLabel && !row.deedRef) continue;
+      const key = transferKey(row);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(row);
+    }
+  }
+  return out;
+}
+
+function lastSaleAsTransfer(tax: ParcelTaxRecord): ParcelOwnershipTransfer[] {
+  if (!(tax.lastSalePriceUsd || tax.lastSaleDate || tax.deedBook || tax.deedPage)) {
+    return [];
+  }
+  return [
+    {
+      id: "transfer-last-sale",
+      dateLabel: tax.lastSaleDate,
+      amountUsd: tax.lastSalePriceUsd,
+      grantor: null,
+      grantee: tax.ownerName ?? null,
+      deedRef:
+        tax.deedBook || tax.deedPage
+          ? `OR ${tax.deedBook ?? "—"}/${tax.deedPage ?? "—"}`
+          : null,
+      source: "County PA GIS last-sale fields",
+    },
+  ];
+}
+
 export function itemizeParcelTaxRecord(tax: ParcelTaxRecord): ParcelTaxRecord {
-  const ownershipHistory: ParcelOwnershipTransfer[] =
-    tax.ownershipHistory && tax.ownershipHistory.length
-      ? tax.ownershipHistory
-      : tax.lastSalePriceUsd || tax.lastSaleDate
-        ? [
-            {
-              id: "transfer-last-sale",
-              dateLabel: tax.lastSaleDate,
-              amountUsd: tax.lastSalePriceUsd,
-              grantor: null,
-              grantee: tax.ownerName ?? null,
-              deedRef:
-                tax.deedBook || tax.deedPage
-                  ? `OR ${tax.deedBook ?? "—"}/${tax.deedPage ?? "—"}`
-                  : null,
-              source: "County PA GIS last-sale fields",
-            },
-          ]
-        : [];
+  const fromLastSale = lastSaleAsTransfer(tax);
+
+  const ownershipHistory = mergeTransfers(
+    tax.ownershipHistory,
+    fromLastSale,
+  );
 
   const taxPaymentHistory: ParcelTaxPayment[] =
     tax.taxPaymentHistory && tax.taxPaymentHistory.length
@@ -63,10 +98,13 @@ export function itemizeParcelTaxRecord(tax: ParcelTaxRecord): ParcelTaxRecord {
             : []),
         ];
 
-  const priorSaleHistory: ParcelOwnershipTransfer[] =
-    tax.priorSaleHistory && tax.priorSaleHistory.length
-      ? tax.priorSaleHistory
-      : ownershipHistory.filter((t) => t.amountUsd != null || t.dateLabel != null);
+  // Prior sales: keep adapter rows, then always union ownership + last-sale so
+  // state adapters that hardcode priorSaleHistory: [] still render sales.
+  const priorSaleHistory = mergeTransfers(
+    tax.priorSaleHistory,
+    ownershipHistory,
+    fromLastSale,
+  );
 
   return {
     ...tax,

@@ -3218,3 +3218,20 @@ No formula change.
 - Sidecar **Hunt remaining market layers** (`bc-a69fc8ab-56bc-51b6-b950-4f318a505a57`) marked **abandoned** — no further retries.
 - Goal covered by finished **Hunt remaining 10 markets** (`bc-de56e32d-febc-5a02-93e0-17fa6852f295`) and finished **Hunt remaining-9 evac layers** (47/56 documented-none lock).
 - TASK-QUEUE #3 + #4 marked **done**; final tally **14/14 done**.
+
+## 2026-12-09 — Nationwide prior-sale binding harden + Sarasota sales merge
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax-itemize.ts` | Merge ownership + last-sale into `priorSaleHistory` so adapters that ship `priorSaleHistory: []` still render sales nationwide |
+| `src/lib/report.ts` | Always MERGE property-history sale events into ownership/prior (dedupe); re-itemize after merge |
+| `src/components/FloodFunnel.tsx` | UI fallback: Prior Sale History falls back to ownership rows / last-sale fields |
+| `src/lib/data/parcel-tax.ts` | Sarasota: merge ParcelHosted + FL_Parcels + `PropertySalesPublic_Scpao`; FL_Parcels point-first |
+
+### Data-sourcing methods
+- Sarasota PropertySalesPublic_Scpao — ACCOUNT / envelope query for `Sales_Amount` + `Sales_Date`.
+- FL_Parcels — point-first `SALE_PRC1/2` deepen (attribute WHERE secondary).
+
+### Original design / UI decisions
+- Prior Sale History must not render empty when ownership or last-sale signals exist (nationwide binding rule).
