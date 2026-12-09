@@ -1,5 +1,10 @@
 import { fetchArcGisJson, queryArcGisPoint, readAttr } from "./arcgis";
 import type { ParcelTaxRecord, ParcelTaxYear, SourceResult } from "../types";
+import {
+  getCachedParcelTax,
+  parcelTaxCacheKey,
+  setCachedParcelTax,
+} from "./parcel-lookup-cache";
 import { pickLegalDescription, pickOwnerName } from "./parcel-public-fields";
 import {
   applyDiscoveredTaxBill,
@@ -10107,8 +10112,27 @@ export async function lookupParcelTax(input: {
   regionCode: string;
   countyHint?: string | null;
 }): Promise<SourceResult<ParcelTaxRecord>> {
+  const cacheKey = parcelTaxCacheKey(input);
+  const cached = getCachedParcelTax(cacheKey);
+  if (cached) {
+    return {
+      ...cached,
+      source: cached.source
+        ? `${cached.source} (cached)`
+        : "Parcel tax (cached)",
+    };
+  }
   const raw = await lookupParcelTaxAdapters(input);
-  return enrichParcelTaxWithDiscoveredBill(raw, input);
+  const enriched = await enrichParcelTaxWithDiscoveredBill(raw, input);
+  if (enriched.data) {
+    enriched.data = {
+      ...enriched.data,
+      ownerName: enriched.data.ownerName ?? null,
+      legalDescription: enriched.data.legalDescription ?? null,
+    };
+  }
+  setCachedParcelTax(cacheKey, enriched);
+  return enriched;
 }
 
 async function lookupParcelTaxAdapters(input: {
