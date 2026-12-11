@@ -3516,3 +3516,17 @@ Davidson, Shelby, Knox, Hamilton, Williamson (major metros — need separate CAM
 
 ### Still blocked
 Shelby CERT parcels lack assessed value (AGOL CERTParcel SSL legacy); Williamson CAD host SSL/empty; Knox KGIS 403; Anderson SC 500.
+
+## 2026-12-11 — Williamson TN DataPull + Forsyth NC CAD_Parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWilliamsonTn` on `http://arcgis2.williamsoncounty-tn.gov/.../IDT/DataPull/MapServer/4` (HTTPS cert mismatch — HTTP works); `lookupForsythNc` on `maps.co.forsyth.nc.us/.../CAD/CAD_Parcels/FeatureServer/0` |
+
+### Data-sourcing methods
+- Williamson: total_mark / total_asse / considerat / owner1 / ADDRESS; sale date pxfer_date; deed_book/page.
+- Forsyth NC: TOTALVALUE (string), LASTQUALIFIEDSALEPRICE, CURRENTOWNERNAME*, PROPERTYADDRESS, CURRENTDEEDBKPG/DATE, RESCOMYRBLT/SQFT.
+
+### Still blocked
+Shelby scgis legacy SSL renegotiation; Knox KGIS 403; Anderson SC 500; Lexington SC no public REST; Georgetown SC TMS/zoning only.

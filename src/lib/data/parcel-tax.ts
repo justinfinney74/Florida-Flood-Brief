@@ -4021,6 +4021,338 @@ async function lookupNashvilleDavidson(
   }
 }
 
+/** Williamson County TN — IDT/DataPull Parcels (HTTP; HTTPS cert mismatch). */
+const WILLIAMSON_TN_PARCELS_URL =
+  "http://arcgis2.williamsoncounty-tn.gov/arcgis/rest/services/IDT/DataPull/MapServer/4/query";
+const WILLIAMSON_TN_OUT_FIELDS =
+  "parcel_id,GISLINK,ADDRESS,owner1,owner2,total_asse,total_mark,land_marke,imp_val,considerat,pxfer_date,deed_book,deed_page,CALC_ACRE,SQFT_ASSES,streetnumber,streetname,SUBDIVISION";
+
+async function queryWilliamsonTnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(ADDRESS) LIKE '${parts.num} %${stem}%' OR (streetnumber='${parts.num}' AND UPPER(streetname) LIKE '%${stem}%')`;
+  const url = new URL(WILLIAMSON_TN_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", WILLIAMSON_TN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "total_mark DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWilliamsonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Williamson County TN parcels (IDT/DataPull/MapServer/4 via HTTP)";
+  try {
+    const attrs =
+      (await queryWilliamsonTnByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WILLIAMSON_TN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Williamson County TN parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "parcel_id") ?? readAttr(attrs, "GISLINK");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "total_mark"));
+    const assessed = num(readAttr(attrs, "total_asse"));
+    const land = num(readAttr(attrs, "land_marke"));
+    const imp = num(readAttr(attrs, "imp_val"));
+    const owner1 = readAttr(attrs, "owner1");
+    const owner2 = readAttr(attrs, "owner2");
+    const owner =
+      pickOwnerName(attrs) ||
+      (owner1 != null
+        ? owner2 != null && String(owner2).trim()
+          ? `${String(owner1).trim()}; ${String(owner2).trim()}`
+          : String(owner1).trim()
+        : null);
+    const situsRaw = readAttr(attrs, "ADDRESS");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "considerat"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = tnCountyParcelMapDate(readAttr(attrs, "pxfer_date"));
+    const book = readAttr(attrs, "deed_book");
+    const page = readAttr(attrs, "deed_page");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const acres = num(readAttr(attrs, "CALC_ACRE")) ?? num(readAttr(attrs, "AC"));
+    const sqft = num(readAttr(attrs, "SQFT_ASSES"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "williamson-tn-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Williamson considerat / pxfer_date / deed_book",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Williamson",
+        regionCode: "TN",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+        marketOrJustUsd: market != null && market > 0 ? market : assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+            marketOrJustUsd: market != null && market > 0 ? market : assessed,
+            taxAmountUsd: null,
+            note:
+              land != null || imp != null
+                ? `Land market $${land?.toLocaleString() ?? "—"} · improvement $${imp?.toLocaleString() ?? "—"} · total_mark $${market?.toLocaleString() ?? "—"} (Williamson).`
+                : "Williamson total_mark / total_asse — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://inigo.williamson-tn.org/property_search/",
+        imapLabel: parcelId
+          ? `Williamson Assessor ${parcelId}`
+          : "Williamson County Assessor",
+        method:
+          "ADDRESS then point on IDT/DataPull/4 (HTTP) — total_mark + considerat/owner.",
+        disclaimer:
+          "Williamson appraisal/sale fields are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Williamson TN parcel request failed",
+    };
+  }
+}
+
+/** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
+const FORSYTH_NC_PARCELS_URL =
+  "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
+const FORSYTH_NC_OUT_FIELDS =
+  "TAXPIN,PIN,REID,PROPERTYADDRESS,CURRENTOWNERNAME1,CURRENTOWNERNAME2,TOTALVALUE,LASTQUALIFIEDSALEPRICE,CURRENTDEEDBKPG,CURRENTDEEDDATE,CALCULATEDACREAGE,ACREAGE,RESCOMYRBLT,RESCOMSQFT,Detailed_Property_Info_Link,ASSESSMENTMETHOD";
+
+async function queryForsythNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PROPERTYADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(FORSYTH_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", FORSYTH_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupForsythNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Forsyth County NC CAD Parcels (CAD/CAD_Parcels/0)";
+  try {
+    const attrs =
+      (await queryForsythNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        FORSYTH_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Forsyth County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "TAXPIN") ??
+      readAttr(attrs, "PIN") ??
+      readAttr(attrs, "REID");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TOTALVALUE"));
+    const owner1 = readAttr(attrs, "CURRENTOWNERNAME1");
+    const owner2 = readAttr(attrs, "CURRENTOWNERNAME2");
+    const owner =
+      pickOwnerName(attrs) ||
+      (owner1 != null
+        ? owner2 != null && String(owner2).trim()
+          ? `${String(owner1).trim()}; ${String(owner2).trim()}`
+          : String(owner1).trim()
+        : null);
+    const situsRaw = readAttr(attrs, "PROPERTYADDRESS");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "LASTQUALIFIEDSALEPRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = tnCountyParcelMapDate(readAttr(attrs, "CURRENTDEEDDATE"));
+    const deedRaw = readAttr(attrs, "CURRENTDEEDBKPG");
+    const deedStr = deedRaw != null ? String(deedRaw).trim() : "";
+    const acres =
+      num(readAttr(attrs, "CALCULATEDACREAGE")) ??
+      num(readAttr(attrs, "ACREAGE"));
+    const yearBuilt = num(readAttr(attrs, "RESCOMYRBLT"));
+    const living = num(readAttr(attrs, "RESCOMSQFT"));
+    const infoLink = readAttr(attrs, "Detailed_Property_Info_Link");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || deedStr) {
+      ownershipHistory.push({
+        id: "forsyth-nc-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: deedStr || null,
+        source: "Forsyth LASTQUALIFIEDSALEPRICE / CURRENTDEEDDATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Forsyth",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note: "Forsyth TOTALVALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: deedStr || null,
+        deedPage: null,
+        imapUrl:
+          infoLink != null && String(infoLink).startsWith("http")
+            ? String(infoLink)
+            : "https://www.forsyth.cc/tax/",
+        imapLabel: parcelId
+          ? `Forsyth Tax Parcel ${parcelId}`
+          : "Forsyth County Tax",
+        method:
+          "ADDRESS then point on CAD/CAD_Parcels — TOTALVALUE + owner/sale.",
+        disclaimer:
+          "Forsyth TOTALVALUE/sale fields are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Forsyth NC parcel request failed",
+    };
+  }
+}
+
 /** Hamilton County TN (Chattanooga) — Assessor Parcels MapServer with APPVALUE + sales. */
 const HAMILTON_TN_PARCELS_URL =
   "https://gis.hamiltontn.gov/server/rest/services/Parcels/MapServer/0/query";
@@ -42258,6 +42590,26 @@ async function lookupParcelTaxAdapters(input: {
     return lookupHamiltonTn(input.lat, input.lng, input.address);
   }
 
+  const williamsonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("WILLIAMSON") ||
+      (addr.includes("FRANKLIN") && /\b3706[4-7]\b/.test(addr)) ||
+      addr.includes("BRENTWOOD") ||
+      addr.includes("NOLENSVILLE") ||
+      addr.includes("THOMPSONS STATION") ||
+      addr.includes("THOMPSON'S STATION") ||
+      /\b3702[7]\b/.test(addr) ||
+      /\b3706[4-9]\b/.test(addr) ||
+      /\b3713[5]\b/.test(addr) ||
+      /\b3717[9]\b/.test(addr) ||
+      (input.lng >= -87.1 &&
+        input.lng <= -86.7 &&
+        input.lat >= 35.7 &&
+        input.lat <= 36.05));
+  if (williamsonTnHint) {
+    return lookupWilliamsonTn(input.lat, input.lng, input.address);
+  }
+
   const maricopaHint =
     input.regionCode === "AZ" &&
     (county.includes("MARICOPA") ||
@@ -43598,6 +43950,29 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.25));
   if (cumberlandNcHint) {
     return lookupCumberlandNc(input.lat, input.lng, input.address);
+  }
+
+  const forsythNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("FORSYTH") ||
+      addr.includes("WINSTON SALEM") ||
+      addr.includes("WINSTON-SALEM") ||
+      addr.includes("KERNERSVILLE") ||
+      addr.includes("CLEMMONS") ||
+      addr.includes("LEWISVILLE") ||
+      addr.includes("RURAL HALL") ||
+      addr.includes("TOBACCOVILLE") ||
+      /\b2710[0-9]\b/.test(addr) ||
+      /\b2711[0-7]\b/.test(addr) ||
+      /\b2728[4-5]\b/.test(addr) ||
+      /\b2701[2]\b/.test(addr) ||
+      /\b2702[3]\b/.test(addr) ||
+      (input.lng >= -80.45 &&
+        input.lng <= -80.05 &&
+        input.lat >= 35.95 &&
+        input.lat <= 36.3));
+  if (forsythNcHint) {
+    return lookupForsythNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
