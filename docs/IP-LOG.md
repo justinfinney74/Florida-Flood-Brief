@@ -3476,3 +3476,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Vanderburgh County IN (Evansville) assessor adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupVanderburghIn` tot_assess + LastSalePrice/LastSaleDate; Vanderburgh-before-Marion IN routing |
+
+### Data-sourcing methods
+- Evansville `PROPERTY/PARCELS` MapServer/0 (`maps.evansvillegis.com`) — prop_street then envelope/point; tot_assess (land/imp) + OWNER1 + Legal_Description + LastSalePrice/LastSaleDate + WEBURL iMap.
+- Smoke: 701 Marigold Ct → assessed $239,400, owner KIRKWOOD MATTHEW D, sale $430,000 / 2026-10-30. Douglas + Clark re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

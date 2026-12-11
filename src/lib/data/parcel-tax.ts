@@ -10877,6 +10877,224 @@ async function lookupMilwaukee(
   }
 }
 
+/** Vanderburgh County IN (Evansville) PROPERTY/PARCELS — tot_assess + LastSalePrice. */
+const VANDERBURGH_IN_PARCELS_URL =
+  "https://maps.evansvillegis.com/arcgis_server/rest/services/PROPERTY/PARCELS/MapServer/0/query";
+const VANDERBURGH_IN_OUT_FIELDS =
+  "NAME,StatePIN,prop_street,prop_city,prop_state,prop_zip,OWNER1,OWNER2,OwnerName,Legal_Description,land_assess,imp_assess,tot_assess,LastSaleDate,LastSalePrice,YearBuilt,SquareFootage,acreage,property_class,WEBURL,TownshipName";
+
+async function queryVanderburghInByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(VANDERBURGH_IN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(prop_street) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", VANDERBURGH_IN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "tot_assess DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "tot_assess"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupVanderburghIn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Vanderburgh County IN PROPERTY/PARCELS (tot_assess)";
+  try {
+    const attrs =
+      (await queryVanderburghInByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        VANDERBURGH_IN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: VANDERBURGH_IN_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "tot_assess DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        VANDERBURGH_IN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Vanderburgh County parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "StatePIN") ?? readAttr(attrs, "NAME");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const street = readAttr(attrs, "prop_street");
+    const city = readAttr(attrs, "prop_city");
+    const st = readAttr(attrs, "prop_state");
+    const zip = readAttr(attrs, "prop_zip");
+    const situs = [street, city, st, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "tot_assess"));
+    const land = num(readAttr(attrs, "land_assess"));
+    const impr = num(readAttr(attrs, "imp_assess"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const sale = num(readAttr(attrs, "LastSalePrice"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (assessedUsd == null || sale < assessedUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "LastSaleDate"));
+    const ownerRaw =
+      readAttr(attrs, "OWNER1") ??
+      readAttr(attrs, "OwnerName") ??
+      readAttr(attrs, "OWNER2");
+    const owner2 = readAttr(attrs, "OWNER2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? [
+            String(ownerRaw).replace(/\s+/g, " ").trim(),
+            owner2 != null &&
+            String(owner2).trim() &&
+            String(owner2).trim() !== String(ownerRaw).trim()
+              ? String(owner2).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "Legal_Description");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const living = num(readAttr(attrs, "SquareFootage"));
+    const acres = num(readAttr(attrs, "acreage"));
+    const propClass = readAttr(attrs, "property_class");
+    const web = readAttr(attrs, "WEBURL");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "vanderburgh-in-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Vanderburgh LastSalePrice / LastSaleDate",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Vanderburgh",
+        regionCode: "IN",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (Vanderburgh tot_assess).`
+                : "Vanderburgh tot_assess — educational Assessed Just Value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          propClass != null && String(propClass).trim()
+            ? `Class ${String(propClass).trim()}`
+            : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          web != null && String(web).trim().startsWith("http")
+            ? String(web).trim()
+            : idStr
+              ? `https://engage.xsoftinc.com/vanderburgh/map/getparcellist?search-envelop=${encodeURIComponent(idStr)}`
+              : "https://www.vanderburghassessor.org/",
+        imapLabel: idStr
+          ? `Vanderburgh Assessor ${idStr}`
+          : "Vanderburgh County Assessor",
+        method:
+          "prop_street then envelope/point on Evansville PROPERTY/PARCELS (tot_assess + LastSalePrice).",
+        disclaimer:
+          "Vanderburgh County assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Vanderburgh County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Vanderburgh County parcel request failed",
+    };
+  }
+}
+
 const MARION_INDY_PARCELS_URL =
   "https://gis.indy.gov/server/rest/services/Common/CommonlyUsedLayers/MapServer/0/query";
 
@@ -39815,6 +40033,20 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 43.2));
   if (milwaukeeHint) {
     return lookupMilwaukee(input.lat, input.lng, input.address);
+  }
+
+  // Vanderburgh (Evansville) before Marion IN — distinct SW Indiana metro.
+  const vanderburghHint =
+    input.regionCode === "IN" &&
+    (county.includes("VANDERBURGH") ||
+      addr.includes("EVANSVILLE") ||
+      addr.includes("NEWBURGH") ||
+      (input.lng >= -87.75 &&
+        input.lng <= -87.4 &&
+        input.lat >= 37.9 &&
+        input.lat <= 38.2));
+  if (vanderburghHint) {
+    return lookupVanderburghIn(input.lat, input.lng, input.address);
   }
 
   const marionHint =
