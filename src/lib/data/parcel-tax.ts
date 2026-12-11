@@ -6286,6 +6286,325 @@ async function lookupOrangeNc(
   }
 }
 
+/** Randolph County NC — PW/ParcelQuery (TOT_REAL_VALUE + owner). */
+const RANDOLPH_NC_PARCELS_URL =
+  "https://gis.randolphcountync.gov/arcgis/rest/services/PW/ParcelQuery/FeatureServer/0/query";
+const RANDOLPH_NC_OUT_FIELDS =
+  "PIN,REID,LOCADDRESS,ACCT_NAME,TOT_REAL_VALUE,LAND_VALUE,BLDG_VALUE,DEF_VALUE,DOCUMENT_BOOK,DOCUMENT_PAGE,DESCRIPTION,TAX_ACRES,CALC_ACRES";
+
+async function queryRandolphNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(LOCADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(RANDOLPH_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", RANDOLPH_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOT_REAL_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRandolphNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Randolph County NC ParcelQuery (PW/ParcelQuery/0)";
+  try {
+    const attrs =
+      (await queryRandolphNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        RANDOLPH_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Randolph County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "REID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TOT_REAL_VALUE"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "BLDG_VALUE"));
+    const ownerRaw = readAttr(attrs, "ACCT_NAME");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "LOCADDRESS");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const book = readAttr(attrs, "DOCUMENT_BOOK");
+    const page = readAttr(attrs, "DOCUMENT_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "DESCRIPTION") != null
+        ? String(readAttr(attrs, "DESCRIPTION")).trim()
+        : null);
+    const acres =
+      num(readAttr(attrs, "TAX_ACRES")) ?? num(readAttr(attrs, "CALC_ACRES"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "randolph-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Randolph ACCT_NAME / DOCUMENT_BOOK",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Randolph",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · TOT_REAL_VALUE $${market?.toLocaleString() ?? "—"} (Randolph).`
+                : "Randolph TOT_REAL_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.randolphcountync.gov/227/Tax",
+        imapLabel: parcelId
+          ? `Randolph Tax ${parcelId}`
+          : "Randolph County Tax",
+        method:
+          "ADDRESS then point on PW/ParcelQuery — TOT_REAL_VALUE + ACCT_NAME (sale $ not on layer).",
+        disclaimer:
+          "Randolph real values are educational public records — not a listing price or insurance quote. Sale consideration is not published on ParcelQuery.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Randolph NC parcel request failed",
+    };
+  }
+}
+
+/** Wayne County NC — Goldsboro Parcels VIEW (TOTVALUE + owner/sale). */
+const WAYNE_NC_PARCELS_URL =
+  "https://gis.goldsboronc.gov/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const WAYNE_NC_OUT_FIELDS =
+  "PIN,PROPADDRESS,OWNERNAME,TOTVALUE,LANDVALUE,BLDGVALUE,OBXFVALUE,DEFVALUE,SALEPRICE,YRSALE";
+
+async function queryWayneNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PROPADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(WAYNE_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", WAYNE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTVALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWayneNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Wayne County NC Parcels (Goldsboro Parcels/0)";
+  try {
+    const attrs =
+      (await queryWayneNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WAYNE_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wayne County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TOTVALUE"));
+    const land = num(readAttr(attrs, "LANDVALUE"));
+    const bldg = num(readAttr(attrs, "BLDGVALUE"));
+    const ownerRaw = readAttr(attrs, "OWNERNAME");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "PROPADDRESS");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SALEPRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const yrSale = readAttr(attrs, "YRSALE");
+    let saleDate: string | null = null;
+    if (yrSale != null && String(yrSale).trim()) {
+      const y = Number(String(yrSale).trim());
+      if (Number.isFinite(y)) {
+        saleDate = y >= 70 && y < 100 ? `19${y}` : y < 70 ? `20${String(y).padStart(2, "0")}` : String(Math.round(y));
+      } else saleDate = String(yrSale).trim();
+    }
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "wayne-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Wayne SALEPRICE / YRSALE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Wayne",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · TOTVALUE $${market?.toLocaleString() ?? "—"} (Wayne).`
+                : "Wayne TOTVALUE — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.waynegov.com/207/Tax",
+        imapLabel: parcelId
+          ? `Wayne Tax ${parcelId}`
+          : "Wayne County Tax",
+        method:
+          "ADDRESS then point on Goldsboro Parcels VIEW — TOTVALUE + OWNERNAME/SALEPRICE.",
+        disclaimer:
+          "Wayne values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Wayne NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -47130,6 +47449,46 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.25));
   if (orangeNcHint) {
     return lookupOrangeNc(input.lat, input.lng, input.address);
+  }
+
+  const randolphNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("RANDOLPH") ||
+      addr.includes("ASHEBORO") ||
+      addr.includes("ARCHDALE") ||
+      addr.includes("LIBERTY") ||
+      addr.includes("RAMSEUR") ||
+      addr.includes("RANDLEMAN") ||
+      /\b2720[3-5]\b/.test(addr) ||
+      /\b2724[8]\b/.test(addr) ||
+      /\b2731[6-7]\b/.test(addr) ||
+      /\b2735[0]\b/.test(addr) ||
+      /\b2737[0]\b/.test(addr) ||
+      (input.lng >= -80.1 &&
+        input.lng <= -79.55 &&
+        input.lat >= 35.55 &&
+        input.lat <= 35.95));
+  if (randolphNcHint) {
+    return lookupRandolphNc(input.lat, input.lng, input.address);
+  }
+
+  const wayneNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("WAYNE") ||
+      addr.includes("GOLDSBORO") ||
+      addr.includes("MOUNT OLIVE") ||
+      addr.includes("MT OLIVE") ||
+      addr.includes("PIKEVILLE") ||
+      addr.includes("FREMONT") ||
+      /\b2753[0-4]\b/.test(addr) ||
+      /\b2786[3]\b/.test(addr) ||
+      /\b2836[5]\b/.test(addr) ||
+      (input.lng >= -78.2 &&
+        input.lng <= -77.8 &&
+        input.lat >= 35.2 &&
+        input.lat <= 35.55));
+  if (wayneNcHint) {
+    return lookupWayneNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

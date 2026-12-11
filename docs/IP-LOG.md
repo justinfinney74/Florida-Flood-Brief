@@ -3669,3 +3669,24 @@ Catawba public parcels acreage-only; Florence TOTBDGVAL building-only; Anderson 
 - Onslow: `100 MAINSAIL DR` → TAXMARKETVALUE 624530 / sale 380500.
 - Pitt: Greenville point → CurTaxValue 211502 / sale 70000.
 - Orange: downtown CH point → VALUATION 57494500 (Granville Towers).
+
+## 2026-12-11 — Randolph + Wayne NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRandolphNc` on PW/ParcelQuery (TOT_REAL_VALUE + ACCT_NAME) |
+| `src/lib/data/parcel-tax.ts` | `lookupWayneNc` on Goldsboro Parcels VIEW (TOTVALUE + SALEPRICE/YRSALE) |
+
+### Data-sourcing methods
+- **Randolph:** Address on `LOCADDRESS`; point via `queryArcGisPoint`. TOT_REAL_VALUE + LAND/BLDG; ACCT_NAME; DOCUMENT_BOOK/PAGE (sale $ not on ParcelQuery).
+- **Wayne:** Address on `PROPADDRESS` via City of Goldsboro `Parcels/FeatureServer/0` VIEW; TOTVALUE + LAND/BLDG; OWNERNAME; SALEPRICE; YRSALE (2-digit year string → 20xx).
+
+### Samples
+- Randolph: `100 N MAIN ST` → TOT_REAL_VALUE 225460 / owner POTEAT, RONALD THOMAS.
+- Wayne: `100 MAIN ST` → TOTVALUE 58770 / SALEPRICE 850000 / YRSALE 22.
+
+### Still blocked this pass
+- Davidson NC LexingtonService FeatureServer — connection timed out from agent egress (retry later / alternate host).
+- Catawba NC iasWorld — Token Required on public CAMA FS.
+- Anderson SC PropertyViewer — still HTTP 500.
