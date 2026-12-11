@@ -3269,3 +3269,22 @@ No formula change.
 
 ### Data-sourcing methods
 - Orleans NOLA LandBaseServices TaxParcel — SITEADDRESS + OWNERNME1 + LNDVALUE/CNTASSDVAL (outFields `*`; sale amounts not published).
+
+## 2026-12-11 — Hunt remaining market layers (fresh run bc-8514ec9d)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Replace Escambia FL_Parcels-only with myescambia `Individual_Layers/parcels` (SITEADDR + CURRMKT/owner/legal + FL sale merge); replace Monroe FL_Parcels-only with AGO `Current_Parcels` (ADD1 + PJUST2/PASSD2/PTAX2 + SALE1/2); deepen Douglas NE SmartGov outFields (OWNER_NAME + DCALEGAL/LEGAL* + BLDG_YRBLT/SF); add `lookupCoPublicParcels` + routing for 17 CO counties missing dedicated adapters (Douglas/Eagle/Summit/La Plata/Pitkin/Elbert/Park/Teller/Archuleta/Montezuma/Rio Grande/Rio Blanco/Lake/Huerfano/San Juan/Hinsdale/Dolores) via Colorado OIT `Colorado_Public_Parcels` |
+| `src/lib/data/parcel-public-fields.ts` | Add `DCALEGAL` legal key |
+
+### Data-sourcing methods
+- Escambia: `https://gismaps.myescambia.com/arcgis/rest/services/Individual_Layers/parcels/FeatureServer/0` — SITEADDR street geocode, OWNER, LEGAL1–6, CURRMKT + assessed land/bldg/xf; FL_Parcels SALE_PRC1/2 merge (sale $ not on county layer).
+- Monroe Keys: `https://services.arcgis.com/D7K7hj5GW1YIVRiA/ArcGIS/rest/services/Current_Parcels/FeatureServer/0` — ADD1 street, NAME owner, LEGAL*, PJUST2/PASSD2/PTAX2, SALE1/2 + ORBOOK/ORPAGE; MCPA_URL imap; FL_Parcels sale merge when local thin.
+- Douglas NE: existing SmartGov MapServer — expand outFields for OWNER_NAME + DCALEGAL (sale consideration still unpublished on public GIS; Parcels_public also lacks sale $).
+- Colorado OIT: `https://gis.colorado.gov/public/rest/services/Address_and_Parcel/Colorado_Public_Parcels/FeatureServer/0` — countyName filter; string apprValTot/asedValTot/saleDate/salePrice/owner/legalDesc.
+
+### Blocked / not wired this pass
+- Baker FL / Seminole FL: no county-native FeatureServer (SCPA downloads + Casselberry polygons-only; Baker PA HTML/CSV). Statewide FL_Parcels / Florida_Statewide_Cadastral remain; Seminole attribute WHERE often times out (>25s) — keep point-first.
+- Douglas NE sale history: not published on SmartGov or Parcels_public.
+- Larimer CO: Tax Parcels MapServer has owner/address but no assessed value fields; sales on layer 5 only — composite also lacks Larimer apprValTot.

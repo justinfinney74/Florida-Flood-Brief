@@ -64,7 +64,8 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 
 | Worker | bcId | Status | Coverage |
 |--------|------|--------|----------|
-| Hunt remaining market layers | `bc-a69fc8ab-56bc-51b6-b950-4f318a505a57` | **abandoned** — stop retrying (errored repeatedly; Justin direction 2026-12-09) | Goal covered by finished **Hunt remaining 10 markets** (`bc-de56e32d-febc-5a02-93e0-17fa6852f295`) assessor/market-layer close-out. Related remaining-parity track also locked by finished **Hunt remaining-9 evac layers** (documented-none / ship 47/56). |
+| Hunt remaining market layers | `bc-8514ec9d-e853-5060-a4e4-87330399f79f` | **in_progress** (fresh restart 2026-12-11; prior `bc-a69fc8ab-…` abandoned) | Open-web GIS hunt: Escambia myescambia + Monroe Current_Parcels wired; Douglas NE owner/legal deepen; CO OIT Public Parcels for 17 missing counties. Baker/Seminole still FL statewide-only (no county FS). |
+| Hunt remaining market layers (old) | `bc-a69fc8ab-56bc-51b6-b950-4f318a505a57` | **abandoned** | Superseded by fresh run above. |
 | Hunt remaining 10 markets | `bc-de56e32d-febc-5a02-93e0-17fa6852f295` | **done** | Assessor/market-layer remaining-markets hunt finished. |
 | Hunt remaining-9 evac layers | (finished) | **done** | Local-evac remaining-9 permanently documented-none; do not re-hunt. |
 
@@ -175,3 +176,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-09** — #3/#4 deepen: York PA AprTotVal/SalePrice + Berks PA VALUTOTAL/DEEDAMOUNT — still **12/14 done**.
 - **2026-12-09** — #3/#4 deepen: Cumberland PA TOTAL_VAL/SALEPRICE + Lehigh PA TAXASMT/SPRICE — still **12/14 done**.
 - **2026-12-09** — **Abandoned** sidecar worker **Hunt remaining market layers** (`bc-a69fc8ab-56bc-51b6-b950-4f318a505a57`) — stop all retries. Goal covered by finished **Hunt remaining 10 markets** (`bc-de56e32d-febc-5a02-93e0-17fa6852f295`) + finished **Hunt remaining-9 evac layers**. Marked #3 + #4 **done**. **Final tally: 14/14 done.**
+- **2026-12-11** — Fresh restart of sidecar **Hunt remaining market layers** as `bc-8514ec9d-e853-5060-a4e4-87330399f79f` (branch `cursor/market-layers-escambia-monroe-232d`). Wired Escambia myescambia + Monroe Current_Parcels + Douglas NE owner/legal deepen + CO Public Parcels for 17 missing counties. Baker/Seminole remain statewide-only (no county FeatureServer).

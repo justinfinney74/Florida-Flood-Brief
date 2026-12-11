@@ -5277,6 +5277,229 @@ async function lookupRouttCo(
   }
 }
 
+/**
+ * Colorado OIT statewide public parcel composite — fill counties without a
+ * dedicated county FeatureServer (Douglas/Eagle/Summit/La Plata/etc.).
+ * Values/sales are string fields on the composite.
+ */
+const CO_PUBLIC_PARCELS_URL =
+  "https://gis.colorado.gov/public/rest/services/Address_and_Parcel/Colorado_Public_Parcels/FeatureServer/0/query";
+const CO_PUBLIC_OUT_FIELDS =
+  "parcel_id,countyName,countyFips,situsAdd,sitAddCty,sitAddZip,owner,owner2,legalDesc,saleDate,salePrice,apprValTot,asedValTot,landUseDsc";
+
+/** Counties already covered by dedicated adapters — do not double-route here. */
+const CO_PUBLIC_DEDICATED = new Set([
+  "ADAMS",
+  "ARAPAHOE",
+  "BOULDER",
+  "BROOMFIELD",
+  "DENVER",
+  "EL PASO",
+  "GARFIELD",
+  "GILPIN",
+  "JEFFERSON",
+  "MESA",
+  "PUEBLO",
+  "ROUTT",
+  "WELD",
+]);
+
+async function queryCoPublicByAddress(
+  countyName: string,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const cnty = countyName.replace(/'/g, "''");
+  const where = `countyName='${cnty}' AND UPPER(situsAdd) LIKE '%${parts.num}%${stem}%'`;
+  const url = new URL(CO_PUBLIC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CO_PUBLIC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryCoPublicByPoint(
+  countyName: string,
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  try {
+    const attrs = await queryArcGisPoint<Record<string, unknown>>(
+      CO_PUBLIC_PARCELS_URL,
+      lat,
+      lng,
+    );
+    if (!attrs) return null;
+    const name = readAttr(attrs, "countyName");
+    if (
+      name != null &&
+      String(name).trim().toUpperCase() !== countyName.toUpperCase()
+    ) {
+      return null;
+    }
+    return attrs;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCoPublicParcels(
+  lat: number,
+  lng: number,
+  address: string,
+  countyName: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = `Colorado Public Parcels composite (${countyName})`;
+  try {
+    const attrs =
+      (await queryCoPublicByAddress(countyName, address)) ||
+      (await queryCoPublicByPoint(countyName, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: `No ${countyName} County CO parcel matched this address/point on Colorado Public Parcels.`,
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "parcel_id");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "apprValTot"));
+    const assessed = num(readAttr(attrs, "asedValTot"));
+    const ownerRaw =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "owner") != null
+        ? String(readAttr(attrs, "owner")).trim()
+        : null);
+    const owner2 = readAttr(attrs, "owner2");
+    const owner =
+      ownerRaw &&
+      owner2 != null &&
+      String(owner2).trim() &&
+      String(owner2).trim() !== ownerRaw
+        ? `${ownerRaw}; ${String(owner2).trim()}`
+        : ownerRaw;
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "legalDesc") != null
+        ? String(readAttr(attrs, "legalDesc")).trim()
+        : null);
+    const situsRaw = readAttr(attrs, "situsAdd");
+    const city = readAttr(attrs, "sitAddCty");
+    const zip = readAttr(attrs, "sitAddZip");
+    const situs =
+      situsRaw != null
+        ? [
+            String(situsRaw).trim(),
+            city != null ? String(city).trim() : "",
+            zip != null ? String(zip).trim() : "",
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const salePrice = num(readAttr(attrs, "salePrice"));
+    const saleDateRaw = readAttr(attrs, "saleDate");
+    const saleDate =
+      saleDateRaw != null && String(saleDateRaw).trim()
+        ? String(saleDateRaw).trim().slice(0, 10)
+        : null;
+    const lastSalePrice =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const ownershipHistory: ParcelTransferRow[] =
+      owner || lastSalePrice != null || saleDate
+        ? [
+            {
+              id: "co-public-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Colorado Public Parcels saleDate/salePrice",
+            },
+          ]
+        : [];
+    const landUse = readAttr(attrs, "landUseDsc");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: countyName,
+        regionCode: "CO",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `${countyName} apprValTot from CO OIT public composite — educational Assessed Just Value.`
+                : `${countyName} parcel matched; apprValTot unavailable on composite.`,
+          },
+        ],
+        acres: null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSalePrice,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://gis.colorado.gov/",
+        imapLabel: `${countyName} County via Colorado Public Parcels`,
+        method:
+          "Address/point on Colorado_Public_Parcels FeatureServer filtered by countyName — apprValTot/asedValTot + saleDate/salePrice when published.",
+        disclaimer:
+          "Colorado OIT public parcel composite values and sales are for public-record education — not a listing price, appraisal quote, or insurance quote. Vintage may lag the county assessor; confirm locally.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${countyName} CO public parcel request failed`,
+    };
+  }
+}
+
 /** Adams County CO — parcels (owner/legal) + Property_Sales table (salep/saledt). */
 const ADAMS_CO_PARCELS_URL =
   "https://services3.arcgis.com/4PNQOtAivErR7nbT/arcgis/rest/services/Parcels/FeatureServer/0/query";
@@ -15995,25 +16218,197 @@ async function lookupOsceolaFl(
 }
 
 
+/** Escambia County PA parcels — SITEADDR street geocode + CURRMKT/owner/legal. */
+const ESCAMBIA_PARCELS_URL =
+  "https://gismaps.myescambia.com/arcgis/rest/services/Individual_Layers/parcels/FeatureServer/0/query";
+const ESCAMBIA_OUT_FIELDS =
+  "REFERENCE,REFNUM,OWNER,SITEADDR,CITY,ZIP,LEGAL1,LEGAL2,LEGAL3,LEGAL4,LEGAL5,LEGAL6,CURRMKT,CURRASDLAND,CURRASDBLDG,CURRASDXF,PREVMKT,YEAR_,LINK,DORCD,LANDSIZE";
+
+async function queryEscambiaFlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `SITEADDR LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(ESCAMBIA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ESCAMBIA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "CURRMKT DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function lookupEscambiaFl(
   lat: number,
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
-    lat,
-    lng,
-    address,
-    county: "Escambia",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Escambia",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Escambia County via FL_Parcels public extract (point-first)",
-    imapUrl: "https://www.escpa.org/",
-    imapLabel: "Escambia County Property Appraiser",
-  });
+  const source = "Escambia County PA parcels (myescambia FeatureServer)";
+  try {
+    const attrs =
+      (await queryEscambiaFlByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ESCAMBIA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Escambia County parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "REFERENCE") ?? readAttr(attrs, "REFNUM");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "CURRMKT"));
+    const landAsd = num(readAttr(attrs, "CURRASDLAND"));
+    const bldgAsd = num(readAttr(attrs, "CURRASDBLDG"));
+    const xfAsd = num(readAttr(attrs, "CURRASDXF"));
+    const assessedSum =
+      landAsd != null || bldgAsd != null || xfAsd != null
+        ? Math.round((landAsd ?? 0) + (bldgAsd ?? 0) + (xfAsd ?? 0))
+        : null;
+    const assessed =
+      assessedSum != null && assessedSum > 0 ? assessedSum : market;
+    const owner = pickOwnerName(attrs);
+    const legal =
+      pickLegalDescription(attrs) ||
+      ["LEGAL1", "LEGAL2", "LEGAL3", "LEGAL4", "LEGAL5", "LEGAL6"]
+        .map((k) => {
+          const v = readAttr(attrs, k);
+          return v != null ? String(v).trim() : "";
+        })
+        .filter(Boolean)
+        .join(" ") || null;
+    const site = readAttr(attrs, "SITEADDR");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIP");
+    const situs =
+      site != null
+        ? [String(site).trim(), city != null ? String(city).trim() : "", zip != null ? String(zip).trim() : ""]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const link = readAttr(attrs, "LINK");
+    const imapUrl =
+      link != null && String(link).trim().startsWith("http")
+        ? String(link).trim()
+        : "https://www.escpa.org/";
+    let sales: ParcelTransferRow[] = [];
+    const flSalesAttrs = await queryFlParcelsSalesByCounty(
+      "Escambia",
+      address,
+      lat,
+      lng,
+    );
+    if (flSalesAttrs) {
+      sales = fdorSaleSlots(
+        flSalesAttrs,
+        "Escambia FL_Parcels SALE_PRC1/2 / OR_BOOK",
+      );
+    }
+    const last = sales[0] ?? null;
+    const yearRaw = readAttr(attrs, "YEAR_");
+    const valYear = num(yearRaw);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Escambia",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          valYear != null && valYear > 1900 && valYear < 2100
+            ? Math.round(valYear)
+            : null,
+        history: [
+          {
+            year:
+              valYear != null && valYear > 1900 && valYear < 2100
+                ? Math.round(valYear)
+                : null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              landAsd != null || bldgAsd != null
+                ? `Land asd $${landAsd?.toLocaleString() ?? "—"} · bldg asd $${bldgAsd?.toLocaleString() ?? "—"} (Escambia CURRMKT).`
+                : "Escambia CURRMKT / assessed roll — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "LANDSIZE")),
+        landUse:
+          readAttr(attrs, "DORCD") != null
+            ? `DOR ${String(readAttr(attrs, "DORCD")).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: last?.amountUsd ?? null,
+        lastSaleDate: last?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl,
+        imapLabel: parcelId
+          ? `Escambia Property Appraiser (${parcelId})`
+          : "Escambia County Property Appraiser",
+        method:
+          "SITEADDR then point on myescambia parcels FeatureServer (CURRMKT + owner/legal); FL_Parcels SALE_PRC1/2 merge for deed sales.",
+        disclaimer:
+          "Escambia PA values are educational public records — not a tax bill or listing price. Sale amounts come from FL_Parcels when published. Confirm on ESCPA.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "escambia-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Escambia OWNER",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Escambia parcel request failed",
+    };
+  }
 }
 
 async function lookupStLucieFl(
@@ -16760,25 +17155,246 @@ async function lookupMadisonFl(
 }
 
 
+/** Monroe County FL Keys — Current_Parcels AGO (ADD1 street + PJUST2/sales). */
+const MONROE_FL_PARCELS_URL =
+  "https://services.arcgis.com/D7K7hj5GW1YIVRiA/ArcGIS/rest/services/Current_Parcels/FeatureServer/0/query";
+const MONROE_FL_OUT_FIELDS =
+  "PARCELNO,NAME,ADD1,ADD2,PHYS_ADDR_LBL,CITY,STATE,ZIP,LEGAL1,LEGAL2,LEGAL3,SALE1,Y1,M1,ORBOOK1,ORPAGE1,SALE2,Y2,M2,ORBOOK2,ORPAGE2,PJUST2,PASSD2,PTAX2,YRBLT,FLA,MCPA_URL,MARKET";
+
+function monroeFlSaleDate(year: unknown, month: unknown): string | null {
+  const y = num(year);
+  if (y == null || y < 1950 || y > 2100) return null;
+  const m = num(month) ?? 1;
+  const mm = Math.min(12, Math.max(1, m));
+  return `${Math.round(y)}-${String(mm).padStart(2, "0")}-01`;
+}
+
+function monroeFlSaleSlots(
+  attrs: Record<string, unknown>,
+  owner: string | null,
+): ParcelTransferRow[] {
+  const out: ParcelTransferRow[] = [];
+  for (const i of [1, 2] as const) {
+    const price = num(readAttr(attrs, `SALE${i}`));
+    const dateLabel = monroeFlSaleDate(
+      readAttr(attrs, `Y${i}`),
+      readAttr(attrs, `M${i}`),
+    );
+    const book = readAttr(attrs, `ORBOOK${i}`);
+    const page = readAttr(attrs, `ORPAGE${i}`);
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    if ((price == null || price <= 0) && !dateLabel && !bookStr) continue;
+    out.push({
+      id: `monroe-sale-${i}`,
+      dateLabel,
+      amountUsd: price != null && price > 0 ? price : null,
+      grantor: null,
+      grantee: i === 1 ? owner : null,
+      deedRef:
+        bookStr || pageStr
+          ? `OR ${bookStr || "—"}/${pageStr || "—"}`
+          : null,
+      source: "Monroe Current_Parcels SALE/Y/M / ORBOOK",
+    });
+  }
+  return out;
+}
+
+async function queryMonroeFlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  // ADD1 holds street (PHYS_ADDR_LBL is often unit-only).
+  const where = `UPPER(ADD1) LIKE '%${parts.num} %${stem}%'`;
+  const url = new URL(MONROE_FL_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MONROE_FL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "PJUST2 DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function lookupMonroeFl(
   lat: number,
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
-    lat,
-    lng,
-    address,
-    county: "Monroe",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Monroe",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Monroe County via FL_Parcels public extract (point-first)",
-    imapUrl: "https://www.mcpafl.org/",
-    imapLabel: "Monroe County Property Appraiser",
-  });
+  const source = "Monroe County FL Current_Parcels (ArcGIS Online)";
+  try {
+    const attrs =
+      (await queryMonroeFlByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MONROE_FL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Monroe County parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PARCELNO");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "PJUST2"));
+    const assessed = num(readAttr(attrs, "PASSD2"));
+    const taxable = num(readAttr(attrs, "PTAX2"));
+    const owner = pickOwnerName(attrs);
+    const legal =
+      pickLegalDescription(attrs) ||
+      ["LEGAL1", "LEGAL2", "LEGAL3"]
+        .map((k) => {
+          const v = readAttr(attrs, k);
+          return v != null ? String(v).trim() : "";
+        })
+        .filter(Boolean)
+        .join(" ") || null;
+    const add1 = readAttr(attrs, "ADD1");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIP");
+    const situs =
+      add1 != null
+        ? [
+            String(add1).trim(),
+            city != null ? String(city).trim() : "",
+            zip != null ? String(zip).trim() : "",
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const sales = monroeFlSaleSlots(attrs, owner);
+    // Merge FL_Parcels sale slots when local sales thin.
+    if (sales.length < 2) {
+      const flSalesAttrs = await queryFlParcelsSalesByCounty(
+        "Monroe",
+        address,
+        lat,
+        lng,
+      );
+      if (flSalesAttrs) {
+        const fdor = fdorSaleSlots(
+          flSalesAttrs,
+          "Monroe FL_Parcels SALE_PRC1/2 / OR_BOOK",
+        );
+        const seen = new Set(
+          sales.map((s) => `${s.dateLabel ?? ""}|${s.amountUsd ?? ""}`),
+        );
+        for (const s of fdor) {
+          const key = `${s.dateLabel ?? ""}|${s.amountUsd ?? ""}`;
+          if (seen.has(key)) continue;
+          sales.push(s);
+          seen.add(key);
+        }
+      }
+    }
+    const last = sales[0] ?? null;
+    const mcpa = readAttr(attrs, "MCPA_URL");
+    const imapUrl =
+      mcpa != null && String(mcpa).trim().startsWith("http")
+        ? String(mcpa).trim()
+        : "https://www.mcpafl.org/";
+    const yr = num(readAttr(attrs, "YRBLT"));
+    const fla = num(readAttr(attrs, "FLA"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Monroe",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note: "Monroe PJUST2 / PASSD2 / PTAX2 — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          readAttr(attrs, "MARKET") != null
+            ? `Market ${String(readAttr(attrs, "MARKET")).trim()}`
+            : null,
+        yearBuilt: yr != null && yr > 1800 && yr < 2100 ? Math.round(yr) : null,
+        livingAreaSqft: fla != null && fla > 0 ? Math.round(fla) : null,
+        lastSalePriceUsd: last?.amountUsd ?? null,
+        lastSaleDate: last?.dateLabel ?? null,
+        deedBook:
+          readAttr(attrs, "ORBOOK1") != null &&
+          String(readAttr(attrs, "ORBOOK1")).trim()
+            ? String(readAttr(attrs, "ORBOOK1")).trim()
+            : null,
+        deedPage:
+          readAttr(attrs, "ORPAGE1") != null &&
+          String(readAttr(attrs, "ORPAGE1")).trim()
+            ? String(readAttr(attrs, "ORPAGE1")).trim()
+            : null,
+        imapUrl,
+        imapLabel: parcelId
+          ? `Monroe Property Appraiser (${parcelId})`
+          : "Monroe County Property Appraiser",
+        method:
+          "ADD1 then point on Monroe Current_Parcels (PJUST2 + SALE1/2); FL_Parcels SALE merge when local sales thin.",
+        disclaimer:
+          "Monroe Keys PA values and recorded sales are educational public records — not a tax bill or listing price. Confirm on MCPA / qPublic.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "monroe-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Monroe Current_Parcels NAME",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Monroe parcel request failed",
+    };
+  }
 }
 
 
@@ -26536,7 +27152,7 @@ async function queryDouglasNeByAddress(
   );
   url.searchParams.set(
     "outFields",
-    "PIN,PROPERTY_A,LAND_VALUE,IMPROVEMEN,TOTAL_VALU,CLASS,BLDG_DESC,DCAACCTYPE",
+    "PIN,OWNER_NAME,PROPERTY_A,LAND_VALUE,IMPROVEMEN,TOTAL_VALU,CLASS,BLDG_DESC,DCAACCTYPE,LEGAL1,LEGAL2,LEGAL3,LEGAL4,DCALEGAL,BLDG_YRBLT,BLDG_SF,ACRES",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
@@ -26580,6 +27196,36 @@ async function lookupDouglasNe(
     const site = readAttr(attrs, "PROPERTY_A");
     const idStr = pid != null ? String(pid).trim() : null;
     const marketUsd = market != null && market > 0 ? market : null;
+    const owner = pickOwnerName(attrs);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "DCALEGAL") != null
+        ? String(readAttr(attrs, "DCALEGAL")).trim()
+        : null) ||
+      ["LEGAL1", "LEGAL2", "LEGAL3", "LEGAL4"]
+        .map((k) => {
+          const v = readAttr(attrs, k);
+          return v != null ? String(v).trim() : "";
+        })
+        .filter(Boolean)
+        .join(" ") || null;
+    const yr = num(readAttr(attrs, "BLDG_YRBLT"));
+    const sf = num(readAttr(attrs, "BLDG_SF"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    // Public GIS sale $ not on SmartGov / Parcels_public — disclose gap.
+    const ownershipHistory: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "douglas-ne-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef: null,
+            source: "Douglas SmartGov OWNER_NAME (sale $ not on public GIS)",
+          },
+        ]
+      : [];
     return {
       status: "ok",
       source,
@@ -26607,7 +27253,7 @@ async function lookupDouglasNe(
                 : "Douglas County total value — educational, not a listing price.",
           },
         ],
-        acres: null,
+        acres: acres != null && acres > 0 ? acres : null,
         landUse: (() => {
           const bldg = readAttr(attrs, "BLDG_DESC");
           if (bldg != null && String(bldg).trim()) return String(bldg).trim();
@@ -26618,8 +27264,8 @@ async function lookupDouglasNe(
             ? `Class ${String(cls).trim()}`
             : null;
         })(),
-        yearBuilt: null,
-        livingAreaSqft: null,
+        yearBuilt: yr != null && yr > 1800 && yr < 2100 ? Math.round(yr) : null,
+        livingAreaSqft: sf != null && sf > 0 ? Math.round(sf) : null,
         lastSalePriceUsd: null,
         lastSaleDate: null,
         deedBook: null,
@@ -26627,11 +27273,15 @@ async function lookupDouglasNe(
         imapUrl: "https://www.douglascountyassessor.org/",
         imapLabel: idStr ? `Douglas PIN ${idStr}` : "Douglas County Assessor",
         method:
-          "Address (PROPERTY_A) then point query on SmartGov_Parcels MapServer (TOTAL_VALU + CLASS/BLDG_DESC).",
+          "Address (PROPERTY_A) then point on SmartGov_Parcels — TOTAL_VALU + OWNER_NAME + DCALEGAL/LEGAL* deepen. Sale consideration not published on public GIS.",
         disclaimer:
-          "Douglas TOTAL_VALU is for tax assessment — not a listing price or appraisal quote. Confirm with the Douglas County Assessor.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+          "Douglas TOTAL_VALU is for tax assessment — not a listing price or appraisal quote. Sale amounts are not on the public SmartGov / Parcels_public layers; confirm deed history with the Douglas County Assessor / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -35094,6 +35744,195 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.85));
   if (routtCoHint) {
     return lookupRouttCo(input.lat, input.lng, input.address);
+  }
+
+  // Colorado OIT public composite — counties without dedicated adapters.
+  if (input.regionCode === "CO") {
+    const coCountyHint: Array<{ match: boolean; name: string }> = [
+      {
+        match:
+          county.includes("DOUGLAS") ||
+          addr.includes("CASTLE ROCK") ||
+          addr.includes("PARKER") ||
+          addr.includes("HIGHLANDS RANCH") ||
+          addr.includes("LONE TREE") ||
+          /\b8010[4-6]\b/.test(addr) ||
+          /\b8010[8]\b/.test(addr) ||
+          /\b8011[6]\b/.test(addr) ||
+          /\b8012[4-6]\b/.test(addr) ||
+          /\b8012[9]\b/.test(addr) ||
+          /\b8013[04]\b/.test(addr),
+        name: "Douglas",
+      },
+      {
+        match:
+          county.includes("EAGLE") ||
+          addr.includes("VAIL") ||
+          addr.includes("EDWARDS") ||
+          addr.includes("AVON") ||
+          addr.includes("EAGLE") ||
+          /\b8162[0]\b/.test(addr) ||
+          /\b8163[2]\b/.test(addr) ||
+          /\b8165[7]\b/.test(addr),
+        name: "Eagle",
+      },
+      {
+        match:
+          county.includes("SUMMIT") ||
+          addr.includes("BRECKENRIDGE") ||
+          addr.includes("FRISCO") ||
+          addr.includes("SILVERTHORNE") ||
+          addr.includes("DILLON") ||
+          /\b8042[4]\b/.test(addr) ||
+          /\b8043[5]\b/.test(addr) ||
+          /\b8044[3]\b/.test(addr) ||
+          /\b8049[8]\b/.test(addr),
+        name: "Summit",
+      },
+      {
+        match:
+          county.includes("LA PLATA") ||
+          addr.includes("DURANGO") ||
+          addr.includes("BAYFIELD") ||
+          addr.includes("IGNACIO") ||
+          /\b8130[1-3]\b/.test(addr) ||
+          /\b8112[2]\b/.test(addr),
+        name: "La Plata",
+      },
+      {
+        match:
+          county.includes("PITKIN") ||
+          addr.includes("ASPEN") ||
+          addr.includes("SNOWMASS") ||
+          addr.includes("BASALT") ||
+          /\b8161[1-5]\b/.test(addr),
+        name: "Pitkin",
+      },
+      {
+        match:
+          county.includes("ELBERT") ||
+          addr.includes("ELIZABETH") ||
+          addr.includes("KIOWA") ||
+          addr.includes("SIMLA") ||
+          /\b8010[7]\b/.test(addr) ||
+          /\b8083[2]\b/.test(addr),
+        name: "Elbert",
+      },
+      {
+        match:
+          county.includes("PARK") ||
+          addr.includes("FAIRPLAY") ||
+          addr.includes("BAILEY") ||
+          addr.includes("ALMA") ||
+          /\b8044[0]\b/.test(addr) ||
+          /\b8042[1]\b/.test(addr),
+        name: "Park",
+      },
+      {
+        match:
+          county.includes("TELLER") ||
+          addr.includes("WOODLAND PARK") ||
+          addr.includes("CRIPPLE CREEK") ||
+          addr.includes("DIVIDE") ||
+          /\b8086[3]\b/.test(addr) ||
+          /\b8081[3]\b/.test(addr),
+        name: "Teller",
+      },
+      {
+        match:
+          county.includes("ARCHULETA") ||
+          addr.includes("PAGOSA") ||
+          /\b8114[7]\b/.test(addr),
+        name: "Archuleta",
+      },
+      {
+        match:
+          county.includes("MONTEZUMA") ||
+          addr.includes("CORTEZ") ||
+          addr.includes("MANCOS") ||
+          /\b8132[1]\b/.test(addr),
+        name: "Montezuma",
+      },
+      {
+        match:
+          county.includes("RIO GRANDE") ||
+          addr.includes("MONTE VISTA") ||
+          addr.includes("DEL NORTE") ||
+          /\b8114[4]\b/.test(addr),
+        name: "Rio Grande",
+      },
+      {
+        match:
+          county.includes("RIO BLANCO") ||
+          addr.includes("MEEKER") ||
+          addr.includes("RANGELY") ||
+          /\b8164[1]\b/.test(addr),
+        name: "Rio Blanco",
+      },
+      {
+        match:
+          county.includes("LAKE") ||
+          addr.includes("LEADVILLE") ||
+          /\b8046[1]\b/.test(addr),
+        name: "Lake",
+      },
+      {
+        match:
+          county.includes("HUERFANO") ||
+          addr.includes("WALSENBURG") ||
+          /\b8108[9]\b/.test(addr),
+        name: "Huerfano",
+      },
+      {
+        match:
+          county.includes("SAN JUAN") ||
+          addr.includes("SILVERTON") ||
+          /\b8143[3]\b/.test(addr),
+        name: "San Juan",
+      },
+      {
+        match:
+          county.includes("HINSDALE") ||
+          addr.includes("LAKE CITY") ||
+          /\b8123[5]\b/.test(addr),
+        name: "Hinsdale",
+      },
+      {
+        match:
+          county.includes("DOLORES") ||
+          addr.includes("DOVE CREEK") ||
+          /\b8132[4]\b/.test(addr),
+        name: "Dolores",
+      },
+    ];
+    for (const hint of coCountyHint) {
+      if (!hint.match) continue;
+      if (CO_PUBLIC_DEDICATED.has(hint.name.toUpperCase())) continue;
+      return lookupCoPublicParcels(
+        input.lat,
+        input.lng,
+        input.address,
+        hint.name,
+      );
+    }
+    // County-name fallback when Census/county string is present but not dedicated.
+    const coName = county
+      .replace(/\s+COUNTY$/i, "")
+      .trim()
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+    if (
+      coName &&
+      coName.length > 2 &&
+      !CO_PUBLIC_DEDICATED.has(coName.toUpperCase()) &&
+      !county.includes("COLORADO")
+    ) {
+      return lookupCoPublicParcels(
+        input.lat,
+        input.lng,
+        input.address,
+        coName,
+      );
+    }
   }
 
   const kingHint =
