@@ -3292,3 +3292,23 @@ No formula change.
 - Lincoln / Lancaster searches no longer go to the Douglas County Omaha adapter.
 - Douglas remains the Omaha path.
 - Prior-sale rows keep grantor, grantee, price, date, and instrument number when Lancaster publishes them.
+
+## 2026-12-11 — FL routing Seminole→Orange + Health/CAMA county extracts
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Seminole city/ZIP/bbox before Orange; Orange north bbox edge capped below Seminole core; Pinellas→Hillsborough and Monroe→Broward order kept |
+| `src/lib/data/parcel-tax.ts` | `queryFlParcelsEnvelope` + envelope-first FL_Parcels sales deepen; FDOR address stem skips N/S/E/W; no UPPER() scan |
+| `src/lib/data/parcel-tax.ts` | Seminole/Escambia/Monroe via Florida Health EHWATER county MapServers (58/15/43); Baker CAMA basemap + FDOR statewide CO_NO=12 fallback |
+
+### Data-sourcing methods
+- Seminole: `maps.floridahealth.gov` EHWATER/Parcels MapServer/58 — PHY_ADDR1 + JV/SALE/S_LEGAL (county-scoped; statewide FL_Parcels timed out).
+- Escambia: EHWATER MapServer/15 — same FDOR schema fields.
+- Monroe: EHWATER MapServer/43 — Keys parcels without Broward ZIP collision.
+- Baker: `gis14.cama.io` BakerCounty_Basemap — owner_addr / envelope for tax_val/tax/price/dos; `Florida_Statewide_Cadastral` CO_NO=12 fallback; FL_Parcels sale merge.
+- FL_Parcels: small envelope ∩ CountyName/PHY_ADDR1 with explicit outFields (point + `*` hangs).
+
+### Original design / UI decisions
+- Lancaster SC remains qPublic-only (no public ArcGIS REST) — not scraped; PR Lancaster work stays Lancaster NE.
+- Prior-sale display still uses published SALE_PRC/OR_BOOK (or Baker price/dos) when the county extract has them.
