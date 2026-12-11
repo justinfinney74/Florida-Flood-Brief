@@ -9414,7 +9414,9 @@ async function lookupDekalbGa(
             taxAmountUsd: null,
             note:
               market != null
-                ? `DeKalb TOTAPR1 FMV$${market.toLocaleString()} (assessed CNTASSDVAL is ~40% of FMV under GA law).`
+                ? `DeKalb TOTAPR1 FMV$${market.toLocaleString()}${
+                    land != null ? ` · land $${land.toLocaleString()}` : ""
+                  } (assessed CNTASSDVAL is ~40% of FMV under GA law).`
                 : "DeKalb parcel matched; TOTAPR1 unavailable.",
           },
         ],
@@ -31143,8 +31145,6 @@ async function lookupCharlestonSc(
  */
 const HORRY_SC_PARCELS_URL =
   "https://gisportal.horrycounty.org/server/rest/services/ClosedData/ParcelLandRecords/FeatureServer/0/query";
-const HORRY_SC_OUT_FIELDS =
-  "OwnerName,LegalDescr,SaleDate,DeedBook,DeedPage,AssessedLand,MarketLand,AssessedImprv,MarketImprv,AssessedProp,MarketProp,TaxableProp,PINtext,TMS,LandUseCode,Acreage";
 
 function horryScSaleDate(raw: unknown): string | null {
   if (raw == null) return null;
