@@ -3593,3 +3593,22 @@ Sacramento public parcels lack assessed value; Riverside 403; Shelby no value; K
 
 ### Still blocked
 Anderson SC PropertyViewer_2026 HTTP 500; Sacramento parcels no assessed value; Riverside county GIS 403 / CREST clips are city-only; Knox TN queryable:false; Delco 319 project only ~297 parcels (not countywide); Shelby no value fields.
+
+## 2026-12-11 — Gaston NC PublicGIS + Aiken SC CAMA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGastonNc` on `PublicGIS/Parcels/FeatureServer/11` (FMV_TOTAL/TOTVAL/owner/sale) |
+| `src/lib/data/parcel-tax.ts` | `lookupAikenSc` on City of Aiken `PublicGIS/MapServer/13` countywide CAMA |
+
+### Data-sourcing methods
+- **Gaston:** Address on `WHOLE_ADDRESS`; point via `queryArcGisPoint`. FMV_* fair market; TOTVAL assessed; SALESAMT/SALEDATE/DEED_*.
+- **Aiken:** Address on `LocationAddress`; TotalMarketValue/AssessedValue + SalePrice/SaleBookPage. Hosted by City of Aiken GIS but covers county (~103k parcels incl. North Augusta).
+
+### Samples
+- Gaston: `100 S MAIN ST` → FMV 193160 / sale 875000.
+- Aiken: point downtown → market ~$10.9M (city hall); N Augusta point market 273440 / assessed 16410.
+
+### Still blocked
+Anderson SC PropertyViewer HTTP 500; Sacramento no assessed value; Riverside 403/city CREST clips; Knox queryable:false; Delco 319 subset-only; Richland no public value FS located this pass.

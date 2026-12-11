@@ -4585,6 +4585,188 @@ async function lookupCabarrusNc(
   }
 }
 
+/** Gaston County NC — PublicGIS/Parcels CAMA (FMV_TOTAL + TOTVAL + owner/sale). */
+const GASTON_NC_PARCELS_URL =
+  "https://gis.gastoncountync.gov/publicgis/rest/services/PublicGIS/Parcels/FeatureServer/11/query";
+const GASTON_NC_OUT_FIELDS =
+  "PIN,oldPIN,WHOLE_ADDRESS,CURR_NAME1,CURR_NAME2,JAN1_NAME1,FMV_TOTAL,FMV_LAND,FMV_IMPRV,TOTVAL,SALESAMT,SALEDATE,SALE_YEAR,DEED_BOOK,DEED_PAGE,LEGDESC_1,SQFT,DEEDAC,CALCAC,LAND_TYPE,parcel_year";
+
+function gastonNcDate(raw: unknown): string | null {
+  return tnCountyParcelMapDate(raw);
+}
+
+async function queryGastonNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(WHOLE_ADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(GASTON_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", GASTON_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "FMV_TOTAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupGastonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Gaston County NC PublicGIS Parcels (PublicGIS/Parcels/11)";
+  try {
+    const attrs =
+      (await queryGastonNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GASTON_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Gaston County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN") ?? readAttr(attrs, "oldPIN");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "FMV_TOTAL"));
+    const land = num(readAttr(attrs, "FMV_LAND"));
+    const bldg = num(readAttr(attrs, "FMV_IMPRV"));
+    const assessed = num(readAttr(attrs, "TOTVAL"));
+    const ownerRaw =
+      readAttr(attrs, "CURR_NAME1") ?? readAttr(attrs, "JAN1_NAME1");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "WHOLE_ADDRESS");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SALESAMT"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = gastonNcDate(readAttr(attrs, "SALEDATE"));
+    const book = readAttr(attrs, "DEED_BOOK");
+    const page = readAttr(attrs, "DEED_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LEGDESC_1") != null
+        ? String(readAttr(attrs, "LEGDESC_1")).trim()
+        : null);
+    const acres =
+      num(readAttr(attrs, "DEEDAC")) ?? num(readAttr(attrs, "CALCAC"));
+    const living = num(readAttr(attrs, "SQFT"));
+    const valYear = num(readAttr(attrs, "parcel_year"));
+    const landUse = readAttr(attrs, "LAND_TYPE");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "gaston-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Gaston SALESAMT / SALEDATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Gaston",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd:
+          assessed != null && assessed > 0
+            ? assessed
+            : market != null && market > 0
+              ? market
+              : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          valYear != null && valYear > 1990 ? Math.round(valYear) : null,
+        history: [
+          {
+            year:
+              valYear != null && valYear > 1990 ? Math.round(valYear) : null,
+            assessedUsd:
+              assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} · FMV $${market?.toLocaleString() ?? "—"} (Gaston).`
+                : "Gaston FMV_TOTAL / TOTVAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.gastongov.com/departments/tax",
+        imapLabel: parcelId
+          ? `Gaston Tax ${parcelId}`
+          : "Gaston County Tax",
+        method:
+          "ADDRESS then point on PublicGIS/Parcels/11 — FMV_TOTAL/TOTVAL + owner/sale.",
+        disclaimer:
+          "Gaston fair-market and assessed values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Gaston NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -6559,6 +6741,185 @@ async function lookupBeaufortSc(
         e instanceof Error
           ? e.message
           : "Beaufort SC parcel request failed",
+    };
+  }
+}
+
+/** Aiken County SC — City of Aiken PublicGIS Parcels (countywide CAMA values). */
+const AIKEN_SC_PARCELS_URL =
+  "https://gis.cityofaikensc.gov/arcgis/rest/services/PublicGIS/MapServer/13/query";
+const AIKEN_SC_OUT_FIELDS =
+  "PARC_NO,PARCEL_ASR,LocationAddress,LocationCity,OwnerName,LandValue,ImprovementValue,TotalMarketValue,TotalAppraisedValue,AssessedValue,SalePrice,SaleDate,SaleBookPage,SaleBuyer,SaleSeller,LegalDescription,Acres,Calc_Acres,PropertyClassType,Neighborhood";
+
+async function queryAikenScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(LocationAddress) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(AIKEN_SC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", AIKEN_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalMarketValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupAikenSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Aiken County SC parcels (City of Aiken PublicGIS/13)";
+  try {
+    const attrs =
+      (await queryAikenScByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        AIKEN_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Aiken County SC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PARC_NO") ?? readAttr(attrs, "PARCEL_ASR");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LandValue"));
+    const bldg = num(readAttr(attrs, "ImprovementValue"));
+    const market =
+      num(readAttr(attrs, "TotalMarketValue")) ??
+      num(readAttr(attrs, "TotalAppraisedValue"));
+    const assessed = num(readAttr(attrs, "AssessedValue"));
+    const ownerRaw = readAttr(attrs, "OwnerName");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "LocationAddress");
+    const city = readAttr(attrs, "LocationCity");
+    const situs = [situsRaw, city]
+      .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean)
+      .join(", ");
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = tnCountyParcelMapDate(readAttr(attrs, "SaleDate"));
+    const bookPage = readAttr(attrs, "SaleBookPage");
+    const bookPageStr =
+      bookPage != null ? String(bookPage).replace(/\s+/g, "").trim() : "";
+    const [bookStr, pageStr] = bookPageStr.includes("/")
+      ? bookPageStr.split("/", 2)
+      : [bookPageStr || "", ""];
+    const priorOwner = readAttr(attrs, "SaleSeller");
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LegalDescription") != null
+        ? String(readAttr(attrs, "LegalDescription")).trim()
+        : null);
+    const acres =
+      num(readAttr(attrs, "Acres")) ?? num(readAttr(attrs, "Calc_Acres"));
+    const landUse = readAttr(attrs, "PropertyClassType");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || bookPageStr) {
+      ownershipHistory.push({
+        id: "aiken-sc-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor:
+          priorOwner != null && String(priorOwner).trim()
+            ? String(priorOwner).trim()
+            : null,
+        grantee: owner,
+        deedRef: bookPageStr || null,
+        source: "Aiken SalePrice / SaleDate / SaleBookPage",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Aiken",
+        regionCode: "SC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd:
+          assessed != null && assessed > 0
+            ? assessed
+            : market != null && market > 0
+              ? market
+              : null,
+        taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} · market $${market?.toLocaleString() ?? "—"} (Aiken; assessed is ratio-reduced).`
+                : "Aiken TotalMarketValue / AssessedValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.aikencountysc.gov/179/Assessor",
+        imapLabel: parcelId
+          ? `Aiken Assessor ${parcelId}`
+          : "Aiken County Assessor",
+        method:
+          "ADDRESS then point on City of Aiken PublicGIS/13 — TotalMarketValue/AssessedValue + owner/sale (countywide CAMA).",
+        disclaimer:
+          "Aiken market/assessed values are educational public records — not a listing price or insurance quote. SC assessed ratios differ from market totals.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Aiken SC parcel request failed",
     };
   }
 }
@@ -39160,6 +39521,28 @@ async function lookupParcelTaxAdapters(input: {
     if (beaufortScHint) {
       return lookupBeaufortSc(input.lat, input.lng, input.address);
     }
+    const aikenScHint =
+      county.includes("AIKEN") ||
+      addr.includes("AIKEN") ||
+      addr.includes("NORTH AUGUSTA") ||
+      addr.includes("N AUGUSTA") ||
+      addr.includes("GRANITEVILLE") ||
+      addr.includes("WARRENVILLE") ||
+      addr.includes("BEECH ISLAND") ||
+      addr.includes("NEW ELLENTON") ||
+      /\b2980[1-5]\b/.test(addr) ||
+      /\b2981[6]\b/.test(addr) ||
+      /\b2982[28]\b/.test(addr) ||
+      /\b2983[1]\b/.test(addr) ||
+      /\b2984[1-2]\b/.test(addr) ||
+      /\b2985[01]\b/.test(addr) ||
+      (input.lng >= -82.05 &&
+        input.lng <= -81.25 &&
+        input.lat >= 33.25 &&
+        input.lat <= 33.85);
+    if (aikenScHint) {
+      return lookupAikenSc(input.lat, input.lng, input.address);
+    }
     const charlestonScHint =
       county.includes("CHARLESTON") ||
       addr.includes("CHARLESTON") ||
@@ -45014,6 +45397,37 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.55));
   if (cabarrusNcHint) {
     return lookupCabarrusNc(input.lat, input.lng, input.address);
+  }
+
+  const gastonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("GASTON") ||
+      addr.includes("GASTONIA") ||
+      addr.includes("BELMONT") ||
+      addr.includes("MOUNT HOLLY") ||
+      addr.includes("MT HOLLY") ||
+      addr.includes("BESSEMER CITY") ||
+      addr.includes("CHERRYVILLE") ||
+      addr.includes("DALLAS NC") ||
+      addr.includes("STANLEY NC") ||
+      addr.includes("KINGS MOUNTAIN") ||
+      /\b2805[2-6]\b/.test(addr) ||
+      /\b2801[2]\b/.test(addr) ||
+      /\b2801[6]\b/.test(addr) ||
+      /\b2802[1]\b/.test(addr) ||
+      /\b2803[2-4]\b/.test(addr) ||
+      /\b2805[6]\b/.test(addr) ||
+      /\b2807[7]\b/.test(addr) ||
+      /\b2809[8]\b/.test(addr) ||
+      /\b2810[1]\b/.test(addr) ||
+      /\b2812[0]\b/.test(addr) ||
+      /\b2816[4]\b/.test(addr) ||
+      (input.lng >= -81.45 &&
+        input.lng <= -80.95 &&
+        input.lat >= 35.15 &&
+        input.lat <= 35.45));
+  if (gastonNcHint) {
+    return lookupGastonNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
