@@ -16762,7 +16762,26 @@ async function lookupBakerFl(
         "Baker FL_Parcels SALE_PRC1/2 / OR_BOOK",
       );
     }
-    const prior = sales.length ? sales : flSales;
+    let legal =
+      pickLegalDescription(attrs) ||
+      (flSalesAttrs ? pickLegalDescription(flSalesAttrs) : null);
+    if (!legal) {
+      // CAMA basemap has no legal field — deepen from FDOR statewide CO_NO=12.
+      const fdorLegal = await queryFdorCadastralByAddress(
+        FDOR_STATEWIDE_CADASTRAL_URL,
+        address,
+        12,
+        { timeoutMs: 20_000 },
+      ).catch(() => null);
+      legal = fdorLegal ? pickLegalDescription(fdorLegal) : null;
+      if (!sales.length && fdorLegal) {
+        flSales = fdorSaleSlots(
+          fdorLegal,
+          "Baker FDOR Statewide SALE_PRC1/2 / OR_BOOK",
+        );
+      }
+    }
+        const prior = sales.length ? sales : flSales;
     const last = prior[0] ?? null;
     return {
       status: "ok",
@@ -16802,11 +16821,11 @@ async function lookupBakerFl(
           ? `Baker Property Appraiser (${parcelId})`
           : "Baker County Property Appraiser",
         method:
-          "owner_addr then small envelope on BakerCounty_Basemap MapServer/0 (tax_val, tax, price/dos); FL_Parcels sale merge when CAMA sale empty.",
+          "owner_addr then small envelope on BakerCounty_Basemap MapServer/0 (tax_val, tax, price/dos); FDOR/FL_Parcels legal + sale deepen when CAMA omits them.",
         disclaimer:
           "Baker CAMA values and recorded sales are educational public records — not a tax bill or listing price. Confirm on Baker PA.",
         ownerName: owner,
-        legalDescription: null,
+        legalDescription: legal,
         ownershipHistory: prior.length
           ? prior
           : owner
@@ -27494,67 +27513,168 @@ async function lookupNebraskaStatewide(
   }
 }
 
-const DOUGLAS_NE_PARCELS_URL =
+/** Douglas County NE — Parcels_public is complete (~217k); SmartGov is a thin TOTAL_VALU subset. */
+const DOUGLAS_NE_PARCELS_PUBLIC_URL =
+  "https://dcgis.org/server/rest/services/vector/Parcels_public/MapServer/0/query";
+const DOUGLAS_NE_SMARTGOV_URL =
   "https://dcgis.org/server/rest/services/vector/SmartGov_Parcels/MapServer/0/query";
+const DOUGLAS_NE_ADDRESS_POINTS_URL =
+  "https://dcgis.org/server/rest/services/vector/Address_Points/MapServer/0/query";
+const DOUGLAS_NE_PUBLIC_OUT_FIELDS =
+  "PIN,OWNER_NAME,PROPERTY_A,HOUSE,STREET_DIR,STREET_NAM,STREET_TYP,PROP_CITY,PROP_ZIP,LEGAL1,LEGAL2,LEGAL3,LEGAL4,DCAACCTYPE,CLASS,BLDG_DESC,BLDG_YRBLT,BLDG_SF,ACRES,ASSESSOR,TREASURER";
 
-async function queryDouglasNeByAddress(
+async function queryDouglasNeAddressPointPin(
   address: string,
-): Promise<Record<string, unknown> | null> {
+): Promise<{ pin: string; x: number; y: number } | null> {
   const parts = parseStreetParts(address);
-  const street = address
-    .split(",")[0]
-    ?.trim()
-    .toUpperCase()
-    .replace(/\./g, "")
-    .replace(/\s+/g, " ");
-  const clauses: string[] = ["TOTAL_VALU > 0"];
-  if (parts) {
-    const tokens = parts.name.split(/\s+/).filter(Boolean);
-    const stem = (
-      tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ??
-      tokens[0] ??
-      parts.name
-    ).replace(/'/g, "''");
-    // House + street stem first (survives Ave/Street suffix mismatch).
-    clauses.push(`UPPER(PROPERTY_A) LIKE '${parts.num} %${stem}%'`);
-  } else if (street && street.length >= 5) {
-    const safe = street.replace(/'/g, "''");
-    clauses.push(
-      `(UPPER(PROPERTY_A) LIKE '${safe}%' OR UPPER(PROPERTY_A) LIKE '%${safe}%')`,
-    );
-  } else {
-    return null;
-  }
-  const url = new URL(DOUGLAS_NE_PARCELS_URL);
-  url.searchParams.set("where", clauses.join(" AND "));
-  url.searchParams.set(
-    "outFields",
-    "PIN,PROPERTY_A,LAND_VALUE,IMPROVEMEN,TOTAL_VALU,CLASS,BLDG_DESC,DCAACCTYPE,OWNER_NAME,LEGAL1,LEGAL2,LEGAL3",
-  );
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "TOTAL_VALU DESC");
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `ADDRNUM='${parts.num.replace(/'/g, "''")}' AND UPPER(ROADNAME) LIKE '${stem}%'`;
+  const url = new URL(DOUGLAS_NE_ADDRESS_POINTS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", "FULLADDR,PIN,ADDRNUM,ROADNAME,ROADTYPE,ZIP");
+  url.searchParams.set("returnGeometry", "true");
+  url.searchParams.set("outSR", "4326");
+  url.searchParams.set("resultRecordCount", "5");
   url.searchParams.set("f", "json");
   try {
     const res = await fetch(url.toString(), {
-      next: { revalidate: 86400 },
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{
+        attributes?: Record<string, unknown>;
+        geometry?: { x?: number; y?: number };
+      }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feat = json.features?.[0];
+    const pin = feat?.attributes?.PIN;
+    const x = feat?.geometry?.x;
+    const y = feat?.geometry?.y;
+    if (pin == null || x == null || y == null) return null;
+    return { pin: String(pin).trim(), x, y };
+  } catch {
+    return null;
+  }
+}
+
+async function queryDouglasNePublicByPin(
+  pin: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = pin.replace(/'/g, "''");
+  const url = new URL(DOUGLAS_NE_PARCELS_PUBLIC_URL);
+  url.searchParams.set("where", `PIN='${safe}'`);
+  url.searchParams.set("outFields", DOUGLAS_NE_PUBLIC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryDouglasNePublicByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const num = parts.num.replace(/'/g, "''");
+  const where = `HOUSE = '${num}' AND UPPER(STREET_NAM) LIKE '${stem}%'`;
+  const url = new URL(DOUGLAS_NE_PARCELS_PUBLIC_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", DOUGLAS_NE_PUBLIC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryDouglasNeSmartGovByPin(
+  pin: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = pin.replace(/'/g, "''");
+  const url = new URL(DOUGLAS_NE_SMARTGOV_URL);
+  url.searchParams.set("where", `PIN='${safe}'`);
+  url.searchParams.set(
+    "outFields",
+    "PIN,PROPERTY_A,LAND_VALUE,IMPROVEMEN,TOTAL_VALU,CLASS,BLDG_DESC,DCAACCTYPE",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryNebraskaStatewideByParcelId(
+  parcelId: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = parcelId.replace(/'/g, "''");
+  const url = new URL(NE_STATEWIDE_PARCELS_URL);
+  url.searchParams.set("where", `Parcel_ID='${safe}'`);
+  url.searchParams.set(
+    "outFields",
+    "Parcel_ID,Situs_Address,Total_Assessed_Value,Sales_Value,Sales_Date,Legal_Description,County_ID,Parcel_URL,Acres_Deeded,BuildingYear,ImpSF",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) return null;
     const json = (await res.json()) as {
-      features?: Array<{ attributes: Record<string, unknown> }>;
+      features?: Array<{ attributes?: Record<string, unknown> }>;
       error?: unknown;
     };
     if (json.error) return null;
-    const feats = json.features ?? [];
-    return (
-      feats.find((f) => {
-        const v = num(readAttr(f.attributes, "TOTAL_VALU"));
-        return v != null && v > 0;
-      })?.attributes ??
-      feats[0]?.attributes ??
-      null
-    );
+    return json.features?.[0]?.attributes ?? null;
   } catch {
     return null;
   }
@@ -27565,11 +27685,18 @@ async function lookupDouglasNe(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Douglas County NE Assessor SmartGov parcels (TOTAL_VALU)";
+  const source =
+    "Douglas County NE Parcels_public + Address_Points (owner/legal) with statewide assessed/sale deepen";
   try {
+    const addrPt = await queryDouglasNeAddressPointPin(address);
     const attrs =
-      (await queryDouglasNeByAddress(address)) ||
-      (await queryArcGisPoint<Record<string, unknown>>(DOUGLAS_NE_PARCELS_URL, lat, lng));
+      (addrPt ? await queryDouglasNePublicByPin(addrPt.pin) : null) ||
+      (await queryDouglasNePublicByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DOUGLAS_NE_PARCELS_PUBLIC_URL,
+        lat,
+        lng,
+      ));
     if (!attrs) {
       return {
         status: "unavailable",
@@ -27577,13 +27704,99 @@ async function lookupDouglasNe(
         note: "No Douglas County NE parcel matched this address/point.",
       };
     }
-    const market = num(readAttr(attrs, "TOTAL_VALU"));
-    const land = num(readAttr(attrs, "LAND_VALUE"));
-    const improv = num(readAttr(attrs, "IMPROVEMEN"));
     const pid = readAttr(attrs, "PIN");
-    const site = readAttr(attrs, "PROPERTY_A");
     const idStr = pid != null ? String(pid).trim() : null;
-    const marketUsd = market != null && market > 0 ? market : null;
+    const smart =
+      idStr != null ? await queryDouglasNeSmartGovByPin(idStr) : null;
+    const statewide =
+      idStr != null ? await queryNebraskaStatewideByParcelId(idStr) : null;
+
+    const marketSg = smart ? num(readAttr(smart, "TOTAL_VALU")) : null;
+    const landSg = smart ? num(readAttr(smart, "LAND_VALUE")) : null;
+    const improvSg = smart ? num(readAttr(smart, "IMPROVEMEN")) : null;
+    const assessedNe = statewide
+      ? num(readAttr(statewide, "Total_Assessed_Value"))
+      : null;
+    const marketUsd =
+      marketSg != null && marketSg > 0
+        ? marketSg
+        : assessedNe != null && assessedNe > 0
+          ? assessedNe
+          : null;
+    const salePrice = statewide ? num(readAttr(statewide, "Sales_Value")) : null;
+    const saleDate = statewide
+      ? lancasterNeDate(readAttr(statewide, "Sales_Date"))
+      : null;
+    const site = readAttr(attrs, "PROPERTY_A");
+    const city = readAttr(attrs, "PROP_CITY");
+    const zip = readAttr(attrs, "PROP_ZIP");
+    const situs =
+      site != null
+        ? [
+            String(site).trim(),
+            city != null ? String(city).trim() : "",
+            zip != null ? String(zip).trim() : "NE",
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const owner = pickOwnerName(attrs);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (statewide && readAttr(statewide, "Legal_Description") != null
+        ? String(readAttr(statewide, "Legal_Description"))
+            .replace(/\s+/g, " ")
+            .trim()
+        : null) ||
+      ["LEGAL1", "LEGAL2", "LEGAL3", "LEGAL4"]
+        .map((k) => {
+          const v = readAttr(attrs, k);
+          return v != null ? String(v).trim() : "";
+        })
+        .filter(Boolean)
+        .join(" ") || null;
+    const yr = num(readAttr(attrs, "BLDG_YRBLT"));
+    const sf = num(readAttr(attrs, "BLDG_SF"));
+    const acres =
+      num(readAttr(attrs, "ACRES")) ??
+      (statewide ? num(readAttr(statewide, "Acres_Deeded")) : null);
+    const assessor = readAttr(attrs, "ASSESSOR");
+    const imapUrl =
+      assessor != null && String(assessor).trim().startsWith("http")
+        ? String(assessor).trim()
+        : statewide && readAttr(statewide, "Parcel_URL") != null
+          ? String(readAttr(statewide, "Parcel_URL")).trim()
+          : "https://www.douglascountyassessor.org/";
+    const saleRow: ParcelTransferRow[] =
+      saleDate || (salePrice != null && salePrice > 0)
+        ? [
+            {
+              id: "douglas-ne-statewide-sale",
+              dateLabel: saleDate,
+              amountUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source:
+                "Nebraska StatewideParcels Sales_Date / Sales_Value (Douglas PIN)",
+            },
+          ]
+        : [];
+    const ownershipHistory: ParcelTransferRow[] = saleRow.length
+      ? saleRow
+      : owner
+        ? [
+            {
+              id: "douglas-ne-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Douglas Parcels_public OWNER_NAME",
+            },
+          ]
+        : [];
     return {
       status: "ok",
       source,
@@ -27591,7 +27804,7 @@ async function lookupDouglasNe(
         county: "Douglas",
         regionCode: "NE",
         parcelId: idStr,
-        situsAddress: site != null ? `${String(site).trim()}, NE` : null,
+        situsAddress: situs,
         assessedUsd: marketUsd,
         taxableUsd: null,
         marketOrJustUsd: marketUsd,
@@ -27606,12 +27819,14 @@ async function lookupDouglasNe(
             marketOrJustUsd: marketUsd,
             taxAmountUsd: null,
             note:
-              land != null || improv != null
-                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${improv?.toLocaleString() ?? "—"} (Douglas TOTAL_VALU).`
-                : "Douglas County total value — educational, not a listing price.",
+              landSg != null || improvSg != null
+                ? `Land $${landSg?.toLocaleString() ?? "—"} · improvements $${improvSg?.toLocaleString() ?? "—"} (Douglas SmartGov TOTAL_VALU).`
+                : marketUsd != null
+                  ? "Douglas assessed value via SmartGov or Nebraska statewide — educational, not a listing price."
+                  : "Douglas Parcels_public matched owner/legal; assessed value not on public parcel attributes for this PIN.",
           },
         ],
-        acres: null,
+        acres: acres != null && acres > 0 ? acres : null,
         landUse: (() => {
           const bldg = readAttr(attrs, "BLDG_DESC");
           if (bldg != null && String(bldg).trim()) return String(bldg).trim();
@@ -27622,37 +27837,22 @@ async function lookupDouglasNe(
             ? `Class ${String(cls).trim()}`
             : null;
         })(),
-        yearBuilt: null,
-        livingAreaSqft: null,
-        lastSalePriceUsd: null,
-        lastSaleDate: null,
+        yearBuilt: yr != null && yr > 1800 && yr < 2100 ? Math.round(yr) : null,
+        livingAreaSqft: sf != null && sf > 0 ? Math.round(sf) : null,
+        lastSalePriceUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: saleDate,
         deedBook: null,
         deedPage: null,
-        imapUrl: "https://www.douglascountyassessor.org/",
+        imapUrl,
         imapLabel: idStr ? `Douglas PIN ${idStr}` : "Douglas County Assessor",
         method:
-          "Address (PROPERTY_A) then point query on SmartGov_Parcels MapServer (TOTAL_VALU + CLASS/BLDG_DESC).",
+          "Address_Points PIN / HOUSE+STREET_NAM on Parcels_public for OWNER_NAME + LEGAL*; SmartGov TOTAL_VALU by PIN when present; Nebraska StatewideParcels by Parcel_ID for assessed value and sale date when published.",
         disclaimer:
-          "Douglas TOTAL_VALU is for tax assessment — not a listing price or appraisal quote. Confirm with the Douglas County Assessor.",
-        ownerName: pickOwnerName(attrs),
-        legalDescription: pickLegalDescription(attrs),
-        ownershipHistory: (() => {
-          const owner = pickOwnerName(attrs);
-          return owner
-            ? [
-                {
-                  id: "douglas-owner",
-                  dateLabel: null,
-                  amountUsd: null,
-                  grantor: null,
-                  grantee: owner,
-                  deedRef: null,
-                  source: "Douglas SmartGov OWNER_NAME",
-                },
-              ]
-            : [];
-        })(),
-        priorSaleHistory: [],
+          "Douglas Parcels_public owner/legal and statewide assessed values are educational public records — not a listing price or appraisal quote. Confirm with the Douglas County Assessor / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: saleRow,
         sourceLabel: source,
         fetchedAt: new Date().toISOString(),
       },
@@ -32811,7 +33011,9 @@ async function lookupParcelTaxAdapters(input: {
         input.lat >= 41.15 &&
         input.lat <= 41.4);
     if (douglasNeHint) {
-      return lookupDouglasNe(input.lat, input.lng, input.address);
+      const douglas = await lookupDouglasNe(input.lat, input.lng, input.address);
+      if (douglas.status === "ok") return douglas;
+      return lookupNebraskaStatewide(input.lat, input.lng, input.address);
     }
     return lookupNebraskaStatewide(input.lat, input.lng, input.address);
   }

@@ -1,0 +1,138 @@
+/**
+ * PR #2 gap smoke: Lancaster NE, Douglas Underwood, FL routing/timeout counties.
+ * Usage: npx tsx scripts/smoke-pr2-gaps.ts
+ */
+import { lookupParcelTax } from "../src/lib/data/parcel-tax";
+import { geocodeAddress } from "../src/lib/data/geocode";
+import { resolveStateForPoint } from "../src/lib/regions";
+
+const CASES = [
+  {
+    label: "Lancaster residential",
+    address: "7425 S 29th St, Lincoln, NE 68512",
+    expectCounty: /lancaster/i,
+  },
+  {
+    label: "Lancaster commercial",
+    address: "1222 A St, Lincoln, NE 68508",
+    expectCounty: /lancaster/i,
+  },
+  {
+    label: "Douglas Underwood residential",
+    address: "5202 Underwood Ave, Omaha, NE 68132",
+    expectCounty: /douglas/i,
+  },
+  {
+    label: "Douglas commercial",
+    address: "9420 Underwood Ave, Omaha, NE 68114",
+    expectCounty: /douglas/i,
+  },
+  {
+    label: "Seminole Sanford commercial",
+    address: "1101 E 1st St, Sanford, FL 32771",
+    expectCounty: /seminole/i,
+  },
+  {
+    label: "Monroe Key West",
+    address: "5 Coconut Dr, Key West, FL 33040",
+    expectCounty: /monroe/i,
+  },
+  {
+    label: "Escambia Pensacola commercial",
+    address: "100 W Garden St, Pensacola, FL 32502",
+    expectCounty: /escambia/i,
+  },
+  {
+    label: "Baker Macclenny",
+    address: "1206 S 5th Street, Macclenny, FL 32063",
+    expectCounty: /baker/i,
+  },
+  {
+    label: "Pinellas Clearwater",
+    address: "1001 Cleveland St, Clearwater, FL 33755",
+    expectCounty: /pinellas/i,
+  },
+  {
+    label: "Polk Lakeland",
+    address: "228 S Massachusetts Ave, Lakeland, FL 33801",
+    expectCounty: /polk/i,
+  },
+] as const;
+
+async function main() {
+  let failed = 0;
+  for (const c of CASES) {
+    process.stdout.write(`\n== ${c.label}: ${c.address}\n`);
+    try {
+      const geo = await geocodeAddress(c.address);
+      if (!geo) {
+        failed += 1;
+        console.log("FAIL geocode");
+        continue;
+      }
+      const state = resolveStateForPoint(geo.lat, geo.lng, geo.state);
+      const regionCode = state?.code ?? geo.state ?? "FL";
+      const result = await lookupParcelTax({
+        lat: geo.lat,
+        lng: geo.lng,
+        address: c.address,
+        regionCode,
+        countyHint: geo.city,
+      });
+      const tax = result.data;
+      const county = tax?.county ?? "";
+      const owner = tax?.ownerName ?? null;
+      const legal = tax?.legalDescription ?? null;
+      const sale =
+        tax?.lastSalePriceUsd ??
+        tax?.priorSaleHistory?.[0]?.amountUsd ??
+        null;
+      const saleDate =
+        tax?.lastSaleDate ?? tax?.priorSaleHistory?.[0]?.dateLabel ?? null;
+      const assessed = tax?.marketOrJustUsd ?? tax?.assessedUsd ?? null;
+      const source = result.source ?? tax?.sourceLabel ?? "";
+      const okCounty = c.expectCounty.test(county);
+      const okOwner = Boolean(owner && String(owner).trim());
+      const okLegal = Boolean(legal && String(legal).trim().length >= 4);
+      const okImap = Boolean(tax?.imapUrl);
+      console.log(
+        JSON.stringify(
+          {
+            geocode: { lat: geo.lat, lng: geo.lng, city: geo.city, state: geo.state },
+            regionCode,
+            parcelStatus: result.status,
+            note: result.note ?? null,
+            county,
+            okCounty,
+            owner,
+            okOwner,
+            legal: legal ? String(legal).slice(0, 100) : null,
+            okLegal,
+            assessed,
+            sale,
+            saleDate,
+            imap: tax?.imapUrl ?? null,
+            okImap,
+            source: String(source).slice(0, 120),
+            priorSales: tax?.priorSaleHistory?.length ?? 0,
+          },
+          null,
+          2,
+        ),
+      );
+      if (result.status !== "ok" || !okCounty || !okOwner || !okLegal || !okImap) {
+        failed += 1;
+        console.log("FAIL soft-bar");
+      } else {
+        console.log("PASS soft-bar");
+      }
+    } catch (e) {
+      failed += 1;
+      console.error("ERROR", e instanceof Error ? e.message : e);
+    }
+  }
+  console.log(`\nDone. failures=${failed}`);
+  process.exit(failed ? 1 : 0);
+}
+
+main();

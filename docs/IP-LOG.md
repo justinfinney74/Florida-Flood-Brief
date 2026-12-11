@@ -3336,3 +3336,21 @@ No formula change.
 ### Data-sourcing methods
 - EHWATER layers for Osceola/Martin/St. Lucie/Indian River/Citrus/Hernando/Sumter/Highlands/Putnam/Columbia/Levy/Bradford/panhandle inland counties (same FDOR schema as Seminole).
 - Lake ZIP list narrowed so Kissimmee 3474x stays Osceola.
+
+## 2026-12-11 — Douglas Underwood Parcels_public deepen (PR #2)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Douglas Omaha: `Parcels_public` + `Address_Points` PIN (SmartGov incomplete); Nebraska statewide `Parcel_ID` for assessed + sale date |
+| `src/lib/data/parcel-tax.ts` | Baker CAMA legal deepen via FDOR statewide / FL_Parcels `S_LEGAL` when CAMA omits legal |
+| `scripts/smoke-pr2-gaps.ts` | Local gap smoke for Lancaster/Douglas/FL routing counties |
+
+### Data-sourcing methods
+- Douglas `vector/Parcels_public` HOUSE+STREET_NAM / PIN — OWNER_NAME, LEGAL1-4, ASSESSOR IMAP.
+- Address_Points PIN resolve for street geocodes that miss parcel polygons.
+- Nebraska StatewideParcelsExternal by Parcel_ID — Total_Assessed_Value + Sales_Date/Sales_Value when published.
+- Baker legal: FDOR Florida_Statewide_Cadastral CO_NO=12 `S_LEGAL` merge after CAMA hit.
+
+### Original design / UI decisions
+- Lancaster NE path unchanged. Prior-sale only when published (Underwood has sale date, $0 consideration).
