@@ -3751,3 +3751,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Haywood County NC SmartGov Tax View adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHaywoodNc` Mkt_Value + Sale_Price + Taxbill1_Amt; Haywood-after-Buncombe / before-Macon routing |
+
+### Data-sourcing methods
+- Haywood `maps.haywoodcountync.gov` SmartGov/SmartGovTaxView FeatureServer/0 — Prop_Addr then envelope/point; Mkt_Value/Assd_Value + Sale_Price/Sale_Date + Taxbill1_Amt + Yr_Built/Heated_Area + LegalRef_1.
+- Smoke: 20 Estero Rd, Waynesville → acct 295256, market $217,300, sale $370,000, tax $1,506.26, owner SKINNER. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

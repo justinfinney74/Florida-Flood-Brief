@@ -13428,6 +13428,253 @@ async function lookupMaconNc(
   }
 }
 
+/** Haywood County NC SmartGov Tax View — Mkt_Value + Sale_Price. */
+const HAYWOOD_NC_PARCELS_URL =
+  "https://maps.haywoodcountync.gov/arcgis/rest/services/SmartGov/SmartGovTaxView/FeatureServer/0/query";
+const HAYWOOD_NC_OUT_FIELDS =
+  "Acct_Nbr,Prop_Addr,Owner_1,Owner_2,Mkt_Value,Assd_Value,Land_Value,Bldg_Value,Sale_Price,Sale_Date,Sale_Date_String,VALID_SALE_CODE,Yr_Built,Heated_Area,Calc_Acres,Bldg_Use_Desc,Prop_Desc,Taxbill1_Amt,TaxYear1,ParcelZIP,LegalRef_1";
+
+async function queryHaywoodNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(HAYWOOD_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Prop_Addr) LIKE '${parts.num} %${stem}%' AND Mkt_Value>0`,
+  );
+  url.searchParams.set("outFields", HAYWOOD_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Mkt_Value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHaywoodNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Haywood County NC SmartGov (Mkt_Value + Sale_Price)";
+  try {
+    const attrs =
+      (await queryHaywoodNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        HAYWOOD_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: HAYWOOD_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "Mkt_Value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HAYWOOD_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "Mkt_Value")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Haywood County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "Acct_Nbr");
+    const idStr =
+      pin != null ? String(pin).replace(/\.0$/, "").trim() : null;
+    const street = readAttr(attrs, "Prop_Addr");
+    const zip = readAttr(attrs, "ParcelZIP");
+    const situs = [
+      street != null
+        ? String(street)
+            .replace(/\s+/g, " ")
+            .replace(/\s+NC\s+\d{5}.*$/i, "")
+            .trim()
+        : null,
+      zip != null ? `NC ${String(zip).trim()}` : "NC",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market =
+      num(readAttr(attrs, "Mkt_Value")) ?? num(readAttr(attrs, "Assd_Value"));
+    const assessed = num(readAttr(attrs, "Assd_Value"));
+    const land = num(readAttr(attrs, "Land_Value"));
+    const bldg = num(readAttr(attrs, "Bldg_Value"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const sale = num(readAttr(attrs, "Sale_Price"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "Sale_Date")) ??
+      formatEpochSaleDate(
+        String(readAttr(attrs, "Sale_Date_String") ?? "")
+          .trim()
+          .replace(/\s+/g, "/"),
+      );
+    const o1 = readAttr(attrs, "Owner_1");
+    const o2 = readAttr(attrs, "Owner_2");
+    const owner =
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim().length >= 2)
+        .map((x) => String(x).replace(/\s+/g, " ").trim())
+        .join(" / ") || pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "Prop_Desc");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const deedRaw = readAttr(attrs, "LegalRef_1");
+    let deedBook: string | null = null;
+    let deedPage: string | null = null;
+    if (deedRaw != null && String(deedRaw).includes("/")) {
+      const [b, p] = String(deedRaw).split("/", 2);
+      deedBook = b?.trim() || null;
+      deedPage = p?.trim() || null;
+    }
+    const deedRef =
+      deedBook && deedPage
+        ? `Book ${deedBook} / Page ${deedPage}`
+        : deedRaw != null && String(deedRaw).trim()
+          ? String(deedRaw).replace(/\s+/g, " ").trim()
+          : null;
+    const acres = num(readAttr(attrs, "Calc_Acres"));
+    const yearBuilt = num(readAttr(attrs, "Yr_Built"));
+    const sqft = num(readAttr(attrs, "Heated_Area"));
+    const landUseRaw = readAttr(attrs, "Bldg_Use_Desc");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const taxAmt = num(readAttr(attrs, "Taxbill1_Amt"));
+    const taxYear = num(readAttr(attrs, "TaxYear1"));
+    const valid = readAttr(attrs, "VALID_SALE_CODE");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "haywood-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source:
+                valid != null && String(valid).trim()
+                  ? `Haywood Sale_Price (code ${String(valid).trim()})`
+                  : "Haywood Sale_Price / Sale_Date",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Haywood",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd:
+          taxAmt != null && taxAmt > 0 ? Math.round(taxAmt * 100) / 100 : null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd:
+              taxAmt != null && taxAmt > 0
+                ? Math.round(taxAmt * 100) / 100
+                : null,
+            note:
+              marketUsd != null
+                ? `Haywood Mkt_Value${land != null ? ` (land $${Math.round(land).toLocaleString()})` : ""}${bldg != null ? ` · bldg $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Haywood parcel matched; market unavailable on public extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft:
+          sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.haywoodcountync.gov/230/Tax-Administration",
+        imapLabel: idStr
+          ? `Haywood SmartGov ${idStr}`
+          : "Haywood County Tax Administration",
+        method:
+          "Prop_Addr then envelope/point on SmartGovTaxView; Mkt_Value + Sale_Price + Taxbill1_Amt.",
+        disclaimer:
+          "Haywood County market values, sales, and tax bill amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Haywood County Tax Administration.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Haywood County NC parcel request failed",
+    };
+  }
+}
+
 async function lookupDurhamNc(
   lat: number,
   lng: number,
@@ -43988,6 +44235,26 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.75));
   if (buncombeHint) {
     return lookupBuncombeNc(input.lat, input.lng, input.address);
+  }
+
+  // Haywood (Waynesville / Canton / Clyde) — west of Asheville, before Macon.
+  const haywoodNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("HAYWOOD") ||
+      addr.includes("WAYNESVILLE") ||
+      addr.includes("CANTON") ||
+      addr.includes("CLYDE") ||
+      addr.includes("MAGGIE VALLEY") ||
+      /\b2878[6]\b/.test(addr) ||
+      /\b2871[6]\b/.test(addr) ||
+      /\b2872[1]\b/.test(addr) ||
+      /\b2875[1]\b/.test(addr) ||
+      (input.lng >= -83.2 &&
+        input.lng <= -82.85 &&
+        input.lat >= 35.4 &&
+        input.lat <= 35.7));
+  if (haywoodNcHint) {
+    return lookupHaywoodNc(input.lat, input.lng, input.address);
   }
 
   // Macon (Franklin / Highlands) — far-western NC mountains, after Buncombe.
