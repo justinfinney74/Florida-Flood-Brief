@@ -3420,3 +3420,20 @@ No formula change.
 ### Still blocked
 - Knox TN absent from TN statewide public boundaries; Chattanooga Misc/Parcels owner fields show maintenance placeholder.
 - Anderson SC 500; Delaware PA PIN-only; SCDOT token; Seminole FL; Riverside/Gwinnett.
+
+## 2026-12-11 — Rutherford + Sumner + Sullivan TN assessors
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRutherfordTn` (TotalValue/SalePrice); `lookupSumnerTn` + `lookupSullivanTn` via TN_County_Parcel_Map |
+
+### Data-sourcing methods
+- Rutherford: `…/Parcel_Data/FeatureServer/1` — FormattedLocation, Owner1, TotalValue/TotalAssessedValue, SalePrice/SaleDate.
+- Sumner: `TN_County_Parcel_Map/FeatureServer/11` — ASSESSMENT_DATA_83_* APPRAISAL/OWNER/PRICE/SALEDATE (street-then-number ADDRESS).
+- Sullivan: `TN_County_Parcel_Map/FeatureServer/12` — Assessment_Data_82_* same pattern.
+
+### Still blocked
+- Knox TN: not in TN_County_Parcel_Map; KGIS 403.
+- Hamilton/Chattanooga Misc/Parcels: values present but owner quality uneven; deferred.
+- Anderson SC propertyviewer still HTTP 500.
