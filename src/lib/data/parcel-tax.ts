@@ -5360,6 +5360,358 @@ async function lookupUnionNc(
   }
 }
 
+/** Alamance County NC — Tax/AlamanceParcels (JMTCTM FMV + owner/sale). */
+const ALAMANCE_NC_PARCELS_URL =
+  "https://apps.alamance-nc.com/arcgis/rest/services/Tax/AlamanceParcels/FeatureServer/0/query";
+const ALAMANCE_NC_OUT_FIELDS =
+  "GPIN,AKPAR_,CAKPSAD,AKPLC_,AKPSTN,OWNAM1,OWNAM2,JMTCTM,XXTCAS,XXTXVL,AKLCFM,AKICFM,AMSLAM,AMDBOK,AMDPGE,AKYRDE,ACRES,AKYEAR,CFTXOW";
+
+async function queryAlamanceNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(CAKPSAD) LIKE '${parts.num} %${stem}%' OR (AKPLC_=${parts.num} AND UPPER(AKPSTN) LIKE '%${stem}%')`;
+  const url = new URL(ALAMANCE_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ALAMANCE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "JMTCTM DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupAlamanceNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Alamance County NC Tax Parcels (Tax/AlamanceParcels/0)";
+  try {
+    const attrs =
+      (await queryAlamanceNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ALAMANCE_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Alamance County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "GPIN") ?? readAttr(attrs, "AKPAR_");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "JMTCTM"));
+    const assessed = num(readAttr(attrs, "XXTCAS"));
+    const taxable = num(readAttr(attrs, "XXTXVL"));
+    const land = num(readAttr(attrs, "AKLCFM"));
+    const bldg = num(readAttr(attrs, "AKICFM"));
+    const taxAmt = num(readAttr(attrs, "CFTXOW"));
+    const ownerRaw = readAttr(attrs, "OWNAM1");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "CAKPSAD");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "AMSLAM"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const deedYear = num(readAttr(attrs, "AKYRDE"));
+    const saleDate =
+      deedYear != null && deedYear > 1900
+        ? `${Math.round(deedYear)}`
+        : null;
+    const book = readAttr(attrs, "AMDBOK");
+    const page = readAttr(attrs, "AMDPGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const acres = num(readAttr(attrs, "ACRES"));
+    const valYear = num(readAttr(attrs, "AKYEAR"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "alamance-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Alamance AMSLAM / AMDBOK",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Alamance",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd:
+          assessed != null && assessed > 0
+            ? assessed
+            : market != null && market > 0
+              ? market
+              : null,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+        taxAmountEstimated: false,
+        valuationYear:
+          valYear != null && valYear > 1990 ? Math.round(valYear) : null,
+        history: [
+          {
+            year:
+              valYear != null && valYear > 1990 ? Math.round(valYear) : null,
+            assessedUsd:
+              assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+            note:
+              land != null || bldg != null
+                ? `Land FMV $${land?.toLocaleString() ?? "—"} · improve FMV $${bldg?.toLocaleString() ?? "—"} · JMTCTM $${market?.toLocaleString() ?? "—"} (Alamance).`
+                : "Alamance JMTCTM / XXTCAS — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.alamance-nc.com/tax/",
+        imapLabel: parcelId
+          ? `Alamance Tax ${parcelId}`
+          : "Alamance County Tax",
+        method:
+          "ADDRESS then point on Tax/AlamanceParcels — JMTCTM/XXTCAS + OWNAM1/AMSLAM.",
+        disclaimer:
+          "Alamance FMV/ASV values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Alamance NC parcel request failed",
+    };
+  }
+}
+
+/** Johnston County NC — TAX/ParcelMap (MARKET_VALUE/TOTAL_VALUE + owner/sale). */
+const JOHNSTON_NC_PARCELS_URL =
+  "https://cityworks.johnstonnc.com/server/rest/services/TAX/ParcelMap/FeatureServer/0/query";
+const JOHNSTON_NC_OUT_FIELDS =
+  "PIN,TAG,Name1,Name2,Address1,Address2,City,MARKET_VALUE,TOTAL_VALUE,LAND_VALUE,BUILDING_VALUE,OTHER_VALUE,SALES_PRICE,SALES_DATE,DeedBook,DeedPage,CALC_ACREAGE,ASSESSED_ACREAGE,HEATED_AREA,YEAR_BUILT,LAND_CLASSIFICATION,ACCOUNT_NUMBER";
+
+async function queryJohnstonNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(Address1) LIKE '${parts.num} %${stem}%' OR UPPER(Address2) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(JOHNSTON_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", JOHNSTON_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MARKET_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupJohnstonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Johnston County NC TAX ParcelMap (TAX/ParcelMap/0)";
+  try {
+    const attrs =
+      (await queryJohnstonNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JOHNSTON_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Johnston County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN") ??
+      readAttr(attrs, "TAG") ??
+      readAttr(attrs, "ACCOUNT_NUMBER");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market =
+      num(readAttr(attrs, "MARKET_VALUE")) ??
+      num(readAttr(attrs, "TOTAL_VALUE"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "BUILDING_VALUE"));
+    const ownerRaw = readAttr(attrs, "Name1");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "Address1") ?? readAttr(attrs, "Address2");
+    const city = readAttr(attrs, "City");
+    const situs = [situsRaw, city]
+      .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean)
+      .join(", ");
+    const sale = num(readAttr(attrs, "SALES_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = tnCountyParcelMapDate(readAttr(attrs, "SALES_DATE"));
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const acres =
+      num(readAttr(attrs, "CALC_ACREAGE")) ??
+      num(readAttr(attrs, "ASSESSED_ACREAGE"));
+    const living = num(readAttr(attrs, "HEATED_AREA"));
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const landUse = readAttr(attrs, "LAND_CLASSIFICATION");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "johnston-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Johnston SALES_PRICE / SALES_DATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Johnston",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · market $${market?.toLocaleString() ?? "—"} (Johnston).`
+                : "Johnston MARKET_VALUE / TOTAL_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 && yearBuilt < 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.johnstonnc.com/tax",
+        imapLabel: parcelId
+          ? `Johnston Tax ${parcelId}`
+          : "Johnston County Tax",
+        method:
+          "ADDRESS then point on TAX/ParcelMap — MARKET_VALUE/TOTAL_VALUE + owner/sale.",
+        disclaimer:
+          "Johnston market values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Johnston NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -46092,6 +46444,55 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.2));
   if (unionNcHint) {
     return lookupUnionNc(input.lat, input.lng, input.address);
+  }
+
+  const alamanceNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ALAMANCE") ||
+      addr.includes("BURLINGTON") ||
+      addr.includes("GRAHAM") ||
+      addr.includes("MEBANE") ||
+      addr.includes("ELON") ||
+      addr.includes("HAW RIVER") ||
+      addr.includes("GIBSONVILLE") ||
+      /\b2721[5-7]\b/.test(addr) ||
+      /\b2725[3]\b/.test(addr) ||
+      /\b2730[2]\b/.test(addr) ||
+      /\b2724[4]\b/.test(addr) ||
+      /\b2725[8]\b/.test(addr) ||
+      /\b2734[9]\b/.test(addr) ||
+      (input.lng >= -79.55 &&
+        input.lng <= -79.2 &&
+        input.lat >= 35.85 &&
+        input.lat <= 36.25));
+  if (alamanceNcHint) {
+    return lookupAlamanceNc(input.lat, input.lng, input.address);
+  }
+
+  const johnstonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("JOHNSTON") ||
+      addr.includes("SMITHFIELD") ||
+      addr.includes("CLAYTON") ||
+      addr.includes("BENSON") ||
+      addr.includes("SELMA") ||
+      addr.includes("KENLY") ||
+      addr.includes("FOUR OAKS") ||
+      addr.includes("PRINCETON NC") ||
+      /\b2757[7]\b/.test(addr) ||
+      /\b2752[0]\b/.test(addr) ||
+      /\b2750[4]\b/.test(addr) ||
+      /\b2752[4]\b/.test(addr) ||
+      /\b2754[2]\b/.test(addr) ||
+      /\b2756[8]\b/.test(addr) ||
+      /\b2757[6]\b/.test(addr) ||
+      /\b2759[2]\b/.test(addr) ||
+      (input.lng >= -78.65 &&
+        input.lng <= -78.1 &&
+        input.lat >= 35.3 &&
+        input.lat <= 35.75));
+  if (johnstonNcHint) {
+    return lookupJohnstonNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

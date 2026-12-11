@@ -199,3 +199,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Beaufort SC EnerGov (appraised/assessed/sale) + Cabarrus NC MapCabarrusProperty (market/assessed/PIN). Anderson/Sac/Riverside/Knox/Delco countywide still blocked.
 - **2026-12-11** — Wired Gaston NC (FMV/TOTVAL/sale) + Aiken SC countywide CAMA via City of Aiken PublicGIS/13. Anderson still 500; Richland public value FS not found.
 - **2026-12-11** — Wired Rowan/Iredell/Union NC assessor layers (TOT_VAL / Total_Value / market_total AV join).
+- **2026-12-11** — Wired Alamance NC (JMTCTM/XXTCAS) + Johnston NC (MARKET_VALUE/TOTAL_VALUE).

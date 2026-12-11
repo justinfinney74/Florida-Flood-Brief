@@ -3631,3 +3631,22 @@ Anderson SC PropertyViewer HTTP 500; Sacramento no assessed value; Riverside 403
 - Rowan: `100 N MAIN ST` → TOT_VAL 76218 / sale 70000.
 - Iredell: Statesville point → Total_Value 1467970 / owner HOLLAND PROPERTIES.
 - Union: Monroe point parcel `09232262` → market_total 1459300 / Address 150 WINCHESTER AVE.
+
+## 2026-12-11 — Alamance + Johnston NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAlamanceNc` on `Tax/AlamanceParcels` (JMTCTM/XXTCAS/OWNAM1/AMSLAM) |
+| `src/lib/data/parcel-tax.ts` | `lookupJohnstonNc` on `TAX/ParcelMap` (MARKET_VALUE/TOTAL_VALUE/Name1/sale) |
+
+### Data-sourcing methods
+- **Alamance:** Address on CAKPSAD / AKPLC_+AKPSTN; FMV JMTCTM; ASV XXTCAS; sale AMSLAM/AMDBOK.
+- **Johnston:** Address on Address1; MARKET_VALUE/TOTAL_VALUE + land/building; SALES_PRICE/DATE.
+
+### Samples
+- Alamance: `1353 S MAIN ST` → JMTCTM 170628 / sale 125000.
+- Johnston: Smithfield point → TOTAL_VALUE 2466230 / sale 2000000.
+
+### Still blocked
+Catawba public parcels acreage-only; Florence TOTBDGVAL building-only; Anderson 500; Sac/Riverside/Knox/Delco/Richland/Lexington/Shelby.
