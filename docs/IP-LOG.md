@@ -3734,3 +3734,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Macon County NC JustParcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMaconNc` ASSESSED_VALUE + SALES_PRICE; PROP_ADDR; Macon-after-Buncombe western NC routing |
+
+### Data-sourcing methods
+- Macon `gis.maconnc.org` JustParcels MapServer/0 — PROP_ADDR then envelope/point; ASSESSED_VALUE + LAND/BLDG + SALES_PRICE/DATE_RECORDED + DEED_BK_PG + FIRST_GRANTOR_NAME + VALID_SALE.
+- Smoke: 365 Town Mtn Dr, Franklin → PIN 6595336801, market $179,100, sale $249,000, owner ADKINS / grantor DAVIS. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

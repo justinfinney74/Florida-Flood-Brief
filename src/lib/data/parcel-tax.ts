@@ -13194,6 +13194,240 @@ async function lookupCravenNc(
   }
 }
 
+/** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
+const MACON_NC_PARCELS_URL =
+  "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
+const MACON_NC_OUT_FIELDS =
+  "PIN,PROP_ADDR,OWNER_NAME,ASSESSED_VALUE,LAND_VALUE,BLDG_VALUE,OUTBUILDING_VALUE,SALES_PRICE,DATE_RECORDED,DATE_RECORDED_TEXT,DEED_BK_PG,FIRST_GRANTOR_NAME,VALID_SALE,ACREAGE,CITY,ZIP,PROP_DESC";
+
+async function queryMaconNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR|MTN|MOUNTAIN)$/.test(
+          t,
+        ),
+    );
+  // Keep MTN as stem when it's the distinctive token (Town Mtn Dr).
+  let stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) {
+    const raw = parts.name
+      .split(" ")
+      .map((t) => t.trim())
+      .filter(
+        (t) =>
+          t &&
+          !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+            t,
+          ),
+      );
+    stem = (raw[0] || "").replace(/'/g, "''");
+  }
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(MACON_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PROP_ADDR) LIKE '${parts.num} %${stem}%' AND ASSESSED_VALUE>0`,
+  );
+  url.searchParams.set("outFields", MACON_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ASSESSED_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMaconNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Macon County NC JustParcels (ASSESSED_VALUE + SALES_PRICE)";
+  try {
+    const attrs =
+      (await queryMaconNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MACON_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MACON_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "ASSESSED_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MACON_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "ASSESSED_VALUE")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Macon County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const street = readAttr(attrs, "PROP_ADDR");
+    const zip = readAttr(attrs, "ZIP");
+    // CITY often mailing city; prefer PROP_ADDR + NC zip when present.
+    const zipStr =
+      zip != null ? String(zip).replace(/-\d+$/, "").trim() : null;
+    const situs = [
+      street != null ? String(street).replace(/\s+/g, " ").trim() : null,
+      zipStr != null ? `NC ${zipStr}` : "NC",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "ASSESSED_VALUE"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "BLDG_VALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "SALES_PRICE"));
+    const valid = readAttr(attrs, "VALID_SALE");
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "DATE_RECORDED")) ??
+      formatEpochSaleDate(readAttr(attrs, "DATE_RECORDED_TEXT"));
+    const ownerRaw = readAttr(attrs, "OWNER_NAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const grantorRaw = readAttr(attrs, "FIRST_GRANTOR_NAME");
+    const grantor =
+      grantorRaw != null && String(grantorRaw).trim().length >= 2
+        ? String(grantorRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const deedRaw = readAttr(attrs, "DEED_BK_PG");
+    let deedBook: string | null = null;
+    let deedPage: string | null = null;
+    if (deedRaw != null && String(deedRaw).includes("/")) {
+      const [b, p] = String(deedRaw).split("/", 2);
+      deedBook = b?.trim() || null;
+      deedPage = p?.trim() || null;
+    }
+    const deedRef =
+      deedBook && deedPage
+        ? `Book ${deedBook} / Page ${deedPage}`
+        : deedRaw != null && String(deedRaw).trim()
+          ? String(deedRaw).replace(/\s+/g, " ").trim()
+          : null;
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const legalRaw = readAttr(attrs, "PROP_DESC");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "macon-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor,
+              grantee: owner,
+              deedRef,
+              source:
+                valid != null && String(valid).trim()
+                  ? `Macon SALES_PRICE (${String(valid).trim()})`
+                  : "Macon SALES_PRICE / DATE_RECORDED",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Macon",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Macon ASSESSED_VALUE${land != null ? ` (land $${Math.round(land).toLocaleString()})` : ""}${bldg != null ? ` · bldg $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Macon parcel matched; market unavailable on public extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.maconnc.org/tax.html",
+        imapLabel: idStr
+          ? `Macon County Tax ${idStr}`
+          : "Macon County Tax Office",
+        method:
+          "PROP_ADDR then envelope/point on JustParcels MapServer/0; ASSESSED_VALUE + SALES_PRICE/DATE_RECORDED.",
+        disclaimer:
+          "Macon County assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Macon County Tax Office.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Macon County NC parcel request failed",
+    };
+  }
+}
+
 async function lookupDurhamNc(
   lat: number,
   lng: number,
@@ -43754,6 +43988,25 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.75));
   if (buncombeHint) {
     return lookupBuncombeNc(input.lat, input.lng, input.address);
+  }
+
+  // Macon (Franklin / Highlands) — far-western NC mountains, after Buncombe.
+  const maconNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("MACON") ||
+      addr.includes("FRANKLIN") ||
+      addr.includes("HIGHLANDS") ||
+      addr.includes("OTTO") ||
+      addr.includes("SCALY") ||
+      /\b2873[4]\b/.test(addr) ||
+      /\b2874[1]\b/.test(addr) ||
+      /\b2876[3]\b/.test(addr) ||
+      (input.lng >= -83.65 &&
+        input.lng <= -83.1 &&
+        input.lat >= 35.0 &&
+        input.lat <= 35.35));
+  if (maconNcHint) {
+    return lookupMaconNc(input.lat, input.lng, input.address);
   }
 
   // Forsyth (Winston-Salem) before Durham/Wake — Piedmont Triad.
