@@ -33500,8 +33500,24 @@ async function lookupParcelTaxAdapters(input: {
     return lookupCharlotteFl(input.lat, input.lng, input.address);
   }
 
-  // Santa Rosa before Escambia — Milton / Gulf Breeze sit inside Pensacola metro bbox.
+  // Escambia Pensacola city/ZIP before Santa Rosa — downtown Pensacola (~-87.22)
+  // sits inside a naive Santa Rosa west bbox and must not be stolen.
+  const escambiaPensacolaHint =
+    input.regionCode === "FL" &&
+    (county.includes("ESCAMBIA") ||
+      county.includes("PENSACOLA") ||
+      addr.includes("PENSACOLA") ||
+      addr.includes("CANTONMENT") ||
+      /\b3250[0-9]\b/.test(addr) ||
+      /\b3251[0-9]\b/.test(addr) ||
+      /\b3253[0-9]\b/.test(addr));
+  if (escambiaPensacolaHint) {
+    return lookupEscambiaFl(input.lat, input.lng, input.address);
+  }
+
+  // Santa Rosa before Escambia spatial fallback — Milton / Gulf Breeze / Navarre.
   // Keep 3257x narrow (Milton 32570/71); 32578/79 are Okaloosa Niceville/Shalimar.
+  // West edge stays east of downtown Pensacola (~-87.20).
   const santaRosaBeforeEscambiaHint =
     input.regionCode === "FL" &&
     (county.includes("SANTA ROSA") ||
@@ -33511,29 +33527,21 @@ async function lookupParcelTaxAdapters(input: {
       /\b3256[0-9]\b/.test(addr) ||
       /\b3257[01]\b/.test(addr) ||
       /\b32583\b/.test(addr) ||
-      (input.lng >= -87.35 &&
-        input.lng <= -86.7 &&
+      (input.lng >= -87.2 &&
+        input.lng <= -86.85 &&
         input.lat >= 30.35 &&
-        input.lat <= 30.95 &&
-        // Exclude Okaloosa Destin/FWB coastal strip east of ~-86.85
-        input.lng <= -86.85));
+        input.lat <= 30.95));
   if (santaRosaBeforeEscambiaHint) {
     return lookupSantaRosaFl(input.lat, input.lng, input.address);
   }
 
   const escambiaFlHint =
     input.regionCode === "FL" &&
-    (county.includes("ESCAMBIA") ||
-      addr.includes("PENSACOLA") ||
-      addr.includes("CANTONMENT") ||
-      /\b3250[0-9]\b/.test(addr) ||
-      /\b3251[0-9]\b/.test(addr) ||
-      /\b3253[0-9]\b/.test(addr) ||
-      // Escambia / Pensacola approx (Santa Rosa handled above)
-      (input.lng >= -87.65 &&
-        input.lng <= -87.15 &&
-        input.lat >= 30.25 &&
-        input.lat <= 30.75));
+    // Escambia spatial fallback (city/ZIP handled above)
+    input.lng >= -87.65 &&
+    input.lng <= -87.15 &&
+    input.lat >= 30.25 &&
+    input.lat <= 30.75;
   if (escambiaFlHint) {
     return lookupEscambiaFl(input.lat, input.lng, input.address);
   }

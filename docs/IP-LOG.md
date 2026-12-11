@@ -3337,6 +3337,17 @@ No formula change.
 - EHWATER layers for Osceola/Martin/St. Lucie/Indian River/Citrus/Hernando/Sumter/Highlands/Putnam/Columbia/Levy/Bradford/panhandle inland counties (same FDOR schema as Seminole).
 - Lake ZIP list narrowed so Kissimmee 3474x stays Osceola.
 
+## 2026-12-11 — Escambia Pensacola before Santa Rosa bbox
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Pensacola city/ZIP (`3250x/3251x/3253x`) routes to Escambia before Santa Rosa; Santa Rosa west edge tightened to `-87.20` |
+
+### Data-sourcing methods
+- No new source — Escambia remains Florida Health EHWATER MapServer/15.
+- Smoke `scripts/smoke-pr2-gaps.ts` now 10/10 soft-bar (Escambia Pensacola commercial was stolen by Santa Rosa bbox).
+
 ## 2026-12-11 — Douglas Underwood Parcels_public deepen (PR #2)
 
 ### Original code
