@@ -4620,6 +4620,136 @@ async function lookupBradleyTn(
   });
 }
 
+async function lookupWilsonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Wilson",
+    layerId: 0,
+    prefix: "ASSESSMENT_DATA_95_",
+    imapUrl: "https://www.wilsoncountytn.gov/assessor",
+  });
+}
+
+async function lookupMauryTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Maury",
+    layerId: 33,
+    prefix: "Assessment_Data_60_",
+    imapUrl: "https://www.maurycounty-tn.gov/assessor",
+  });
+}
+
+async function lookupHamblenTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Hamblen",
+    layerId: 55,
+    prefix: "Assessment_Data_32_",
+    imapUrl: "https://www.hamblencountytn.gov/assessor",
+  });
+}
+
+async function lookupPutnamTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Putnam",
+    layerId: 21,
+    prefix: "Assessment_Data_71_",
+    imapUrl: "https://www.putnamcountytn.gov/assessor",
+  });
+}
+
+async function lookupMadisonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Madison",
+    layerId: 36,
+    prefix: "Assessment_Data_57_",
+    imapUrl: "https://www.madisoncountytn.gov/assessor",
+  });
+}
+
+async function lookupAndersonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Anderson",
+    layerId: 83,
+    prefix: "Assessment_Data_01_",
+    imapUrl: "https://www.andersontn.gov/assessor",
+  });
+}
+
+async function lookupRobertsonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Robertson",
+    layerId: 18,
+    prefix: "Assessment_Data_74_",
+    imapUrl: "https://www.robertsontn.gov/assessor",
+  });
+}
+
+async function lookupGreeneTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Greene",
+    layerId: 57,
+    prefix: "Assessment_Data_30_",
+    imapUrl: "https://www.greenecountytn.gov/assessor",
+  });
+}
+
+async function lookupCoffeeTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Coffee",
+    layerId: 69,
+    prefix: "Assessment_Data_16_",
+    imapUrl: "https://www.coffeecountytn.org/assessor",
+  });
+}
+
+async function lookupCumberlandTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Cumberland",
+    layerId: 67,
+    prefix: "Assessment_Data_18_",
+    imapUrl: "https://www.cumberlandcountytn.gov/assessor",
+  });
+}
+
 /** Sumner County TN — TN_County_Parcel_Map layer 11 (APPRAISAL + PRICE). */
 const SUMNER_TN_PARCELS_URL =
   "https://services.arcgis.com/rD2ylXRs80UroD90/arcgis/rest/services/TN_County_Parcel_Map/FeatureServer/11/query";
@@ -39562,6 +39692,159 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.3));
   if (bradleyTnHint) {
     return lookupBradleyTn(input.lat, input.lng, input.address);
+  }
+
+  const wilsonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("WILSON") ||
+      addr.includes("LEBANON") ||
+      addr.includes("MOUNT JULIET") ||
+      addr.includes("MT JULIET") ||
+      addr.includes("WATERTOWN") ||
+      /\b3708[7]\b/.test(addr) ||
+      /\b3712[2]\b/.test(addr) ||
+      /\b3709[0]\b/.test(addr) ||
+      (input.lng >= -86.55 &&
+        input.lng <= -86.1 &&
+        input.lat >= 36.05 &&
+        input.lat <= 36.35));
+  if (wilsonTnHint) {
+    return lookupWilsonTn(input.lat, input.lng, input.address);
+  }
+
+  const mauryTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("MAURY") ||
+      (addr.includes("COLUMBIA") && /\b3840[1]\b/.test(addr)) ||
+      addr.includes("SPRING HILL") ||
+      (addr.includes("MOUNT PLEASANT") && /\b3847[4]\b/.test(addr)) ||
+      /\b3717[4]\b/.test(addr) ||
+      /\b3840[1]\b/.test(addr) ||
+      (input.lng >= -87.2 &&
+        input.lng <= -86.8 &&
+        input.lat >= 35.45 &&
+        input.lat <= 35.85));
+  if (mauryTnHint) {
+    return lookupMauryTn(input.lat, input.lng, input.address);
+  }
+
+  const hamblenTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("HAMBLEN") ||
+      addr.includes("MORRISTOWN") ||
+      addr.includes("WHITE PINE") ||
+      /\b3781[34]\b/.test(addr) ||
+      /\b3789[0]\b/.test(addr) ||
+      (input.lng >= -83.45 &&
+        input.lng <= -83.15 &&
+        input.lat >= 36.1 &&
+        input.lat <= 36.3));
+  if (hamblenTnHint) {
+    return lookupHamblenTn(input.lat, input.lng, input.address);
+  }
+
+  const putnamTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("PUTNAM") ||
+      addr.includes("COOKEVILLE") ||
+      addr.includes("ALGOOD") ||
+      addr.includes("BAXTER") ||
+      /\b3850[1-6]\b/.test(addr) ||
+      (input.lng >= -85.7 &&
+        input.lng <= -85.35 &&
+        input.lat >= 36.05 &&
+        input.lat <= 36.3));
+  if (putnamTnHint) {
+    return lookupPutnamTn(input.lat, input.lng, input.address);
+  }
+
+  const madisonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("MADISON") ||
+      (addr.includes("JACKSON") && /\b3830[1-5]\b/.test(addr)) ||
+      /\b3830[1-5]\b/.test(addr) ||
+      (input.lng >= -88.95 &&
+        input.lng <= -88.65 &&
+        input.lat >= 35.5 &&
+        input.lat <= 35.75));
+  if (madisonTnHint) {
+    return lookupMadisonTn(input.lat, input.lng, input.address);
+  }
+
+  const andersonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("ANDERSON") ||
+      (addr.includes("CLINTON") && /\b3771[6]\b/.test(addr)) ||
+      addr.includes("OAK RIDGE") ||
+      addr.includes("NORRIS") ||
+      /\b3783[0]\b/.test(addr) ||
+      /\b3771[6]\b/.test(addr) ||
+      /\b3782[8]\b/.test(addr) ||
+      (input.lng >= -84.4 &&
+        input.lng <= -84.0 &&
+        input.lat >= 35.95 &&
+        input.lat <= 36.25));
+  if (andersonTnHint) {
+    return lookupAndersonTn(input.lat, input.lng, input.address);
+  }
+
+  const robertsonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("ROBERTSON") ||
+      (addr.includes("SPRINGFIELD") && /\b3717[2]\b/.test(addr)) ||
+      addr.includes("CROSS PLAINS") ||
+      addr.includes("GREENBRIER") ||
+      /\b3717[2]\b/.test(addr) ||
+      /\b3704[9]\b/.test(addr) ||
+      (input.lng >= -87.05 &&
+        input.lng <= -86.7 &&
+        input.lat >= 36.4 &&
+        input.lat <= 36.65));
+  if (robertsonTnHint) {
+    return lookupRobertsonTn(input.lat, input.lng, input.address);
+  }
+
+  const greeneTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("GREENE") ||
+      addr.includes("GREENEVILLE") ||
+      addr.includes("TUSCULUM") ||
+      /\b3774[3-5]\b/.test(addr) ||
+      (input.lng >= -83.1 &&
+        input.lng <= -82.7 &&
+        input.lat >= 36.05 &&
+        input.lat <= 36.35));
+  if (greeneTnHint) {
+    return lookupGreeneTn(input.lat, input.lng, input.address);
+  }
+
+  const coffeeTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("COFFEE") ||
+      (addr.includes("MANCHESTER") && /\b3735[5]\b/.test(addr)) ||
+      addr.includes("TULLAHOMA") ||
+      /\b3735[5]\b/.test(addr) ||
+      /\b3738[8]\b/.test(addr) ||
+      (input.lng >= -86.2 &&
+        input.lng <= -85.9 &&
+        input.lat >= 35.4 &&
+        input.lat <= 35.6));
+  if (coffeeTnHint) {
+    return lookupCoffeeTn(input.lat, input.lng, input.address);
+  }
+
+  const cumberlandTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("CUMBERLAND") ||
+      addr.includes("CROSSVILLE") ||
+      addr.includes("FAIRFIELD GLADE") ||
+      /\b3855[5-8]\b/.test(addr) ||
+      (input.lng >= -85.2 &&
+        input.lng <= -84.85 &&
+        input.lat >= 35.85 &&
+        input.lat <= 36.1));
+  if (cumberlandTnHint) {
+    return lookupCumberlandTn(input.lat, input.lng, input.address);
   }
 
   const blountTnHint =

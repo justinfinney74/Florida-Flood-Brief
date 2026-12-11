@@ -3451,3 +3451,26 @@ No formula change.
 
 ### Still blocked
 - Knox TN absent from this service; Hamilton/Chattanooga deferred; Anderson SC 500.
+
+## 2026-12-11 — TN_County_Parcel_Map batch (Wilson→Cumberland)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Thin wrappers on `lookupTnCountyParcelMap` for Wilson, Maury, Hamblen, Putnam, Madison, Anderson, Robertson, Greene, Coffee, Cumberland TN |
+
+### Data-sourcing methods
+| County | Layer | Prefix |
+|--------|-------|--------|
+| Wilson | 0 | ASSESSMENT_DATA_95_ |
+| Maury | 33 | Assessment_Data_60_ |
+| Hamblen | 55 | Assessment_Data_32_ |
+| Putnam | 21 | Assessment_Data_71_ |
+| Madison | 36 | Assessment_Data_57_ |
+| Anderson | 83 | Assessment_Data_01_ |
+| Robertson | 18 | Assessment_Data_74_ |
+| Greene | 57 | Assessment_Data_30_ |
+| Coffee | 69 | Assessment_Data_16_ |
+| Cumberland | 67 | Assessment_Data_18_ |
+
+All expose APPRAISAL/OWNER/PRICE/SALEDATE via public TN_County_Parcel_Map FeatureServer.
