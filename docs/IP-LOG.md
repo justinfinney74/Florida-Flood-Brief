@@ -3350,3 +3350,14 @@ No formula change.
 | Path | Role |
 |------|------|
 | `src/lib/data/parcel-tax.ts` | `lookupFdorCadastralCounty` — `const sales` (mutate via push; ESLint prefer-const). Local `next build` green. |
+
+## 2026-12-11 — FL ZIP/bbox theft fixes + zero-pad situs
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Pinellas before Hillsborough; Hernando before Pasco; Martin before St. Lucie; narrow Lake/Pasco/Escambia/St. Lucie ZIP bands + Duval/Calhoun/Pasco/St. Lucie bboxes; `queryFdorCadastralByAddress` zero-pads house# variants for FDOR situs like Citrus `01795` |
+| `scripts/smoke-fl-routing-fixes.mjs` | No-hint ZIP + zero-pad smoke |
+
+### Design note
+- Census county dispatch covers geocoded lookups; ZIP/bbox heuristics still matter for partial addresses — neighbor ZIP bands (347/346/3253/3495) and metro bboxes were stealing Osceola/Hernando/Okaloosa/Martin/Clay/Pinellas.

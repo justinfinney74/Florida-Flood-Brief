@@ -12730,7 +12730,17 @@ async function queryFdorCadastralByAddress(
     tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? stem
   ).replace(/'/g, "''");
   // Prefer non-UPPER LIKE — UPPER(PHY_ADDR1) forces full scans / timeouts on statewide layers.
-  const where = `${filterClause}PHY_ADDR1 LIKE '${parts.num} %${streetStem}%'`;
+  // Some FDOR extracts zero-pad house numbers (e.g. Citrus "01795 W MAIN ST").
+  const numVariants = Array.from(
+    new Set([
+      parts.num,
+      parts.num.replace(/^0+/, "") || parts.num,
+      parts.num.padStart(5, "0"),
+    ]),
+  );
+  const where = `${filterClause}(${numVariants
+    .map((n) => `PHY_ADDR1 LIKE '${n} %${streetStem}%'`)
+    .join(" OR ")})`;
   const url = new URL(queryUrl);
   url.searchParams.set("where", where);
   url.searchParams.set(
@@ -32414,6 +32424,26 @@ async function lookupParcelTaxAdapters(input: {
     return lookupManatee(input.lat, input.lng, input.address);
   }
 
+  // Pinellas before Hillsborough — 337xx / peninsula bbox must not be stolen by 336/Hillsborough spatial.
+  const pinellasHint =
+    input.regionCode === "FL" &&
+    (county.includes("PINELLAS") ||
+      addr.includes("ST PETERSBURG") ||
+      addr.includes("SAINT PETERSBURG") ||
+      addr.includes("CLEARWATER") ||
+      addr.includes("LARGO") ||
+      addr.includes("PINELLAS") ||
+      addr.includes("PALM HARBOR") ||
+      /\b337[0-9]{2}\b/.test(addr) ||
+      // Pinellas peninsula approx
+      (input.lng >= -82.85 &&
+        input.lng <= -82.55 &&
+        input.lat >= 27.6 &&
+        input.lat <= 28.2));
+  if (pinellasHint) {
+    return lookupPinellas(input.lat, input.lng, input.address);
+  }
+
   const hillsboroughHint =
     input.regionCode === "FL" &&
     (county.includes("HILLSBOROUGH") ||
@@ -32494,25 +32524,6 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 26.35));
   if (browardHint) {
     return lookupBroward(input.lat, input.lng, input.address);
-  }
-
-  const pinellasHint =
-    input.regionCode === "FL" &&
-    (county.includes("PINELLAS") ||
-      addr.includes("ST PETERSBURG") ||
-      addr.includes("SAINT PETERSBURG") ||
-      addr.includes("CLEARWATER") ||
-      addr.includes("LARGO") ||
-      addr.includes("PINELLAS") ||
-      addr.includes("PALM HARBOR") ||
-      /\b337[0-9]{2}\b/.test(addr) ||
-      // Pinellas peninsula approx
-      (input.lng >= -82.85 &&
-        input.lng <= -82.55 &&
-        input.lat >= 27.6 &&
-        input.lat <= 28.2));
-  if (pinellasHint) {
-    return lookupPinellas(input.lat, input.lng, input.address);
   }
 
   const sarasotaHint =
@@ -33250,7 +33261,7 @@ async function lookupParcelTaxAdapters(input: {
       // Duval / Jacksonville metro approx
       (input.lng >= -81.9 &&
         input.lng <= -81.35 &&
-        input.lat >= 30.1 &&
+        input.lat >= 30.2 &&
         input.lat <= 30.55));
   if (duvalHint) {
     return lookupDuval(input.lat, input.lng, input.address);
@@ -33310,6 +33321,22 @@ async function lookupParcelTaxAdapters(input: {
     return lookupVolusia(input.lat, input.lng, input.address);
   }
 
+  const hernandoFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("HERNANDO") ||
+      addr.includes("BROOKSVILLE") ||
+      addr.includes("SPRING HILL") ||
+      /\b3460[0-9]\b/.test(addr) ||
+      /\b3461[0-9]\b/.test(addr) ||
+      /\b3461[3-4]\b/.test(addr) ||
+      (input.lng >= -82.7 &&
+        input.lng <= -82.15 &&
+        input.lat >= 28.4 &&
+        input.lat <= 28.7));
+  if (hernandoFlHint) {
+    return lookupHernandoFl(input.lat, input.lng, input.address);
+  }
+
   const pascoHint =
     input.regionCode === "FL" &&
     (county.includes("PASCO") ||
@@ -33319,12 +33346,20 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("DADE CITY") ||
       addr.includes("LAND O LAKES") ||
       addr.includes("HOLIDAY") ||
-      /\b346[0-9]{2}\b/.test(addr) ||
-      // Pasco County approx bbox
+      // Pasco ZIPs (exclude Hernando Spring Hill 3460x–3461x)
+      /\b3463[0-9]\b/.test(addr) ||
+      /\b3465[0-9]\b/.test(addr) ||
+      /\b3466[0-9]\b/.test(addr) ||
+      /\b3467[0-9]\b/.test(addr) ||
+      /\b3468[0-9]\b/.test(addr) ||
+      /\b3469[0-9]\b/.test(addr) ||
+      /\b3352[3-5]\b/.test(addr) ||
+      /\b3354[0-4]\b/.test(addr) ||
+      // Pasco County approx bbox (keep south of Hernando Spring Hill ~28.48)
       (input.lng >= -82.85 &&
         input.lng <= -82.05 &&
         input.lat >= 28.15 &&
-        input.lat <= 28.5));
+        input.lat <= 28.42));
   if (pascoHint) {
     return lookupPasco(input.lat, input.lng, input.address);
   }
@@ -33357,7 +33392,16 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("TAVARES") ||
       addr.includes("MOUNT DORA") ||
       addr.includes("GROVELAND") ||
-      /\b347[0-9]{2}\b/.test(addr) ||
+      // Lake ZIPs (avoid Osceola 3474x–3476x and Sumter 3478x overlap)
+      /\b3471[1-5]\b/.test(addr) ||
+      /\b3473[1-7]\b/.test(addr) ||
+      /\b3474[8-9]\b/.test(addr) ||
+      /\b3475[3-6]\b/.test(addr) ||
+      /\b3476[2]\b/.test(addr) ||
+      /\b3478[8-9]\b/.test(addr) ||
+      /\b3479[7]\b/.test(addr) ||
+      /\b3215[9]\b/.test(addr) ||
+      /\b3272[6]\b/.test(addr) ||
       // Lake County FL approx bbox
       (input.lng >= -81.95 &&
         input.lng <= -81.35 &&
@@ -33557,32 +33601,14 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("CANTONMENT") ||
       /\b3250[0-9]\b/.test(addr) ||
       /\b3251[0-9]\b/.test(addr) ||
-      /\b3253[0-9]\b/.test(addr) ||
+      /\b3252[0-6]\b/.test(addr) ||
+      // avoid 3253x–3254x Okaloosa (Crestview / Fort Walton)
       (input.lng >= -87.65 &&
         input.lng <= -87.0 &&
         input.lat >= 30.25 &&
         input.lat <= 30.75));
   if (escambiaFlHint) {
     return lookupEscambiaFl(input.lat, input.lng, input.address);
-  }
-
-  const stLucieFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("ST LUCIE") ||
-      county.includes("ST. LUCIE") ||
-      county.includes("SAINT LUCIE") ||
-      addr.includes("FORT PIERCE") ||
-      addr.includes("PORT ST LUCIE") ||
-      addr.includes("PORT SAINT LUCIE") ||
-      /\b3494[0-9]\b/.test(addr) ||
-      /\b3495[0-9]\b/.test(addr) ||
-      /\b3498[0-9]\b/.test(addr) ||
-      (input.lng >= -80.65 &&
-        input.lng <= -80.2 &&
-        input.lat >= 27.15 &&
-        input.lat <= 27.55));
-  if (stLucieFlHint) {
-    return lookupStLucieFl(input.lat, input.lng, input.address);
   }
 
   const martinFlHint =
@@ -33599,6 +33625,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 27.25));
   if (martinFlHint) {
     return lookupMartinFl(input.lat, input.lng, input.address);
+  }
+
+  const stLucieFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("ST LUCIE") ||
+      county.includes("ST. LUCIE") ||
+      county.includes("SAINT LUCIE") ||
+      addr.includes("FORT PIERCE") ||
+      addr.includes("PORT ST LUCIE") ||
+      addr.includes("PORT SAINT LUCIE") ||
+      /\b3494[0-9]\b/.test(addr) ||
+      /\b3495[0-5]\b/.test(addr) ||
+      /\b3495[89]\b/.test(addr) ||
+      /\b3498[0-9]\b/.test(addr) ||
+      // 34956–34957 are Martin (Jensen Beach) — not St. Lucie
+      (input.lng >= -80.65 &&
+        input.lng <= -80.2 &&
+        input.lat >= 27.3 &&
+        input.lat <= 27.55));
+  if (stLucieFlHint) {
+    return lookupStLucieFl(input.lat, input.lng, input.address);
   }
 
   const santaRosaFlHint =
@@ -33717,22 +33764,6 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 29.05));
   if (citrusFlHint) {
     return lookupCitrusFl(input.lat, input.lng, input.address);
-  }
-
-  const hernandoFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("HERNANDO") ||
-      addr.includes("BROOKSVILLE") ||
-      addr.includes("SPRING HILL") ||
-      /\b3460[0-9]\b/.test(addr) ||
-      /\b3461[0-9]\b/.test(addr) ||
-      /\b3461[3-4]\b/.test(addr) ||
-      (input.lng >= -82.7 &&
-        input.lng <= -82.15 &&
-        input.lat >= 28.4 &&
-        input.lat <= 28.7));
-  if (hernandoFlHint) {
-    return lookupHernandoFl(input.lat, input.lng, input.address);
   }
 
   const sumterFlHint =
@@ -33863,9 +33894,9 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("BLOUNTSTOWN") ||
       /\b3242[4]\b/.test(addr) ||
       (input.lng >= -85.35 &&
-        input.lng <= -84.85 &&
-        input.lat >= 30.3 &&
-        input.lat <= 30.6));
+        input.lng <= -84.95 &&
+        input.lat >= 30.35 &&
+        input.lat <= 30.55));
   if (calhounFlHint) {
     return lookupCalhounFl(input.lat, input.lng, input.address);
   }
