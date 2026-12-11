@@ -3348,3 +3348,21 @@ No formula change.
 ### Original design / UI decisions
 - Douglas Omaha NE re-smoked unchanged.
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Scott + Washington MN Met Council adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupMetcMnCounty` for Anoka/Scott/Washington Met Council Parcels (EMV_TOTAL + SALE_VALUE); sale outlier cap vs EMV |
+
+### Data-sourcing methods
+- Met Council `parcels/Parcels` FeatureServer layers 0/5/6 — ANUMBER+ST_NAME (+ CTU_NAME) then envelope; OWNER_NAME + SALE_VALUE/SALE_DATE.
+- SALE_VALUE dropped when >$50M or >40× EMV (multi-parcel / industrial transfers).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

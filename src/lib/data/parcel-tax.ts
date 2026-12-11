@@ -9753,13 +9753,18 @@ async function lookupHennepin(
   }
 }
 
-/** Anoka County MN — Met Council Parcels layer 0 (EMV + SALE_VALUE). */
-const ANOKA_MN_PARCELS_URL =
-  "https://arcgis.metc.state.mn.us/data1/rest/services/parcels/Parcels/FeatureServer/0/query";
-const ANOKA_MN_OUT_FIELDS =
-  "COUNTY_PIN,PIN,ANUMBER,ST_PRE_DIR,ST_NAME,ST_POS_TYP,CTU_NAME,ZIP,OWNER_NAME,EMV_LAND,EMV_BLDG,EMV_TOTAL,TOTAL_TAX,TAX_YEAR,SALE_DATE,SALE_VALUE,YEAR_BUILT,FIN_SQ_FT,ACRES_DEED,ABB_LEGAL,USECLASS1";
+/** Twin Cities Met Council county parcels — shared EMV + SALE_VALUE schema. */
+const METC_MN_PARCELS_BASE =
+  "https://arcgis.metc.state.mn.us/data1/rest/services/parcels/Parcels/FeatureServer";
+const METC_MN_OUT_FIELDS =
+  "COUNTY_PIN,PIN,ANUMBER,ST_PRE_DIR,ST_NAME,ST_POS_TYP,CTU_NAME,ZIP,OWNER_NAME,EMV_LAND,EMV_BLDG,EMV_TOTAL,TOTAL_TAX,TAX_YEAR,SALE_DATE,SALE_VALUE,YEAR_BUILT,FIN_SQ_FT,ACRES_DEED,ACRES_POLY,ABB_LEGAL,USECLASS1";
 
-async function queryAnokaMnByAddress(
+const ANOKA_MN_PARCELS_URL = `${METC_MN_PARCELS_BASE}/0/query`;
+const SCOTT_MN_PARCELS_URL = `${METC_MN_PARCELS_BASE}/5/query`;
+const WASHINGTON_MN_PARCELS_URL = `${METC_MN_PARCELS_BASE}/6/query`;
+
+async function queryMetcMnByAddress(
+  layerUrl: string,
   address: string,
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
@@ -9781,9 +9786,9 @@ async function queryAnokaMnByAddress(
     const cityStem = cityHint.split(" ")[0].replace(/'/g, "''");
     where = `(${where}) AND UPPER(CTU_NAME) LIKE '%${cityStem}%'`;
   }
-  const url = new URL(ANOKA_MN_PARCELS_URL);
+  const url = new URL(layerUrl);
   url.searchParams.set("where", where);
-  url.searchParams.set("outFields", ANOKA_MN_OUT_FIELDS);
+  url.searchParams.set("outFields", METC_MN_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
   url.searchParams.set("orderByFields", "EMV_TOTAL DESC");
@@ -9805,21 +9810,27 @@ async function queryAnokaMnByAddress(
   return feats[0]?.attributes ?? null;
 }
 
-async function lookupAnokaMn(
+async function lookupMetcMnCounty(
   lat: number,
   lng: number,
   address: string,
+  opts: {
+    county: string;
+    layerUrl: string;
+    imapUrl: string;
+    saleId: string;
+  },
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Anoka County MN Met Council Parcels (EMV_TOTAL)";
+  const source = `${opts.county} County MN Met Council Parcels (EMV_TOTAL)`;
   try {
     const attrs =
-      (await queryAnokaMnByAddress(address)) ||
+      (await queryMetcMnByAddress(opts.layerUrl, address)) ||
       (await queryArcGisEnvelope<Record<string, unknown>>(
-        ANOKA_MN_PARCELS_URL,
+        opts.layerUrl,
         lat,
         lng,
         {
-          outFields: ANOKA_MN_OUT_FIELDS,
+          outFields: METC_MN_OUT_FIELDS,
           resultRecordCount: 5,
           orderByFields: "EMV_TOTAL DESC",
           timeoutMs: 15000,
@@ -9829,7 +9840,7 @@ async function lookupAnokaMn(
       return {
         status: "unavailable",
         source,
-        note: "No Anoka County parcel matched this address/point.",
+        note: `No ${opts.county} County parcel matched this address/point.`,
       };
     }
     const pin = readAttr(attrs, "COUNTY_PIN") ?? readAttr(attrs, "PIN");
@@ -9848,11 +9859,19 @@ async function lookupAnokaMn(
         : pickLegalDescription(attrs);
     const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
     const living = num(readAttr(attrs, "FIN_SQ_FT"));
-    const acres = num(readAttr(attrs, "ACRES_DEED"));
+    const acres =
+      num(readAttr(attrs, "ACRES_DEED")) ?? num(readAttr(attrs, "ACRES_POLY"));
     const use = readAttr(attrs, "USECLASS1");
     const taxYear = num(readAttr(attrs, "TAX_YEAR"));
     const marketUsd = market != null && market > 0 ? market : null;
-    const lastSale = sale != null && sale > 1 ? Math.round(sale) : null;
+    // Drop multi-parcel / industrial transfer outliers vs EMV.
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
     const situs = [
       [
         readAttr(attrs, "ANUMBER"),
@@ -9873,13 +9892,13 @@ async function lookupAnokaMn(
       lastSale != null || saleDate != null || owner != null
         ? [
             {
-              id: "anoka-mn-sale",
+              id: opts.saleId,
               dateLabel: saleDate,
               amountUsd: lastSale,
               grantor: null,
               grantee: owner,
               deedRef: null,
-              source: "Anoka Met Council SALE_VALUE / SALE_DATE",
+              source: `${opts.county} Met Council SALE_VALUE / SALE_DATE`,
             },
           ]
         : [];
@@ -9887,7 +9906,7 @@ async function lookupAnokaMn(
       status: "ok",
       source,
       data: {
-        county: "Anoka",
+        county: opts.county,
         regionCode: "MN",
         parcelId: idStr,
         situsAddress: situs || null,
@@ -9906,8 +9925,8 @@ async function lookupAnokaMn(
             taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
             note:
               land != null || bldg != null
-                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Anoka EMV_TOTAL).`
-                : "Anoka County EMV — educational, not a listing price.",
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (${opts.county} EMV_TOTAL).`
+                : `${opts.county} County EMV — educational, not a listing price.`,
           },
         ],
         acres: acres != null && acres > 0 ? acres : null,
@@ -9920,12 +9939,12 @@ async function lookupAnokaMn(
         lastSaleDate: saleDate,
         deedBook: null,
         deedPage: null,
-        imapUrl: "https://www.anokacountymn.gov/297/Property-Records-Taxation",
-        imapLabel: idStr ? `Anoka PIN ${idStr}` : "Anoka County Assessor",
-        method:
-          "ANUMBER+ST_NAME then envelope on Met Council Anoka Parcels (EMV_TOTAL + SALE_VALUE/SALE_DATE + OWNER_NAME).",
-        disclaimer:
-          "Anoka County EMV and sale fields are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Anoka Property Records & Taxation.",
+        imapUrl: opts.imapUrl,
+        imapLabel: idStr
+          ? `${opts.county} PIN ${idStr}`
+          : `${opts.county} County Assessor`,
+        method: `ANUMBER+ST_NAME then envelope on Met Council ${opts.county} Parcels (EMV_TOTAL + SALE_VALUE/SALE_DATE + OWNER_NAME).`,
+        disclaimer: `${opts.county} County EMV and sale fields are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.`,
         ownerName: owner,
         legalDescription: legal,
         ownershipHistory: sales,
@@ -9936,9 +9955,51 @@ async function lookupAnokaMn(
     return {
       status: "unavailable",
       source,
-      note: e instanceof Error ? e.message : "Anoka County parcel request failed",
+      note:
+        e instanceof Error
+          ? e.message
+          : `${opts.county} County parcel request failed`,
     };
   }
+}
+
+async function lookupAnokaMn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMetcMnCounty(lat, lng, address, {
+    county: "Anoka",
+    layerUrl: ANOKA_MN_PARCELS_URL,
+    imapUrl: "https://www.anokacountymn.gov/297/Property-Records-Taxation",
+    saleId: "anoka-mn-sale",
+  });
+}
+
+async function lookupScottMn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMetcMnCounty(lat, lng, address, {
+    county: "Scott",
+    layerUrl: SCOTT_MN_PARCELS_URL,
+    imapUrl: "https://www.scottcountymn.gov/188/Property-Taxes",
+    saleId: "scott-mn-sale",
+  });
+}
+
+async function lookupWashingtonMn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMetcMnCounty(lat, lng, address, {
+    county: "Washington",
+    layerUrl: WASHINGTON_MN_PARCELS_URL,
+    imapUrl: "https://www.co.washington.mn.us/188/Property-Records-Taxation",
+    saleId: "washington-mn-sale",
+  });
 }
 
 /** Dakota County MN Tax Parcels — TOTALVAL + SALE_VALUE. */
@@ -37462,6 +37523,53 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 44.92));
   if (dakotaMnHint) {
     return lookupDakotaMn(input.lat, input.lng, input.address);
+  }
+
+  const scottMnHint =
+    input.regionCode === "MN" &&
+    (county.includes("SCOTT") ||
+      addr.includes("SHAKOPEE") ||
+      addr.includes("PRIOR LAKE") ||
+      addr.includes("SAVAGE") ||
+      addr.includes("BELLE PLAINE") ||
+      addr.includes("JORDAN") ||
+      addr.includes("NEW PRAGUE") ||
+      addr.includes("ELKO") ||
+      /\b5537[89]\b/.test(addr) ||
+      /\b5535[2]\b/.test(addr) ||
+      /\b5537[2]\b/.test(addr) ||
+      /\b5601[1]\b/.test(addr) ||
+      (input.lng >= -93.85 &&
+        input.lng <= -93.35 &&
+        input.lat >= 44.5 &&
+        input.lat <= 44.85));
+  if (scottMnHint) {
+    return lookupScottMn(input.lat, input.lng, input.address);
+  }
+
+  const washingtonMnHint =
+    input.regionCode === "MN" &&
+    (county.includes("WASHINGTON") ||
+      addr.includes("STILLWATER") ||
+      addr.includes("WOODBURY") ||
+      addr.includes("COTTAGE GROVE") ||
+      addr.includes("FOREST LAKE") ||
+      addr.includes("OAKDALE") ||
+      addr.includes("LAKE ELMO") ||
+      addr.includes("HUGO") ||
+      addr.includes("MAHTOMEDI") ||
+      addr.includes("NEWPORT") ||
+      /\b5508[2]\b/.test(addr) ||
+      /\b5512[5]\b/.test(addr) ||
+      /\b5501[6]\b/.test(addr) ||
+      /\b5504[2]\b/.test(addr) ||
+      /\b5503[8]\b/.test(addr) ||
+      (input.lng >= -93.05 &&
+        input.lng <= -92.75 &&
+        input.lat >= 44.85 &&
+        input.lat <= 45.25));
+  if (washingtonMnHint) {
+    return lookupWashingtonMn(input.lat, input.lng, input.address);
   }
 
   const anokaMnHint =
