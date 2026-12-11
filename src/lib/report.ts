@@ -191,7 +191,9 @@ export async function buildRiskReport(address: string): Promise<RiskReport> {
     lng: geocode.lng,
     address,
     regionCode,
-    countyHint: geocode.city,
+    // Prefer Census/Mapbox/Nominatim county so FL ZIP/bbox heuristics cannot
+    // steal parcels into the wrong county adapter (prior-sale / legal gaps).
+    countyHint: geocode.county ?? geocode.city,
   });
   if (parcelTax.data) {
     parcelTax = {

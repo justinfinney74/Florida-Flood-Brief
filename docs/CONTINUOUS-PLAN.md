@@ -191,9 +191,9 @@ Federal-only first-pass is **not** complete. Every one of the **56** markets mus
 - **Mandate outcome (user cutoff triggered 2026-12-07 ~22:34 America/Toronto):** final verification pass found **no** new clean public community/EPZ/tsunami+assessor sources for the remaining nine. Permanently **documented-none**; **ship at 47/56**. Do not invent.  
 - **Permanently parked (9):** IN, KY, ND, NV, OK, SD, VT (evac); AS (evac + assessor); MP (assessor structural — no property tax; tsunami evac already live).  
 - **Next:** only **step 68** (counsel review) remains pending — human-gated. Step 99 `LIVE_FULL_SECTIONS` re-checked 2026-12-08 ~01:47 America/Toronto (Broadway median/HOI N/A). Anonymous temp preview **EXPIRED** (do not refresh). **Do not re-hunt** parked documented-nones.  
-- **Shipped on branch:** `cursor/landuse-eight-markets-232d` @ `587c692` — eight landUse markets + classifier `not_applicable` + CR smoke **110/110**. PR create via agent token denied (`Resource not accessible`); open from GitHub UI if desired.  
+- **Shipped on branch:** `cursor/fl-prior-sale-county-deepen-232d` — FL Health EHWATER for 40 thin counties + prior-sale envelope/routing; smoke **14/14**. Prior stack tip `cursor/fl-baker-seminole-232d`.  
 - **Persistence:** `real-estate-plan-auto-advance` — idle wake for human-gated step 68 only; never re-open remaining-9 hunts  
-- **Last updated:** 2026-12-08 ~01:48 America/Toronto · durable prod LIVE · CR smoke **110/110**  
+- **Last updated:** 2026-12-11 ~23:45 UTC · FL prior-sale deepen smoke **14/14**  
 - **Temp preview:** EXPIRED — do not refresh without Vercel login  
 - **Local preview:** http://127.0.0.1:3001  
 - **Price display:** Assessed Just Value headlines when assessor returns just/market

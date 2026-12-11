@@ -3314,3 +3314,21 @@ No formula change.
 
 ### Design note
 - Large shared FL layers fail on point queries / UPPER scans; county extracts + envelopes work. Street stem must not be a lone cardinal direction.
+
+## 2026-12-11 — FL prior-sale deepen + Health county extracts (all thin counties)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `flHealthParcelsUrl` / `lookupFlHealthCounty`; `queryFdorCadastralEnvelope` (4326 + explicit SALE/JV/legal outFields + house# scoring); harden `lookupFdorCadastralCounty` + `queryFlParcelsSalesByCounty` off point/`outFields=*`; rewire **40** FL_Parcels-only thin counties onto Health EHWATER MapServer layers; exact FL county-name early routing; Baker CAMA∪FL sale merge |
+| `src/lib/data/geocode.ts` | Census `geographies/onelineaddress` → `Counties.NAME` on `GeocodeResult.county` |
+| `src/lib/report.ts` | `countyHint: geocode.county ?? geocode.city` so ZIP/bbox cannot steal wrong FL adapters |
+| `scripts/smoke-fl-prior-sale.mjs` | Commercial + residential prior-sale / owner / legal smoke across Health + dedicated FL counties |
+
+### Data-sourcing methods
+- Florida Health EHWATER Parcels MapServer layers **0–66** (one per FL county) — FDOR schema `OWN_NAME` / `S_LEGAL` / `JV` / `SALE_PRC1/2` / `OR_BOOK` / `PHY_ADDR1`; address LIKE then envelope.
+- Statewide `FL_Parcels` kept for sale deepen only via envelope + `FL_PARCELS_OUT_FIELDS` (point intersects timed out).
+- Routing: exact Census county name dispatch before Palm Beach `334xx` / Duval bbox / Lake `347xx` heuristics.
+
+### Smoke (local)
+- `npx tsx scripts/smoke-fl-prior-sale.mjs` → **14/14** pass (Clay/Martin/St Johns/Osceola/Bradford/Washington/Seminole/Escambia/Monroe/Hillsborough/Sarasota/Baker commercial+residential). When SALE slots publish, `priorSaleHistory` renders (no empty-prior gap).
