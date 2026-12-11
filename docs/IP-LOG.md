@@ -3347,3 +3347,17 @@ No formula change.
 - Sacramento County Parcels (5NARefyPVtAeuJPU): APN/situs only — no owner/values.
 - Spartanburg SCDOT parcel layer: token required.
 - Forsyth NC / Winston-Salem hosts: DNS unresolved from agent egress.
+
+## 2026-12-11 — Baker FL street geocode + Contra Costa CA assessor
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Rewrote `lookupBakerFl` onto Baker+Nassau FeatureServer (`PHYADDR1`/`JV`/`ONAME`); added `lookupContraCostaCa` (`OwnerName`/`ValueNetTotal`) |
+
+### Data-sourcing methods
+- Baker FL: `https://services2.arcgis.com/PYn6bWCjT6bhw1z3/arcgis/rest/services/Parcels_in_Baker_and_Nassau_Counties/FeatureServer/0` filtered `CNTYNAME='BAKER'` — street geocode via PHYADDR1; JV/LNDVAL/IMPROVVAL; ONAME; SALEPRC1/2 when present; FL_Parcels fallback.
+- Contra Costa CA: `https://services6.arcgis.com/yGWezgaq4oIlwApY/arcgis/rest/services/Parcels_LayFH/FeatureServer/0` — SitusAddress, OwnerName, ValueLand/ValueImp/ValueNetTotal (Prop 13 assessed); sale $ not on extract.
+
+### Still blocked
+- Seminole FL: no county-native street FS found beyond FL_Parcels.

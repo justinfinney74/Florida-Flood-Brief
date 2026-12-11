@@ -17095,25 +17095,218 @@ async function lookupLevyFl(
 }
 
 
+/** Baker County FL — PHYADDR street geocode via Baker+Nassau public extract. */
+const BAKER_FL_PARCELS_URL =
+  "https://services2.arcgis.com/PYn6bWCjT6bhw1z3/arcgis/rest/services/Parcels_in_Baker_and_Nassau_Counties/FeatureServer/0/query";
+const BAKER_FL_OUT_FIELDS =
+  "PARCELID,CNTYNAME,PHYADDR1,PHYCITY,PHYZIP,ONAME,SLEGAL,JV,LNDVAL,IMPROVVAL,AV_SD,AV_NSD,SALEPRC1,SALEYR1,SALEPRC2,SALEYR2,TAXAUTHCD";
+
+async function queryBakerFlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `CNTYNAME='BAKER' AND UPPER(PHYADDR1) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(BAKER_FL_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BAKER_FL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "JV DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function lookupBakerFl(
   lat: number,
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
-    lat,
-    lng,
-    address,
-    county: "Baker",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Baker",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Baker County via FL_Parcels public extract (point-first)",
-    imapUrl: "https://www.bakerpa.com/",
-    imapLabel: "Baker County Property Appraiser",
-  });
+  const source =
+    "Baker County FL parcels (Baker+Nassau public FeatureServer — PHYADDR street geocode)";
+  try {
+    let attrs =
+      (await queryBakerFlByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BAKER_FL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const cnty = attrs ? readAttr(attrs, "CNTYNAME") : null;
+    if (
+      attrs &&
+      cnty != null &&
+      String(cnty).toUpperCase() !== "BAKER"
+    ) {
+      attrs = null;
+    }
+    if (!attrs) {
+      // Fallback to statewide FL_Parcels if county extract misses the point.
+      return lookupFdorCadastralCounty({
+        lat,
+        lng,
+        address,
+        county: "Baker",
+        queryUrl: FL_PARCELS_URL,
+        coNo: null,
+        countyName: "Baker",
+        preferPoint: true,
+        addressTimeoutMs: 8000,
+        source: "Baker County via FL_Parcels public extract (fallback)",
+        imapUrl: "https://www.bakerpa.com/",
+        imapLabel: "Baker County Property Appraiser",
+      });
+    }
+    const parcelIdRaw = readAttr(attrs, "PARCELID");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "JV"));
+    const land = num(readAttr(attrs, "LNDVAL"));
+    const improv = num(readAttr(attrs, "IMPROVVAL"));
+    const assessed =
+      num(readAttr(attrs, "AV_SD")) ?? num(readAttr(attrs, "AV_NSD"));
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "ONAME") != null
+        ? String(readAttr(attrs, "ONAME")).trim() || null
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "SLEGAL") != null
+        ? String(readAttr(attrs, "SLEGAL")).trim()
+        : null);
+    const site = readAttr(attrs, "PHYADDR1");
+    const city = readAttr(attrs, "PHYCITY");
+    const zip = readAttr(attrs, "PHYZIP");
+    const situs =
+      site != null
+        ? [
+            String(site).trim(),
+            city != null ? String(city).trim() : "",
+            zip != null ? String(zip).trim() : "",
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const sale1 = num(readAttr(attrs, "SALEPRC1"));
+    const sale2 = num(readAttr(attrs, "SALEPRC2"));
+    const yr1 = num(readAttr(attrs, "SALEYR1"));
+    const yr2 = num(readAttr(attrs, "SALEYR2"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (sale1 != null && sale1 > 100) {
+      ownershipHistory.push({
+        id: "baker-sale-1",
+        dateLabel:
+          yr1 != null && yr1 > 1900 && yr1 < 2100 ? String(Math.round(yr1)) : null,
+        amountUsd: sale1,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Baker SALEPRC1 / SALEYR1",
+      });
+    }
+    if (sale2 != null && sale2 > 100) {
+      ownershipHistory.push({
+        id: "baker-sale-2",
+        dateLabel:
+          yr2 != null && yr2 > 1900 && yr2 < 2100 ? String(Math.round(yr2)) : null,
+        amountUsd: sale2,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Baker SALEPRC2 / SALEYR2",
+      });
+    }
+    if (!ownershipHistory.length && owner) {
+      ownershipHistory.push({
+        id: "baker-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Baker ONAME",
+      });
+    }
+    const last = ownershipHistory.find((h) => h.amountUsd != null) ?? null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Baker",
+        regionCode: "FL",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessed != null && assessed > 0
+            ? assessed
+            : market != null && market > 0
+              ? market
+              : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || improv != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${improv?.toLocaleString() ?? "—"} (Baker JV).`
+                : "Baker JV / AV_SD — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: last?.amountUsd ?? null,
+        lastSaleDate: last?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.bakerpa.com/",
+        imapLabel: parcelId
+          ? `Baker Property Appraiser (${parcelId})`
+          : "Baker County Property Appraiser",
+        method:
+          "PHYADDR1 then point on Baker+Nassau FeatureServer (CNTYNAME=BAKER) — JV + ONAME + SLEGAL street geocode beyond FL_Parcels-only.",
+        disclaimer:
+          "Baker just/assessed values are educational public records — not a tax bill or listing price. Confirm on Baker County Property Appraiser.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.amountUsd != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Baker County parcel request failed",
+    };
+  }
 }
 
 
@@ -24745,6 +24938,159 @@ async function lookupSanDiegoCa(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "San Diego parcel request failed",
+    };
+  }
+}
+
+/** Contra Costa County CA — Parcels_LayFH (OwnerName + ValueNetTotal). */
+const CONTRA_COSTA_CA_PARCELS_URL =
+  "https://services6.arcgis.com/yGWezgaq4oIlwApY/arcgis/rest/services/Parcels_LayFH/FeatureServer/0/query";
+const CONTRA_COSTA_CA_OUT_FIELDS =
+  "APN,ParcelID,SitusAddress,OwnerName,ValueLand,ValueImp,ValueNetTotal,ValueHoex,CityCounty";
+
+async function queryContraCostaCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SitusAddress) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(CONTRA_COSTA_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CONTRA_COSTA_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ValueNetTotal DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupContraCostaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Contra Costa County CA Parcels_LayFH (open data)";
+  try {
+    const attrs =
+      (await queryContraCostaCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CONTRA_COSTA_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Contra Costa County parcel matched this address/point.",
+      };
+    }
+    const apn = readAttr(attrs, "APN") ?? readAttr(attrs, "ParcelID");
+    const parcelId = apn != null ? String(apn).trim() : null;
+    const land = num(readAttr(attrs, "ValueLand"));
+    const impr = num(readAttr(attrs, "ValueImp"));
+    const net = num(readAttr(attrs, "ValueNetTotal"));
+    const assessed =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? Math.round((land ?? 0) + (impr ?? 0))
+          : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "OwnerName") != null
+        ? String(readAttr(attrs, "OwnerName")).trim() || null
+        : null);
+    const situs = readAttr(attrs, "SitusAddress");
+    const ownershipHistory: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "cc-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef: null,
+            source:
+              "Contra Costa OwnerName (sale consideration not on Parcels_LayFH)",
+          },
+        ]
+      : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Contra Costa",
+        regionCode: "CA",
+        parcelId,
+        situsAddress:
+          situs != null ? String(situs).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+        marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+            marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Contra Costa ValueNetTotal / Prop 13 assessed).`
+                : "Contra Costa ValueNetTotal — Prop 13 assessed; educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.contracosta.ca.gov/226/Assessor",
+        imapLabel: parcelId
+          ? `Contra Costa Assessor APN ${parcelId}`
+          : "Contra Costa County Assessor",
+        method:
+          "SitusAddress then point on Parcels_LayFH — OwnerName + ValueLand/ValueImp/ValueNetTotal. Sale $ not on extract.",
+        disclaimer:
+          "Contra Costa Value* fields are Prop 13 assessed amounts for tax education — not a listing price or appraisal quote. Confirm with the County Assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Contra Costa parcel request failed",
     };
   }
 }
@@ -33828,6 +34174,45 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 33.5));
   if (sanDiegoCaHint) {
     return lookupSanDiegoCa(input.lat, input.lng, input.address);
+  }
+
+  const contraCostaCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("CONTRA COSTA") ||
+      addr.includes("CONCORD") ||
+      addr.includes("WALNUT CREEK") ||
+      addr.includes("RICHMOND") ||
+      addr.includes("ANTIOCH") ||
+      addr.includes("PITTSBURG") ||
+      addr.includes("MARTINEZ") ||
+      addr.includes("PLEASANT HILL") ||
+      addr.includes("SAN RAMON") ||
+      addr.includes("DANVILLE") ||
+      addr.includes("BRENTWOOD") ||
+      addr.includes("OAKLEY") ||
+      addr.includes("HERCULES") ||
+      addr.includes("EL CERRITO") ||
+      addr.includes("LAFAYETTE") ||
+      addr.includes("ORINDA") ||
+      addr.includes("MORAGA") ||
+      /\b9450[79]\b/.test(addr) ||
+      /\b9451[34789]\b/.test(addr) ||
+      /\b9452[0-9]\b/.test(addr) ||
+      /\b9453[01]\b/.test(addr) ||
+      /\b9454[789]\b/.test(addr) ||
+      /\b9455[0-3]\b/.test(addr) ||
+      /\b9455[6]\b/.test(addr) ||
+      /\b9456[345]\b/.test(addr) ||
+      /\b9457[2]\b/.test(addr) ||
+      /\b9458[23]\b/.test(addr) ||
+      /\b9459[5-8]\b/.test(addr) ||
+      /\b9480[1-8]\b/.test(addr) ||
+      (input.lng >= -122.45 &&
+        input.lng <= -121.55 &&
+        input.lat >= 37.7 &&
+        input.lat <= 38.15));
+  if (contraCostaCaHint) {
+    return lookupContraCostaCa(input.lat, input.lng, input.address);
   }
 
   const jeffersonAlHint =
