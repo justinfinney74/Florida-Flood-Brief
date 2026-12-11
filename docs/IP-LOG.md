@@ -3343,3 +3343,10 @@ No formula change.
 
 ### Smoke
 - Expanded suite **20/20** pass; Baker Macclenny now returns legal `LEG LOT 9 10 11 BLK 28 KNABB'S` + prior sales.
+
+## 2026-12-11 — CI lint fix (prefer-const sales)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFdorCadastralCounty` — `const sales` (mutate via push; ESLint prefer-const). Local `next build` green. |

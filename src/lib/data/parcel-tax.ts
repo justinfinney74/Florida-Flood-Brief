@@ -12920,7 +12920,7 @@ async function lookupFdorCadastralCounty(input: {
       .filter(Boolean);
     const owner = pickOwnerName(attrs);
     const legal = pickLegalDescription(attrs);
-    let sales = fdorSaleSlots(
+    const sales = fdorSaleSlots(
       attrs,
       `${input.county} FDOR/PA cadastral SALE_PRC/OR_BOOK public fields`,
     );
