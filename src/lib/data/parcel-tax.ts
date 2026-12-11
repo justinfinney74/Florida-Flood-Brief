@@ -39408,6 +39408,1461 @@ async function finalizeNewHanover(
 }
 
 
+/** Guilford County NC GC_Parcels — TOTAL_PROP_VALUE + PKG_SALE_* + owner/legal. */
+const GUILFORD_NC_PARCELS_URL =
+  "https://gcgis.guilfordcountync.gov/arcgis/rest/services/GC_Cadastral_Current/GC_Parcels/FeatureServer/0/query";
+const GUILFORD_NC_OUT_FIELDS =
+  "REID,PARCEL_NO,TOTAL_PROP_VALUE,TOTAL_LAND_VALUE_ASSESSED,TOTAL_BLDG_VALUE_ASSESSED,PKG_SALE_PRICE,PKG_SALE_DATE,PROPERTY_OWNER,PROP_OWNER1_FULLNAME,LOCATION_ADDR,PHYADDR_STR_NUM,PHYADDR_DIR_PFX,PHYADDR_STR,PHYADDR_STR_TYPE,PHYADDR_CITY,PHYADDR_ZIP,DEED_BOOK,DEED_PAGE,PROPERTY_DESCR,DEEDED_ACRES";
+
+async function queryGuilfordNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(GUILFORD_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `PHYADDR_STR_NUM='${parts.num}' AND UPPER(PHYADDR_STR) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", GUILFORD_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_PROP_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TOTAL_PROP_VALUE"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupGuilfordNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Guilford County NC GC_Parcels (TOTAL_PROP_VALUE)";
+  try {
+    const attrs =
+      (await queryGuilfordNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        GUILFORD_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: GUILFORD_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_PROP_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GUILFORD_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Guilford County NC parcel matched this address/point.",
+      };
+    }
+    const reid = readAttr(attrs, "REID") ?? readAttr(attrs, "PARCEL_NO");
+    const idStr = reid != null ? String(reid).trim() : null;
+    const loc = readAttr(attrs, "LOCATION_ADDR");
+    const street = [
+      readAttr(attrs, "PHYADDR_STR_NUM"),
+      readAttr(attrs, "PHYADDR_DIR_PFX"),
+      readAttr(attrs, "PHYADDR_STR"),
+      readAttr(attrs, "PHYADDR_STR_TYPE"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const city = readAttr(attrs, "PHYADDR_CITY");
+    const zip = readAttr(attrs, "PHYADDR_ZIP");
+    const situs = [
+      (loc != null && String(loc).trim()) || street || null,
+      city,
+      "NC",
+      zip,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TOTAL_PROP_VALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "PKG_SALE_PRICE"));
+    const lastSale =
+      sale != null && sale > 1 && sale < 50_000_000 ? Math.round(sale) : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "PKG_SALE_DATE"));
+    const deedBook = readAttr(attrs, "DEED_BOOK");
+    const deedPage = readAttr(attrs, "DEED_PAGE");
+    const deedRef =
+      deedBook != null &&
+      String(deedBook).trim() &&
+      deedPage != null &&
+      String(deedPage).trim()
+        ? `DB ${String(deedBook).trim()}/${String(deedPage).trim()}`
+        : null;
+    const ownerRaw =
+      readAttr(attrs, "PROP_OWNER1_FULLNAME") ??
+      readAttr(attrs, "PROPERTY_OWNER");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "PROPERTY_DESCR");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 3
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "DEEDED_ACRES"));
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || deedRef != null || owner != null
+        ? [
+            {
+              id: "guilford-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Guilford PKG_SALE_PRICE / PKG_SALE_DATE",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Guilford",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Total property value $${marketUsd.toLocaleString()} (Guilford TOTAL_PROP_VALUE).`
+                : "Guilford TOTAL_PROP_VALUE unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: deedBook != null ? String(deedBook).trim() : null,
+        deedPage: deedPage != null ? String(deedPage).trim() : null,
+        imapUrl: idStr
+          ? `https://tax.guilfordcountync.gov/`
+          : "https://tax.guilfordcountync.gov/",
+        imapLabel: idStr
+          ? `Guilford REID ${idStr}`
+          : "Guilford County Tax",
+        method:
+          "PHYADDR_STR_NUM+PHYADDR_STR then envelope/point on Guilford GC_Parcels (TOTAL_PROP_VALUE + PKG_SALE_*).",
+        disclaimer:
+          "Guilford County assessed/market values and recorded package sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Guilford County Tax / GIS.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory:
+          lastSale != null || saleDate != null || deedRef != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Guilford County NC parcel request failed",
+    };
+  }
+}
+
+/** Onslow County NC Parcels Full Data — TAXMARKETVALUE + SALEPRICE. */
+const ONSLOW_NC_PARCELS_URL =
+  "https://gismaps.onslowcountync.gov/server/rest/services/WEB_PUBLICATIONS/County_Map_Layers/MapServer/0/query";
+const ONSLOW_NC_OUT_FIELDS =
+  "PARID,PIN,OWNER1,OWNER2,PHYSICALADDRESS,ADRNO,ADRSTR,PHYSICALCITY,PHYSICALZIP,TAXMARKETVALUE,TOTALTAXABLEVALUE,SALEPRICE,SALEDATE,SALEBOOK,SALEPAGE,ACRES,PROPERTYTYPE,VALUEYEAR,SUBDIVISION";
+
+async function queryOnslowNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ONSLOW_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `ADRNO=${parts.num} AND UPPER(ADRSTR) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", ONSLOW_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TAXMARKETVALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TAXMARKETVALUE"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupOnslowNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Onslow County NC Parcels Full Data (TAXMARKETVALUE)";
+  try {
+    const attrs =
+      (await queryOnslowNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ONSLOW_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ONSLOW_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TAXMARKETVALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ONSLOW_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Onslow County NC parcel matched this address/point.",
+      };
+    }
+    const parid = readAttr(attrs, "PARID") ?? readAttr(attrs, "PIN");
+    const idStr = parid != null ? String(parid).trim() : null;
+    const site = readAttr(attrs, "PHYSICALADDRESS");
+    const city = readAttr(attrs, "PHYSICALCITY");
+    const zip = readAttr(attrs, "PHYSICALZIP");
+    const situs = [site, city, "NC", zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TAXMARKETVALUE"));
+    const taxable = num(readAttr(attrs, "TOTALTAXABLEVALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const taxableUsd =
+      taxable != null && taxable > 0 ? Math.round(taxable) : marketUsd;
+    const sale = num(readAttr(attrs, "SALEPRICE"));
+    const lastSale =
+      sale != null && sale > 1 && sale < 50_000_000 ? Math.round(sale) : null;
+    const saleDateRaw = readAttr(attrs, "SALEDATE");
+    const saleDate =
+      saleDateRaw != null && String(saleDateRaw).trim()
+        ? String(saleDateRaw).trim()
+        : null;
+    const deedBook = readAttr(attrs, "SALEBOOK");
+    const deedPage = readAttr(attrs, "SALEPAGE");
+    const deedRef =
+      deedBook != null &&
+      String(deedBook).trim() &&
+      deedPage != null &&
+      String(deedPage).trim()
+        ? `DB ${String(deedBook).trim()}/${String(deedPage).trim()}`
+        : null;
+    const ownerRaw = readAttr(attrs, "OWNER1") ?? readAttr(attrs, "OWNER2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const acres = num(readAttr(attrs, "ACRES"));
+    const use = readAttr(attrs, "PROPERTYTYPE");
+    const taxYear = num(readAttr(attrs, "VALUEYEAR"));
+    const subdiv = readAttr(attrs, "SUBDIVISION");
+    const legal =
+      subdiv != null && String(subdiv).trim().length >= 2
+        ? String(subdiv).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || deedRef != null || owner != null
+        ? [
+            {
+              id: "onslow-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Onslow SALEPRICE / SALEDATE",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Onslow",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: taxYear != null ? Math.trunc(taxYear) : null,
+        history: [
+          {
+            year: taxYear != null ? Math.trunc(taxYear) : null,
+            assessedUsd: marketUsd,
+            taxableUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Tax market $${marketUsd.toLocaleString()} · taxable $${taxableUsd?.toLocaleString() ?? "—"} (Onslow TAXMARKETVALUE).`
+                : "Onslow TAXMARKETVALUE unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Property type ${String(use).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: deedBook != null ? String(deedBook).trim() : null,
+        deedPage: deedPage != null ? String(deedPage).trim() : null,
+        imapUrl: "https://www.onslowcountync.gov/165/Tax-Administration",
+        imapLabel: idStr
+          ? `Onslow PARID ${idStr}`
+          : "Onslow County Tax",
+        method:
+          "ADRNO+ADRSTR then envelope/point on Onslow County_Map_Layers Parcels Full Data (TAXMARKETVALUE + SALEPRICE).",
+        disclaimer:
+          "Onslow County tax-market values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Onslow County Tax Administration.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory:
+          lastSale != null || saleDate != null || deedRef != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Onslow County NC parcel request failed",
+    };
+  }
+}
+
+/** Greenville County SC Tax Parcel — FAIRMKTVAL + SLPRICE + OWNAM1/DESCR. */
+const GREENVILLE_SC_PARCELS_URL =
+  "https://www.gcgis.org/arcgis3/rest/services/GCGIA/Greenville_Base/MapServer/37/query";
+const GREENVILLE_SC_OUT_FIELDS =
+  "PIN,OWNAM1,OWNAM2,POWNNM,STRNUM,STRPRE,LOCATE,STRTYP,STRSUF,FAIRMKTVAL,TAXMKTVAL,SLPRICE,CUBOOK,CUPAGE,DEEDDATE,DESCR,SUBDIV,TACRES,TOTTAX,LANDUSE,CITY,ZIP5";
+
+async function queryGreenvilleScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(GREENVILLE_SC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `STRNUM='${parts.num}' AND UPPER(LOCATE) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", GREENVILLE_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "FAIRMKTVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "FAIRMKTVAL"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupGreenvilleSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Greenville County SC Tax Parcel (FAIRMKTVAL)";
+  try {
+    const attrs =
+      (await queryGreenvilleScByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        GREENVILLE_SC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: GREENVILLE_SC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "FAIRMKTVAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GREENVILLE_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Greenville County SC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const street = [
+      readAttr(attrs, "STRNUM"),
+      readAttr(attrs, "STRPRE"),
+      readAttr(attrs, "LOCATE"),
+      readAttr(attrs, "STRTYP"),
+      readAttr(attrs, "STRSUF"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIP5");
+    const situs = [street || null, city, "SC", zip]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const fair = num(readAttr(attrs, "FAIRMKTVAL"));
+    const taxMkt = num(readAttr(attrs, "TAXMKTVAL"));
+    const marketUsd = fair != null && fair > 0 ? Math.round(fair) : null;
+    const assessedUsd =
+      taxMkt != null && taxMkt > 0 ? Math.round(taxMkt) : marketUsd;
+    const sale = num(readAttr(attrs, "SLPRICE"));
+    const lastSale =
+      sale != null && sale > 1 && sale < 50_000_000 ? Math.round(sale) : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DEEDDATE"));
+    const deedBook = readAttr(attrs, "CUBOOK");
+    const deedPage = readAttr(attrs, "CUPAGE");
+    const deedRef =
+      deedBook != null &&
+      String(deedBook).trim() &&
+      deedPage != null &&
+      String(deedPage).trim()
+        ? `DB ${String(deedBook).trim()}/${String(deedPage).trim()}`
+        : null;
+    const ownerRaw = readAttr(attrs, "OWNAM1") ?? readAttr(attrs, "OWNAM2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const priorOwner = readAttr(attrs, "POWNNM");
+    const legalParts = [readAttr(attrs, "DESCR"), readAttr(attrs, "SUBDIV")]
+      .filter(
+        (x) =>
+          x != null &&
+          String(x).trim() &&
+          String(x).trim().toUpperCase() !== "NONE" &&
+          String(x).trim() !== "NONE,-",
+      )
+      .map((x) => String(x).replace(/\s+/g, " ").trim());
+    const legal = legalParts.join("; ") || pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "TACRES"));
+    const taxAmt = num(readAttr(attrs, "TOTTAX"));
+    const use = readAttr(attrs, "LANDUSE");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || deedRef != null || owner != null
+        ? [
+            {
+              id: "greenville-sc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor:
+                priorOwner != null && String(priorOwner).trim().length >= 2
+                  ? String(priorOwner).replace(/\s+/g, " ").trim()
+                  : null,
+              grantee: owner,
+              deedRef,
+              source: "Greenville SLPRICE / DEEDDATE / POWNNM",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Greenville",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd ?? assessedUsd,
+        taxAmountUsd:
+          taxAmt != null && taxAmt > 0 ? Math.round(taxAmt) : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd ?? assessedUsd,
+            taxAmountUsd:
+              taxAmt != null && taxAmt > 0 ? Math.round(taxAmt) : null,
+            note:
+              marketUsd != null
+                ? `Fair market $${marketUsd.toLocaleString()} · taxable market $${assessedUsd?.toLocaleString() ?? "—"} (Greenville FAIRMKTVAL/TAXMKTVAL).`
+                : "Greenville FAIRMKTVAL unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Land use ${String(use).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: deedBook != null ? String(deedBook).trim() : null,
+        deedPage: deedPage != null ? String(deedPage).trim() : null,
+        imapUrl: "https://www.gcgis.org/",
+        imapLabel: idStr
+          ? `Greenville PIN ${idStr}`
+          : "Greenville County GIS",
+        method:
+          "STRNUM+LOCATE then envelope/point on Greenville_Base Tax Parcel (FAIRMKTVAL + SLPRICE).",
+        disclaimer:
+          "Greenville County fair/taxable market values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Greenville County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory:
+          lastSale != null || saleDate != null || deedRef != null ? sales : [],
+        taxPaymentHistory:
+          taxAmt != null && taxAmt > 0
+            ? [
+                {
+                  id: "greenville-sc-tax",
+                  year: null,
+                  amountUsd: Math.round(taxAmt),
+                  status: "published",
+                  paidDateLabel: null,
+                  source: "Greenville TOTTAX",
+                },
+              ]
+            : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Greenville County SC parcel request failed",
+    };
+  }
+}
+
+/** Alameda County CA Parcels — TotalNetValue (Prop 13 assessed net). */
+const ALAMEDA_CA_PARCELS_URL =
+  "https://services5.arcgis.com/ROBnTHSNjoZ2Wm1P/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const ALAMEDA_CA_OUT_FIELDS =
+  "APN,PrintParcel,SitusStreetNumber,SitusStreetName,SitusAddress,SitusCity,SitusZip,Land,Imps,TotalNetValue,UseCode,LatestDocumentDate,LatestDocumentSeries,MailingAddressStreet,MailingAddressCityState";
+
+async function queryAlamedaCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ALAMEDA_CA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `SitusStreetNumber='${parts.num}' AND UPPER(SitusStreetName) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", ALAMEDA_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalNetValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TotalNetValue"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupAlamedaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Alameda County CA Parcels (TotalNetValue)";
+  try {
+    const attrs =
+      (await queryAlamedaCaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ALAMEDA_CA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ALAMEDA_CA_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TotalNetValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ALAMEDA_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Alameda County CA parcel matched this address/point.",
+      };
+    }
+    const apn =
+      readAttr(attrs, "PrintParcel") ?? readAttr(attrs, "APN");
+    const idStr = apn != null ? String(apn).trim() : null;
+    const site = readAttr(attrs, "SitusAddress");
+    const street = [
+      readAttr(attrs, "SitusStreetNumber"),
+      readAttr(attrs, "SitusStreetName"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const city = readAttr(attrs, "SitusCity");
+    const zip = readAttr(attrs, "SitusZip");
+    const situs = [
+      (site != null && String(site).trim()) || street || null,
+      city,
+      "CA",
+      zip,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const net = num(readAttr(attrs, "TotalNetValue"));
+    const land = num(readAttr(attrs, "Land"));
+    const imps = num(readAttr(attrs, "Imps"));
+    const assessedUsd = net != null && net > 0 ? Math.round(net) : null;
+    const use = readAttr(attrs, "UseCode");
+    const docDate = formatEpochSaleDate(readAttr(attrs, "LatestDocumentDate"));
+    const docSeries = readAttr(attrs, "LatestDocumentSeries");
+    const deedRef =
+      docSeries != null && String(docSeries).trim()
+        ? `Doc ${String(docSeries).trim()}`
+        : null;
+    // Public layer omits owner name; mailing street is not a reliable owner label.
+    const owner = pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      docDate != null || deedRef != null
+        ? [
+            {
+              id: "alameda-ca-doc",
+              dateLabel: docDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Alameda LatestDocumentDate / Series",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Alameda",
+        regionCode: "CA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Net assessed $${assessedUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (Alameda Prop 13 TotalNetValue — not market).`
+                : "Alameda TotalNetValue unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Use code ${String(use).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: docDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: idStr
+          ? `https://www.acgov.org/assessor/`
+          : "https://www.acgov.org/assessor/",
+        imapLabel: idStr
+          ? `Alameda APN ${idStr}`
+          : "Alameda County Assessor",
+        method:
+          "SitusStreetNumber+SitusStreetName then envelope/point on Alameda Parcels (TotalNetValue).",
+        disclaimer:
+          "Alameda County Prop 13 net assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Owner name is not on this public layer; confirm with the Alameda County Assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: docDate != null || deedRef != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Alameda County CA parcel request failed",
+    };
+  }
+}
+
+/** Contra Costa County CA Assessment Parcels — LAND_VALUE + IMP_VAL. */
+const CONTRA_COSTA_CA_PARCELS_URL =
+  "https://gis.cccounty.us/arcgis/rest/services/CCMAP/Assessment_Parcels_ArcPro/MapServer/0/query";
+const CONTRA_COSTA_CA_OUT_FIELDS =
+  "APN,N_STR_NBR,N_STR_NM,N_STR_SUF,N_CTY_ST,N_ZIP,LAND_VALUE,IMP_VAL,ACREAGE,USE_CODE,DESC_,C_DED_NBR,C_DED_DT,YR_HS_BLT,BLDG_SQFT,full_n_address";
+
+async function queryContraCostaCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CONTRA_COSTA_CA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `N_STR_NBR='${parts.num}' AND UPPER(N_STR_NM) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", CONTRA_COSTA_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "LAND_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const land = num(readAttr(f.attributes, "LAND_VALUE")) ?? 0;
+      const imp = num(readAttr(f.attributes, "IMP_VAL")) ?? 0;
+      return land + imp > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupContraCostaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Contra Costa County CA Assessment Parcels (LAND+IMP)";
+  try {
+    const attrs =
+      (await queryContraCostaCaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CONTRA_COSTA_CA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CONTRA_COSTA_CA_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "LAND_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CONTRA_COSTA_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Contra Costa County CA parcel matched this address/point.",
+      };
+    }
+    const apn = readAttr(attrs, "APN");
+    const idStr = apn != null ? String(apn).trim() : null;
+    const full = readAttr(attrs, "full_n_address");
+    const street = [
+      readAttr(attrs, "N_STR_NBR"),
+      readAttr(attrs, "N_STR_NM"),
+      readAttr(attrs, "N_STR_SUF"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const citySt = readAttr(attrs, "N_CTY_ST");
+    const zip = readAttr(attrs, "N_ZIP");
+    const situs = [
+      (full != null && String(full).trim()) || street || null,
+      citySt,
+      zip,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const imp = num(readAttr(attrs, "IMP_VAL"));
+    const assessed =
+      (land != null && land > 0 ? land : 0) + (imp != null && imp > 0 ? imp : 0);
+    const assessedUsd = assessed > 0 ? Math.round(assessed) : null;
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const use = readAttr(attrs, "USE_CODE");
+    const legalRaw = readAttr(attrs, "DESC_");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 3
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const deedNbr = readAttr(attrs, "C_DED_NBR");
+    const deedDt = readAttr(attrs, "C_DED_DT");
+    const saleDate =
+      deedDt != null && /^\d{8}$/.test(String(deedDt).trim())
+        ? `${String(deedDt).slice(0, 4)}-${String(deedDt).slice(4, 6)}-${String(deedDt).slice(6, 8)}`
+        : null;
+    const deedRef =
+      deedNbr != null && String(deedNbr).trim()
+        ? `Deed ${String(deedNbr).trim()}`
+        : null;
+    const yearBuilt = num(readAttr(attrs, "YR_HS_BLT"));
+    const sqft = num(readAttr(attrs, "BLDG_SQFT"));
+    const owner = pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      saleDate != null || deedRef != null
+        ? [
+            {
+              id: "contra-costa-ca-deed",
+              dateLabel: saleDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Contra Costa C_DED_DT / C_DED_NBR",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Contra Costa",
+        regionCode: "CA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Assessed $${assessedUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imp?.toLocaleString() ?? "—"} (Contra Costa Prop 13 assessed — not market).`
+                : "Contra Costa LAND_VALUE/IMP_VAL unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Use code ${String(use).trim()}`
+            : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.trunc(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: idStr
+          ? `https://www.contracosta.ca.gov/142/Assessor`
+          : "https://www.contracosta.ca.gov/142/Assessor",
+        imapLabel: idStr
+          ? `Contra Costa APN ${idStr}`
+          : "Contra Costa Assessor",
+        method:
+          "N_STR_NBR+N_STR_NM then envelope/point on CCMAP Assessment_Parcels_ArcPro (LAND_VALUE + IMP_VAL).",
+        disclaimer:
+          "Contra Costa assessed land/improvement values are educational public records — not a listing price, appraisal quote, or insurance quote. Owner name is not on this public layer; confirm with the Contra Costa County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate != null || deedRef != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Contra Costa County CA parcel request failed",
+    };
+  }
+}
+
+/** Lane County OR AddressParcel — Address Site → Parcels (ASSDTOTVAL / IMPVAL+LANDVAL). */
+const LANE_OR_ADDR_URL =
+  "https://lcgispubags.lanecountyor.gov/arcgis/rest/services/LaneCountyMaps/AddressParcel/MapServer/0/query";
+const LANE_OR_PARCELS_URL =
+  "https://lcgispubags.lanecountyor.gov/arcgis/rest/services/LaneCountyMaps/AddressParcel/MapServer/2/query";
+const LANE_OR_PARCEL_FIELDS =
+  "RLID,MAPTAXLOT,OWNNAME,ASSDTOTVAL,IMPVAL,LANDVAL,TAXABLE_VALUE,MAPACRES,PROPCLDES,YEARBLT,STATCLDES";
+
+async function queryLaneOrByAddress(
+  address: string,
+): Promise<{ situs: string | null; attrs: Record<string, unknown> } | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(LANE_OR_ADDR_URL);
+  url.searchParams.set(
+    "where",
+    `house_nbr=${parts.num} AND UPPER(street_name) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "concat_address,house_nbr,street_name,city_name,five_digit_zip_code,maptaxlot,account",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    for (const feat of json.features ?? []) {
+      const mt = readAttr(feat.attributes, "maptaxlot");
+      if (mt == null || !String(mt).trim()) continue;
+      const pUrl = new URL(LANE_OR_PARCELS_URL);
+      pUrl.searchParams.set(
+        "where",
+        `MAPTAXLOT='${String(mt).replace(/'/g, "''")}'`,
+      );
+      pUrl.searchParams.set("outFields", LANE_OR_PARCEL_FIELDS);
+      pUrl.searchParams.set("returnGeometry", "false");
+      pUrl.searchParams.set("resultRecordCount", "1");
+      pUrl.searchParams.set("f", "json");
+      const pRes = await fetch(pUrl.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!pRes.ok) continue;
+      const pJson = (await pRes.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+      };
+      const attrs = pJson.features?.[0]?.attributes;
+      if (!attrs) continue;
+      const concat = readAttr(feat.attributes, "concat_address");
+      const city = readAttr(feat.attributes, "city_name");
+      const zip = readAttr(feat.attributes, "five_digit_zip_code");
+      const situs = [concat, city, "OR", zip]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).replace(/\s+/g, " ").trim())
+        .join(", ");
+      return { situs, attrs };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupLaneOr(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lane County OR AddressParcel (ASSDTOTVAL / market IMP+LAND)";
+  try {
+    const byAddr = await queryLaneOrByAddress(address);
+    let attrs = byAddr?.attrs ?? null;
+    let situs = byAddr?.situs ?? null;
+    if (!attrs) {
+      attrs =
+        (await queryArcGisEnvelope<Record<string, unknown>>(
+          LANE_OR_PARCELS_URL,
+          lat,
+          lng,
+          {
+            outFields: LANE_OR_PARCEL_FIELDS,
+            resultRecordCount: 5,
+            orderByFields: "ASSDTOTVAL DESC",
+            timeoutMs: 15000,
+          },
+        )) ||
+        (await queryArcGisPoint<Record<string, unknown>>(
+          LANE_OR_PARCELS_URL,
+          lat,
+          lng,
+        ));
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lane County OR taxlot matched this address/point.",
+      };
+    }
+    const rlid =
+      readAttr(attrs, "RLID") ?? readAttr(attrs, "MAPTAXLOT");
+    const idStr = rlid != null ? String(rlid).trim() : null;
+    const assessed = num(readAttr(attrs, "ASSDTOTVAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const imp = num(readAttr(attrs, "IMPVAL"));
+    const taxable = num(readAttr(attrs, "TAXABLE_VALUE"));
+    const market =
+      (land != null && land > 0 ? land : 0) + (imp != null && imp > 0 ? imp : 0);
+    const marketUsd = market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const taxableUsd =
+      taxable != null && taxable > 0 ? Math.round(taxable) : assessedUsd;
+    const ownerRaw = readAttr(attrs, "OWNNAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const acres = num(readAttr(attrs, "MAPACRES"));
+    const yearBuilt = num(readAttr(attrs, "YEARBLT"));
+    const use =
+      readAttr(attrs, "PROPCLDES") ?? readAttr(attrs, "STATCLDES");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "lane-or-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Lane OWNNAME",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lane",
+        regionCode: "OR",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd,
+        marketOrJustUsd: marketUsd ?? assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd,
+            marketOrJustUsd: marketUsd ?? assessedUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null || assessedUsd != null
+                ? `Assessed $${assessedUsd?.toLocaleString() ?? "—"} · RMV land+imps $${marketUsd?.toLocaleString() ?? "—"} (Lane ASSDTOTVAL / LANDVAL+IMPVAL).`
+                : "Lane assessed/market values unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? String(use).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.trunc(yearBuilt) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: idStr
+          ? `https://apps.lanecounty.org/PropertyAccountInformation/`
+          : "https://www.lanecounty.org/government/county_departments/assessment_and_taxation",
+        imapLabel: idStr
+          ? `Lane RLID ${idStr}`
+          : "Lane County Assessment & Taxation",
+        method:
+          "Address Site house_nbr+street_name → MAPTAXLOT join on Lane AddressParcel Parcels (ASSDTOTVAL / LANDVAL+IMPVAL); envelope fallback.",
+        disclaimer:
+          "Lane County assessed and real-market (land+improvement) values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Lane County Assessment & Taxation / RLID.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Lane County OR parcel request failed",
+    };
+  }
+}
+
+/** Snohomish County WA Parcels — MKTTL + OWNERNAME (richer than statewide FIPS). */
+const SNOHOMISH_WA_PARCELS_URL =
+  "https://services6.arcgis.com/z6WYi9VRHfgwgtyW/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const SNOHOMISH_WA_OUT_FIELDS =
+  "PARCEL_ID,SITUSHOUSE,SITUSSTRT,SITUSLINE1,SITUSCITY,SITUSZIP,OWNERNAME,MKTTL,MKLND,MKIMP,TAB_ACRES,USECODE";
+
+async function querySnohomishWaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(SNOHOMISH_WA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `SITUSHOUSE='${parts.num}' AND UPPER(SITUSSTRT) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", SNOHOMISH_WA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MKTTL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "MKTTL"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSnohomishWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Snohomish County WA Parcels (MKTTL)";
+  try {
+    const attrs =
+      (await querySnohomishWaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SNOHOMISH_WA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SNOHOMISH_WA_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "MKTTL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SNOHOMISH_WA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Snohomish County WA parcel matched this address/point.",
+      };
+    }
+    const pid = readAttr(attrs, "PARCEL_ID");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const site =
+      readAttr(attrs, "SITUSLINE1") ?? readAttr(attrs, "SITUSSTRT");
+    const city = readAttr(attrs, "SITUSCITY");
+    const zip = readAttr(attrs, "SITUSZIP");
+    const situs = [site, city, "WA", zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "MKTTL"));
+    const land = num(readAttr(attrs, "MKLND"));
+    const imp = num(readAttr(attrs, "MKIMP"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const ownerRaw = readAttr(attrs, "OWNERNAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const acres = num(readAttr(attrs, "TAB_ACRES"));
+    const use = readAttr(attrs, "USECODE");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "snohomish-wa-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Snohomish OWNERNAME",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Snohomish",
+        regionCode: "WA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Market total $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imp?.toLocaleString() ?? "—"} (Snohomish MKTTL).`
+                : "Snohomish MKTTL unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? String(use).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: idStr
+          ? `https://www.snohomishcountywa.gov/5166/Property-Search`
+          : "https://www.snohomishcountywa.gov/Assessor",
+        imapLabel: idStr
+          ? `Snohomish parcel ${idStr}`
+          : "Snohomish County Assessor",
+        method:
+          "SITUSHOUSE+SITUSSTRT then envelope/point on Snohomish Parcels (MKTTL + OWNERNAME).",
+        disclaimer:
+          "Snohomish County market values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Snohomish County Assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Snohomish County WA parcel request failed",
+    };
+  }
+}
+
+
+
 /**
  * After a county assessor adapter returns, auto-discover an official tax bill
  * when the GIS layer did not publish one. Fresh on every lookup.
@@ -39821,6 +41276,83 @@ async function lookupParcelTaxAdapters(input: {
     return lookupSfAssessor(input.lat, input.lng, input.address);
   }
 
+  // Alameda (Oakland / Berkeley / Fremont) before Solano/LA — East Bay.
+  const alamedaCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("ALAMEDA") ||
+      addr.includes("OAKLAND") ||
+      addr.includes("BERKELEY") ||
+      addr.includes("FREMONT") ||
+      addr.includes("HAYWARD") ||
+      addr.includes("ALAMEDA") ||
+      addr.includes("SAN LEANDRO") ||
+      addr.includes("UNION CITY") ||
+      addr.includes("NEWARK") ||
+      addr.includes("LIVERMORE") ||
+      addr.includes("PLEASANTON") ||
+      addr.includes("DUBLIN") ||
+      /\b9460[0-9]\b/.test(addr) ||
+      /\b9461[0-9]\b/.test(addr) ||
+      /\b9462[0-1]\b/.test(addr) ||
+      /\b9470[0-9]\b/.test(addr) ||
+      /\b9453[6-9]\b/.test(addr) ||
+      /\b9454[1456]\b/.test(addr) ||
+      /\b9455[02]\b/.test(addr) ||
+      /\b9456[068]\b/.test(addr) ||
+      /\b9457[78]\b/.test(addr) ||
+      /\b9458[07]\b/.test(addr) ||
+      (input.lng >= -122.35 &&
+        input.lng <= -121.7 &&
+        input.lat >= 37.45 &&
+        input.lat <= 37.9 &&
+        !county.includes("SAN FRANCISCO") &&
+        !addr.includes("SAN FRANCISCO") &&
+        !county.includes("CONTRA COSTA") &&
+        !addr.includes("WALNUT CREEK") &&
+        !addr.includes("CONCORD") &&
+        !addr.includes("RICHMOND")));
+  if (alamedaCaHint) {
+    return lookupAlamedaCa(input.lat, input.lng, input.address);
+  }
+
+  // Contra Costa (Concord / Walnut Creek / Richmond) after Alameda — East Bay north.
+  const contraCostaCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("CONTRA COSTA") ||
+      addr.includes("CONCORD") ||
+      addr.includes("WALNUT CREEK") ||
+      addr.includes("RICHMOND") ||
+      addr.includes("ANTIOCH") ||
+      addr.includes("PITTSBURG") ||
+      addr.includes("MARTINEZ") ||
+      addr.includes("PLEASANT HILL") ||
+      addr.includes("SAN RAMON") ||
+      addr.includes("DANVILLE") ||
+      addr.includes("LAFAYETTE") ||
+      addr.includes("ORINDA") ||
+      addr.includes("BRENTWOOD") ||
+      /\b9451[389]\b/.test(addr) ||
+      /\b9452[0-36-8]\b/.test(addr) ||
+      /\b9453[01]\b/.test(addr) ||
+      /\b9454[79]\b/.test(addr) ||
+      /\b9455[36]\b/.test(addr) ||
+      /\b9456[35]\b/.test(addr) ||
+      /\b94572\b/.test(addr) ||
+      /\b9458[23]\b/.test(addr) ||
+      /\b9459[5-8]\b/.test(addr) ||
+      /\b9480[1-6]\b/.test(addr) ||
+      (input.lng >= -122.45 &&
+        input.lng <= -121.55 &&
+        input.lat >= 37.75 &&
+        input.lat <= 38.15 &&
+        !county.includes("ALAMEDA") &&
+        !addr.includes("OAKLAND") &&
+        !addr.includes("BERKELEY") &&
+        !addr.includes("HAYWARD")));
+  if (contraCostaCaHint) {
+    return lookupContraCostaCa(input.lat, input.lng, input.address);
+  }
+
   // Solano before Napa — Fairfield/Vacaville bbox overlaps Napa valley west edge.
   const solanoCaHint =
     input.regionCode === "CA" &&
@@ -40163,6 +41695,31 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.3);
     if (horryHint) {
       return lookupHorrySc(input.lat, input.lng, input.address);
+    }
+    // Greenville (Upstate) before Charleston — ZIP 296xx / Greenville-Spartanburg metro.
+    const greenvilleScHint =
+      county.includes("GREENVILLE") ||
+      addr.includes("GREENVILLE") ||
+      addr.includes("GREER") ||
+      addr.includes("MAULDIN") ||
+      addr.includes("SIMPSONVILLE") ||
+      addr.includes("FOUNTAIN INN") ||
+      addr.includes("TRAVELERS REST") ||
+      /\b2960[1-9]\b/.test(addr) ||
+      /\b2961[0-7]\b/.test(addr) ||
+      /\b2965[0]\b/.test(addr) ||
+      /\b2966[12]\b/.test(addr) ||
+      /\b2968[0-1]\b/.test(addr) ||
+      /\b2968[7]\b/.test(addr) ||
+      /\b2969[0]\b/.test(addr) ||
+      (input.lng >= -82.55 &&
+        input.lng <= -82.15 &&
+        input.lat >= 34.6 &&
+        input.lat <= 35.1 &&
+        !county.includes("CHARLESTON") &&
+        !addr.includes("CHARLESTON"));
+    if (greenvilleScHint) {
+      return lookupGreenvilleSc(input.lat, input.lng, input.address);
     }
     return lookupCharlestonSc(input.lat, input.lng, input.address);
   }
@@ -43753,6 +45310,38 @@ async function lookupParcelTaxAdapters(input: {
     return lookupRouttCo(input.lat, input.lng, input.address);
   }
 
+  // Snohomish (Everett / Lynnwood / Edmonds) before King — East/North Sound.
+  const snohomishWaHint =
+    input.regionCode === "WA" &&
+    (county.includes("SNOHOMISH") ||
+      addr.includes("EVERETT") ||
+      addr.includes("LYNNWOOD") ||
+      addr.includes("EDMONDS") ||
+      addr.includes("MUKILTEO") ||
+      addr.includes("MARYSVILLE") ||
+      addr.includes("MONROE") ||
+      addr.includes("SNOHOMISH") ||
+      addr.includes("MILL CREEK") ||
+      (addr.includes("BOTHELL") && /\b980[12]\d\b/.test(addr)) ||
+      /\b9820[1-8]\b/.test(addr) ||
+      /\b9827[0-5]\b/.test(addr) ||
+      /\b9829[0-6]\b/.test(addr) ||
+      /\b98012\b/.test(addr) ||
+      /\b9802[16]\b/.test(addr) ||
+      /\b9803[67]\b/.test(addr) ||
+      /\b98043\b/.test(addr) ||
+      /\b98087\b/.test(addr) ||
+      (input.lng >= -122.4 &&
+        input.lng <= -121.6 &&
+        input.lat >= 47.78 &&
+        input.lat <= 48.3 &&
+        !county.includes("KING") &&
+        !addr.includes("SEATTLE") &&
+        !addr.includes("BELLEVUE")));
+  if (snohomishWaHint) {
+    return lookupSnohomishWa(input.lat, input.lng, input.address);
+  }
+
   const kingHint =
     input.regionCode === "WA" &&
     (county.includes("KING") ||
@@ -44046,6 +45635,31 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 44.4));
   if (deschutesHint) {
     return lookupDeschutesOr(input.lat, input.lng, input.address);
+  }
+
+  // Lane (Eugene / Springfield) before Multnomah — Willamette south of Salem metro.
+  const laneOrHint =
+    input.regionCode === "OR" &&
+    (county.includes("LANE") ||
+      addr.includes("EUGENE") ||
+      addr.includes("SPRINGFIELD") ||
+      addr.includes("COTTAGE GROVE") ||
+      addr.includes("JUNCTION CITY") ||
+      (addr.includes("FLORENCE") && /\bOR\b/.test(addr)) ||
+      /\b9740[1-5]\b/.test(addr) ||
+      /\b97408\b/.test(addr) ||
+      /\b9747[7-8]\b/.test(addr) ||
+      /\b97424\b/.test(addr) ||
+      /\b97439\b/.test(addr) ||
+      /\b97451\b/.test(addr) ||
+      (input.lng >= -124.15 &&
+        input.lng <= -122.3 &&
+        input.lat >= 43.7 &&
+        input.lat <= 44.35 &&
+        !county.includes("MARION") &&
+        !addr.includes("SALEM")));
+  if (laneOrHint) {
+    return lookupLaneOr(input.lat, input.lng, input.address);
   }
 
   const multnomahHint =
@@ -44897,6 +46511,30 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMarionIndy(input.lat, input.lng, input.address);
   }
 
+  // Onslow (Jacksonville / Sneads Ferry) before New Hanover — Crystal Coast.
+  const onslowNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ONSLOW") ||
+      (addr.includes("JACKSONVILLE") && /\bNC\b/.test(addr)) ||
+      addr.includes("SNEADS FERRY") ||
+      addr.includes("SWANSBORO") ||
+      addr.includes("RICHLANDS") ||
+      addr.includes("HOLLY RIDGE") ||
+      /\b2854[0-6]\b/.test(addr) ||
+      /\b28539\b/.test(addr) ||
+      /\b28574\b/.test(addr) ||
+      /\b28460\b/.test(addr) ||
+      /\b28584\b/.test(addr) ||
+      (input.lng >= -77.7 &&
+        input.lng <= -77.2 &&
+        input.lat >= 34.4 &&
+        input.lat <= 34.9 &&
+        !county.includes("NEW HANOVER") &&
+        !addr.includes("WILMINGTON")));
+  if (onslowNcHint) {
+    return lookupOnslowNc(input.lat, input.lng, input.address);
+  }
+
   // Buncombe (Asheville) before Meck/Wake — western NC.
     // New Hanover (Wilmington) before Buncombe/Meck/Wake — coast.
   const newHanoverHint =
@@ -44934,6 +46572,31 @@ const buncombeHint =
         input.lat <= 35.75));
   if (buncombeHint) {
     return lookupBuncombeNc(input.lat, input.lng, input.address);
+  }
+
+  // Guilford (Greensboro / High Point) before Forsyth — Triad; ZIP order matters.
+  const guilfordNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("GUILFORD") ||
+      addr.includes("GREENSBORO") ||
+      addr.includes("HIGH POINT") ||
+      (addr.includes("JAMESTOWN") && /\bNC\b/.test(addr)) ||
+      addr.includes("GIBSONVILLE") ||
+      /\b2740[1-9]\b/.test(addr) ||
+      /\b27410\b/.test(addr) ||
+      /\b27455\b/.test(addr) ||
+      /\b2726[0-5]\b/.test(addr) ||
+      /\b27358\b/.test(addr) ||
+      /\b27282\b/.test(addr) ||
+      (input.lng >= -80.1 &&
+        input.lng <= -79.55 &&
+        input.lat >= 35.9 &&
+        input.lat <= 36.3 &&
+        !county.includes("FORSYTH") &&
+        !addr.includes("WINSTON") &&
+        !addr.includes("KERNERSVILLE")));
+  if (guilfordNcHint) {
+    return lookupGuilfordNc(input.lat, input.lng, input.address);
   }
 
   // Forsyth (Winston-Salem) before Durham/Wake — Piedmont Triad.

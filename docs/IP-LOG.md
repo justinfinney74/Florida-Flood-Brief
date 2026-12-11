@@ -3685,3 +3685,26 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave3: Guilford/Onslow/Greenville SC/Alameda/Contra Costa/Lane/Snohomish
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Seven NEW public GIS assessor adapters + neighbor-safe ZIP/bbox routing (Guilford→Forsyth; Onslow→New Hanover; Greenville SC→Charleston; Alameda+Contra Costa→SF/Solano/LA; Lane→Multnomah; Snohomish→King/statewide FIPS) |
+
+### Data-sourcing methods
+- **Guilford NC** `gcgis.guilfordcountync.gov` GC_Cadastral_Current/GC_Parcels — PHYADDR_STR_NUM+PHYADDR_STR → TOTAL_PROP_VALUE + PKG_SALE_* + PROP_OWNER1_FULLNAME/PROPERTY_DESCR/deed.
+- **Onslow NC** `gismaps.onslowcountync.gov` WEB_PUBLICATIONS/County_Map_Layers/0 — ADRNO+ADRSTR → TAXMARKETVALUE + SALEPRICE/SALEDATE + OWNER1.
+- **Greenville SC** `www.gcgis.org` GCGIA/Greenville_Base/37 Tax Parcel — STRNUM+LOCATE → FAIRMKTVAL/TAXMKTVAL + SLPRICE + OWNAM1/POWNNM + TOTTAX (fixes prior SC fall-through to Charleston).
+- **Alameda CA** AGO `ROBnTHSNjoZ2Wm1P` Parcels — SitusStreetNumber+SitusStreetName → TotalNetValue (Prop 13; owner not on public layer).
+- **Contra Costa CA** `gis.cccounty.us` CCMAP/Assessment_Parcels_ArcPro/0 — N_STR_NBR+N_STR_NM → LAND_VALUE+IMP_VAL + DESC_/deed (owner not on public layer).
+- **Lane OR** `lcgispubags.lanecountyor.gov` AddressParcel Address Site → MAPTAXLOT join Parcels — ASSDTOTVAL / LANDVAL+IMPVAL + OWNNAME.
+- **Snohomish WA** AGO `z6WYi9VRHfgwgtyW` Parcels — SITUSHOUSE+SITUSSTRT → MKTTL + OWNERNAME (county-richer than statewide FIPS extract).
+- Smokes: Greensboro 100 N Elm → $5.86M; Sneads Ferry 100 Mainsail → $624.5k; Greenville SC 100 Main → $2.26M FMV; Oakland 828 Franklin → $1.96M net; Concord 1800 Willow Pass → $92.4M assessed; Eugene 750 Oak → RMV $1.70M; Everett 3000 Rockefeller → $100.6M MKTTL.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
