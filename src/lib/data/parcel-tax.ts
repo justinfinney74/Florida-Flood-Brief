@@ -10831,6 +10831,189 @@ async function lookupWake(
   }
 }
 
+/** Guilford County NC (Greensboro / High Point) — Total_Assessed + deed date. */
+const GUILFORD_NC_PARCELS_URL =
+  "https://gcgis.guilfordcountync.gov/arcgis/rest/services/GISDV/Parcels/FeatureServer/0/query";
+const GUILFORD_NC_OUT_FIELDS =
+  "REID,PIN,Owner,LOCATION_ADDR,PROPERTY_DESCR,Deed,DEED_DATE,Total_Assessed,Total_Land_Value,Total_Building_Value,Total_Out_Building_Value,Property_Type,Structure_Size,Lot_Size,YEAR_BUILT,Owner_History";
+
+function guilfordNcDeedDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryGuilfordNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(LOCATION_ADDR) LIKE '%${parts.num} %${stem}%'`;
+  const url = new URL(GUILFORD_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", GUILFORD_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Total_Assessed DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupGuilfordNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Guilford County NC Parcels (GISDV FeatureServer)";
+  try {
+    const attrs =
+      (await queryGuilfordNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GUILFORD_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Guilford County parcel matched this address/point.",
+      };
+    }
+    const reid = readAttr(attrs, "REID");
+    const pin = readAttr(attrs, "PIN");
+    const parcelId =
+      reid != null
+        ? String(reid).trim()
+        : pin != null
+          ? String(pin).trim()
+          : null;
+    const assessed = num(readAttr(attrs, "Total_Assessed"));
+    const land = num(readAttr(attrs, "Total_Land_Value"));
+    const bldg = num(readAttr(attrs, "Total_Building_Value"));
+    const outBldg = num(readAttr(attrs, "Total_Out_Building_Value"));
+    // NC publishes assessed; land+building often approximates market before assessment ratio.
+    const marketSum =
+      land != null || bldg != null || outBldg != null
+        ? Math.round((land ?? 0) + (bldg ?? 0) + (outBldg ?? 0))
+        : null;
+    const market =
+      marketSum != null && marketSum > 0
+        ? marketSum
+        : assessed != null && assessed > 0
+          ? assessed
+          : null;
+    const owner = pickOwnerName(attrs);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "PROPERTY_DESCR") != null
+        ? String(readAttr(attrs, "PROPERTY_DESCR")).trim()
+        : null);
+    const situs = readAttr(attrs, "LOCATION_ADDR");
+    const deed = readAttr(attrs, "Deed");
+    const deedDate = guilfordNcDeedDate(readAttr(attrs, "DEED_DATE"));
+    const deedStr = deed != null ? String(deed).trim() : "";
+    const ownershipHistory: ParcelTransferRow[] =
+      owner || deedDate || deedStr
+        ? [
+            {
+              id: "guilford-deed",
+              dateLabel: deedDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: deedStr || null,
+              source:
+                "Guilford DEED_DATE / Deed (sale consideration not on public GIS)",
+            },
+          ]
+        : [];
+    const yr = num(readAttr(attrs, "YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "Structure_Size"));
+    const lot = num(readAttr(attrs, "Lot_Size"));
+    const landUse = readAttr(attrs, "Property_Type");
+    const histUrl = readAttr(attrs, "Owner_History");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Guilford",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs != null ? String(situs).trim() : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Guilford Total_Assessed).`
+                : "Guilford Total_Assessed — educational, not a listing price.",
+          },
+        ],
+        acres: lot != null && lot > 0 ? lot : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: yr != null && yr > 1800 && yr < 2100 ? Math.round(yr) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: deedStr || null,
+        deedPage: null,
+        imapUrl:
+          histUrl != null && String(histUrl).startsWith("http")
+            ? String(histUrl).trim()
+            : "https://lrcpwa.ncptscloud.com/guilford/",
+        imapLabel: parcelId
+          ? `Guilford Tax parcel ${parcelId}`
+          : "Guilford County Tax",
+        method:
+          "LOCATION_ADDR then point on Guilford GISDV Parcels — Total_Assessed + land/building + DEED_DATE/Deed. Sale $ not published on layer.",
+        disclaimer:
+          "Guilford assessed/land/building values are educational public records — not a listing price or appraisal quote. Sale consideration is not on the public FeatureServer; confirm on Guilford Tax / Comper.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Guilford parcel request failed",
+    };
+  }
+}
+
 const CUYAHOGA_PARCELS_FS =
   "https://gis.cuyahogacounty.gov/server/rest/services/CCFO/Parcel_Fabric_Taxparcels/FeatureServer/0/query";
 const CUYAHOGA_PARCELS_TABLE =
@@ -24218,6 +24401,201 @@ async function lookupSfAssessor(
   }
 }
 
+/** San Diego County CA Assessor parcels — ASR_TOTAL + owner/legal (sale $ not on layer). */
+const SAN_DIEGO_CA_PARCELS_URL =
+  "https://gis-public.sandiegocounty.gov/arcgis/rest/services/PDS/PDS_Layers/MapServer/0/query";
+const SAN_DIEGO_CA_OUT_FIELDS =
+  "APN,OWN_NAME1,OWN_NAME2,OWN_NAME3,SITUS_ADDRESS,SITUS_STREET,SITUS_SUFFIX,SITUS_PRE_DIR,SITUS_POST_DIR,SITUS_COMMUNITY,SITUS_ZIP,LEGLDESC,ASR_LAND,ASR_IMPR,ASR_TOTAL,DOCDATE,DOCNMBR,ACREAGE,TOTAL_LVG_AREA,YEAR_EFFECTIVE,ASR_LANDUSE";
+
+function sanDiegoCaDocDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  // Often MMDDYY
+  if (/^\d{6}$/.test(s)) {
+    const mm = s.slice(0, 2);
+    const dd = s.slice(2, 4);
+    const yy = Number(s.slice(4, 6));
+    const year = yy >= 50 ? 1900 + yy : 2000 + yy;
+    return `${year}-${mm}-${dd}`;
+  }
+  if (/^\d{8}$/.test(s)) {
+    return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  }
+  return s.slice(0, 10) || null;
+}
+
+async function querySanDiegoCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `SITUS_ADDRESS=${Number(parts.num)} AND UPPER(SITUS_STREET) LIKE '%${stem}%'`;
+  const url = new URL(SAN_DIEGO_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", SAN_DIEGO_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ASR_TOTAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSanDiegoCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "San Diego County CA Assessor parcels (PDS_Layers)";
+  try {
+    const attrs =
+      (await querySanDiegoCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SAN_DIEGO_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No San Diego County parcel matched this address/point.",
+      };
+    }
+    const apn = readAttr(attrs, "APN");
+    const parcelId = apn != null ? String(apn).trim() : null;
+    const total = num(readAttr(attrs, "ASR_TOTAL"));
+    const land = num(readAttr(attrs, "ASR_LAND"));
+    const impr = num(readAttr(attrs, "ASR_IMPR"));
+    const assessed = total != null && total > 0 ? total : null;
+    const owner1 = readAttr(attrs, "OWN_NAME1");
+    const owner2 = readAttr(attrs, "OWN_NAME2");
+    const owner =
+      pickOwnerName(attrs) ||
+      (owner1 != null
+        ? owner2 != null && String(owner2).trim()
+          ? `${String(owner1).trim()}; ${String(owner2).trim()}`
+          : String(owner1).trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LEGLDESC") != null
+        ? String(readAttr(attrs, "LEGLDESC")).trim()
+        : null);
+    const numPart = readAttr(attrs, "SITUS_ADDRESS");
+    const street = readAttr(attrs, "SITUS_STREET");
+    const suffix = readAttr(attrs, "SITUS_SUFFIX");
+    const pre = readAttr(attrs, "SITUS_PRE_DIR");
+    const post = readAttr(attrs, "SITUS_POST_DIR");
+    const city = readAttr(attrs, "SITUS_COMMUNITY");
+    const zip = readAttr(attrs, "SITUS_ZIP");
+    const situs = [
+      numPart,
+      pre,
+      street,
+      suffix,
+      post,
+      city,
+      zip,
+    ]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean)
+      .join(" ") || null;
+    const docDate = sanDiegoCaDocDate(readAttr(attrs, "DOCDATE"));
+    const docNbr = readAttr(attrs, "DOCNMBR");
+    const docStr = docNbr != null ? String(docNbr).trim() : "";
+    const ownershipHistory: ParcelTransferRow[] =
+      owner || docDate || docStr
+        ? [
+            {
+              id: "sd-doc",
+              dateLabel: docDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: docStr ? `Doc ${docStr}` : null,
+              source:
+                "San Diego DOCDATE/DOCNMBR (sale consideration not on public GIS)",
+            },
+          ]
+        : [];
+    const sqft = num(readAttr(attrs, "TOTAL_LVG_AREA"));
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const landUse = readAttr(attrs, "ASR_LANDUSE");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "San Diego",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed,
+        taxableUsd: assessed,
+        marketOrJustUsd: assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: assessed,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (San Diego ASR_TOTAL / Prop 13 assessed).`
+                : "San Diego ASR_TOTAL — Prop 13 assessed value; educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: docDate,
+        deedBook: docStr || null,
+        deedPage: null,
+        imapUrl: "https://sr.co.san-diego.ca.us/",
+        imapLabel: parcelId
+          ? `San Diego Assessor APN ${parcelId}`
+          : "San Diego County Assessor",
+        method:
+          "SITUS_ADDRESS+STREET then point on PDS_Layers Assessor Parcels — ASR_TOTAL + OWN_NAME* + LEGLDESC. Sale $ not published.",
+        disclaimer:
+          "San Diego ASR_* values are Prop 13 assessed amounts for tax education — not a listing price or appraisal quote. Sale consideration is not on this public layer; confirm with the Assessor/Recorder.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "San Diego parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -32087,6 +32465,31 @@ async function lookupParcelTaxAdapters(input: {
     return lookupLaCounty(input.lat, input.lng, input.address);
   }
 
+  const sanDiegoCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("SAN DIEGO") ||
+      addr.includes("SAN DIEGO") ||
+      addr.includes("CHULA VISTA") ||
+      addr.includes("OCEANSIDE") ||
+      addr.includes("ESCONDIDO") ||
+      addr.includes("CARLSBAD") ||
+      addr.includes("EL CAJON") ||
+      addr.includes("VISTA") ||
+      addr.includes("SAN MARCOS") ||
+      addr.includes("ENCINITAS") ||
+      addr.includes("NATIONAL CITY") ||
+      addr.includes("LA JOLLA") ||
+      /\b919[0-9]{2}\b/.test(addr) ||
+      /\b920[0-9]{2}\b/.test(addr) ||
+      /\b921[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -117.65 &&
+        input.lng <= -116.08 &&
+        input.lat >= 32.5 &&
+        input.lat <= 33.5));
+  if (sanDiegoCaHint) {
+    return lookupSanDiegoCa(input.lat, input.lng, input.address);
+  }
+
   const jeffersonAlHint =
     input.regionCode === "AL" &&
     (county.includes("JEFFERSON") ||
@@ -36535,6 +36938,24 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.05));
   if (wakeHint) {
     return lookupWake(input.lat, input.lng, input.address);
+  }
+
+  const guilfordNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("GUILFORD") ||
+      addr.includes("GREENSBORO") ||
+      addr.includes("HIGH POINT") ||
+      addr.includes("JAMESTOWN") ||
+      addr.includes("OAK RIDGE") ||
+      /\b274[0-9]{2}\b/.test(addr) ||
+      /\b2726[0-5]\b/.test(addr) ||
+      /\b2728[2]\b/.test(addr) ||
+      (input.lng >= -80.15 &&
+        input.lng <= -79.55 &&
+        input.lat >= 35.9 &&
+        input.lat <= 36.25));
+  if (guilfordNcHint) {
+    return lookupGuilfordNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

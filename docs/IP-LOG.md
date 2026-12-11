@@ -3288,3 +3288,14 @@ No formula change.
 - Baker FL / Seminole FL: no county-native FeatureServer (SCPA downloads + Casselberry polygons-only; Baker PA HTML/CSV). Statewide FL_Parcels / Florida_Statewide_Cadastral remain; Seminole attribute WHERE often times out (>25s) — keep point-first.
 - Douglas NE sale history: not published on SmartGov or Parcels_public.
 - Larimer CO: Tax Parcels MapServer has owner/address but no assessed value fields; sales on layer 5 only — composite also lacks Larimer apprValTot.
+
+## 2026-12-11 — Guilford NC + San Diego CA assessor adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGuilfordNc` (Total_Assessed + land/building + DEED_DATE); `lookupSanDiegoCa` (ASR_TOTAL + OWN_NAME* + LEGLDESC); NC/CA routing |
+
+### Data-sourcing methods
+- Guilford: `https://gcgis.guilfordcountync.gov/arcgis/rest/services/GISDV/Parcels/FeatureServer/0` — LOCATION_ADDR, Owner, PROPERTY_DESCR, Total_Assessed/Land/Building, DEED_DATE/Deed (sale $ not published; Owner_History is attachment URL).
+- San Diego: `https://gis-public.sandiegocounty.gov/arcgis/rest/services/PDS/PDS_Layers/MapServer/0` — SITUS_ADDRESS+STREET, ASR_LAND/IMPR/TOTAL, OWN_NAME1–3, LEGLDESC, DOCDATE/DOCNMBR (sale consideration not published).
