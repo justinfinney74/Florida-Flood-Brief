@@ -4421,14 +4421,14 @@ const CABARRUS_NC_FALLBACK_URL =
 async function lookupCabarrusNc(
   lat: number,
   lng: number,
-  _address: string,
+  address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  void _address;
   const source =
     "Cabarrus County NC MapCabarrusPropertyData12_NEW";
   try {
     // Public layers expose market/assessed/sale but no situs street —
     // rely on geocoded point (report pipeline always has lat/lng).
+    void address;
     const attrs =
       (await queryArcGisPoint<Record<string, unknown>>(
         CABARRUS_NC_PARCELS_URL,
