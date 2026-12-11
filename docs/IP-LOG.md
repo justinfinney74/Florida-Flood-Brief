@@ -3697,3 +3697,22 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer envelope + attribute; Macomb before Wayne/Detroit; Rock Island before Peoria/DuPage; St. Joseph before Allen/Marion; Billings before MT statewide.
+
+## 2026-12-11 — Plains/metro deepen IV: Johnson KS, Lancaster NE, Pennington SD
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJohnsonKs` CNTASSDVAL; `lookupLancasterNe` CNTASSDVAL+OWNERNME1; `lookupPenningtonSd` ValueTotal+Grantee*; routing before Shawnee KS / Douglas NE / Minnehaha SD |
+
+### Data-sourcing methods
+- Johnson County KS AIMS ParcelValue FeatureServer — SITEADDRESS then envelope/point; CNTASSDVAL (owner/sale not on extract). Note: layer native SR is KS State Plane; WGS84 spatial hits are unreliable — address match is primary.
+- Lancaster County NE (Lincoln) TaxParcels FeatureServer — SITEADDRESS then envelope; CNTASSDVAL/CNTTXBLVAL + OWNERNME1 + PRPRTYDSCRP (sale $ not on extract).
+- Pennington County SD / Rapid City OpenData TaxParcels FeatureServer — PropAddress then envelope; ValueTotal/ValueLand/ValueNAStructure + Grantee* owner + LegalDescription + deed book/page (sale $ not on extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Johnson before Sedgwick/Shawnee KS fallback; Lancaster before Douglas; Pennington before Minnehaha SD catch-all.

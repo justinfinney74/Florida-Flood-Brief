@@ -20498,6 +20498,538 @@ async function lookupBillingsMt(
 
 
 
+
+/** Johnson County KS AIMS ParcelValue — CNTASSDVAL (owner/sale not on extract). */
+const JOHNSON_KS_PARCELS_URL =
+  "https://services2.arcgis.com/zPFLSOZ5HzUzzTQb/arcgis/rest/services/ParcelValue/FeatureServer/0/query";
+const JOHNSON_KS_OUT_FIELDS = "PARCELID,SITEADDRESS,CNTASSDVAL,District";
+
+async function queryJohnsonKsByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(JOHNSON_KS_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADDRESS) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", JOHNSON_KS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "CNTASSDVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "CNTASSDVAL"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupJohnsonKs(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Johnson County KS AIMS ParcelValue (CNTASSDVAL)";
+  try {
+    const attrs =
+      (await queryJohnsonKsByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        JOHNSON_KS_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: JOHNSON_KS_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "CNTASSDVAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JOHNSON_KS_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Johnson County KS parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADDRESS");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const market = num(readAttr(attrs, "CNTASSDVAL"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Johnson",
+        regionCode: "KS",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Johnson County assessed $${marketUsd.toLocaleString()} (CNTASSDVAL). Owner/sale not on this extract.`
+                : "Johnson County assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.jocogov.org/department/appraiser",
+        imapLabel: idStr
+          ? `Johnson parcel ${idStr}`
+          : "Johnson County Appraiser",
+        method:
+          "SITEADDRESS then envelope/point on AIMS ParcelValue FeatureServer (CNTASSDVAL). Owner/sale not on extract.",
+        disclaimer:
+          "Johnson County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Johnson County Appraiser.",
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Johnson County KS parcel request failed",
+    };
+  }
+}
+
+/** Lancaster County NE (Lincoln) TaxParcels — CNTASSDVAL + OWNERNME1 + PRPRTYDSCRP. */
+const LANCASTER_NE_PARCELS_URL =
+  "https://gis.lincoln.ne.gov/public/rest/services/Assessor/TaxParcels/FeatureServer/0/query";
+const LANCASTER_NE_OUT_FIELDS =
+  "PARCELID,SITEADDRESS,OWNERNME1,OWNERNME2,PRPRTYDSCRP,CNVYNAME,LNDVALUE,CNTASSDVAL,CNTTXBLVAL,CLASSDSCRP,USEDSCRP";
+
+async function queryLancasterNeByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(LANCASTER_NE_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADDRESS) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", LANCASTER_NE_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "CNTASSDVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "CNTASSDVAL"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupLancasterNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lancaster County NE TaxParcels (CNTASSDVAL)";
+  try {
+    const attrs =
+      (await queryLancasterNeByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        LANCASTER_NE_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: LANCASTER_NE_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "CNTASSDVAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LANCASTER_NE_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lancaster County NE parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADDRESS");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const market = num(readAttr(attrs, "CNTASSDVAL"));
+    const taxable = num(readAttr(attrs, "CNTTXBLVAL"));
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const ownerRaw =
+      readAttr(attrs, "OWNERNME1") ?? readAttr(attrs, "OWNERNME2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "PRPRTYDSCRP");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const use =
+      readAttr(attrs, "CLASSDSCRP") ?? readAttr(attrs, "USEDSCRP");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "lancaster-ne-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Lancaster OWNERNME1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lancaster",
+        regionCode: "NE",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land $${land.toLocaleString()} · assessed $${marketUsd?.toLocaleString() ?? "—"} (Lancaster CNTASSDVAL). Sale $ not on extract.`
+                : "Lancaster County assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.lancaster.ne.gov/Assessor",
+        imapLabel: idStr
+          ? `Lancaster parcel ${idStr}`
+          : "Lancaster County Assessor",
+        method:
+          "SITEADDRESS then envelope/point on Lincoln/Lancaster TaxParcels FeatureServer (CNTASSDVAL). Sale $ not on extract.",
+        disclaimer:
+          "Lancaster County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Lancaster County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Lancaster County NE parcel request failed",
+    };
+  }
+}
+
+/** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
+const PENNINGTON_SD_PARCELS_URL =
+  "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
+const PENNINGTON_SD_OUT_FIELDS =
+  "PIN,TaxID,PropAddress,Civil,LegalDescription,ValueTotal,ValueLand,ValueNAStructure,ValueAgStructure,GranteeLastName,Grantee1stName,Grantee2ndName,GranteeInstBook,GranteeInstPage,Acres,LandUse";
+
+async function queryPenningtonSdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(PENNINGTON_SD_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PropAddress) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", PENNINGTON_SD_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ValueTotal DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "ValueTotal"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPenningtonSd(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Pennington County SD TaxParcels (ValueTotal)";
+  try {
+    const attrs =
+      (await queryPenningtonSdByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        PENNINGTON_SD_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: PENNINGTON_SD_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "ValueTotal DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PENNINGTON_SD_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Pennington County SD parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "TaxID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PropAddress");
+    const civil = readAttr(attrs, "Civil");
+    const situsParts = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      civil != null ? String(civil).replace(/\s+/g, " ").trim() : null,
+      "SD",
+    ].filter(Boolean);
+    const situs = situsParts.length ? situsParts.join(", ") : null;
+    const market = num(readAttr(attrs, "ValueTotal"));
+    const land = num(readAttr(attrs, "ValueLand"));
+    const na = num(readAttr(attrs, "ValueNAStructure"));
+    const ag = num(readAttr(attrs, "ValueAgStructure"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const last =
+      readAttr(attrs, "GranteeLastName") != null
+        ? String(readAttr(attrs, "GranteeLastName")).trim()
+        : "";
+    const first =
+      readAttr(attrs, "Grantee1stName") != null
+        ? String(readAttr(attrs, "Grantee1stName")).trim()
+        : "";
+    const second =
+      readAttr(attrs, "Grantee2ndName") != null
+        ? String(readAttr(attrs, "Grantee2ndName")).trim()
+        : "";
+    const ownerJoined = [first, second, last].filter(Boolean).join(" ").trim();
+    const owner =
+      ownerJoined.length >= 2
+        ? ownerJoined.replace(/\s+/g, " ")
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LegalDescription");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const book = readAttr(attrs, "GranteeInstBook");
+    const page = readAttr(attrs, "GranteeInstPage");
+    const acres = num(readAttr(attrs, "Acres"));
+    const use = readAttr(attrs, "LandUse");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "pennington-sd-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef:
+                book != null || page != null
+                  ? `Bk ${book ?? "—"} Pg ${page ?? "—"}`
+                  : null,
+              source: "Pennington Grantee*",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Pennington",
+        regionCode: "SD",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || na != null || ag != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · NA struct $${na?.toLocaleString() ?? "—"} · Ag struct $${ag?.toLocaleString() ?? "—"} (Pennington ValueTotal). Sale $ not on extract.`
+                : "Pennington County assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://property.pennco.org/",
+        imapLabel: idStr
+          ? `Pennington PIN ${idStr}`
+          : "Pennington County property search",
+        method:
+          "PropAddress then envelope/point on Rapid City/Pennington OpenData TaxParcels (ValueTotal). Sale $ not on extract.",
+        disclaimer:
+          "Pennington County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Pennington County Equalization.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Pennington County SD parcel request failed",
+    };
+  }
+}
+
+
 /** Whatcom County WA Public Tax Parcels — market + appraised_val_total. */
 const WHATCOM_WA_PARCELS_URL =
   "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
@@ -42190,6 +42722,28 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "KS") {
+    const johnsonKsHint =
+      county.includes("JOHNSON") ||
+      addr.includes("OVERLAND PARK") ||
+      addr.includes("OLATHE") ||
+      addr.includes("LENEXA") ||
+      addr.includes("GARDNER") ||
+      addr.includes("MERRIAM") ||
+      (addr.includes("MISSION") && addr.includes("KS")) ||
+      addr.includes("PRAIRIE VILLAGE") ||
+      addr.includes("LEAWOOD") ||
+      /\b6606[1-2]\b/.test(addr) ||
+      /\b6620[0-9]\b/.test(addr) ||
+      /\b6621[0-9]\b/.test(addr) ||
+      /\b6606[2]\b/.test(addr) ||
+      /\b6603[0]\b/.test(addr) ||
+      (input.lng >= -94.95 &&
+        input.lng <= -94.6 &&
+        input.lat >= 38.75 &&
+        input.lat <= 39.05);
+    if (johnsonKsHint) {
+      return lookupJohnsonKs(input.lat, input.lng, input.address);
+    }
     const rileyKsHint =
       county.includes("RILEY") ||
       addr.includes("MANHATTAN") ||
@@ -42247,10 +42801,42 @@ async function lookupParcelTaxAdapters(input: {
     if (sarpyNeHint) {
       return lookupSarpyNe(input.lat, input.lng, input.address);
     }
+    const lancasterNeHint =
+      county.includes("LANCASTER") ||
+      addr.includes("LINCOLN") ||
+      addr.includes("WAVERLY") ||
+      addr.includes("HICKMAN") ||
+      /\b6850[0-9]\b/.test(addr) ||
+      /\b6851[0-9]\b/.test(addr) ||
+      /\b6852[0-9]\b/.test(addr) ||
+      /\b6846[1]\b/.test(addr) ||
+      (input.lng >= -96.85 &&
+        input.lng <= -96.5 &&
+        input.lat >= 40.7 &&
+        input.lat <= 40.95);
+    if (lancasterNeHint) {
+      return lookupLancasterNe(input.lat, input.lng, input.address);
+    }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
 
   if (input.regionCode === "SD") {
+    const penningtonSdHint =
+      county.includes("PENNINGTON") ||
+      addr.includes("RAPID CITY") ||
+      addr.includes("BOX ELDER") ||
+      addr.includes("HILL CITY") ||
+      addr.includes("KEYSTONE") ||
+      /\b5770[1-3]\b/.test(addr) ||
+      /\b5771[89]\b/.test(addr) ||
+      /\b5774[5]\b/.test(addr) ||
+      (input.lng >= -103.4 &&
+        input.lng <= -103.05 &&
+        input.lat >= 43.95 &&
+        input.lat <= 44.2);
+    if (penningtonSdHint) {
+      return lookupPenningtonSd(input.lat, input.lng, input.address);
+    }
     return lookupMinnehahaSd(input.lat, input.lng, input.address);
   }
 
