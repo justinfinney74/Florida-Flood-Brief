@@ -76,6 +76,77 @@ export async function queryArcGisPoint<T extends Record<string, unknown>>(
   return null;
 }
 
+/**
+ * Small envelope intersect — preferred for large shared regional layers
+ * (e.g. FL_Parcels) where bare point queries often stall/timeout.
+ */
+export async function queryArcGisEnvelope<T extends Record<string, unknown>>(
+  url: string,
+  lat: number,
+  lng: number,
+  opts?: {
+    insecureTls?: boolean;
+    /** Degrees pad; default ~40m at mid-latitudes. */
+    padDeg?: number;
+    outFields?: string;
+    where?: string;
+    resultRecordCount?: number;
+    orderByFields?: string;
+    timeoutMs?: number;
+  },
+): Promise<T | null> {
+  const pad = opts?.padDeg ?? 0.0004;
+  const endpoint = new URL(url);
+  endpoint.searchParams.set(
+    "geometry",
+    JSON.stringify({
+      xmin: lng - pad,
+      ymin: lat - pad,
+      xmax: lng + pad,
+      ymax: lat + pad,
+      spatialReference: { wkid: 4326 },
+    }),
+  );
+  endpoint.searchParams.set("geometryType", "esriGeometryEnvelope");
+  endpoint.searchParams.set("inSR", "4326");
+  endpoint.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+  if (opts?.where) endpoint.searchParams.set("where", opts.where);
+  endpoint.searchParams.set("outFields", opts?.outFields ?? "*");
+  endpoint.searchParams.set("returnGeometry", "false");
+  endpoint.searchParams.set(
+    "resultRecordCount",
+    String(opts?.resultRecordCount ?? 5),
+  );
+  if (opts?.orderByFields) {
+    endpoint.searchParams.set("orderByFields", opts.orderByFields);
+  }
+  endpoint.searchParams.set("f", "json");
+
+  try {
+    if (opts?.timeoutMs != null) {
+      const res = await fetch(endpoint.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(opts.timeoutMs),
+      });
+      if (!res.ok) return null;
+      const json = (await res.json()) as {
+        error?: { message?: string };
+        features?: Array<{ attributes: T }>;
+      };
+      if (json.error?.message) return null;
+      return json.features?.[0]?.attributes ?? null;
+    }
+    const json = await fetchArcGisJson<{
+      error?: { message?: string };
+      features?: Array<{ attributes: T }>;
+    }>(endpoint.toString(), opts);
+    if (json.error?.message) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function readAttr(
   attrs: Record<string, unknown> | null | undefined,
   field: string | undefined,

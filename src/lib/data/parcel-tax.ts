@@ -1,4 +1,9 @@
-import { fetchArcGisJson, queryArcGisPoint, readAttr } from "./arcgis";
+import {
+  fetchArcGisJson,
+  queryArcGisEnvelope,
+  queryArcGisPoint,
+  readAttr,
+} from "./arcgis";
 import type { ParcelTaxRecord, ParcelTaxYear, SourceResult } from "../types";
 import {
   getCachedParcelTax,
@@ -325,9 +330,9 @@ async function lookupSarasota(
         imapUrl: hyperlink != null ? String(hyperlink) : null,
         imapLabel: "Sarasota County Property Appraiser parcel card",
         method:
-          "Sarasota ParcelHosted for JUST/ASSD/TXBL; merge FL_Parcels SALE_PRC1/2 + PropertySalesPublic_Scpao by ACCOUNT (point-first FL deepen).",
+          "Sarasota ParcelHosted for JUST/ASSD/TXBL; merge FL_Parcels SALE_PRC1/2 + PropertySalesPublic_Scpao by ACCOUNT (envelope-first FL deepen).",
         disclaimer:
-          "Public appraisal roll — not a tax bill. Annual tax due is set by the tax collector using millage and exemptions; amount not published on this GIS layer. Prior sales merged from ParcelHosted, FL_Parcels, and SCPA sales layer when published.",
+          "Public appraisal roll — not a tax bill. Annual tax due is set by the tax collector using millage and exemptions; amount not published on this GIS layer. Prior sales merged from ParcelHosted, FL_Parcels (envelope/attribute), and SCPA sales layer when published.",
         ownerName: owner,
         legalDescription:
           pickLegalDescription(attrs) ||
@@ -10886,6 +10891,189 @@ async function lookupCuyahoga(
   }
 }
 
+/** Stark County OH Auditor parcels — appraised/assessed + most-recent sale. */
+const STARK_OH_PARCELS_URL =
+  "https://scgisa.starkcountyohio.gov/arcgis/rest/services/Auditor/StarkCountyParcels/FeatureServer/0/query";
+
+function starkOhSaleDate(raw: unknown): string | null {
+  const n = num(raw);
+  if (n != null && n > Date.UTC(1950, 0, 1)) {
+    return new Date(n).toISOString().slice(0, 10);
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    const s = raw.trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  }
+  return null;
+}
+
+async function queryStarkOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const url = new URL(STARK_OH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITE_ADDRESS1) LIKE '${parts.num} %${stem}%' OR UPPER(SITE_ADDRESS) LIKE '%${parts.num} %${stem}%'`,
+  );
+  // Layer rejects some explicit outFields lists — use * then read needed keys.
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
+    const v =
+      num(readAttr(f.attributes, "APPRAISED_TOTAL_VALUE")) ??
+      num(readAttr(f.attributes, "ASSESSED_TOTAL_VALUE"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupStarkOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Stark County OH Auditor parcels (APPRAISED_TOTAL_VALUE)";
+  try {
+    const attrs =
+      (await queryStarkOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        STARK_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: "*",
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Stark County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "APPRAISED_TOTAL_VALUE"));
+    const assessed = num(readAttr(attrs, "ASSESSED_TOTAL_VALUE"));
+    const land = num(readAttr(attrs, "APPRAISED_LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "APPRAISED_BUILDING_VALUE"));
+    const taxBilled = num(readAttr(attrs, "TOTAL_BILLED"));
+    const sale = num(readAttr(attrs, "MOST_RECENT_SALE_PRICE"));
+    const saleDate = starkOhSaleDate(readAttr(attrs, "MOST_RECENT_SALE_DATE"));
+    const pin = readAttr(attrs, "PIN");
+    const site =
+      readAttr(attrs, "SITE_ADDRESS1") ?? readAttr(attrs, "SITE_ADDRESS");
+    const cityZip = readAttr(attrs, "SITE_ADDRESS3");
+    const owner = pickOwnerName(attrs);
+    const prevOwner = readAttr(attrs, "PREVIOUS_OWNER");
+    const legal = pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "ACRES"));
+    const landUse = readAttr(attrs, "LAND_USE_DESCRIPTION");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    const assessedUsd = assessed != null && assessed > 0 ? assessed : null;
+    const lastSale =
+      sale != null && sale > 1 ? Math.round(sale) : null;
+    const sales =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "stark-oh-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor:
+                prevOwner != null && String(prevOwner).trim()
+                  ? String(prevOwner).trim()
+                  : null,
+              grantee: owner,
+              deedRef: null,
+              source: "Stark MOST_RECENT_SALE_PRICE / DATE",
+            },
+          ]
+        : [];
+    const situs =
+      site != null
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            cityZip != null ? String(cityZip).replace(/\s+/g, " ").trim() : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Stark",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: assessedUsd ?? marketUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd ?? assessedUsd,
+        taxAmountUsd:
+          taxBilled != null && taxBilled > 0 ? Math.round(taxBilled) : null,
+        taxAmountEstimated: false,
+        valuationYear: num(readAttr(attrs, "TAXYR")),
+        history: [
+          {
+            year: num(readAttr(attrs, "TAXYR")),
+            assessedUsd: assessedUsd ?? marketUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd:
+              taxBilled != null && taxBilled > 0 ? Math.round(taxBilled) : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Stark appraised).`
+                : "Stark County Auditor appraised/assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.starkcountyohio.gov/auditor",
+        imapLabel: idStr ? `Stark PIN ${idStr}` : "Stark County Auditor",
+        method:
+          "SITE_ADDRESS1 then envelope on StarkCountyParcels FeatureServer (APPRAISED_TOTAL_VALUE + MOST_RECENT_SALE_*).",
+        disclaimer:
+          "Stark County Auditor appraised/assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Auditor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Stark County parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -12193,7 +12381,11 @@ const DUVAL_PARCELS_URL =
   "https://services1.arcgis.com/NbEF7l0gBsrypoec/arcgis/rest/services/Parcels/FeatureServer/0/query";
 const FDOR_SOUTH_PARCELS_URL =
   "https://services1.arcgis.com/nRHtyn3uE1kyzoYc/arcgis/rest/services/FDORCadastral_SouthDistrict/FeatureServer/0/query";
-/** Statewide FL parcel extract — point queries are fast; attribute filters often time out. */
+/**
+ * Statewide FL parcel extract.
+ * Point-in-polygon on this shared layer often stalls/timeouts; prefer small envelope
+ * intersects + explicit outFields + CountyName/PHY_ADDR1 attribute filters.
+ */
 const FL_PARCELS_URL =
   "https://services5.arcgis.com/GcvM6vDlR2gM4x31/arcgis/rest/services/FL_Parcels/FeatureServer/0/query";
 /** FL_Parcels schema uses PARCEL_ID (not PARCELNO) — requesting PARCELNO 400s the query. */
@@ -12317,23 +12509,47 @@ async function lookupFdorCadastralCounty(input: {
   imapLabel: string;
   countyName?: string | null;
   preferPoint?: boolean;
+  /** Prefer small envelope over point (default for FL_Parcels). */
+  preferEnvelope?: boolean;
   addressTimeoutMs?: number;
 }): Promise<SourceResult<ParcelTaxRecord>> {
   try {
+    const isFlParcels = input.queryUrl.includes("/FL_Parcels/");
     const byAddress = () =>
       queryFdorCadastralByAddress(input.queryUrl, input.address, input.coNo, {
         countyName: input.countyName ?? null,
         timeoutMs: input.addressTimeoutMs,
       }).catch(() => null);
+    const byEnvelope = () =>
+      queryArcGisEnvelope<Record<string, unknown>>(
+        input.queryUrl,
+        input.lat,
+        input.lng,
+        {
+          outFields: fdorOutFieldsForUrl(input.queryUrl),
+          where: input.countyName
+            ? `CountyName='${input.countyName.replace(/'/g, "''")}'`
+            : input.coNo != null
+              ? `CO_NO=${input.coNo}`
+              : undefined,
+          resultRecordCount: 5,
+          orderByFields: "JV DESC",
+          timeoutMs: input.addressTimeoutMs ?? 12000,
+        },
+      );
     const byPoint = () =>
       queryArcGisPoint<Record<string, unknown>>(
         input.queryUrl,
         input.lat,
         input.lng,
       );
-    const attrs = input.preferPoint
-      ? (await byPoint()) || (await byAddress())
-      : (await byAddress()) || (await byPoint());
+    // FL_Parcels / large regional layers: envelope → attribute → point (point often times out).
+    const preferEnvelope = input.preferEnvelope ?? isFlParcels;
+    const attrs = preferEnvelope
+      ? (await byEnvelope()) || (await byAddress()) || (await byPoint())
+      : input.preferPoint
+        ? (await byPoint()) || (await byAddress())
+        : (await byAddress()) || (await byPoint());
     if (!attrs) {
       return {
         status: "unavailable",
@@ -13067,14 +13283,74 @@ async function queryBrevardByAddress(
   return json.features?.[0]?.attributes ?? null;
 }
 
-/** Point-first FL_Parcels SALE_PRC1/2 deepen (attribute WHERE is flaky / slow). */
+/**
+ * FL_Parcels SALE_PRC1/2 deepen.
+ * Prefer small envelope (+ CountyName) then attribute WHERE; bare point often times out
+ * on this statewide shared layer.
+ */
 async function queryFlParcelsSalesByCounty(
   countyName: string,
   address: string,
   lat?: number,
   lng?: number,
 ): Promise<Record<string, unknown> | null> {
-  // Prefer spatial hit — attribute filters on this statewide layer often 400/timeout.
+  const countySafe = countyName.replace(/'/g, "''");
+  if (lat != null && lng != null) {
+    try {
+      const env = await queryArcGisEnvelope<Record<string, unknown>>(
+        FL_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: FL_PARCELS_OUT_FIELDS,
+          where: `CountyName='${countySafe}'`,
+          resultRecordCount: 5,
+          orderByFields: "JV DESC",
+          timeoutMs: 12000,
+        },
+      );
+      if (env) {
+        const name = readAttr(env, "CountyName");
+        if (
+          name != null &&
+          String(name).trim().toUpperCase() === countyName.toUpperCase()
+        ) {
+          return env;
+        }
+      }
+    } catch {
+      /* fall through */
+    }
+  }
+  const parts = parseStreetParts(address);
+  if (parts) {
+    const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+    const where = `CountyName='${countySafe}' AND UPPER(PHY_ADDR1) LIKE '${parts.num} %${stem}%'`;
+    const url = new URL(FL_PARCELS_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", FL_PARCELS_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "5");
+    url.searchParams.set("orderByFields", "JV DESC");
+    url.searchParams.set("f", "json");
+    try {
+      const res = await fetch(url.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{ attributes: Record<string, unknown> }>;
+          error?: unknown;
+        };
+        if (!json.error && json.features?.[0]?.attributes) {
+          return json.features[0].attributes;
+        }
+      }
+    } catch {
+      /* fall through to point last */
+    }
+  }
   if (lat != null && lng != null) {
     try {
       const pt = await queryArcGisPoint<Record<string, unknown>>(
@@ -13090,35 +13366,10 @@ async function queryFlParcelsSalesByCounty(
         return pt;
       }
     } catch {
-      /* fall through to address */
+      return null;
     }
   }
-  const parts = parseStreetParts(address);
-  if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `CountyName='${countyName.replace(/'/g, "''")}' AND UPPER(PHY_ADDR1) LIKE '${parts.num} %${stem}%'`;
-  const url = new URL(FL_PARCELS_URL);
-  url.searchParams.set("where", where);
-  url.searchParams.set("outFields", FL_PARCELS_OUT_FIELDS);
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "5");
-  url.searchParams.set("orderByFields", "JV DESC");
-  url.searchParams.set("f", "json");
-  try {
-    const res = await fetch(url.toString(), {
-      next: { revalidate: 86400 },
-      signal: AbortSignal.timeout(12000),
-    });
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      features?: Array<{ attributes: Record<string, unknown> }>;
-      error?: unknown;
-    };
-    if (json.error) return null;
-    return json.features?.[0]?.attributes ?? null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 async function queryBrevardFlParcelsSales(
@@ -15956,7 +16207,7 @@ async function lookupSeminoleFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  // FL_Parcels attribute filters often time out; prefer point then short address try.
+  // FL_Parcels: envelope + CountyName/PHY_ADDR1 first; bare point often times out.
   return lookupFdorCadastralCounty({
     lat,
     lng,
@@ -15967,7 +16218,7 @@ async function lookupSeminoleFl(
     countyName: "Seminole",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Seminole County via FL_Parcels public extract (point-first)",
+    source: "Seminole County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.scpafl.org/",
     imapLabel: "Seminole County Property Appraiser",
   });
@@ -15988,7 +16239,7 @@ async function lookupOsceolaFl(
     countyName: "Osceola",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Osceola County via FL_Parcels public extract (point-first)",
+    source: "Osceola County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.property-appraiser.org/osceola/",
     imapLabel: "Osceola County Property Appraiser",
   });
@@ -16010,7 +16261,7 @@ async function lookupEscambiaFl(
     countyName: "Escambia",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Escambia County via FL_Parcels public extract (point-first)",
+    source: "Escambia County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.escpa.org/",
     imapLabel: "Escambia County Property Appraiser",
   });
@@ -16031,7 +16282,7 @@ async function lookupStLucieFl(
     countyName: "Saint Lucie",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "St. Lucie County via FL_Parcels public extract (point-first)",
+    source: "St. Lucie County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.paslc.org/",
     imapLabel: "St. Lucie County Property Appraiser",
   });
@@ -16052,7 +16303,7 @@ async function lookupMartinFl(
     countyName: "Martin",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Martin County via FL_Parcels public extract (point-first)",
+    source: "Martin County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.pa.martin.fl.us/",
     imapLabel: "Martin County Property Appraiser",
   });
@@ -16073,7 +16324,7 @@ async function lookupSantaRosaFl(
     countyName: "Santa Rosa",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Santa Rosa County via FL_Parcels public extract (point-first)",
+    source: "Santa Rosa County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.srcpa.org/",
     imapLabel: "Santa Rosa County Property Appraiser",
   });
@@ -16094,7 +16345,7 @@ async function lookupStJohnsFl(
     countyName: "Saint Johns",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "St. Johns County via FL_Parcels public extract (point-first)",
+    source: "St. Johns County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.sjcpa.us/",
     imapLabel: "St. Johns County Property Appraiser",
   });
@@ -16115,7 +16366,7 @@ async function lookupIndianRiverFl(
     countyName: "Indian River",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Indian River County via FL_Parcels public extract (point-first)",
+    source: "Indian River County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.ircpa.org/",
     imapLabel: "Indian River County Property Appraiser",
   });
@@ -16137,7 +16388,7 @@ async function lookupClayFl(
     countyName: "Clay",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Clay County via FL_Parcels public extract (point-first)",
+    source: "Clay County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.ccpao.com/",
     imapLabel: "Clay County Property Appraiser",
   });
@@ -16159,7 +16410,7 @@ async function lookupOkaloosaFl(
     countyName: "Okaloosa",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Okaloosa County via FL_Parcels public extract (point-first)",
+    source: "Okaloosa County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.okaloosapa.com/",
     imapLabel: "Okaloosa County Property Appraiser",
   });
@@ -16181,7 +16432,7 @@ async function lookupWaltonFl(
     countyName: "Walton",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Walton County via FL_Parcels public extract (point-first)",
+    source: "Walton County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.waltonpa.com/",
     imapLabel: "Walton County Property Appraiser",
   });
@@ -16203,7 +16454,7 @@ async function lookupCitrusFl(
     countyName: "Citrus",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Citrus County via FL_Parcels public extract (point-first)",
+    source: "Citrus County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.citruspa.org/",
     imapLabel: "Citrus County Property Appraiser",
   });
@@ -16225,7 +16476,7 @@ async function lookupHernandoFl(
     countyName: "Hernando",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Hernando County via FL_Parcels public extract (point-first)",
+    source: "Hernando County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.hernandocounty.us/departments/departments-f-m/property-appraiser",
     imapLabel: "Hernando County Property Appraiser",
   });
@@ -16247,7 +16498,7 @@ async function lookupSumterFl(
     countyName: "Sumter",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Sumter County via FL_Parcels public extract (point-first)",
+    source: "Sumter County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.sumterpa.com/",
     imapLabel: "Sumter County Property Appraiser",
   });
@@ -16269,7 +16520,7 @@ async function lookupHighlandsFl(
     countyName: "Highlands",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Highlands County via FL_Parcels public extract (point-first)",
+    source: "Highlands County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.hcpao.org/",
     imapLabel: "Highlands County Property Appraiser",
   });
@@ -16291,7 +16542,7 @@ async function lookupJacksonFl(
     countyName: "Jackson",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Jackson County via FL_Parcels public extract (point-first)",
+    source: "Jackson County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.jacksonpa.com/",
     imapLabel: "Jackson County Property Appraiser",
   });
@@ -16313,7 +16564,7 @@ async function lookupPutnamFl(
     countyName: "Putnam",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Putnam County via FL_Parcels public extract (point-first)",
+    source: "Putnam County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.putnam-fl.com/appraiser/",
     imapLabel: "Putnam County Property Appraiser",
   });
@@ -16335,7 +16586,7 @@ async function lookupColumbiaFl(
     countyName: "Columbia",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Columbia County via FL_Parcels public extract (point-first)",
+    source: "Columbia County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.columbiapa.com/",
     imapLabel: "Columbia County Property Appraiser",
   });
@@ -16357,7 +16608,7 @@ async function lookupLevyFl(
     countyName: "Levy",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Levy County via FL_Parcels public extract (point-first)",
+    source: "Levy County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.levyappraiser.com/",
     imapLabel: "Levy County Property Appraiser",
   });
@@ -16379,7 +16630,7 @@ async function lookupBakerFl(
     countyName: "Baker",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Baker County via FL_Parcels public extract (point-first)",
+    source: "Baker County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.bakerpa.com/",
     imapLabel: "Baker County Property Appraiser",
   });
@@ -16401,7 +16652,7 @@ async function lookupBradfordFl(
     countyName: "Bradford",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Bradford County via FL_Parcels public extract (point-first)",
+    source: "Bradford County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.bradfordappraiser.com/",
     imapLabel: "Bradford County Property Appraiser",
   });
@@ -16423,7 +16674,7 @@ async function lookupCalhounFl(
     countyName: "Calhoun",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Calhoun County via FL_Parcels public extract (point-first)",
+    source: "Calhoun County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.calhounpa.com/",
     imapLabel: "Calhoun County Property Appraiser",
   });
@@ -16445,7 +16696,7 @@ async function lookupDeSotoFl(
     countyName: "DeSoto",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "DeSoto County via FL_Parcels public extract (point-first)",
+    source: "DeSoto County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.desotopa.com/",
     imapLabel: "DeSoto County Property Appraiser",
   });
@@ -16467,7 +16718,7 @@ async function lookupDixieFl(
     countyName: "Dixie",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Dixie County via FL_Parcels public extract (point-first)",
+    source: "Dixie County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.dixiepa.com/",
     imapLabel: "Dixie County Property Appraiser",
   });
@@ -16489,7 +16740,7 @@ async function lookupFranklinFl(
     countyName: "Franklin",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Franklin County via FL_Parcels public extract (point-first)",
+    source: "Franklin County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.franklinpa.com/",
     imapLabel: "Franklin County Property Appraiser",
   });
@@ -16511,7 +16762,7 @@ async function lookupGadsdenFl(
     countyName: "Gadsden",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Gadsden County via FL_Parcels public extract (point-first)",
+    source: "Gadsden County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.gadsdenpa.com/",
     imapLabel: "Gadsden County Property Appraiser",
   });
@@ -16533,7 +16784,7 @@ async function lookupGilchristFl(
     countyName: "Gilchrist",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Gilchrist County via FL_Parcels public extract (point-first)",
+    source: "Gilchrist County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.gilchristpa.com/",
     imapLabel: "Gilchrist County Property Appraiser",
   });
@@ -16555,7 +16806,7 @@ async function lookupGladesFl(
     countyName: "Glades",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Glades County via FL_Parcels public extract (point-first)",
+    source: "Glades County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.gladespa.com/",
     imapLabel: "Glades County Property Appraiser",
   });
@@ -16577,7 +16828,7 @@ async function lookupGulfFl(
     countyName: "Gulf",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Gulf County via FL_Parcels public extract (point-first)",
+    source: "Gulf County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.gulfpa.com/",
     imapLabel: "Gulf County Property Appraiser",
   });
@@ -16599,7 +16850,7 @@ async function lookupHamiltonFl(
     countyName: "Hamilton",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Hamilton County via FL_Parcels public extract (point-first)",
+    source: "Hamilton County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.hamiltonpa.com/",
     imapLabel: "Hamilton County Property Appraiser",
   });
@@ -16621,7 +16872,7 @@ async function lookupHardeeFl(
     countyName: "Hardee",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Hardee County via FL_Parcels public extract (point-first)",
+    source: "Hardee County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.hardeepa.com/",
     imapLabel: "Hardee County Property Appraiser",
   });
@@ -16643,7 +16894,7 @@ async function lookupHendryFl(
     countyName: "Hendry",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Hendry County via FL_Parcels public extract (point-first)",
+    source: "Hendry County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.hendrypa.com/",
     imapLabel: "Hendry County Property Appraiser",
   });
@@ -16665,7 +16916,7 @@ async function lookupHolmesFl(
     countyName: "Holmes",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Holmes County via FL_Parcels public extract (point-first)",
+    source: "Holmes County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.holmespa.com/",
     imapLabel: "Holmes County Property Appraiser",
   });
@@ -16687,7 +16938,7 @@ async function lookupJeffersonFl(
     countyName: "Jefferson",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Jefferson County via FL_Parcels public extract (point-first)",
+    source: "Jefferson County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.jeffersonpa.com/",
     imapLabel: "Jefferson County Property Appraiser",
   });
@@ -16709,7 +16960,7 @@ async function lookupLafayetteFl(
     countyName: "Lafayette",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Lafayette County via FL_Parcels public extract (point-first)",
+    source: "Lafayette County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.lafayettepa.com/",
     imapLabel: "Lafayette County Property Appraiser",
   });
@@ -16731,7 +16982,7 @@ async function lookupLibertyFl(
     countyName: "Liberty",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Liberty County via FL_Parcels public extract (point-first)",
+    source: "Liberty County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.libertypa.com/",
     imapLabel: "Liberty County Property Appraiser",
   });
@@ -16753,7 +17004,7 @@ async function lookupMadisonFl(
     countyName: "Madison",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Madison County via FL_Parcels public extract (point-first)",
+    source: "Madison County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.madisonpa.com/",
     imapLabel: "Madison County Property Appraiser",
   });
@@ -16775,7 +17026,7 @@ async function lookupMonroeFl(
     countyName: "Monroe",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Monroe County via FL_Parcels public extract (point-first)",
+    source: "Monroe County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.mcpafl.org/",
     imapLabel: "Monroe County Property Appraiser",
   });
@@ -16797,7 +17048,7 @@ async function lookupOkeechobeeFl(
     countyName: "Okeechobee",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Okeechobee County via FL_Parcels public extract (point-first)",
+    source: "Okeechobee County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.okeechobeepa.com/",
     imapLabel: "Okeechobee County Property Appraiser",
   });
@@ -16819,7 +17070,7 @@ async function lookupSuwanneeFl(
     countyName: "Suwannee",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Suwannee County via FL_Parcels public extract (point-first)",
+    source: "Suwannee County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.suwanneepa.com/",
     imapLabel: "Suwannee County Property Appraiser",
   });
@@ -16841,7 +17092,7 @@ async function lookupTaylorFl(
     countyName: "Taylor",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Taylor County via FL_Parcels public extract (point-first)",
+    source: "Taylor County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.taylorpa.com/",
     imapLabel: "Taylor County Property Appraiser",
   });
@@ -16863,7 +17114,7 @@ async function lookupUnionFl(
     countyName: "Union",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Union County via FL_Parcels public extract (point-first)",
+    source: "Union County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.unionpa.com/",
     imapLabel: "Union County Property Appraiser",
   });
@@ -16885,7 +17136,7 @@ async function lookupWakullaFl(
     countyName: "Wakulla",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Wakulla County via FL_Parcels public extract (point-first)",
+    source: "Wakulla County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.wakullapa.com/",
     imapLabel: "Wakulla County Property Appraiser",
   });
@@ -16907,7 +17158,7 @@ async function lookupWashingtonFl(
     countyName: "Washington",
     preferPoint: true,
     addressTimeoutMs: 8000,
-    source: "Washington County via FL_Parcels public extract (point-first)",
+    source: "Washington County via FL_Parcels public extract (envelope-first)",
     imapUrl: "https://www.washingtonpa.com/",
     imapLabel: "Washington County Property Appraiser",
   });
@@ -23602,6 +23853,189 @@ async function lookupSfAssessor(
   }
 }
 
+/** Sonoma County CA Parcels Public — Prop 13 values + sale slots. */
+const SONOMA_CA_PARCELS_URL =
+  "https://services1.arcgis.com/P5Mv5GY5S66M8Z1Q/arcgis/rest/services/Parcels_Public/FeatureServer/0/query";
+const SONOMA_CA_OUT_FIELDS =
+  "APN,SitusFormatted1,SitusFormatted2,SitusStreetNo,SitusStreetName,SitusStreetType,SitusCity,Value601RollYear,Value601Land,Value601Structure,Value601NetValue,SaleRecordingDate,SaleDocNum,SaleSalesPrice,SalePriorRecordingDate,SalePriorDocNum,SalePriorSalesPrice,LandSizeAcres";
+
+function sonomaCaDate(raw: unknown): string | null {
+  const n = num(raw);
+  if (n != null && n > Date.UTC(1950, 0, 1)) {
+    return new Date(n).toISOString().slice(0, 10);
+  }
+  return null;
+}
+
+async function querySonomaCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const url = new URL(SONOMA_CA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `SitusStreetNo=${Number(parts.num)} AND UPPER(SitusStreetName) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", SONOMA_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Value601NetValue DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "Value601NetValue"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupSonomaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Sonoma County CA Parcels Public (Value601NetValue)";
+  try {
+    const attrs =
+      (await querySonomaCaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SONOMA_CA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SONOMA_CA_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "Value601NetValue DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Sonoma County parcel matched this address/point.",
+      };
+    }
+    const net = num(readAttr(attrs, "Value601NetValue"));
+    const land = num(readAttr(attrs, "Value601Land"));
+    const structure = num(readAttr(attrs, "Value601Structure"));
+    const rollYear = num(readAttr(attrs, "Value601RollYear"));
+    const sale = num(readAttr(attrs, "SaleSalesPrice"));
+    const saleDate = sonomaCaDate(readAttr(attrs, "SaleRecordingDate"));
+    const priorSale = num(readAttr(attrs, "SalePriorSalesPrice"));
+    const priorDate = sonomaCaDate(readAttr(attrs, "SalePriorRecordingDate"));
+    const doc = readAttr(attrs, "SaleDocNum");
+    const priorDoc = readAttr(attrs, "SalePriorDocNum");
+    const apn = readAttr(attrs, "APN");
+    const situs =
+      readAttr(attrs, "SitusFormatted1") ??
+      [
+        readAttr(attrs, "SitusStreetNo"),
+        readAttr(attrs, "SitusStreetName"),
+        readAttr(attrs, "SitusStreetType"),
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .join(" ");
+    const city = readAttr(attrs, "SitusCity");
+    const acres = num(readAttr(attrs, "LandSizeAcres"));
+    const idStr = apn != null ? String(apn).trim() : null;
+    const marketUsd = net != null && net > 0 ? net : null;
+    const sales: ParcelTransferRow[] = [];
+    if ((sale != null && sale > 1) || saleDate) {
+      sales.push({
+        id: "sonoma-sale-1",
+        dateLabel: saleDate,
+        amountUsd: sale != null && sale > 1 ? Math.round(sale) : null,
+        grantor: null,
+        grantee: null,
+        deedRef: doc != null ? String(doc) : null,
+        source: "Sonoma SaleSalesPrice / SaleRecordingDate",
+      });
+    }
+    if ((priorSale != null && priorSale > 1) || priorDate) {
+      sales.push({
+        id: "sonoma-sale-2",
+        dateLabel: priorDate,
+        amountUsd:
+          priorSale != null && priorSale > 1 ? Math.round(priorSale) : null,
+        grantor: null,
+        grantee: null,
+        deedRef: priorDoc != null ? String(priorDoc) : null,
+        source: "Sonoma SalePriorSalesPrice / SalePriorRecordingDate",
+      });
+    }
+    const latest = sales[0] ?? null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Sonoma",
+        regionCode: "CA",
+        parcelId: idStr,
+        situsAddress:
+          situs != null
+            ? `${String(situs).replace(/\s+/g, " ").trim()}${city != null ? `, ${String(city).trim()}` : ""}, CA`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: rollYear != null && rollYear > 1990 ? rollYear : null,
+        history: [
+          {
+            year: rollYear != null && rollYear > 1990 ? rollYear : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || structure != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${structure?.toLocaleString() ?? "—"} (Sonoma Value601).`
+                : "Sonoma County Value601 net — educational Prop 13 assessed value, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: latest?.amountUsd ?? null,
+        lastSaleDate: latest?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://sonomacounty.ca.gov/administrative-support-and-fiscal-services/assessor",
+        imapLabel: idStr ? `Sonoma APN ${idStr}` : "Sonoma County Assessor",
+        method:
+          "SitusStreetNo/Name then envelope on Sonoma Parcels_Public (Value601NetValue + SaleSalesPrice / prior sale slots).",
+        disclaimer:
+          "Sonoma County assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the County Assessor.",
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Sonoma County parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -26517,6 +26951,8 @@ async function lookupShawneeKs(
 
 const DOUGLAS_NE_PARCELS_URL =
   "https://dcgis.org/server/rest/services/vector/SmartGov_Parcels/MapServer/0/query";
+const DOUGLAS_NE_OUT_FIELDS =
+  "PIN,PROPERTY_A,OWNER_NAME,OWNER,LEGAL1,LEGAL2,LEGAL3,LEGAL4,LAND_VALUE,IMPROVEMEN,TOTAL_VALU,CLASS,BLDG_DESC,DCAACCTYPE,BLDG_YRBLT,BLDG_SF,ACRES";
 
 async function queryDouglasNeByAddress(
   address: string,
@@ -26534,10 +26970,7 @@ async function queryDouglasNeByAddress(
     "where",
     `TOTAL_VALU > 0 AND (UPPER(PROPERTY_A) LIKE '${safe}%' OR UPPER(PROPERTY_A) LIKE '%${safe}%')`,
   );
-  url.searchParams.set(
-    "outFields",
-    "PIN,PROPERTY_A,LAND_VALUE,IMPROVEMEN,TOTAL_VALU,CLASS,BLDG_DESC,DCAACCTYPE",
-  );
+  url.searchParams.set("outFields", DOUGLAS_NE_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
   url.searchParams.set("orderByFields", "TOTAL_VALU DESC");
@@ -26565,6 +26998,18 @@ async function lookupDouglasNe(
   try {
     const attrs =
       (await queryDouglasNeByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DOUGLAS_NE_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: DOUGLAS_NE_OUT_FIELDS,
+          where: "TOTAL_VALU > 0",
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_VALU DESC",
+          timeoutMs: 12000,
+        },
+      )) ||
       (await queryArcGisPoint<Record<string, unknown>>(DOUGLAS_NE_PARCELS_URL, lat, lng));
     if (!attrs) {
       return {
@@ -26580,6 +27025,30 @@ async function lookupDouglasNe(
     const site = readAttr(attrs, "PROPERTY_A");
     const idStr = pid != null ? String(pid).trim() : null;
     const marketUsd = market != null && market > 0 ? market : null;
+    // Prefer OWNER_NAME (clean) over OWNER (often LAST*FIRST markup).
+    const ownerNameRaw = readAttr(attrs, "OWNER_NAME");
+    const owner =
+      ownerNameRaw != null && String(ownerNameRaw).trim().length >= 2
+        ? String(ownerNameRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legal = pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "ACRES"));
+    const yearBuilt = num(readAttr(attrs, "BLDG_YRBLT"));
+    const living = num(readAttr(attrs, "BLDG_SF"));
+    const ownershipHistory =
+      owner != null
+        ? [
+            {
+              id: "douglas-ne-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Douglas SmartGov OWNER_NAME",
+            },
+          ]
+        : [];
     return {
       status: "ok",
       source,
@@ -26607,7 +27076,7 @@ async function lookupDouglasNe(
                 : "Douglas County total value — educational, not a listing price.",
           },
         ],
-        acres: null,
+        acres: acres != null && acres > 0 ? acres : null,
         landUse: (() => {
           const bldg = readAttr(attrs, "BLDG_DESC");
           if (bldg != null && String(bldg).trim()) return String(bldg).trim();
@@ -26618,8 +27087,10 @@ async function lookupDouglasNe(
             ? `Class ${String(cls).trim()}`
             : null;
         })(),
-        yearBuilt: null,
-        livingAreaSqft: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
         lastSalePriceUsd: null,
         lastSaleDate: null,
         deedBook: null,
@@ -26627,11 +27098,13 @@ async function lookupDouglasNe(
         imapUrl: "https://www.douglascountyassessor.org/",
         imapLabel: idStr ? `Douglas PIN ${idStr}` : "Douglas County Assessor",
         method:
-          "Address (PROPERTY_A) then point query on SmartGov_Parcels MapServer (TOTAL_VALU + CLASS/BLDG_DESC).",
+          "Address (PROPERTY_A) then envelope/point on SmartGov_Parcels MapServer (TOTAL_VALU + OWNER_NAME/LEGAL/BLDG_*).",
         disclaimer:
-          "Douglas TOTAL_VALU is for tax assessment — not a listing price or appraisal quote. Confirm with the Douglas County Assessor.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+          "Douglas TOTAL_VALU is for tax assessment — not a listing price or appraisal quote. Sale consideration is not published on this SmartGov extract — confirm with the Douglas County Assessor / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: [],
       },
     };
   } catch (e) {
@@ -30122,7 +30595,7 @@ async function lookupBostonMa(
 const NJ_MODIV_PARCELS_URL =
   "https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/arcgis/rest/services/Parcels_Composite_NJ_WM/FeatureServer/0/query";
 const NJ_MODIV_OUT_FIELDS =
-  "PAMS_PIN,PROP_LOC,ST_ADDRESS,MUN_NAME,COUNTY,LAND_VAL,IMPRVT_VAL,NET_VALUE,LAST_YR_TX,ZIP_CODE,PROP_CLASS,CALC_ACRE";
+  "PAMS_PIN,PROP_LOC,ST_ADDRESS,MUN_NAME,COUNTY,OWNER_NAME,LAND_VAL,IMPRVT_VAL,NET_VALUE,LAST_YR_TX,ZIP_CODE,PROP_CLASS,CALC_ACRE,SALE_PRICE,SALES_CODE";
 
 async function queryNjModivByAddress(
   address: string,
@@ -30202,7 +30675,29 @@ async function lookupNjModiv(
     const zip = readAttr(attrs, "ZIP_CODE");
     const acres = num(readAttr(attrs, "CALC_ACRE"));
     const use = readAttr(attrs, "PROP_CLASS");
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const salesCode = readAttr(attrs, "SALES_CODE");
+    const owner = pickOwnerName(attrs);
     const idStr = pin != null ? String(pin).trim() : null;
+    const lastSalePrice =
+      sale != null && sale > 1 ? Math.round(sale) : null;
+    const sales =
+      lastSalePrice != null || owner != null
+        ? [
+            {
+              id: "nj-modiv-sale",
+              dateLabel: null,
+              amountUsd: lastSalePrice,
+              grantor: null,
+              grantee: owner,
+              deedRef:
+                salesCode != null && String(salesCode).trim()
+                  ? `Sales code ${String(salesCode).trim()}`
+                  : null,
+              source: "NJ MOD-IV SALE_PRICE / OWNER_NAME",
+            },
+          ]
+        : [];
     const situs =
       site != null
         ? [
@@ -30246,18 +30741,20 @@ async function lookupNjModiv(
         landUse: use != null ? String(use) : null,
         yearBuilt: null,
         livingAreaSqft: null,
-        lastSalePriceUsd: null,
+        lastSalePriceUsd: lastSalePrice,
         lastSaleDate: null,
         deedBook: null,
         deedPage: null,
         imapUrl: "https://www.state.nj.us/treasury/taxation/lpt/lpt-property-tax.shtml",
         imapLabel: idStr ? `NJ MOD-IV PIN ${idStr}` : "NJ Division of Taxation MOD-IV",
         method:
-          "Address (PROP_LOC) then point query on NJ GIN Parcels_Composite_NJ_WM MOD-IV (LAND_VAL / IMPRVT_VAL / NET_VALUE).",
+          "Address (PROP_LOC) then point query on NJ GIN Parcels_Composite_NJ_WM MOD-IV (NET_VALUE + OWNER_NAME + SALE_PRICE).",
         disclaimer:
-          "NJ MOD-IV net values are for local property tax purposes — not a listing price or appraisal. Confirm with the municipal assessor.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+          "NJ MOD-IV net values and sale prices are for local property tax purposes — not a listing price or appraisal. Confirm with the municipal assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSalePrice != null ? sales : [],
       },
     };
   } catch (e) {
@@ -31388,6 +31885,33 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 37.84));
   if (sfHint) {
     return lookupSfAssessor(input.lat, input.lng, input.address);
+  }
+
+  const sonomaCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("SONOMA") ||
+      addr.includes("SANTA ROSA") ||
+      addr.includes("PETALUMA") ||
+      addr.includes("ROHNERT PARK") ||
+      addr.includes("SEBASTOPOL") ||
+      addr.includes("SONOMA") ||
+      addr.includes("HEALDSBURG") ||
+      addr.includes("WINDSOR") ||
+      addr.includes("CLOVERDALE") ||
+      /\b9540[1-9]\b/.test(addr) ||
+      /\b9541[0-9]\b/.test(addr) ||
+      /\b9542[0-9]\b/.test(addr) ||
+      /\b9543[0-9]\b/.test(addr) ||
+      /\b9544[0-8]\b/.test(addr) ||
+      /\b9545[2]\b/.test(addr) ||
+      /\b9547[26]\b/.test(addr) ||
+      /\b9549[2]\b/.test(addr) ||
+      (input.lng >= -123.55 &&
+        input.lng <= -122.35 &&
+        input.lat >= 38.1 &&
+        input.lat <= 38.85));
+  if (sonomaCaHint) {
+    return lookupSonomaCa(input.lat, input.lng, input.address);
   }
 
   const laCountyHint =
@@ -35586,6 +36110,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.2));
   if (franklinHint) {
     return lookupFranklinOh(input.lat, input.lng, input.address);
+  }
+
+  // Stark (Canton/Massillon/Alliance) before Cuyahoga — NE Ohio
+  const starkOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("STARK") ||
+      addr.includes("CANTON") ||
+      addr.includes("MASSILLON") ||
+      addr.includes("ALLIANCE") ||
+      addr.includes("NORTH CANTON") ||
+      addr.includes("LOUISVILLE") ||
+      /\b4470[0-9]\b/.test(addr) ||
+      /\b4464[6]\b/.test(addr) ||
+      /\b4460[1]\b/.test(addr) ||
+      /\b4464[1]\b/.test(addr) ||
+      (input.lng >= -81.65 &&
+        input.lng <= -81.05 &&
+        input.lat >= 40.7 &&
+        input.lat <= 41.05));
+  if (starkOhHint) {
+    return lookupStarkOh(input.lat, input.lng, input.address);
   }
 
   // Wave A Midwest flagship — Cuyahoga (Cleveland) public Fiscal Officer fabric

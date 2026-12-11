@@ -3269,3 +3269,25 @@ No formula change.
 
 ### Data-sourcing methods
 - Orleans NOLA LandBaseServices TaxParcel — SITEADDRESS + OWNERNME1 + LNDVALUE/CNTASSDVAL (outFields `*`; sale amounts not published).
+
+## 2026-12-11 — Market-layer nationwide hunt: FL envelope + Stark/Sonoma/NJ/Douglas deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/arcgis.ts` | New `queryArcGisEnvelope` helper for large shared regional layers |
+| `src/lib/data/parcel-tax.ts` | FL_Parcels query order flipped to envelope → attribute → point; `lookupFdorCadastralCounty` prefers envelope for FL_Parcels; `queryFlParcelsSalesByCounty` same; `lookupStarkOh` + routing; `lookupSonomaCa` + routing; NJ MOD-IV `OWNER_NAME`/`SALE_PRICE` deepen; Douglas NE OWNER/LEGAL/BLDG/ACRES deepen without breaking Omaha routing |
+
+### Data-sourcing methods
+- **FL_Parcels** (`services5.arcgis.com/.../FL_Parcels`) — bare point queries often time out on this statewide extract; prefer small 4326 envelope + `CountyName`/`PHY_ADDR1` + explicit `outFields` (`JV`/`SALE_PRC1/2`/`OWN_NAME`).
+- **Stark County OH Auditor** `StarkCountyParcels` FeatureServer — `APPRAISED_TOTAL_VALUE` / `ASSESSED_TOTAL_VALUE` + `MOST_RECENT_SALE_PRICE`/`DATE` + `OWNER`/`PREVIOUS_OWNER`/`LEGAL_DESCRIPTION` (address `SITE_ADDRESS1`, spatial fallback envelope; explicit outFields lists often 400 → use `*`).
+- **Sonoma County CA** `Parcels_Public` FeatureServer — `Value601NetValue` + `SaleSalesPrice`/`SaleRecordingDate` + prior sale slots.
+- **NJ GIN MOD-IV** `Parcels_Composite_NJ_WM` — already live; deepen `OWNER_NAME` + `SALE_PRICE`/`SALES_CODE` into ownership/prior-sale history.
+- **Douglas County NE** SmartGov MapServer — expand outFields for `OWNER_NAME`/`LEGAL*`/`BLDG_YRBLT`/`BLDG_SF`/`ACRES`; address-first then envelope; sale consideration still not on extract.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance figures remain educational estimates.
+- Douglas Omaha NE routing (`regionCode === "NE"`) preserved; deepen is additive only.
