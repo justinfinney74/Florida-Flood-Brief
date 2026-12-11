@@ -13793,6 +13793,195 @@ async function lookupDelawareOh(
   }
 }
 
+/** Whatcom County WA Public Tax Parcels — market + appraised_val_total. */
+const WHATCOM_WA_PARCELS_URL =
+  "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
+const WHATCOM_WA_OUT_FIELDS =
+  "prop_id,geo_id,situs_num,situs_street_prefix,situs_street,situs_unit,situs_city,situs_state,title_owner_name,tax_payer_name,market,market_land_val,market_improvement_val,appraised_val_total,taxable_val_total,legal_description,yr_blt,sqft_la,legal_acreage,Hyperlink,property_use_description";
+
+async function queryWhatcomWaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WHATCOM_WA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `situs_num='${parts.num}' AND UPPER(situs_street) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", WHATCOM_WA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "market DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
+    const v =
+      num(readAttr(f.attributes, "market")) ??
+      num(readAttr(f.attributes, "appraised_val_total"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupWhatcomWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Whatcom County WA Public Tax Parcels (market)";
+  try {
+    const attrs =
+      (await queryWhatcomWaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WHATCOM_WA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WHATCOM_WA_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "market DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Whatcom County parcel matched this address/point.",
+      };
+    }
+    const market =
+      num(readAttr(attrs, "market")) ??
+      num(readAttr(attrs, "appraised_val_total"));
+    const land = num(readAttr(attrs, "market_land_val"));
+    const bldg = num(readAttr(attrs, "market_improvement_val"));
+    const taxable = num(readAttr(attrs, "taxable_val_total"));
+    const ownerRaw =
+      readAttr(attrs, "title_owner_name") ?? readAttr(attrs, "tax_payer_name");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "legal_description");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const yearBuilt = num(readAttr(attrs, "yr_blt"));
+    const living = num(readAttr(attrs, "sqft_la"));
+    const acres = num(readAttr(attrs, "legal_acreage"));
+    const use = readAttr(attrs, "property_use_description");
+    const pin =
+      readAttr(attrs, "geo_id") ?? readAttr(attrs, "prop_id");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const house = readAttr(attrs, "situs_num");
+    const prefix = readAttr(attrs, "situs_street_prefix");
+    const street = readAttr(attrs, "situs_street");
+    const city = readAttr(attrs, "situs_city");
+    const hyperlink = readAttr(attrs, "Hyperlink");
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "whatcom-wa-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Whatcom title_owner_name",
+            },
+          ]
+        : [];
+    const situs = [
+      [house, prefix, street]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).replace(/\s+/g, " ").trim())
+        .join(" "),
+      city != null ? String(city).trim() : null,
+      "WA",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Whatcom",
+        regionCode: "WA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${bldg?.toLocaleString() ?? "—"} (Whatcom market).`
+                : "Whatcom County market values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          hyperlink != null
+            ? String(hyperlink)
+            : "https://property.whatcomcounty.us/propertyaccess/",
+        imapLabel: idStr ? `Whatcom prop ${idStr}` : "Whatcom County Assessor",
+        method:
+          "situs_num+situs_street then envelope on WhatcomCo_Property Public Tax Parcels (market + appraised_val_total). Sale dollars not on this extract.",
+        disclaimer:
+          "Whatcom County market/appraised values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale consideration is not published on this extract; confirm with the Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Whatcom County parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -38568,6 +38757,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 47.4));
   if (graysHarborHint) {
     return lookupGraysHarborWa(input.lat, input.lng, input.address);
+  }
+
+  // Whatcom (Bellingham / Ferndale / Lynden) — NW Washington.
+  const whatcomWaHint =
+    input.regionCode === "WA" &&
+    (county.includes("WHATCOM") ||
+      addr.includes("BELLINGHAM") ||
+      addr.includes("FERNDALE") ||
+      addr.includes("LYNDEN") ||
+      addr.includes("BLAINE") ||
+      addr.includes("EVERSON") ||
+      /\b9822[5-9]\b/.test(addr) ||
+      /\b9824[8]\b/.test(addr) ||
+      /\b9826[4]\b/.test(addr) ||
+      /\b9823[0]\b/.test(addr) ||
+      (input.lng >= -122.8 &&
+        input.lng <= -122.2 &&
+        input.lat >= 48.65 &&
+        input.lat <= 49.05));
+  if (whatcomWaHint) {
+    return lookupWhatcomWa(input.lat, input.lng, input.address);
   }
 
   // Spokane Valley city layer (not full Spokane County assessor)

@@ -3441,3 +3441,20 @@ No formula change.
 ### Original design / UI decisions
 - Douglas Omaha NE re-smoked unchanged.
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Whatcom WA Public Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWhatcomWa` market/appraised_val_total + owner/legal/yr_blt (envelope-first) |
+
+### Data-sourcing methods
+- WhatcomCo_Property MapServer/1 Public Tax Parcels — situs_num+situs_street then envelope; market + market_land/improvement + title_owner_name + legal_description. Sale $ not on extract.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
