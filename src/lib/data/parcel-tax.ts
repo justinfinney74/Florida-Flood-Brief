@@ -13620,7 +13620,7 @@ async function lookupPasco(
             },
           ]
         : [];
-    let flSalesAttrs =
+    const flSalesAttrs =
       (await queryFdorCadastralByAddress(
         flHealthParcelsUrl(50),
         address,
@@ -13871,7 +13871,7 @@ async function lookupBrevard(
         .join("; ") ||
       null;
     const salesAttrs = await queryBrevardFlParcelsSales(address, lat, lng);
-    let sales = salesAttrs
+    let sales: ParcelTransferRow[] = salesAttrs
       ? fdorSaleSlots(
           salesAttrs,
           "Brevard FL_Parcels SALE_PRC1/2 / OR_BOOK",
