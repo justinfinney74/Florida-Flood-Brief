@@ -16505,6 +16505,418 @@ async function lookupKentMi(
 }
 
 
+
+/** Greenville County SC Tax Parcel — FAIRMKTVAL + SLPRICE + OWNAM1 + DESCR. */
+const GREENVILLE_SC_PARCELS_URL =
+  "https://www.gcgis.org/arcgis3/rest/services/GCGIA/Greenville_Base/MapServer/37/query";
+const GREENVILLE_SC_OUT_FIELDS =
+  "PIN,OWNAM1,OWNAM2,POWNNM,STRNUM,STRPRE,LOCATE,STRTYP,STRSUF,FAIRMKTVAL,TAXMKTVAL,SLPRICE,DEEDDATE,DESCR,CUBOOK,CUPAGE,TOTTAX,SQFEET,TACRES,LANDUSE,SUBDIV";
+
+async function queryGreenvilleScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(GREENVILLE_SC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `STRNUM='${parts.num}' AND UPPER(LOCATE) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", GREENVILLE_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "FAIRMKTVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v =
+        num(readAttr(f.attributes, "FAIRMKTVAL")) ??
+        num(readAttr(f.attributes, "TAXMKTVAL"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupGreenvilleSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Greenville County SC Tax Parcel (FAIRMKTVAL + SLPRICE)";
+  try {
+    const attrs =
+      (await queryGreenvilleScByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        GREENVILLE_SC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: GREENVILLE_SC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "FAIRMKTVAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GREENVILLE_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Greenville County SC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const situs = [
+      readAttr(attrs, "STRNUM"),
+      readAttr(attrs, "STRPRE"),
+      readAttr(attrs, "LOCATE"),
+      readAttr(attrs, "STRTYP"),
+      readAttr(attrs, "STRSUF"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const market =
+      num(readAttr(attrs, "FAIRMKTVAL")) ?? num(readAttr(attrs, "TAXMKTVAL"));
+    const taxable = num(readAttr(attrs, "TAXMKTVAL"));
+    const tax = num(readAttr(attrs, "TOTTAX"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "SLPRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DEEDDATE"));
+    const ownerRaw = readAttr(attrs, "OWNAM1") ?? readAttr(attrs, "OWNAM2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const priorRaw = readAttr(attrs, "POWNNM");
+    const prior =
+      priorRaw != null && String(priorRaw).trim().length >= 2
+        ? String(priorRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw = readAttr(attrs, "DESCR");
+    const subdiv = readAttr(attrs, "SUBDIV");
+    const legalParts = [
+      legalRaw != null &&
+      String(legalRaw).trim() &&
+      String(legalRaw).trim() !== "NONE,-"
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null,
+      subdiv != null && String(subdiv).trim()
+        ? String(subdiv).replace(/\s+/g, " ").trim()
+        : null,
+    ].filter(Boolean) as string[];
+    const legal =
+      legalParts.length > 0
+        ? legalParts.join(" · ")
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "TACRES"));
+    const living = num(readAttr(attrs, "SQFEET"));
+    const use = readAttr(attrs, "LANDUSE");
+    const book = readAttr(attrs, "CUBOOK");
+    const page = readAttr(attrs, "CUPAGE");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "greenville-sc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: prior,
+              grantee: owner,
+              deedRef:
+                book != null && String(book).trim()
+                  ? `Deed ${String(book).trim()}${page != null ? `/${String(page).trim()}` : ""}`
+                  : null,
+              source: "Greenville SLPRICE / DEEDDATE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Greenville",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd:
+          taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+            note: "Greenville FAIRMKTVAL / TAXMKTVAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Use ${String(use).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.gcgis.org/",
+        imapLabel: idStr
+          ? `Greenville GIS ${idStr}`
+          : "Greenville County GIS",
+        method:
+          "STRNUM+LOCATE then envelope/point on Greenville_Base Tax Parcel (FAIRMKTVAL + SLPRICE).",
+        disclaimer:
+          "Greenville County fair market values, taxes, and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Greenville County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Greenville County SC parcel request failed",
+    };
+  }
+}
+
+/** Pima County AZ Parcels-Regional — FCV + MAIL1 owner + LEGAL*. */
+const PIMA_AZ_PARCELS_URL =
+  "https://gisdata.pima.gov/arcgis1/rest/services/GISOpenData/LandRecords/MapServer/12/query";
+const PIMA_AZ_OUT_FIELDS =
+  "PARCEL,ADDRESS_OL,MAIL1,MAIL2,MAIL3,FCV,LEGAL1,LEGAL2,LEGAL3,LEGAL4,LEGAL5,GISACRES,PARCEL_USE,JURIS_OL,LINK";
+
+async function queryPimaAzByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(PIMA_AZ_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDRESS_OL) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", PIMA_AZ_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "FCV DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "FCV"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPimaAz(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Pima County AZ Parcels-Regional (FCV)";
+  try {
+    const attrs =
+      (await queryPimaAzByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        PIMA_AZ_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: PIMA_AZ_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "FCV DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PIMA_AZ_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Pima County AZ parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCEL");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const situsRaw = readAttr(attrs, "ADDRESS_OL");
+    const juris = readAttr(attrs, "JURIS_OL");
+    const situs = [
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null,
+      juris != null ? String(juris).trim() : null,
+      "AZ",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const market = num(readAttr(attrs, "FCV"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const ownerRaw = readAttr(attrs, "MAIL1");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalParts = [
+      readAttr(attrs, "LEGAL1"),
+      readAttr(attrs, "LEGAL2"),
+      readAttr(attrs, "LEGAL3"),
+      readAttr(attrs, "LEGAL4"),
+      readAttr(attrs, "LEGAL5"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim());
+    const legal =
+      legalParts.length > 0
+        ? legalParts.join(" ")
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "GISACRES"));
+    const use = readAttr(attrs, "PARCEL_USE");
+    const link = readAttr(attrs, "LINK");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "pima-az-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Pima MAIL1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Pima",
+        regionCode: "AZ",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Pima Full Cash Value (FCV) — educational; sale $ not on this extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Use ${String(use).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          link != null && String(link).trim().toLowerCase().startsWith("http")
+            ? String(link).trim()
+            : idStr
+              ? `https://gis.pima.gov/d.htm?p=${encodeURIComponent(idStr)}`
+              : "https://www.asr.pima.gov/",
+        imapLabel: idStr ? `Pima parcel ${idStr}` : "Pima County Assessor",
+        method:
+          "ADDRESS_OL then envelope/point on Pima Parcels-Regional (FCV + MAIL1 + LEGAL*). Sale $ not on extract.",
+        disclaimer:
+          "Pima County full cash values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale history is not on this public extract; confirm with the Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Pima County AZ parcel request failed",
+    };
+  }
+}
+
+
 /** Whatcom County WA Public Tax Parcels — market + appraised_val_total. */
 const WHATCOM_WA_PARCELS_URL =
   "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
@@ -37936,6 +38348,29 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "SC") {
+    // Greenville (Upstate) before Charleston statewide fallback.
+    const greenvilleScHint =
+      county.includes("GREENVILLE") ||
+      addr.includes("GREENVILLE") ||
+      addr.includes("GREER") ||
+      addr.includes("MAULDIN") ||
+      addr.includes("SIMPSONVILLE") ||
+      addr.includes("FOUNTAIN INN") ||
+      addr.includes("TRAVELERS REST") ||
+      /\b2960[1-9]\b/.test(addr) ||
+      /\b2961[0-7]\b/.test(addr) ||
+      /\b2965[0-1]\b/.test(addr) ||
+      /\b2966[1-2]\b/.test(addr) ||
+      /\b2968[0-1]\b/.test(addr) ||
+      /\b2968[7]\b/.test(addr) ||
+      /\b2969[0]\b/.test(addr) ||
+      (input.lng >= -82.6 &&
+        input.lng <= -82.15 &&
+        input.lat >= 34.65 &&
+        input.lat <= 35.1);
+    if (greenvilleScHint) {
+      return lookupGreenvilleSc(input.lat, input.lng, input.address);
+    }
     return lookupCharlestonSc(input.lat, input.lng, input.address);
   }
 
@@ -41106,6 +41541,31 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.3));
   if (nashvilleHint) {
     return lookupNashvilleDavidson(input.lat, input.lng, input.address);
+  }
+
+  // Pima (Tucson) before Maricopa — southern Arizona.
+  const pimaAzHint =
+    input.regionCode === "AZ" &&
+    (county.includes("PIMA") ||
+      addr.includes("TUCSON") ||
+      addr.includes("ORO VALLEY") ||
+      addr.includes("MARANA") ||
+      addr.includes("SAHUARITA") ||
+      addr.includes("GREEN VALLEY") ||
+      /\b8570[0-9]\b/.test(addr) ||
+      /\b8571[0-9]\b/.test(addr) ||
+      /\b8573[0-9]\b/.test(addr) ||
+      /\b8574[0-9]\b/.test(addr) ||
+      /\b8575[0-6]\b/.test(addr) ||
+      /\b8561[4]\b/.test(addr) ||
+      /\b8562[2]\b/.test(addr) ||
+      /\b8562[9]\b/.test(addr) ||
+      (input.lng >= -111.35 &&
+        input.lng <= -110.65 &&
+        input.lat >= 31.9 &&
+        input.lat <= 32.55));
+  if (pimaAzHint) {
+    return lookupPimaAz(input.lat, input.lng, input.address);
   }
 
   const maricopaHint =

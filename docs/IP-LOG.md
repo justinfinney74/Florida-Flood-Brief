@@ -3598,3 +3598,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Greenville SC + Pima AZ adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGreenvilleSc` FAIRMKTVAL+SLPRICE; `lookupPimaAz` FCV+MAIL1/LEGAL; SC Greenville-before-Charleston routing; Pima-before-Maricopa |
+
+### Data-sourcing methods
+- Greenville_Base MapServer/37 Tax Parcel — STRNUM+LOCATE then envelope; FAIRMKTVAL/TAXMKTVAL + SLPRICE/DEEDDATE + OWNAM1/POWNNM + DESCR + CUBOOK/CUPAGE + TOTTAX.
+- Pima GISOpenData LandRecords MapServer/12 Parcels-Regional — ADDRESS_OL then envelope; FCV + MAIL1 owner + LEGAL1–5 (sale $ not on extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
