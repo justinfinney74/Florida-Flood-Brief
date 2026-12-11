@@ -3530,3 +3530,17 @@ Shelby CERT parcels lack assessed value (AGOL CERTParcel SSL legacy); Williamson
 
 ### Still blocked
 Shelby scgis legacy SSL renegotiation; Knox KGIS 403; Anderson SC 500; Lexington SC no public REST; Georgetown SC TMS/zoning only.
+
+## 2026-12-11 — Berkeley County SC CAD_API
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBerkeleySc` on `gis.berkeleycountysc.gov/.../API/CAD_API/MapServer/0` |
+
+### Data-sourcing methods
+- Address via `GIS_Address` / `GIS_Num`+`GIS_Street`, then point.
+- Market = BuildingMarket + LandMarket; taxable = TotalTaxValue; owner/PreviousOwner; SalePrice/SaleDate; deed book/page.
+
+### Still blocked this pass
+Shelby scgis CERT parcels (legacy SSL works but no assessed value fields); Knox 403; Anderson SC 500; El Paso CAD Cloudflare; Sacramento/Gwinnett/Riverside unresolved.

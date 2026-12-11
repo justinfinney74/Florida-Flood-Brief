@@ -5625,6 +5625,176 @@ async function lookupMontgomeryTn(
   }
 }
 
+/** Berkeley County SC — API/CAD_API MapServer (BuildingMarket + LandMarket + owner/sale). */
+const BERKELEY_SC_PARCELS_URL =
+  "https://gis.berkeleycountysc.gov/arcgis/rest/services/API/CAD_API/MapServer/0/query";
+const BERKELEY_SC_OUT_FIELDS =
+  "ParcelID,O_TMS,OwnerName,PreviousOwner,GIS_Address,GIS_Num,GIS_Street,StreetAddress1,BuildingMarket,LandMarket,TotalTaxValue,SalePrice,SaleDate,DeedBook,DeedPage,LegalDesc,ResBuildingSQFT,TotalAcres";
+
+async function queryBerkeleyScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(GIS_Address) LIKE '${parts.num} %${stem}%' OR (GIS_Num='${parts.num}' AND UPPER(GIS_Street) LIKE '%${stem}%')`;
+  const url = new URL(BERKELEY_SC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BERKELEY_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "BuildingMarket DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupBerkeleySc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Berkeley County SC CAD_API (API/CAD_API/0)";
+  try {
+    const attrs =
+      (await queryBerkeleyScByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BERKELEY_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Berkeley County SC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "ParcelID") ?? readAttr(attrs, "O_TMS");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const bldg = num(readAttr(attrs, "BuildingMarket")) ?? 0;
+    const land = num(readAttr(attrs, "LandMarket")) ?? 0;
+    const market = bldg + land > 0 ? bldg + land : null;
+    const taxable = num(readAttr(attrs, "TotalTaxValue"));
+    const ownerRaw = readAttr(attrs, "OwnerName");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const priorOwner = readAttr(attrs, "PreviousOwner");
+    const situsRaw =
+      readAttr(attrs, "GIS_Address") ?? readAttr(attrs, "StreetAddress1");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = tnCountyParcelMapDate(readAttr(attrs, "SaleDate"));
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LegalDesc") != null
+        ? String(readAttr(attrs, "LegalDesc")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "TotalAcres"));
+    const living = num(readAttr(attrs, "ResBuildingSQFT"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "berkeley-sc-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor:
+          priorOwner != null && String(priorOwner).trim()
+            ? String(priorOwner).trim()
+            : null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Berkeley SalePrice / SaleDate / PreviousOwner",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Berkeley",
+        regionCode: "SC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: taxable ?? market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market ?? taxable,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: taxable ?? market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market ?? taxable,
+            taxAmountUsd: null,
+            note:
+              "Berkeley BuildingMarket + LandMarket / TotalTaxValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.berkeleycountysc.gov/departments/assessor",
+        imapLabel: parcelId
+          ? `Berkeley Assessor ${parcelId}`
+          : "Berkeley County Assessor",
+        method:
+          "ADDRESS then point on API/CAD_API — BuildingMarket/LandMarket + owner/sale.",
+        disclaimer:
+          "Berkeley CAD values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Berkeley SC parcel request failed",
+    };
+  }
+}
+
 /** Spartanburg County SC — GIS/CAMA_Parcels FeatureServer (appraised + owner + sale). */
 const SPARTANBURG_SC_PARCELS_URL =
   "https://maps.spartanburgcounty.org/server/rest/services/GIS/CAMA_Parcels/FeatureServer/0/query";
@@ -38188,6 +38358,27 @@ async function lookupParcelTaxAdapters(input: {
     if (spartanburgScHint) {
       return lookupSpartanburgSc(input.lat, input.lng, input.address);
     }
+    const berkeleyScHint =
+      county.includes("BERKELEY") ||
+      addr.includes("GOOSE CREEK") ||
+      addr.includes("MONCKS CORNER") ||
+      addr.includes("MONCK'S CORNER") ||
+      addr.includes("HANAHAN") ||
+      addr.includes("LADSON") ||
+      addr.includes("CARNES CROSSROADS") ||
+      addr.includes("DANIEL ISLAND") ||
+      /\b2944[5]\b/.test(addr) ||
+      /\b2945[6]\b/.test(addr) ||
+      /\b2946[1]\b/.test(addr) ||
+      /\b2943[6]\b/.test(addr) ||
+      /\b2948[6]\b/.test(addr) ||
+      (input.lng >= -80.25 &&
+        input.lng <= -79.75 &&
+        input.lat >= 32.95 &&
+        input.lat <= 33.35);
+    if (berkeleyScHint) {
+      return lookupBerkeleySc(input.lat, input.lng, input.address);
+    }
     const charlestonScHint =
       county.includes("CHARLESTON") ||
       addr.includes("CHARLESTON") ||
@@ -43974,7 +44165,7 @@ async function lookupParcelTaxAdapters(input: {
     return lookupForsythNc(input.lat, input.lng, input.address);
   }
 
-  // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
+    // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
   if (input.regionCode === "AS") {
     return {
       status: "unavailable",
