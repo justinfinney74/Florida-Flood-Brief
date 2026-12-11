@@ -3614,3 +3614,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Grant County MN Tax Parcels + Sales adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGrantMn` PREV_YR_MARKET_VALUE + SALEAMNT; parcels+sales PARCELID join; ordinal street stem (FIRST→1ST); Grant-before-MN-open-parcels routing |
+
+### Data-sourcing methods
+- Grant `gis.co.grant.mn.us` Assessor/TaxParcels_public FeatureServer/1 Tax Parcels — PROPERTY_ADDRESS then envelope/point; OWNER_NAME/TAXPAYER_NAME + LEGAL + PROPERTY_ZIP.
+- FeatureServer/3 Tax Parcel Sales — join by PARCELID (prefer goodsale=Yes); PREV_YR_MARKET_VALUE + CNTASSDVAL + SALEAMNT + TRANSDT + GRANTOR/GRANTEE + DOCNAME.
+- Smoke: 234 1st Ave NW, Elbow Lake → PIN 19-0559-000, market $116,000 / assessed $114,300, sale $108,500. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

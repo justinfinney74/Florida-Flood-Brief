@@ -10220,6 +10220,333 @@ async function lookupWashingtonMn(
   });
 }
 
+/** Grant County MN Tax Parcels + Tax Parcel Sales — PREV_YR_MARKET_VALUE + SALEAMNT. */
+const GRANT_MN_PARCELS_URL =
+  "https://gis.co.grant.mn.us/arcgis/rest/services/Assessor/TaxParcels_public/FeatureServer/1/query";
+const GRANT_MN_SALES_URL =
+  "https://gis.co.grant.mn.us/arcgis/rest/services/Assessor/TaxParcels_public/FeatureServer/3/query";
+const GRANT_MN_PARCEL_FIELDS =
+  "PARCELID,OWNER_NAME,TAXPAYER_NAME,PROPERTY_ADDRESS,PROPERTY_ZIP,LEGAL,CITY_TWP_NAME,DEEDED_ACRES";
+const GRANT_MN_SALE_FIELDS =
+  "PARCELID,SITEADDRESS,SALEAMNT,TRANSDT,RECORDDT,GRANTOR,GRANTEE,PREV_YR_MARKET_VALUE,CNTASSDVAL,DOCNAME,goodsale";
+
+function grantMnStreetStem(address: string): { num: string; stem: string } | null {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  let stem = (tokens[0] || "").replace(/'/g, "''");
+  // Grant stores ordinals as 1ST/2ND; geocoders often emit FIRST/SECOND.
+  const ordinals: Record<string, string> = {
+    FIRST: "1ST",
+    SECOND: "2ND",
+    THIRD: "3RD",
+    FOURTH: "4TH",
+    FIFTH: "5TH",
+    SIXTH: "6TH",
+    SEVENTH: "7TH",
+    EIGHTH: "8TH",
+    NINTH: "9TH",
+    TENTH: "10TH",
+  };
+  if (ordinals[stem]) stem = ordinals[stem];
+  if (!stem || stem.length < 2) return null;
+  return { num: parts.num, stem };
+}
+
+async function queryGrantMnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parsed = grantMnStreetStem(address);
+  if (!parsed) return null;
+  const url = new URL(GRANT_MN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PROPERTY_ADDRESS) LIKE '${parsed.num} %${parsed.stem}%'`,
+  );
+  url.searchParams.set("outFields", GRANT_MN_PARCEL_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryGrantMnSaleByPin(
+  pin: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = pin.replace(/'/g, "''");
+  const url = new URL(GRANT_MN_SALES_URL);
+  url.searchParams.set("where", `PARCELID='${safe}'`);
+  url.searchParams.set("outFields", GRANT_MN_SALE_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TRANSDT DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    // Prefer "Good Sale" with amount, else latest with amount.
+    const good = feats.find((f) => {
+      const amt = num(readAttr(f.attributes, "SALEAMNT"));
+      const flag = readAttr(f.attributes, "goodsale");
+      return (
+        amt != null &&
+        amt > 1 &&
+        flag != null &&
+        String(flag).toLowerCase().includes("yes")
+      );
+    });
+    if (good) return good.attributes;
+    const any = feats.find((f) => {
+      const amt = num(readAttr(f.attributes, "SALEAMNT"));
+      return amt != null && amt > 1;
+    });
+    return any?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupGrantMn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Grant County MN Tax Parcels + Sales (PREV_YR_MARKET_VALUE)";
+  try {
+    let attrs =
+      (await queryGrantMnByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        GRANT_MN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: GRANT_MN_PARCEL_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GRANT_MN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+
+    // Sales layer often has SITEADDRESS + market when parcel owner fields are blank.
+    let saleAttrs: Record<string, unknown> | null = null;
+    const pinEarly = attrs ? readAttr(attrs, "PARCELID") : null;
+    if (pinEarly != null) {
+      saleAttrs = await queryGrantMnSaleByPin(String(pinEarly).trim());
+    }
+    if (!saleAttrs && address) {
+      const parsed = grantMnStreetStem(address);
+      if (parsed) {
+        const url = new URL(GRANT_MN_SALES_URL);
+        url.searchParams.set(
+          "where",
+          `UPPER(SITEADDRESS) LIKE '${parsed.num} %${parsed.stem}%'`,
+        );
+        url.searchParams.set("outFields", GRANT_MN_SALE_FIELDS);
+        url.searchParams.set("returnGeometry", "false");
+        url.searchParams.set("resultRecordCount", "5");
+        url.searchParams.set("orderByFields", "TRANSDT DESC");
+        url.searchParams.set("f", "json");
+        try {
+          const res = await fetch(url.toString(), {
+            next: { revalidate: 86400 },
+            signal: AbortSignal.timeout(12000),
+          });
+          if (res.ok) {
+            const json = (await res.json()) as {
+              features?: Array<{ attributes: Record<string, unknown> }>;
+            };
+            saleAttrs = json.features?.[0]?.attributes ?? null;
+            if (saleAttrs && !attrs) {
+              attrs = {
+                PARCELID: readAttr(saleAttrs, "PARCELID"),
+                PROPERTY_ADDRESS: readAttr(saleAttrs, "SITEADDRESS"),
+              };
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
+    if (!attrs && !saleAttrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Grant County MN parcel matched this address/point.",
+      };
+    }
+    const pin =
+      (attrs ? readAttr(attrs, "PARCELID") : null) ??
+      (saleAttrs ? readAttr(saleAttrs, "PARCELID") : null);
+    const idStr = pin != null ? String(pin).trim() : null;
+    if (!saleAttrs && idStr) {
+      saleAttrs = await queryGrantMnSaleByPin(idStr);
+    }
+    const situs =
+      (attrs && readAttr(attrs, "PROPERTY_ADDRESS") != null
+        ? String(readAttr(attrs, "PROPERTY_ADDRESS")).replace(/\s+/g, " ").trim()
+        : null) ||
+      (saleAttrs && readAttr(saleAttrs, "SITEADDRESS") != null
+        ? String(readAttr(saleAttrs, "SITEADDRESS")).replace(/\s+/g, " ").trim()
+        : null);
+    const zip = attrs ? readAttr(attrs, "PROPERTY_ZIP") : null;
+    const situsFull = [situs, zip != null ? `MN ${zip}` : null]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market =
+      (saleAttrs ? num(readAttr(saleAttrs, "PREV_YR_MARKET_VALUE")) : null) ??
+      (saleAttrs ? num(readAttr(saleAttrs, "CNTASSDVAL")) : null);
+    const assessed = saleAttrs
+      ? num(readAttr(saleAttrs, "CNTASSDVAL"))
+      : null;
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const sale = saleAttrs ? num(readAttr(saleAttrs, "SALEAMNT")) : null;
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = saleAttrs
+      ? formatEpochSaleDate(readAttr(saleAttrs, "TRANSDT")) ??
+        formatEpochSaleDate(readAttr(saleAttrs, "RECORDDT"))
+      : null;
+    const ownerRaw =
+      (attrs ? readAttr(attrs, "OWNER_NAME") : null) ??
+      (attrs ? readAttr(attrs, "TAXPAYER_NAME") : null) ??
+      (saleAttrs ? readAttr(saleAttrs, "GRANTEE") : null);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs ?? saleAttrs ?? {});
+    const grantor = saleAttrs ? readAttr(saleAttrs, "GRANTOR") : null;
+    const legalRaw = attrs ? readAttr(attrs, "LEGAL") : null;
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs ?? {});
+    const acres = attrs ? num(readAttr(attrs, "DEEDED_ACRES")) : null;
+    const doc = saleAttrs ? readAttr(saleAttrs, "DOCNAME") : null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "grant-mn-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor:
+                grantor != null && String(grantor).trim()
+                  ? String(grantor).replace(/\s+/g, " ").trim()
+                  : null,
+              grantee: owner,
+              deedRef:
+                doc != null && String(doc).trim()
+                  ? String(doc).replace(/\s+/g, " ").trim()
+                  : null,
+              source: "Grant Tax Parcel Sales SALEAMNT / TRANSDT",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Grant",
+        regionCode: "MN",
+        parcelId: idStr,
+        situsAddress: situsFull || situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? "Grant PREV_YR_MARKET_VALUE / CNTASSDVAL from Tax Parcel Sales extract — educational, not a listing price."
+                : "Grant parcel matched; market value unavailable on public extracts.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.grant.mn.us/174/Assessor",
+        imapLabel: idStr
+          ? `Grant County Assessor ${idStr}`
+          : "Grant County Assessor",
+        method:
+          "PROPERTY_ADDRESS then envelope on Tax Parcels; Tax Parcel Sales join by PARCELID for PREV_YR_MARKET_VALUE + SALEAMNT.",
+        disclaimer:
+          "Grant County market values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Grant County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Grant County MN parcel request failed",
+    };
+  }
+}
+
 /** Dakota County MN Tax Parcels — TOTALVAL + SALE_VALUE. */
 const DAKOTA_MN_PARCELS_URL =
   "https://gis2.co.dakota.mn.us/arcgis/rest/services/DCGIS_OL_PropertyInformation/MapServer/71/query";
@@ -41684,6 +42011,25 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 45.25));
   if (hennepinHint) {
     return lookupHennepin(input.lat, input.lng, input.address);
+  }
+
+  // Grant (Elbow Lake) before MN open-parcels fallback — west-central MN.
+  const grantMnHint =
+    input.regionCode === "MN" &&
+    (county.includes("GRANT") ||
+      addr.includes("ELBOW LAKE") ||
+      addr.includes("HERMAN") ||
+      addr.includes("ASHBY") ||
+      addr.includes("BARRETT") ||
+      /\b56531\b/.test(addr) ||
+      /\b56239\b/.test(addr) ||
+      /\b56311\b/.test(addr) ||
+      (input.lng >= -96.3 &&
+        input.lng <= -95.6 &&
+        input.lat >= 45.75 &&
+        input.lat <= 46.15));
+  if (grantMnHint) {
+    return lookupGrantMn(input.lat, input.lng, input.address);
   }
 
   if (input.regionCode === "MN") {
