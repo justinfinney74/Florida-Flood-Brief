@@ -6216,9 +6216,87 @@ const CLARK_NV_GISMO_URL =
   "https://maps.clarkcountynv.gov/arcgis/rest/services/GISMO/AssessorMapv2/FeatureServer/1/query";
 const CLARK_NV_AOEXT_URL =
   "https://maps.clarkcountynv.gov/arcgis/rest/services/OpenDoor/AORes_Comm/FeatureServer/2/query";
+/** Public AGO parcel extract with OWNER + SALE_PRICE (complements GISMO/aoext). */
+const CLARK_NV_AGO_PARCELS_URL =
+  "https://services.arcgis.com/jjSk6t82vIntwDbs/arcgis/rest/services/Clark_County_Parcels/FeatureServer/0/query";
+const CLARK_NV_AGO_OUT_FIELDS =
+  "APN,OWNER,FULL_ADDRESS,YB_TOTAL_TAXABLE_VAL,ASSESSED_YEAR,SALE_PRICE,SALE_DATE,LANDUSE";
 
 /** NV assessed (TOTVAL) is 35% of taxable value per NRS 361.225 / AOExtract docs. */
 const CLARK_NV_ASSESSMENT_RATIO = 0.35;
+
+async function queryClarkNvAgoByApn(
+  apn: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = apn.replace(/'/g, "''").replace(/-/g, "");
+  const url = new URL(CLARK_NV_AGO_PARCELS_URL);
+  // AGO APNs are often unhyphenated; try both forms.
+  url.searchParams.set(
+    "where",
+    `APN='${safe}' OR APN='${apn.replace(/'/g, "''")}'`,
+  );
+  url.searchParams.set("outFields", CLARK_NV_AGO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryClarkNvAgoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CLARK_NV_AGO_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(FULL_ADDRESS) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", CLARK_NV_AGO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "YB_TOTAL_TAXABLE_VAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "YB_TOTAL_TAXABLE_VAL"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
 
 async function queryClarkAoextByApn(
   apn: string,
@@ -6308,87 +6386,168 @@ async function lookupClarkCountyNv(
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source = "Clark County NV GISMO + OpenDoor aoext_v (public)";
   try {
-    const attrs = await queryArcGisPoint<Record<string, unknown>>(
-      CLARK_NV_GISMO_URL,
-      lat,
-      lng,
-    );
-    if (!attrs) {
+    const attrs =
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CLARK_NV_GISMO_URL,
+        lat,
+        lng,
+      )) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CLARK_NV_GISMO_URL,
+        lat,
+        lng,
+        { resultRecordCount: 3, timeoutMs: 12000 },
+      ));
+    const agoAttrs =
+      (address ? await queryClarkNvAgoByAddress(address) : null) ||
+      (attrs && readAttr(attrs, "APN") != null
+        ? await queryClarkNvAgoByApn(String(readAttr(attrs, "APN")))
+        : null) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CLARK_NV_AGO_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CLARK_NV_AGO_OUT_FIELDS,
+          resultRecordCount: 3,
+          orderByFields: "YB_TOTAL_TAXABLE_VAL DESC",
+          timeoutMs: 12000,
+        },
+      ));
+
+    if (!attrs && !agoAttrs) {
       return {
         status: "unavailable",
         source,
         note: "No Clark County parcel polygon near this point.",
       };
     }
-    const apn = readAttr(attrs, "APN");
-    const acres =
-      num(readAttr(attrs, "ASSR_ACRES")) ?? num(readAttr(attrs, "CALC_ACRES"));
+    const apn =
+      (attrs ? readAttr(attrs, "APN") : null) ??
+      (agoAttrs ? readAttr(agoAttrs, "APN") : null);
+    const acres = attrs
+      ? num(readAttr(attrs, "ASSR_ACRES")) ?? num(readAttr(attrs, "CALC_ACRES"))
+      : null;
     const apnStr = apn != null ? String(apn).trim() : null;
 
     let aoext: Record<string, unknown> | null = null;
-    let valueJoin: "apn" | "address" | "none" = "none";
+    let valueJoin: "apn" | "address" | "ago" | "none" = "none";
     if (apnStr) {
-      aoext = await queryClarkAoextByApn(apnStr);
-      if (aoext) valueJoin = "apn";
+      try {
+        aoext = await queryClarkAoextByApn(apnStr);
+        if (aoext) valueJoin = "apn";
+      } catch {
+        aoext = null;
+      }
     }
     if (!aoext && address) {
-      aoext = await queryClarkAoextByAddress(address);
-      if (aoext) valueJoin = "address";
+      try {
+        aoext = await queryClarkAoextByAddress(address);
+        if (aoext) valueJoin = "address";
+      } catch {
+        aoext = null;
+      }
     }
 
     const totval = aoext ? num(readAttr(aoext, "TOTVAL")) : null;
+    const agoTaxable = agoAttrs
+      ? num(readAttr(agoAttrs, "YB_TOTAL_TAXABLE_VAL"))
+      : null;
     const assessed = totval != null && totval > 0 ? Math.round(totval) : null;
-    const taxable =
+    const taxableFromAoext =
       assessed != null
         ? Math.round(assessed / CLARK_NV_ASSESSMENT_RATIO)
         : null;
-    const year = aoext ? num(readAttr(aoext, "ASSDYR")) : null;
-    const situs = aoext ? formatClarkSitus(aoext) : null;
+    const taxable =
+      taxableFromAoext ??
+      (agoTaxable != null && agoTaxable > 0 ? Math.round(agoTaxable) : null);
+    if (assessed == null && taxable != null && valueJoin === "none") {
+      valueJoin = "ago";
+    }
+    const year =
+      (aoext ? num(readAttr(aoext, "ASSDYR")) : null) ??
+      (agoAttrs ? num(readAttr(agoAttrs, "ASSESSED_YEAR")) : null);
+    const situs =
+      (aoext ? formatClarkSitus(aoext) : null) ??
+      (agoAttrs && readAttr(agoAttrs, "FULL_ADDRESS") != null
+        ? String(readAttr(agoAttrs, "FULL_ADDRESS")).replace(/\s+/g, " ").trim()
+        : null);
     const taxDist =
-      readAttr(attrs, "TAX_DIST") ?? (aoext ? readAttr(aoext, "TAXDIST") : null);
-    const aoextApn = aoext ? readAttr(aoext, "APN") : null;
-    const valueApn =
-      aoextApn != null ? String(aoextApn).trim() : null;
+      (attrs ? readAttr(attrs, "TAX_DIST") : null) ??
+      (aoext ? readAttr(aoext, "TAXDIST") : null);
+    const ownerRaw = agoAttrs ? readAttr(agoAttrs, "OWNER") : null;
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(agoAttrs ?? attrs ?? {});
+    const sale = agoAttrs ? num(readAttr(agoAttrs, "SALE_PRICE")) : null;
+    const saleDate = agoAttrs
+      ? formatEpochSaleDate(readAttr(agoAttrs, "SALE_DATE"))
+      : null;
+    const lastSale =
+      sale != null && sale > 1 && sale < 50_000_000 ? Math.round(sale) : null;
+    const landUse =
+      (agoAttrs ? readAttr(agoAttrs, "LANDUSE") : null) ??
+      (taxDist != null ? `Tax dist ${taxDist}` : null);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "clark-nv-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Clark AGO SALE_PRICE / SALE_DATE",
+            },
+          ]
+        : [];
 
     const valuesNote =
       assessed != null
         ? valueJoin === "apn"
           ? "OpenDoor aoext_v TOTVAL (assessed) joined by GISMO APN; taxable/just ≈ TOTVAL÷0.35 (NRS 361.225)."
-          : `OpenDoor aoext_v TOTVAL joined by situs address (aoext APN ${valueApn ?? "n/a"}; GISMO APN ${apnStr ?? "n/a"}). Taxable/just ≈ TOTVAL÷0.35.`
-        : apnStr
-          ? `GISMO APN ${apnStr} has no TOTVAL row in OpenDoor aoext_v — assessed values unavailable on public extract for this parcel.`
-          : "Public GISMO APN/acres only; OpenDoor aoext_v TOTVAL unavailable.";
+          : `OpenDoor aoext_v TOTVAL joined by situs address. Taxable/just ≈ TOTVAL÷0.35.`
+        : taxable != null
+          ? "Clark AGO YB_TOTAL_TAXABLE_VAL used when OpenDoor aoext_v TOTVAL unavailable."
+          : apnStr
+            ? `GISMO APN ${apnStr} has no TOTVAL/taxable row on public extracts.`
+            : "Public GISMO/AGO values unavailable for this parcel.";
 
     return {
       status: "ok",
-      source,
+      source:
+        lastSale != null
+          ? "Clark County NV GISMO + aoext_v + AGO Parcels (sale)"
+          : source,
       data: {
         county: "Clark",
         regionCode: "NV",
         parcelId: apnStr,
         situsAddress: situs,
-        assessedUsd: assessed,
+        assessedUsd: assessed ?? taxable,
         taxableUsd: taxable,
-        marketOrJustUsd: taxable,
+        marketOrJustUsd: taxable ?? assessed,
         taxAmountUsd: null,
         taxAmountEstimated: false,
         valuationYear: year != null && year > 1900 ? Math.round(year) : null,
         history: [
           {
             year: year != null && year > 1900 ? Math.round(year) : null,
-            assessedUsd: assessed,
+            assessedUsd: assessed ?? taxable,
             taxableUsd: taxable,
-            marketOrJustUsd: taxable,
+            marketOrJustUsd: taxable ?? assessed,
             taxAmountUsd: null,
             note: valuesNote,
           },
         ],
         acres,
-        landUse: taxDist != null ? `Tax dist ${taxDist}` : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
         yearBuilt: null,
         livingAreaSqft: null,
-        lastSalePriceUsd: null,
-        lastSaleDate: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
         deedBook: null,
         deedPage: null,
         imapUrl: apnStr
@@ -6396,13 +6555,15 @@ async function lookupClarkCountyNv(
           : "https://www.clarkcountynv.gov/government/assessor/property_search/real-property-records",
         imapLabel: "Clark County Assessor parcel detail",
         method:
-          assessed != null
-            ? "GISMO AssessorMapv2 point → OpenDoor aoext_v TOTVAL (assessed); taxable/just = TOTVAL÷0.35."
-            : "Point query on GISMO AssessorMapv2; aoext_v had no TOTVAL for this APN/address.",
+          "GISMO AssessorMapv2 point/envelope → OpenDoor aoext_v TOTVAL; AGO Clark_County_Parcels SALE_PRICE/OWNER deepen.",
         disclaimer:
-          assessed != null
-            ? "Clark TOTVAL is assessed value (35% of taxable). Taxable/just estimate = TOTVAL÷0.35 — educational, not a tax bill, listing price, or appraisal."
-            : "Clark County public GISMO exposes APN/acres; this parcel has no OpenDoor aoext_v TOTVAL. Open Assessor portal for values.",
+          taxable != null || assessed != null
+            ? "Clark assessed/taxable figures and recorded sales are educational public records — not a tax bill, listing price, or appraisal. Confirm with the Assessor."
+            : "Clark County public GIS exposes APN/acres; values unavailable on this extract. Open Assessor portal for values.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(agoAttrs ?? attrs ?? {}),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
       },
     };
   } catch (e) {
@@ -9582,6 +9743,15 @@ function formatEpochSaleDate(v: unknown): string | null {
         dd <= 31
       ) {
         return `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+      }
+    }
+    // Clark NV AGO parcels: "10/2021"
+    const mY = s.match(/^(\d{1,2})\/(\d{4})$/);
+    if (mY) {
+      const mm = Number(mY[1]);
+      const yyyy = Number(mY[2]);
+      if (yyyy >= 1950 && yyyy <= 2100 && mm >= 1 && mm <= 12) {
+        return `${yyyy}-${String(mm).padStart(2, "0")}-01`;
       }
     }
     return s;

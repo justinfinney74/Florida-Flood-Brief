@@ -3458,3 +3458,21 @@ No formula change.
 ### Original design / UI decisions
 - Douglas Omaha NE re-smoked unchanged.
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Clark NV AGO sale/owner deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Clark AGO Parcels merge (`SALE_PRICE`/`SALE_DATE`/`OWNER`/`YB_TOTAL_TAXABLE_VAL`); `queryClarkNvAgoByApn`/`ByAddress`; `formatEpochSaleDate` MM/YYYY (`10/2021`→`2021-10-01`) |
+
+### Data-sourcing methods
+- Clark County NV GISMO AssessorMapv2 + OpenDoor aoext_v TOTVAL (assessed; taxable ≈ TOTVAL÷0.35) unchanged.
+- Deepen: public AGO `Clark_County_Parcels` FeatureServer/0 (`services.arcgis.com/jjSk6t82vIntwDbs`) — APN or FULL_ADDRESS match, then envelope; SALE_PRICE + SALE_DATE + OWNER + YB_TOTAL_TAXABLE_VAL fallback when aoext missing.
+- Smoke: 1542 Plain Sight Ave → market ~$277k, owner Anderson Kyle, sale $270k / 2021-10-01. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
