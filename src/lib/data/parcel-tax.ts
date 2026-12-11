@@ -9875,6 +9875,359 @@ async function lookupAnokaMn(
   }
 }
 
+/** Dakota County MN Tax Parcels — TOTALVAL + SALE_VALUE. */
+const DAKOTA_MN_PARCELS_URL =
+  "https://gis2.co.dakota.mn.us/arcgis/rest/services/DCGIS_OL_PropertyInformation/MapServer/71/query";
+const DAKOTA_MN_OUT_FIELDS =
+  "TAXPIN,PIN,SITEADDRESS,FULLNAME,FULLNAME_PUBLIC,SALE_DATE,SALE_VALUE,VSALE_VAL,VSALES_DATE,LANDVAL,BLDGVAL,TOTALVAL,TOTALVAL__TAXABLE,TOTAL_TAX,TOTAL_ACRES,Legal";
+
+async function queryDakotaMnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(DAKOTA_MN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADDRESS) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", DAKOTA_MN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTALVAL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "TOTALVAL"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupDakotaMn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Dakota County MN Tax Parcels (TOTALVAL)";
+  try {
+    const attrs =
+      (await queryDakotaMnByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DAKOTA_MN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: DAKOTA_MN_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTALVAL DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Dakota County parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "TAXPIN") ?? readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const market = num(readAttr(attrs, "TOTALVAL"));
+    const taxable = num(readAttr(attrs, "TOTALVAL__TAXABLE"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const bldg = num(readAttr(attrs, "BLDGVAL"));
+    const tax = num(readAttr(attrs, "TOTAL_TAX"));
+    const sale =
+      num(readAttr(attrs, "SALE_VALUE")) ?? num(readAttr(attrs, "VSALE_VAL"));
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "SALE_DATE")) ??
+      formatEpochSaleDate(readAttr(attrs, "VSALES_DATE"));
+    const ownerRaw =
+      readAttr(attrs, "FULLNAME_PUBLIC") ?? readAttr(attrs, "FULLNAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "Legal");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "TOTAL_ACRES"));
+    const site = readAttr(attrs, "SITEADDRESS");
+    const marketUsd = market != null && market > 0 ? market : null;
+    const lastSale = sale != null && sale > 1 ? Math.round(sale) : null;
+    const sales =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "dakota-mn-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Dakota SALE_VALUE / SALE_DATE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Dakota",
+        regionCode: "MN",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, MN`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Dakota TOTALVAL).`
+                : "Dakota County TOTALVAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.dakota.mn.us/HomeProperty/PropertySearch",
+        imapLabel: idStr ? `Dakota TAXPIN ${idStr}` : "Dakota County Property",
+        method:
+          "SITEADDRESS then envelope on Dakota Tax Parcels MapServer/71 (TOTALVAL + SALE_VALUE + FULLNAME).",
+        disclaimer:
+          "Dakota County assessed values and sale fields are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Dakota County Property Taxation & Records.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Dakota County parcel request failed",
+    };
+  }
+}
+
+/** Ramsey County MN Tax Parcels — EMVTotal + SalePrice (St. Paul metro). */
+const RAMSEY_MN_PARCELS_URL =
+  "https://gis.ramseycountymn.gov/server/rest/services/MapRamsey/MapRamseyOperational_AttributedParcel/FeatureServer/4/query";
+const RAMSEY_MN_OUT_FIELDS =
+  "ParcelID,SiteAddress,BuildingNumber,StreetName,StreetPrefixDirection,StreetSuffixType,SiteCityName,SiteZIP5,OwnerName,OwnerName1,OwnerName2,EMVLand,EMVBuilding,EMVTotal,SalePrice,LastSaleDate,TotalTax,TaxDescription,ParcelAcresDeed,LandUseCodeDescription,TaxYear";
+
+async function queryRamseyMnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const tryWhere = async (where: string) => {
+    const url = new URL(RAMSEY_MN_PARCELS_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", RAMSEY_MN_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "8");
+    url.searchParams.set("orderByFields", "EMVTotal DESC");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "EMVTotal"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  };
+  // Prefer SiteAddress house#+stem (BuildingNumber filters are flaky on this host).
+  return (
+    (await tryWhere(
+      `UPPER(SiteAddress) LIKE '${parts.num} %${stem}%'`,
+    )) ||
+    (await tryWhere(
+      `BuildingNumber=${Number(parts.num)} AND UPPER(StreetName) LIKE '%${stem}%'`,
+    ))
+  );
+}
+
+async function lookupRamseyMn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Ramsey County MN Tax Parcels (EMVTotal)";
+  try {
+    const attrs =
+      (await queryRamseyMnByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        RAMSEY_MN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: RAMSEY_MN_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "EMVTotal DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Ramsey County parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "ParcelID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const market = num(readAttr(attrs, "EMVTotal"));
+    const land = num(readAttr(attrs, "EMVLand"));
+    const bldg = num(readAttr(attrs, "EMVBuilding"));
+    const tax = num(readAttr(attrs, "TotalTax"));
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "LastSaleDate"));
+    const owner = pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "TaxDescription");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "ParcelAcresDeed"));
+    const use = readAttr(attrs, "LandUseCodeDescription");
+    const taxYear = num(readAttr(attrs, "TaxYear"));
+    const site = readAttr(attrs, "SiteAddress");
+    const city = readAttr(attrs, "SiteCityName");
+    const zip = readAttr(attrs, "SiteZIP5");
+    const marketUsd = market != null && market > 0 ? market : null;
+    const lastSale = sale != null && sale > 1 ? Math.round(sale) : null;
+    const sales =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "ramsey-mn-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Ramsey SalePrice / LastSaleDate",
+            },
+          ]
+        : [];
+    const situs =
+      site != null
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            city != null ? String(city).trim() : null,
+            "MN",
+            zip != null ? String(zip).trim() : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Ramsey",
+        regionCode: "MN",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+        taxAmountEstimated: false,
+        valuationYear: taxYear != null && taxYear > 1990 ? taxYear : null,
+        history: [
+          {
+            year: taxYear != null && taxYear > 1990 ? taxYear : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Ramsey EMVTotal).`
+                : "Ramsey County EMV — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use) : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.ramseycounty.us/residents/property/property-search",
+        imapLabel: idStr ? `Ramsey Parcel ${idStr}` : "Ramsey County Property",
+        method:
+          "BuildingNumber+StreetName then envelope on Ramsey Tax Parcels FeatureServer/4 (EMVTotal + SalePrice + OwnerName).",
+        disclaimer:
+          "Ramsey County EMV and sale fields are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Ramsey County Property Records & Revenue.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Ramsey County parcel request failed",
+    };
+  }
+}
+
 /** Minnesota statewide Open Parcels (MnGeo) — EMV + sale_value for counties beyond Hennepin. */
 const MN_OPEN_PARCELS_URL =
   "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_mngeo/plan_parcels_open/FeatureServer/0/query";
@@ -11327,16 +11680,89 @@ async function lookupStarkOh(
 /** Summit County OH Tax Parcels — cntmarval + owner/legal (Akron metro). */
 const SUMMIT_OH_PARCELS_URL =
   "https://services3.arcgis.com/3Ukh5HzAdI6WZ3KP/arcgis/rest/services/Parcels_07162026/FeatureServer/0/query";
+const SUMMIT_OH_SALES_URL =
+  "https://scgis.summitoh.net/hosted/rest/services/parcels_cama/Tax_Parcel_Sales/FeatureServer/0/query";
 const SUMMIT_OH_OUT_FIELDS =
   "parcelid,siteaddress,ownernme1,ownernme2,lndvalue,bldgvalue,cntmarval,cntassdval,cnttxblval,prprtydscrp,resyrblt,resflrarea,statedarea,cvttxdscrp,usecd,classcd";
+
+function summitOhSaleDate(raw: unknown): string | null {
+  return formatEpochSaleDate(raw);
+}
+
+async function querySummitOhSalesByPin(
+  pin: string,
+): Promise<ParcelTransferRow[]> {
+  const safe = pin.replace(/'/g, "''");
+  const url = new URL(SUMMIT_OH_SALES_URL);
+  url.searchParams.set("where", `parcelid='${safe}'`);
+  url.searchParams.set(
+    "outFields",
+    "parcelid,fulladdr,saleamnt,recorddt,transdt,grantor,grantee,liber,page",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "12");
+  url.searchParams.set("orderByFields", "transdt DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return [];
+    const out: ParcelTransferRow[] = [];
+    for (const [i, f] of (json.features ?? []).entries()) {
+      const sale = num(readAttr(f.attributes, "saleamnt"));
+      const dateLabel =
+        summitOhSaleDate(readAttr(f.attributes, "transdt")) ??
+        summitOhSaleDate(readAttr(f.attributes, "recorddt"));
+      const grantor = readAttr(f.attributes, "grantor");
+      const grantee = readAttr(f.attributes, "grantee");
+      const liber = readAttr(f.attributes, "liber");
+      const page = readAttr(f.attributes, "page");
+      if ((sale == null || sale <= 1) && !dateLabel) continue;
+      const liberStr = liber != null ? String(liber).trim() : "";
+      const pageStr = page != null ? String(page).trim() : "";
+      out.push({
+        id: `summit-sales-${i}`,
+        dateLabel,
+        amountUsd: sale != null && sale > 1 ? Math.round(sale) : null,
+        grantor:
+          grantor != null && String(grantor).trim()
+            ? String(grantor).trim()
+            : null,
+        grantee:
+          grantee != null && String(grantee).trim()
+            ? String(grantee).trim()
+            : null,
+        deedRef:
+          liberStr || pageStr
+            ? `OR ${liberStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Summit Tax_Parcel_Sales saleamnt/transdt",
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
 
 async function querySummitOhByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts || !/^\d+$/.test(parts.num)) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  if (!stem) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
   const url = new URL(SUMMIT_OH_PARCELS_URL);
   url.searchParams.set(
     "where",
@@ -11433,7 +11859,9 @@ async function lookupSummitOh(
     const idStr = pin != null ? String(pin).trim() : null;
     const marketUsd = market != null && market > 0 ? market : null;
     const assessedUsd = assessed != null && assessed > 0 ? assessed : null;
-    const ownershipHistory =
+    const salesLayer =
+      idStr != null ? await querySummitOhSalesByPin(idStr) : [];
+    const ownerOnly: ParcelTransferRow[] =
       owner != null
         ? [
             {
@@ -11447,9 +11875,14 @@ async function lookupSummitOh(
             },
           ]
         : [];
+    const sales = mergeParcelTransfers(salesLayer, ownerOnly);
+    const latest =
+      sales.find((s) => s.amountUsd != null || s.dateLabel != null) ?? null;
     return {
       status: "ok",
-      source,
+      source: salesLayer.length
+        ? "Summit County OH Tax Parcels + Tax_Parcel_Sales"
+        : source,
       data: {
         county: "Summit",
         regionCode: "OH",
@@ -11483,20 +11916,23 @@ async function lookupSummitOh(
           yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
         livingAreaSqft:
           living != null && living > 0 ? Math.round(living) : null,
-        lastSalePriceUsd: null,
-        lastSaleDate: null,
+        lastSalePriceUsd: latest?.amountUsd ?? null,
+        lastSaleDate: latest?.dateLabel ?? null,
         deedBook: null,
         deedPage: null,
         imapUrl: "https://fiscaloffice.summitoh.net/",
         imapLabel: idStr ? `Summit parcel ${idStr}` : "Summit County Fiscal Office",
         method:
-          "siteaddress then envelope on Summit Tax_Parcels (cntmarval/cntassdval + ownernme1/prprtydscrp). Sale dollars not on this extract.",
+          "siteaddress then envelope on Summit Tax_Parcels (cntmarval); sale deepen via Tax_Parcel_Sales saleamnt/transdt by parcelid.",
         disclaimer:
-          "Summit County market/assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale consideration is not published on this Tax_Parcels extract; confirm with the Fiscal Office.",
+          "Summit County market/assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Fiscal Office.",
         ownerName: owner,
         legalDescription: legal,
-        ownershipHistory,
-        priorSaleHistory: [],
+        ownershipHistory: sales,
+        priorSaleHistory:
+          latest?.amountUsd != null || latest?.dateLabel != null
+            ? sales.filter((s) => s.amountUsd != null || s.dateLabel != null)
+            : [],
       },
     };
   } catch (e) {
@@ -36612,6 +37048,59 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   // Avoid bare "RAMSEY" — that also matches Ramsey County (St. Paul).
+  const ramseyMnHint =
+    input.regionCode === "MN" &&
+    (county.includes("RAMSEY") ||
+      addr.includes("SAINT PAUL") ||
+      addr.includes("ST PAUL") ||
+      addr.includes("MAPLEWOOD") ||
+      addr.includes("ROSEVILLE") ||
+      addr.includes("WHITE BEAR LAKE") ||
+      addr.includes("SHOREVIEW") ||
+      addr.includes("NEW BRIGHTON") ||
+      addr.includes("MOUNDS VIEW") ||
+      addr.includes("VADNAIS HEIGHTS") ||
+      /\b5510[1-9]\b/.test(addr) ||
+      /\b5511[0-9]\b/.test(addr) ||
+      /\b5512[0-9]\b/.test(addr) ||
+      /\b5513[0-9]\b/.test(addr) ||
+      (input.lng >= -93.25 &&
+        input.lng <= -92.95 &&
+        input.lat >= 44.88 &&
+        input.lat <= 45.12));
+  if (ramseyMnHint) {
+    return lookupRamseyMn(input.lat, input.lng, input.address);
+  }
+
+  const dakotaMnHint =
+    input.regionCode === "MN" &&
+    (county.includes("DAKOTA") ||
+      addr.includes("BURNSVILLE") ||
+      addr.includes("EAGAN") ||
+      addr.includes("APPLE VALLEY") ||
+      addr.includes("LAKEVILLE") ||
+      addr.includes("INVER GROVE") ||
+      addr.includes("ROSEMOUNT") ||
+      addr.includes("FARMINGTON") ||
+      addr.includes("HASTINGS") ||
+      addr.includes("WEST ST PAUL") ||
+      addr.includes("WEST SAINT PAUL") ||
+      addr.includes("SOUTH ST PAUL") ||
+      addr.includes("SOUTH SAINT PAUL") ||
+      /\b5512[234]\b/.test(addr) ||
+      /\b5504[4]\b/.test(addr) ||
+      /\b5501[6]\b/.test(addr) ||
+      /\b5506[8]\b/.test(addr) ||
+      /\b5507[57]\b/.test(addr) ||
+      /\b5533[7]\b/.test(addr) ||
+      (input.lng >= -93.35 &&
+        input.lng <= -92.75 &&
+        input.lat >= 44.55 &&
+        input.lat <= 44.92));
+  if (dakotaMnHint) {
+    return lookupDakotaMn(input.lat, input.lng, input.address);
+  }
+
   const anokaMnHint =
     input.regionCode === "MN" &&
     (county.includes("ANOKA") ||

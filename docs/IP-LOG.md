@@ -3311,3 +3311,22 @@ No formula change.
 ### Original design / UI decisions
 - Douglas Omaha NE routing unchanged and re-smoked green.
 - Soft-preview → lead unlock → full report unchanged; insurance figures remain educational estimates.
+
+## 2026-12-11 — Dakota MN + Ramsey MN adapters; Summit sales deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDakotaMn` TOTALVAL+SALE_VALUE; `lookupRamseyMn` EMVTotal+SalePrice; Summit `Tax_Parcel_Sales` saleamnt deepen by parcelid |
+
+### Data-sourcing methods
+- Dakota County Tax Parcels MapServer/71 — SITEADDRESS + TOTALVAL/LANDVAL/BLDGVAL + SALE_VALUE/SALE_DATE + FULLNAME + Legal (envelope fallback).
+- Ramsey County Tax Parcels FeatureServer/4 — SiteAddress/BuildingNumber + EMVTotal + SalePrice/LastSaleDate + OwnerName + TaxDescription.
+- Summit Tax_Parcel_Sales hosted FS — saleamnt/transdt/grantor/grantee/liber/page by parcelid (10s timeout; graceful empty).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
