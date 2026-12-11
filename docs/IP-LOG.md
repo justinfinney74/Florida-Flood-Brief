@@ -3388,3 +3388,20 @@ No formula change.
 
 ### Data-sourcing methods
 - Dorchester SC: `https://services.arcgis.com/ehmkfEMN55hUsomR/arcgis/rest/services/Parcel_PUBLIC/FeatureServer/0` — TMS, OWNER, GRANTOR/GRANTEE, SALE_PRICE/SALE_DATE, DEED; assessed values not published.
+
+## 2026-12-11 — Bucks PA + Washoe NV assessors
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBucksPa` (TOTAL_VALUE + OWNER1); `lookupWashoeNv` (TOTALAPR/TOTALASS + SALEPRICE); PA/NV routing |
+
+### Data-sourcing methods
+- Bucks PA: `https://services3.arcgis.com/SP47Tddf7RK32lBU/arcgis/rest/services/Bucks_County_Parcels/FeatureServer/0` — ADDRESS, OWNER1/2, TOTAL_VALUE/LAND_VALUE/BUILDING_VALUE; sale $ not on extract.
+- Washoe NV: `https://services.arcgis.com/iCGWaR7ZHc5saRIl/arcgis/rest/services/Nightly_OpenData_Update/FeatureServer/1` — FullAddress, FIRSTNAME/LASTNAME, TOTALAPR/TOTALASS, SALEPRICE/SALEDATE.
+
+### Blocked this pass
+- Delaware PA AssessmentViewers/Parcels: PIN/municipality only (no owner/values).
+- Anderson SC propertyviewer: HTTP 500.
+- Lexington/Spartanburg SCDOT: token; Seminole FL: no CAMA street FS; Riverside 403; Gwinnett 404.
+- El Paso TX city layer remains ownership-only (no EPCAD values FS found).

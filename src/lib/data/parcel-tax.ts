@@ -24167,6 +24167,350 @@ async function lookupMontgomeryPa(
   }
 }
 
+/** Bucks County PA — Bucks_County_Parcels (OWNER1 + TOTAL_VALUE). */
+const BUCKS_PA_PARCELS_URL =
+  "https://services3.arcgis.com/SP47Tddf7RK32lBU/arcgis/rest/services/Bucks_County_Parcels/FeatureServer/0/query";
+const BUCKS_PA_OUT_FIELDS =
+  "PARCEL_NUM,ADDRESS,MUNICIPALITY,OWNER1,OWNER2,LAND_VALUE,BUILDING_VALUE,TOTAL_VALUE,LAND_USE_CODE,DEED_AREA";
+
+async function queryBucksPaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(ADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(BUCKS_PA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BUCKS_PA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupBucksPa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Bucks County PA Parcels (ArcGIS Online)";
+  try {
+    const attrs =
+      (await queryBucksPaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BUCKS_PA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Bucks County PA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PARCEL_NUM");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const assessed = num(readAttr(attrs, "TOTAL_VALUE"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "BUILDING_VALUE"));
+    const owner1 = readAttr(attrs, "OWNER1");
+    const owner2 = readAttr(attrs, "OWNER2");
+    const owner =
+      pickOwnerName(attrs) ||
+      (owner1 != null
+        ? owner2 != null && String(owner2).trim()
+          ? `${String(owner1).trim()}; ${String(owner2).trim()}`
+          : String(owner1).trim()
+        : null);
+    const situs = readAttr(attrs, "ADDRESS");
+    const muni = readAttr(attrs, "MUNICIPALITY");
+    const acres = num(readAttr(attrs, "DEED_AREA"));
+    const landUse = readAttr(attrs, "LAND_USE_CODE");
+    const ownershipHistory: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "bucks-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef: null,
+            source:
+              "Bucks OWNER1 (sale consideration not on this public extract)",
+          },
+        ]
+      : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Bucks",
+        regionCode: "PA",
+        parcelId,
+        situsAddress:
+          situs != null
+            ? [
+                String(situs).replace(/\s+/g, " ").trim(),
+                muni != null ? String(muni).trim() : "",
+              ]
+                .filter(Boolean)
+                .join(", ")
+            : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+        marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+            marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Bucks TOTAL_VALUE).`
+                : "Bucks TOTAL_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? `LUC ${String(landUse).trim()}` : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.buckscounty.gov/156/Board-of-Assessment-Appeals",
+        imapLabel: parcelId
+          ? `Bucks Assessment ${parcelId}`
+          : "Bucks County Assessment",
+        method:
+          "ADDRESS then point on Bucks_County_Parcels — TOTAL_VALUE + OWNER1. Sale $ not on extract.",
+        disclaimer:
+          "Bucks assessed values are educational public records — not a listing price or appraisal quote. Sale consideration is not on this GIS extract; confirm with Bucks County Assessment.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Bucks PA parcel request failed",
+    };
+  }
+}
+
+/** Washoe County NV — Nightly OpenData Parcels (TOTALAPR + SALEPRICE). */
+const WASHOE_NV_PARCELS_URL =
+  "https://services.arcgis.com/iCGWaR7ZHc5saRIl/arcgis/rest/services/Nightly_OpenData_Update/FeatureServer/1/query";
+const WASHOE_NV_OUT_FIELDS =
+  "APN,PIN,FullAddress,STREETNUM,STREET,STREETDIR,CITY,SITUSZIP,FIRSTNAME,LASTNAME,TOTALAPR,TOTALASS,LANDAPR,BUILDAPR,SALEPRICE,SALEDATE,YEARBLT,SQFEET,ACREAGE";
+
+function washoeNvDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) {
+    return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  }
+  return s.slice(0, 10);
+}
+
+async function queryWashoeNvByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(FullAddress) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(WASHOE_NV_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", WASHOE_NV_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTALAPR DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWashoeNv(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Washoe County NV Parcels (Nightly OpenData)";
+  try {
+    const attrs =
+      (await queryWashoeNvByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WASHOE_NV_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Washoe County parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN") ?? readAttr(attrs, "PIN");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TOTALAPR"));
+    const assessed = num(readAttr(attrs, "TOTALASS"));
+    const land = num(readAttr(attrs, "LANDAPR"));
+    const bldg = num(readAttr(attrs, "BUILDAPR"));
+    const first = readAttr(attrs, "FIRSTNAME");
+    const last = readAttr(attrs, "LASTNAME");
+    const owner =
+      pickOwnerName(attrs) ||
+      [first, last]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const situs = readAttr(attrs, "FullAddress");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "SITUSZIP");
+    const situsFull =
+      situs != null
+        ? [
+            String(situs).replace(/\s+/g, " ").trim(),
+            city != null ? String(city).trim() : "",
+            zip != null ? String(zip).trim() : "",
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const sale = num(readAttr(attrs, "SALEPRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = washoeNvDate(readAttr(attrs, "SALEDATE"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "washoe-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Washoe SALEPRICE / SALEDATE / FIRSTNAME+LASTNAME",
+      });
+    }
+    const yr = num(readAttr(attrs, "YEARBLT"));
+    const sqft = num(readAttr(attrs, "SQFEET"));
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Washoe",
+        regionCode: "NV",
+        parcelId,
+        situsAddress: situsFull,
+        assessedUsd:
+          assessed != null && assessed > 0
+            ? assessed
+            : market != null && market > 0
+              ? market
+              : null,
+        taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Washoe TOTALAPR / TOTALASS).`
+                : "Washoe TOTALAPR / TOTALASS — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: yr != null && yr > 1800 && yr < 2100 ? Math.round(yr) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.washoecounty.gov/assessor/",
+        imapLabel: parcelId
+          ? `Washoe Assessor APN ${parcelId}`
+          : "Washoe County Assessor",
+        method:
+          "FullAddress then point on Washoe Nightly OpenData Parcels — TOTALAPR/TOTALASS + SALEPRICE/SALEDATE.",
+        disclaimer:
+          "Washoe appraised/assessed/sale fields are educational public records — not a listing price or appraisal quote. Confirm with the Washoe County Assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Washoe NV parcel request failed",
+    };
+  }
+}
+
 /** Berks County PA Parcels V2 — VALUTOTAL + DEEDAMOUNT/DEED_DATE. */
 const BERKS_PA_PARCELS_URL =
   "https://services3.arcgis.com/dGYe1jDYrTw1wwpc/arcgis/rest/services/Berks_County_Parcels_V2/FeatureServer/2/query";
@@ -39037,6 +39381,27 @@ async function lookupParcelTaxAdapters(input: {
     return lookupClarkCountyNv(input.lat, input.lng, input.address);
   }
 
+  const washoeNvHint =
+    input.regionCode === "NV" &&
+    (county.includes("WASHOE") ||
+      addr.includes("RENO") ||
+      addr.includes("SPARKS") ||
+      addr.includes("INCLINE VILLAGE") ||
+      addr.includes("VERDI") ||
+      addr.includes("SUN VALLEY") ||
+      /\b8950[0-9]\b/.test(addr) ||
+      /\b8951[0-9]\b/.test(addr) ||
+      /\b8952[0-3]\b/.test(addr) ||
+      /\b8943[1-6]\b/.test(addr) ||
+      /\b8945[1]\b/.test(addr) ||
+      (input.lng >= -120.15 &&
+        input.lng <= -119.55 &&
+        input.lat >= 39.25 &&
+        input.lat <= 40.0));
+  if (washoeNvHint) {
+    return lookupWashoeNv(input.lat, input.lng, input.address);
+  }
+
   const alleghenyHint =
     input.regionCode === "PA" &&
     (county.includes("ALLEGHENY") ||
@@ -39117,6 +39482,35 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("MONTGOMERY")));
   if (chesterPaHint) {
     return lookupChesterPa(input.lat, input.lng, input.address);
+  }
+
+  const bucksPaHint =
+    input.regionCode === "PA" &&
+    (county.includes("BUCKS") ||
+      addr.includes("DOYLESTOWN") ||
+      addr.includes("NEWTOWN") ||
+      addr.includes("YARDLEY") ||
+      addr.includes("LANGHORNE") ||
+      addr.includes("BENSALEM") ||
+      addr.includes("WARMINSTER") ||
+      addr.includes("QUAKERTOWN") ||
+      addr.includes("PERKASIE") ||
+      addr.includes("BRISTOL") ||
+      addr.includes("LEVITTOWN") ||
+      /\b189[0-9]{2}\b/.test(addr) ||
+      /\b1902[0]\b/.test(addr) ||
+      /\b1904[7]\b/.test(addr) ||
+      /\b1905[47]\b/.test(addr) ||
+      /\b1906[7]\b/.test(addr) ||
+      (input.lng >= -75.45 &&
+        input.lng <= -74.7 &&
+        input.lat >= 40.05 &&
+        input.lat <= 40.6 &&
+        !county.includes("MONTGOMERY") &&
+        !county.includes("PHILADELPHIA") &&
+        !county.includes("NORTHAMPTON")));
+  if (bucksPaHint) {
+    return lookupBucksPa(input.lat, input.lng, input.address);
   }
 
   const lancasterPaHint =
