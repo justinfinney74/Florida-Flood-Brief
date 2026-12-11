@@ -3580,3 +3580,26 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Nationwide assessor wave: Washoe / Pima / Buncombe / Horry / Waukesha / Oakland / Deschutes
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Seven new public GIS assessor adapters + ZIP/bbox routing that does not swallow neighbors (Horry→Charleston, Pima→Maricopa, Washoe→Clark, Buncombe→Meck, Waukesha→Milwaukee, Oakland→Wayne, Deschutes→Multnomah) |
+
+### Data-sourcing methods
+- **Washoe NV** `OpenData/WashoeDataShare` MapServer/0 — STREETNUM+STREET; TOTALAPR/TOTALASS + SALEPRICE/SALEDATE + LASTNAME.
+- **Pima AZ** `GISOpenData/LandRecords` MapServer/12 — ADDRESS_OL LIKE; FCV/LIMNET + MAIL1 + LEGAL* + RECORDDATE.
+- **Buncombe NC** `opendata_2` Property_2025 MapServer/17 — Address LIKE with direction; TotalMarketValue/TaxValue + SalePrice + DeedBook/Page + PropCard.
+- **Horry SC** Addresses MapServer/42 → Parcels MapServer/24 by TMS — MarketProp/AssessedProp + SaleDate + DeedBook/Page + LegalDescr/OwnerName.
+- **Waukesha WI** `Parcel_Basemap` TaxParcel_2K MapServer/10 — ADDNUM+STREETNAME; CNTASSDVALUE/ESTFMKVALUE + NETPRPTA + OWNERNAMEFULL.
+- **Oakland MI** EnterpriseOpenParcelDataMapService Tax Parcel Plus MapServer/1 — SITEADDRESS (stem+suffix); ASSESSEDVALUE/TAXABLEVALUE (SEV-style).
+- **Deschutes OR** Hosted/Taxlots FeatureServer — account house_number+street_name → roll (rmv_total/av_total) + owners (map_taxlot) + sales (total_sales_price_*); envelope fallback without overwriting address taxlot.
+- Smokes: Reno 340 N Virginia ($345k appraised / $1.2M sale); Tucson 255 W Alameda (FCV); Asheville 301 W Main; Myrtle Beach 501 N Ocean; Elm Grove 13050 W Bluemound; Ferndale 700 Woodward Hts; Bend 140 NW Minnesota (RMV $2.81M / sale $2.735M). Neighbor controls Charleston/Maricopa/Clark/Meck unchanged.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
