@@ -9716,6 +9716,23 @@ function formatEpochSaleDate(v: unknown): string | null {
       return null;
     }
   }
+  // Durham NC DATE_SOLD and similar: integer YYYYMMDD (e.g. 20190911).
+  if (
+    typeof v === "number" &&
+    Number.isFinite(v) &&
+    v >= 19500101 &&
+    v <= 21001231
+  ) {
+    const s = String(Math.trunc(v));
+    if (/^\d{8}$/.test(s)) {
+      const yyyy = Number(s.slice(0, 4));
+      const mm = Number(s.slice(4, 6));
+      const dd = Number(s.slice(6, 8));
+      if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+        return `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+      }
+    }
+  }
   if (typeof v === "string" && v.trim()) {
     const s = v.trim();
     // Hennepin county layer uses YYYYMM
@@ -12036,6 +12053,269 @@ async function queryBuncombeNcByAddress(
     return pickBuncombeFeature(json.features ?? [], near);
   } catch {
     return null;
+  }
+}
+
+/** Durham County NC Parcels — TOTAL_VALU + SALE_PRICE. */
+const DURHAM_NC_PARCELS_URL =
+  "https://services2.arcgis.com/G5vR3cOjh6g2Ed8E/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const DURHAM_NC_OUT_FIELDS =
+  "PARCEL_ID,PIN,SITE_ADDRE,OWNER_NAME,OWNAM1,OWNAM2,LAND_VALUE,BLDG_VALUE,TOTAL_VALU,SALE_PRICE,DATE_SOLD,DEED_BOOK,DEED_PAGE,LANDUSE_DESC,LAND_USE,POLY_ACRE,SUM_ACRE,NBR_CLASS";
+
+function pickDurhamNcFeature(
+  feats: Array<{ attributes: Record<string, unknown> }>,
+  address: string,
+): Record<string, unknown> | null {
+  if (!feats.length) return null;
+  const parts = parseStreetParts(address);
+  const nameToks = parts
+    ? parts.name
+        .split(" ")
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : [];
+  const preDir = nameToks.find((t) =>
+    /^(N|S|E|W|NE|NW|SE|SW)$/.test(t),
+  );
+  const stem = nameToks.find(
+    (t) =>
+      !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+        t,
+      ),
+  );
+  const scored = feats
+    .map((f) => {
+      const a = f.attributes;
+      const market = num(readAttr(a, "TOTAL_VALU")) ?? 0;
+      const site = String(readAttr(a, "SITE_ADDRE") ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      let score = market > 0 ? 10 : 0;
+      if (parts && stem) {
+        if (preDir) {
+          const exactDir = new RegExp(
+            `^${parts.num}\\s+${preDir}\\s+${stem}\\b`,
+          );
+          if (exactDir.test(site)) score += 200;
+          else if (
+            new RegExp(`^${parts.num}\\s+(?:[NSEW]{1,2}\\s+)?${stem}\\b`).test(
+              site,
+            )
+          )
+            score += 40;
+        } else {
+          const re = new RegExp(
+            `^${parts.num}\\s+(?:[NSEW]{1,2}\\s+)?${stem}\\b`,
+          );
+          if (re.test(site)) score += 100;
+        }
+        if (site.includes(`${parts.num} `) && site.includes(stem)) score += 20;
+      }
+      return { a, score, market };
+    })
+    .sort((x, y) => y.score - x.score || y.market - x.market);
+  return scored[0]?.a ?? null;
+}
+
+async function queryDurhamNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(DURHAM_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITE_ADDRE) LIKE '${parts.num} %${stem}%' AND TOTAL_VALU>0`,
+  );
+  url.searchParams.set("outFields", DURHAM_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "12");
+  url.searchParams.set("orderByFields", "TOTAL_VALU DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return pickDurhamNcFeature(json.features ?? [], address);
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDurhamNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Durham County NC Parcels (TOTAL_VALU + SALE_PRICE)";
+  try {
+    const attrs =
+      (await queryDurhamNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DURHAM_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: DURHAM_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_VALU DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DURHAM_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TOTAL_VALU")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Durham County NC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "PARCEL_ID") ?? readAttr(attrs, "PIN") ?? null;
+    const idStr = pin != null ? String(pin).trim() : null;
+    const situsRaw = readAttr(attrs, "SITE_ADDRE");
+    const situs =
+      situsRaw != null && String(situsRaw).trim()
+        ? `${String(situsRaw).replace(/\s+/g, " ").trim()}, NC`
+        : null;
+    const market = num(readAttr(attrs, "TOTAL_VALU"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "BLDG_VALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DATE_SOLD"));
+    const ownerRaw =
+      readAttr(attrs, "OWNER_NAME") ?? readAttr(attrs, "OWNAM1");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const landUseRaw = readAttr(attrs, "LANDUSE_DESC") ?? readAttr(attrs, "LAND_USE");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const acres =
+      num(readAttr(attrs, "POLY_ACRE")) ?? num(readAttr(attrs, "SUM_ACRE"));
+    const deedBook = readAttr(attrs, "DEED_BOOK");
+    const deedPage = readAttr(attrs, "DEED_PAGE");
+    const deedRef =
+      deedBook != null &&
+      String(deedBook).trim() &&
+      deedPage != null &&
+      String(deedPage).trim()
+        ? `Book ${String(deedBook).trim()} / Page ${String(deedPage).trim()}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "durham-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Durham SALE_PRICE / DATE_SOLD",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Durham",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Durham TOTAL_VALU${land != null ? ` (land $${Math.round(land).toLocaleString()})` : ""}${bldg != null ? ` · bldg $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Durham parcel matched; market unavailable on public extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook:
+          deedBook != null && String(deedBook).trim()
+            ? String(deedBook).trim()
+            : null,
+        deedPage:
+          deedPage != null && String(deedPage).trim()
+            ? String(deedPage).trim()
+            : null,
+        imapUrl: "https://maps.durhamnc.gov/",
+        imapLabel: idStr
+          ? `Durham County parcel ${idStr}`
+          : "Durham County GIS",
+        method:
+          "SITE_ADDRE then envelope/point on Durham Parcels FeatureServer; TOTAL_VALU + SALE_PRICE/DATE_SOLD.",
+        disclaimer:
+          "Durham County assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Durham County Tax Administration.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Durham County NC parcel request failed",
+    };
   }
 }
 
@@ -42177,6 +42457,26 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.75));
   if (buncombeHint) {
     return lookupBuncombeNc(input.lat, input.lng, input.address);
+  }
+
+  // Durham before Wake — Triangle; avoid Raleigh bbox bleed.
+  const durhamNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("DURHAM") ||
+      addr.includes("DURHAM") ||
+      /\b2770[1-9]\b/.test(addr) ||
+      /\b2771[0-3]\b/.test(addr) ||
+      (input.lng >= -79.05 &&
+        input.lng <= -78.8 &&
+        input.lat >= 35.85 &&
+        input.lat <= 36.15 &&
+        !county.includes("WAKE") &&
+        !county.includes("ORANGE") &&
+        !addr.includes("CHAPEL HILL") &&
+        !addr.includes("CARY") &&
+        !addr.includes("RALEIGH")));
+  if (durhamNcHint) {
+    return lookupDurhamNc(input.lat, input.lng, input.address);
   }
 
   // Charlotte / Mecklenburg before Wake — both NC

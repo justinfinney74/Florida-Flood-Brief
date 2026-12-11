@@ -3632,3 +3632,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Durham County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDurhamNc` TOTAL_VALU + SALE_PRICE; pre-direction address scoring (E vs W); `formatEpochSaleDate` numeric YYYYMMDD; Durham-before-Wake NC routing |
+
+### Data-sourcing methods
+- Durham AGO `G5vR3cOjh6g2Ed8E/Parcels` FeatureServer/0 — SITE_ADDRE then envelope/point; TOTAL_VALU + LAND/BLDG + SALE_PRICE + DATE_SOLD (YYYYMMDD) + DEED_BOOK/PAGE + OWNER_NAME + LANDUSE_DESC.
+- Smoke: 1208 E Club Blvd → parcel 129169, market $139,117, sale $149,000 / 2019-09-11, owner PADILLA. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
