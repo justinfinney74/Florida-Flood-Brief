@@ -3768,3 +3768,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Pierce County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPierceWi` FairMarketValue + TotalValue + TaxAmount; WI Pierce-before-Rock/Dane (distinct from Pierce WA) |
+
+### Data-sourcing methods
+- Pierce WI `gis.co.pierce.wi.us` Pierce_Parcels MapServer/0 — PhysAdd1 then envelope/point; FairMarketValue + Land/Bldg/TotalValue + TaxAmount + TaxYear + OwnerName. Sale $ not on extract.
+- Smoke: 589 N Alexander Ave, Ellsworth → parcel 121011410504, FMV $297,200 / assessed $237,300, tax $3,852.74, owner BJORK. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

@@ -15809,6 +15809,198 @@ async function lookupWoodWi(
   }
 }
 
+/** Pierce County WI Parcels — FairMarketValue + TaxAmount. */
+const PIERCE_WI_PARCELS_URL =
+  "https://gis.co.pierce.wi.us/arcgis/rest/services/Pierce_Parcels/MapServer/0/query";
+const PIERCE_WI_OUT_FIELDS =
+  "PARCELNUMBER,PhysAdd1,PhysAdd2,OwnerName,FairMarketValue,LandValue,BldgValue,TotalValue,TaxAmount,Acres,PropertyClass,TaxYear,MunicipalityDescription";
+
+async function queryPierceWiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(PIERCE_WI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PhysAdd1) LIKE '${parts.num} %${stem}%' AND FairMarketValue>0`,
+  );
+  url.searchParams.set("outFields", PIERCE_WI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "FairMarketValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPierceWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Pierce County WI Parcels (FairMarketValue + TaxAmount)";
+  try {
+    const attrs =
+      (await queryPierceWiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        PIERCE_WI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: PIERCE_WI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "FairMarketValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PIERCE_WI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "FairMarketValue")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Pierce County WI parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELNUMBER");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const line1 = readAttr(attrs, "PhysAdd1");
+    const line2 = readAttr(attrs, "PhysAdd2");
+    const situs = [line1, line2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "FairMarketValue"));
+    const assessed = num(readAttr(attrs, "TotalValue"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const bldg = num(readAttr(attrs, "BldgValue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const taxAmt = num(readAttr(attrs, "TaxAmount"));
+    const taxYear = num(readAttr(attrs, "TaxYear"));
+    const acres = num(readAttr(attrs, "Acres"));
+    const landUseRaw = readAttr(attrs, "PropertyClass");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const ownerRaw = readAttr(attrs, "OwnerName");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const muni = readAttr(attrs, "MunicipalityDescription");
+    const sales: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "pierce-wi-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef: null,
+            source: "Pierce WI OwnerName",
+          },
+        ]
+      : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Pierce",
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd:
+          taxAmt != null && taxAmt > 0 ? Math.round(taxAmt * 100) / 100 : null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd:
+              taxAmt != null && taxAmt > 0
+                ? Math.round(taxAmt * 100) / 100
+                : null,
+            note:
+              marketUsd != null
+                ? `Pierce FairMarketValue${land != null ? ` (land $${Math.round(land).toLocaleString()})` : ""}${bldg != null ? ` · bldg $${Math.round(bldg).toLocaleString()}` : ""}${muni != null ? ` · ${String(muni).trim()}` : ""} — educational, not a listing price.`
+                : "Pierce parcel matched; market unavailable on public extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.pierce.wi.us/government/departments_a-d/assessor/index.php",
+        imapLabel: idStr
+          ? `Pierce County Assessor ${idStr}`
+          : "Pierce County WI Assessor",
+        method:
+          "PhysAdd1 then envelope/point on Pierce_Parcels MapServer/0; FairMarketValue + TotalValue + TaxAmount. Sale $ not on this extract.",
+        disclaimer:
+          "Pierce County WI fair market values and tax amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Sale consideration is not published on this extract; confirm with the Pierce County Assessor.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Pierce County WI parcel request failed",
+    };
+  }
+}
+
 /** Rock County WI Tax Parcel Layer — TOTAL_VALUE + owner/legal. */
 const ROCK_WI_PARCELS_URL =
   "https://rockgis.co.rock.wi.us/rockpub/rest/services/TaxParcels/Tax_Parcel_Layer/FeatureServer/26/query";
@@ -44116,6 +44308,25 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 44.75));
   if (woodWiHint) {
     return lookupWoodWi(input.lat, input.lng, input.address);
+  }
+
+  // Pierce WI (River Falls / Ellsworth / Prescott) — western WI border, not Pierce WA.
+  const pierceWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("PIERCE") ||
+      addr.includes("ELLSWORTH") ||
+      addr.includes("RIVER FALLS") ||
+      addr.includes("PRESCOTT") ||
+      addr.includes("SPRING VALLEY") ||
+      /\b5401[1]\b/.test(addr) ||
+      /\b5402[12]\b/.test(addr) ||
+      /\b5476[7]\b/.test(addr) ||
+      (input.lng >= -92.85 &&
+        input.lng <= -92.25 &&
+        input.lat >= 44.55 &&
+        input.lat <= 44.9));
+  if (pierceWiHint) {
+    return lookupPierceWi(input.lat, input.lng, input.address);
   }
 
   // Rock (Janesville / Beloit) before Dane — south of Madison bbox.
