@@ -29924,6 +29924,227 @@ async function lookupJeffersonAl(
   }
 }
 
+/** Calhoun County AL (Anniston) ParcelViewer — TOTAL_VALUE + SALE_PRICE. */
+const CALHOUN_AL_PARCELS_URL =
+  "https://gis2.calhouncounty.org/arcgis/rest/services/ParcelViewer/MapServer/68/query";
+const CALHOUN_AL_OUT_FIELDS =
+  "PARCEL_NUMBER,STREET_ADDRESS,NAME,PREVIOUS_OWNER,TOTAL_VALUE,TOTAL_ASSD_VALUE,TOTAL_LAND_VALUE,TOTAL_IMPROVEMENT_VALUE,SALE_PRICE,SALE_DATE,GOOD_SALE,LAST_DEED_BOOK,LAST_DEED_PAGE,CITY,ZIPCODE,IMP_YEAR_BUILT,CALCULATED_ACRES,DEEDED_ACRES,LAND_USE,CURRENT_USE";
+
+async function queryCalhounAlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CALHOUN_AL_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(STREET_ADDRESS) LIKE '${parts.num} %${stem}%' AND TOTAL_VALUE>0`,
+  );
+  url.searchParams.set("outFields", CALHOUN_AL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCalhounAl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Calhoun County AL ParcelViewer (TOTAL_VALUE + SALE_PRICE)";
+  try {
+    const attrs =
+      (await queryCalhounAlByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CALHOUN_AL_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CALHOUN_AL_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CALHOUN_AL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TOTAL_VALUE")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Calhoun County AL parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCEL_NUMBER");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const street = readAttr(attrs, "STREET_ADDRESS");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIPCODE");
+    const situs = [
+      street != null ? String(street).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      zip != null ? `AL ${String(zip).trim()}` : "AL",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TOTAL_VALUE"));
+    const assessed = num(readAttr(attrs, "TOTAL_ASSD_VALUE"));
+    const land = num(readAttr(attrs, "TOTAL_LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "TOTAL_IMPROVEMENT_VALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SALE_DATE"));
+    const ownerRaw = readAttr(attrs, "NAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const prev = readAttr(attrs, "PREVIOUS_OWNER");
+    const grantor =
+      prev != null && String(prev).trim().length >= 2
+        ? String(prev).replace(/\s+/g, " ").trim()
+        : null;
+    const deedBook = readAttr(attrs, "LAST_DEED_BOOK");
+    const deedPage = readAttr(attrs, "LAST_DEED_PAGE");
+    const deedRef =
+      deedBook != null &&
+      String(deedBook).trim() &&
+      deedPage != null &&
+      String(deedPage).trim()
+        ? `Book ${String(deedBook).trim()} / Page ${String(deedPage).trim()}`
+        : null;
+    const landUseRaw = readAttr(attrs, "LAND_USE") ?? readAttr(attrs, "CURRENT_USE");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const acres =
+      num(readAttr(attrs, "CALCULATED_ACRES")) ??
+      num(readAttr(attrs, "DEEDED_ACRES"));
+    const yearBuilt = num(readAttr(attrs, "IMP_YEAR_BUILT"));
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "calhoun-al-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor,
+              grantee: owner,
+              deedRef,
+              source: "Calhoun AL SALE_PRICE / SALE_DATE",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Calhoun",
+        regionCode: "AL",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Calhoun TOTAL_VALUE${land != null ? ` (land $${Math.round(land).toLocaleString()})` : ""}${bldg != null ? ` · impr $${Math.round(bldg).toLocaleString()}` : ""}; TOTAL_ASSD_VALUE is ~20% class assessment — educational, not a listing price.`
+                : "Calhoun parcel matched; market unavailable on public extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook:
+          deedBook != null && String(deedBook).trim()
+            ? String(deedBook).trim()
+            : null,
+        deedPage:
+          deedPage != null && String(deedPage).trim()
+            ? String(deedPage).trim()
+            : null,
+        imapUrl: "https://www.calhouncounty.org/revenue/",
+        imapLabel: idStr
+          ? `Calhoun County Revenue ${idStr}`
+          : "Calhoun County Revenue",
+        method:
+          "STREET_ADDRESS then envelope/point on ParcelViewer MapServer/68; TOTAL_VALUE + SALE_PRICE/SALE_DATE.",
+        disclaimer:
+          "Calhoun County AL market and assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Calhoun County Revenue.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Calhoun County AL parcel request failed",
+    };
+  }
+}
+
 const DC_OWNER_POLYGONS_URL =
   "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land_WebMercator/MapServer/40/query";
 const DC_OWNER_OUT_FIELDS =
@@ -37947,6 +38168,25 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 30.85));
   if (mobileAlHint) {
     return lookupMobileAl(input.lat, input.lng, input.address);
+  }
+
+  // Calhoun (Anniston / Oxford) — east AL, after Jefferson/Mobile; not FL Calhoun.
+  const calhounAlHint =
+    input.regionCode === "AL" &&
+    (county.includes("CALHOUN") ||
+      addr.includes("ANNISTON") ||
+      addr.includes("OXFORD") ||
+      addr.includes("JACKSONVILLE") ||
+      addr.includes("WEAVER") ||
+      addr.includes("ALEXANDRIA") ||
+      /\b3620[1-9]\b/.test(addr) ||
+      /\b3625[0-7]\b/.test(addr) ||
+      (input.lng >= -86.1 &&
+        input.lng <= -85.55 &&
+        input.lat >= 33.55 &&
+        input.lat <= 33.95));
+  if (calhounAlHint) {
+    return lookupCalhounAl(input.lat, input.lng, input.address);
   }
 
   if (input.regionCode === "DC") {

@@ -3666,3 +3666,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Calhoun County AL ParcelViewer adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCalhounAl` TOTAL_VALUE + TOTAL_ASSD_VALUE (~20%) + SALE_PRICE; AL Calhoun-before-DC routing (not FL Calhoun) |
+
+### Data-sourcing methods
+- Calhoun AL `gis2.calhouncounty.org` ParcelViewer MapServer/68 — STREET_ADDRESS then envelope/point; TOTAL_VALUE (market) + TOTAL_ASSD_VALUE + LAND/IMPR + SALE_PRICE/SALE_DATE + deed book/page + PREVIOUS_OWNER + LAND_USE + year built.
+- Smoke: 1215 Shadecrest Rd, Anniston → parcel 1706240004063040, market $196,280 / assessed $39,260, sale $236,000, owner COLISTER. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
