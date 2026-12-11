@@ -12920,10 +12920,52 @@ async function lookupFdorCadastralCounty(input: {
       .filter(Boolean);
     const owner = pickOwnerName(attrs);
     const legal = pickLegalDescription(attrs);
-    const sales = fdorSaleSlots(
+    let sales = fdorSaleSlots(
       attrs,
       `${input.county} FDOR/PA cadastral SALE_PRC/OR_BOOK public fields`,
     );
+    // When county extract SALE slots are empty/zero, deepen from statewide
+    // FL_Parcels envelope (explicit SALE outFields) — fills prior-sale gaps on
+    // Health/FDOR county layers that publish owner/legal/JV but blank SALE_PRC.
+    const pricedLocal = sales.filter(
+      (s) => s.amountUsd != null && s.amountUsd > 0,
+    );
+    if (pricedLocal.length < 1 && !usesFlParcels) {
+      const flCounty =
+        input.countyName?.trim() ||
+        input.county
+          .replace(/^St\.?\s+/i, "Saint ")
+          .replace(/^Saint Lucie$/i, "Saint Lucie")
+          .trim();
+      try {
+        const flAttrs = await queryFlParcelsSalesByCounty(
+          flCounty,
+          input.address,
+          input.lat,
+          input.lng,
+        );
+        if (flAttrs) {
+          const flSales = fdorSaleSlots(
+            flAttrs,
+            `${input.county} FL_Parcels SALE_PRC1/2 / OR_BOOK`,
+          );
+          const keyOf = (t: {
+            dateLabel: string | null;
+            amountUsd: number | null;
+            deedRef: string | null;
+          }) => `${t.dateLabel ?? ""}|${t.amountUsd ?? ""}|${t.deedRef ?? ""}`;
+          const seen = new Set(sales.map(keyOf));
+          for (const row of flSales) {
+            const k = keyOf(row);
+            if (seen.has(k)) continue;
+            seen.add(k);
+            sales.push(row);
+          }
+        }
+      } catch {
+        /* keep local sales */
+      }
+    }
     const last = sales[0];
     const yearBuilt = num(readAttr(attrs, "ACT_YR_BLT"));
     const sqft = num(readAttr(attrs, "TOT_LVG_AR"));
@@ -12974,7 +13016,7 @@ async function lookupFdorCadastralCounty(input: {
         imapUrl: input.imapUrl,
         imapLabel: input.imapLabel,
         method:
-          "PHY_ADDR1 address match, then 4326 envelope with explicit SALE/JV/legal outFields (point-first avoided on FL_Parcels); owner, legal, JV/AV/TV, two sale slots.",
+          "PHY_ADDR1 address match, then 4326 envelope with explicit SALE/JV/legal outFields; FL_Parcels SALE_PRC1/2 deepen when county extract sale slots are empty.",
         disclaimer:
           `${input.county} cadastral values and sale slots are educational public records — not a tax bill or listing price. Confirm with the county Property Appraiser.`,
         ownerName: owner,
@@ -17123,6 +17165,7 @@ async function lookupBakerFl(
           ]
         : [];
     let flSales: ParcelTransferRow[] = [];
+    let flLegal: string | null = null;
     const flSalesAttrs = await queryFlParcelsSalesByCounty(
       "Baker",
       address,
@@ -17134,6 +17177,31 @@ async function lookupBakerFl(
         flSalesAttrs,
         "Baker FL_Parcels SALE_PRC1/2 / OR_BOOK",
       );
+      flLegal = pickLegalDescription(flSalesAttrs);
+    }
+    // CAMA lacks S_LEGAL — pull from Health EHWATER Baker extract when needed.
+    if (!flLegal) {
+      try {
+        const healthAttrs = await queryFdorCadastralEnvelope(
+          flHealthParcelsUrl(1),
+          lat,
+          lng,
+          address,
+          { timeoutMs: 14_000 },
+        );
+        if (healthAttrs) {
+          flLegal = pickLegalDescription(healthAttrs);
+          if (sales.every((s) => !(s.amountUsd != null && s.amountUsd > 0))) {
+            const healthSales = fdorSaleSlots(
+              healthAttrs,
+              "Baker Health EHWATER SALE_PRC/OR_BOOK",
+            );
+            flSales.push(...healthSales);
+          }
+        }
+      } catch {
+        /* keep CAMA-only */
+      }
     }
     // Union CAMA + FL_Parcels sale slots (dedupe by date|amount|deed).
     const priorKey = (t: ParcelTransferRow) =>
@@ -17185,11 +17253,11 @@ async function lookupBakerFl(
           ? `Baker Property Appraiser (${parcelId})`
           : "Baker County Property Appraiser",
         method:
-          "owner_addr then small envelope on BakerCounty_Basemap MapServer/0 (tax_val, tax, price/dos); FL_Parcels sale merge when CAMA sale empty.",
+          "owner_addr then small envelope on BakerCounty_Basemap MapServer/0 (tax_val, tax, price/dos); FL_Parcels/Health SALE + S_LEGAL deepen when CAMA thin.",
         disclaimer:
           "Baker CAMA values and recorded sales are educational public records — not a tax bill or listing price. Confirm on Baker PA.",
         ownerName: owner,
-        legalDescription: null,
+        legalDescription: flLegal,
         ownershipHistory: prior.length
           ? prior
           : owner

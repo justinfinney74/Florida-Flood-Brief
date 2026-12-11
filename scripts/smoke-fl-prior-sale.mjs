@@ -21,6 +21,13 @@ const cases = [
   { label: "Hillsborough residential", address: "2921 E Yukon St, Tampa, FL 33604" },
   { label: "Sarasota commercial", address: "1600 Ringling Blvd, Sarasota, FL 34236" },
   { label: "Baker residential", address: "55 N 5th St, Macclenny, FL 32063" },
+  // Additional Health-backed thin counties
+  { label: "Putnam residential", address: "109 N 6th St, Palatka, FL 32177" },
+  { label: "Citrus commercial", address: "2461 E Gulf To Lake Hwy, Inverness, FL 34453" },
+  { label: "Indian River residential", address: "1450 20th St, Vero Beach, FL 32960" },
+  { label: "Okaloosa residential", address: "1800 Lewis Turner Blvd, Fort Walton Beach, FL 32547" },
+  { label: "Santa Rosa residential", address: "6495 Caroline St, Milton, FL 32570" },
+  { label: "Sumter residential", address: "910 N Main St, Bushnell, FL 33513" },
 ];
 
 let pass = 0;

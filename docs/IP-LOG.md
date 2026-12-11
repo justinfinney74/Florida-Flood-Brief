@@ -3332,3 +3332,14 @@ No formula change.
 
 ### Smoke (local)
 - `npx tsx scripts/smoke-fl-prior-sale.mjs` → **14/14** pass (Clay/Martin/St Johns/Osceola/Bradford/Washington/Seminole/Escambia/Monroe/Hillsborough/Sarasota/Baker commercial+residential). When SALE slots publish, `priorSaleHistory` renders (no empty-prior gap).
+
+## 2026-12-11 — FL Health sale deepen + Baker legal + expanded smoke
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFdorCadastralCounty` merges FL_Parcels SALE when county extract priced sales empty; Baker CAMA pulls Health/1 `S_LEGAL` (+ sale) when thin |
+| `scripts/smoke-fl-prior-sale.mjs` | Expanded Putnam/Citrus/Indian River/Okaloosa/Santa Rosa/Sumter samples |
+
+### Smoke
+- Expanded suite **20/20** pass; Baker Macclenny now returns legal `LEG LOT 9 10 11 BLK 28 KNABB'S` + prior sales.
