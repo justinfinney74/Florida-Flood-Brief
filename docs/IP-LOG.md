@@ -3312,3 +3312,15 @@ No formula change.
 ### Original design / UI decisions
 - Lancaster SC remains qPublic-only (no public ArcGIS REST) — not scraped; PR Lancaster work stays Lancaster NE.
 - Prior-sale display still uses published SALE_PRC/OR_BOOK (or Baker price/dos) when the county extract has them.
+
+## 2026-12-11 — FL Health panhandle/NE deepen + Douglas NE address harden
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `flHealthParcelsQueryUrl`; Santa Rosa/Clay/St. Johns/Okaloosa/Walton on EHWATER; FDOR/Baker sale rows ignore consideration &lt; $1000 without date/OR book; Douglas PROPERTY_A house+stem match + ownership stub |
+| `src/lib/data/parcel-tax.ts` | Clay + St. Johns before Duval; Santa Rosa before Escambia (ZIP/bbox tightened so Okaloosa 32578/79 stay Okaloosa) |
+
+### Data-sourcing methods
+- Santa Rosa 56, Clay 9, St. Johns 54, Okaloosa 45, Walton 65 — same Health EHWATER FDOR schema as Seminole/Escambia/Monroe.
+- Douglas SmartGov: `PROPERTY_A LIKE '{num} %{stem}%'` after stripping N/S/E/W; outFields OWNER_NAME/LEGAL1–3. Omaha sample 5202 Underwood Ave still unmatched on public layer (no UNDERWOOD situs rows returned).

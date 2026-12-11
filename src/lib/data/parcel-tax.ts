@@ -12444,11 +12444,14 @@ function fdorSaleSlots(
     const page = readAttr(attrs, `OR_PAGE${i}`);
     const bookStr = book != null ? String(book).trim() : "";
     const pageStr = page != null ? String(page).trim() : "";
-    if ((price == null || price <= 0) && !dateLabel && !bookStr) continue;
+    // Skip nominal/placeholder consideration amounts with no date or OR book
+    // (e.g. $100 quitclaim stubs that pollute prior-sale display).
+    const amountUsd = price != null && price >= 1000 ? price : null;
+    if (amountUsd == null && !dateLabel && !bookStr) continue;
     out.push({
       id: `fdor-sale-${i}`,
       dateLabel,
-      amountUsd: price != null && price > 0 ? price : null,
+      amountUsd,
       grantor: null,
       grantee: i === 1 ? owner : null,
       deedRef:
@@ -16189,9 +16192,10 @@ async function lookupElPasoTx(
 
 
 
-/** Seminole FDOR-schema parcels republished by Florida Health EHWATER (county MapServer/58). */
-const SEMINOLE_FL_HEALTH_PARCELS_URL =
-  "https://maps.floridahealth.gov/server/rest/services/EHWATER/Parcels/MapServer/58/query";
+/** Florida Health EHWATER county FDOR-schema parcel extracts (layer id → county MapServer). */
+function flHealthParcelsQueryUrl(layerId: number): string {
+  return `https://maps.floridahealth.gov/server/rest/services/EHWATER/Parcels/MapServer/${layerId}/query`;
+}
 
 async function lookupSeminoleFl(
   lat: number,
@@ -16205,7 +16209,7 @@ async function lookupSeminoleFl(
     lng,
     address,
     county: "Seminole",
-    queryUrl: SEMINOLE_FL_HEALTH_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(58),
     coNo: null,
     countyName: null,
     preferPoint: false,
@@ -16238,10 +16242,6 @@ async function lookupOsceolaFl(
 }
 
 
-/** Escambia FDOR-schema parcels republished by Florida Health EHWATER (county MapServer/15). */
-const ESCAMBIA_FL_HEALTH_PARCELS_URL =
-  "https://maps.floridahealth.gov/server/rest/services/EHWATER/Parcels/MapServer/15/query";
-
 async function lookupEscambiaFl(
   lat: number,
   lng: number,
@@ -16252,7 +16252,7 @@ async function lookupEscambiaFl(
     lng,
     address,
     county: "Escambia",
-    queryUrl: ESCAMBIA_FL_HEALTH_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(15),
     coNo: null,
     countyName: null,
     preferPoint: false,
@@ -16315,12 +16315,12 @@ async function lookupSantaRosaFl(
     lng,
     address,
     county: "Santa Rosa",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(56),
     coNo: null,
-    countyName: "Santa Rosa",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Santa Rosa County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Santa Rosa County parcels (Florida Health EHWATER MapServer/56)",
     imapUrl: "https://www.srcpa.org/",
     imapLabel: "Santa Rosa County Property Appraiser",
   });
@@ -16336,12 +16336,12 @@ async function lookupStJohnsFl(
     lng,
     address,
     county: "Saint Johns",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(54),
     coNo: null,
-    countyName: "Saint Johns",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "St. Johns County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "St. Johns County parcels (Florida Health EHWATER MapServer/54)",
     imapUrl: "https://www.sjcpa.us/",
     imapLabel: "St. Johns County Property Appraiser",
   });
@@ -16379,12 +16379,12 @@ async function lookupClayFl(
     lng,
     address,
     county: "Clay",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(9),
     coNo: null,
-    countyName: "Clay",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Clay County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Clay County parcels (Florida Health EHWATER MapServer/9)",
     imapUrl: "https://www.ccpao.com/",
     imapLabel: "Clay County Property Appraiser",
   });
@@ -16401,12 +16401,12 @@ async function lookupOkaloosaFl(
     lng,
     address,
     county: "Okaloosa",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(45),
     coNo: null,
-    countyName: "Okaloosa",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Okaloosa County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Okaloosa County parcels (Florida Health EHWATER MapServer/45)",
     imapUrl: "https://www.okaloosapa.com/",
     imapLabel: "Okaloosa County Property Appraiser",
   });
@@ -16423,12 +16423,12 @@ async function lookupWaltonFl(
     lng,
     address,
     county: "Walton",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(65),
     coNo: null,
-    countyName: "Walton",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Walton County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Walton County parcels (Florida Health EHWATER MapServer/65)",
     imapUrl: "https://www.waltonpa.com/",
     imapLabel: "Walton County Property Appraiser",
   });
@@ -16733,13 +16733,15 @@ async function lookupBakerFl(
     const use = readAttr(attrs, "use_dscr");
     const living = num(readAttr(attrs, "bld_heat_area"));
     const ownerAddr = readAttr(attrs, "owner_addr");
+    const bakerSaleAmt =
+      salePrice != null && salePrice >= 1000 ? salePrice : null;
     const sales: ParcelTransferRow[] =
-      (salePrice != null && salePrice > 0) || saleDate
+      bakerSaleAmt != null || saleDate
         ? [
             {
               id: "baker-cama-sale",
               dateLabel: saleDate,
-              amountUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+              amountUsd: bakerSaleAmt,
               grantor: null,
               grantee: owner,
               deedRef: null,
@@ -17209,10 +17211,6 @@ async function lookupMadisonFl(
 }
 
 
-/** Monroe FDOR-schema parcels republished by Florida Health EHWATER (county MapServer/43). */
-const MONROE_FL_HEALTH_PARCELS_URL =
-  "https://maps.floridahealth.gov/server/rest/services/EHWATER/Parcels/MapServer/43/query";
-
 async function lookupMonroeFl(
   lat: number,
   lng: number,
@@ -17223,7 +17221,7 @@ async function lookupMonroeFl(
     lng,
     address,
     county: "Monroe",
-    queryUrl: MONROE_FL_HEALTH_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(43),
     coNo: null,
     countyName: null,
     preferPoint: false,
@@ -27502,39 +27500,64 @@ const DOUGLAS_NE_PARCELS_URL =
 async function queryDouglasNeByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
   const street = address
     .split(",")[0]
     ?.trim()
     .toUpperCase()
     .replace(/\./g, "")
     .replace(/\s+/g, " ");
-  if (!street || street.length < 5) return null;
-  const safe = street.replace(/'/g, "''");
+  const clauses: string[] = ["TOTAL_VALU > 0"];
+  if (parts) {
+    const tokens = parts.name.split(/\s+/).filter(Boolean);
+    const stem = (
+      tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ??
+      tokens[0] ??
+      parts.name
+    ).replace(/'/g, "''");
+    // House + street stem first (survives Ave/Street suffix mismatch).
+    clauses.push(`UPPER(PROPERTY_A) LIKE '${parts.num} %${stem}%'`);
+  } else if (street && street.length >= 5) {
+    const safe = street.replace(/'/g, "''");
+    clauses.push(
+      `(UPPER(PROPERTY_A) LIKE '${safe}%' OR UPPER(PROPERTY_A) LIKE '%${safe}%')`,
+    );
+  } else {
+    return null;
+  }
   const url = new URL(DOUGLAS_NE_PARCELS_URL);
-  url.searchParams.set(
-    "where",
-    `TOTAL_VALU > 0 AND (UPPER(PROPERTY_A) LIKE '${safe}%' OR UPPER(PROPERTY_A) LIKE '%${safe}%')`,
-  );
+  url.searchParams.set("where", clauses.join(" AND "));
   url.searchParams.set(
     "outFields",
-    "PIN,PROPERTY_A,LAND_VALUE,IMPROVEMEN,TOTAL_VALU,CLASS,BLDG_DESC,DCAACCTYPE",
+    "PIN,PROPERTY_A,LAND_VALUE,IMPROVEMEN,TOTAL_VALU,CLASS,BLDG_DESC,DCAACCTYPE,OWNER_NAME,LEGAL1,LEGAL2,LEGAL3",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
   url.searchParams.set("orderByFields", "TOTAL_VALU DESC");
   url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-  };
-  const feats = json.features ?? [];
-  return (
-    feats.find((f) => {
-      const v = num(readAttr(f.attributes, "TOTAL_VALU"));
-      return v != null && v > 0;
-    })?.attributes ?? feats[0]?.attributes ?? null
-  );
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    return (
+      feats.find((f) => {
+        const v = num(readAttr(f.attributes, "TOTAL_VALU"));
+        return v != null && v > 0;
+      })?.attributes ??
+      feats[0]?.attributes ??
+      null
+    );
+  } catch {
+    return null;
+  }
 }
 
 async function lookupDouglasNe(
@@ -27611,8 +27634,27 @@ async function lookupDouglasNe(
           "Address (PROPERTY_A) then point query on SmartGov_Parcels MapServer (TOTAL_VALU + CLASS/BLDG_DESC).",
         disclaimer:
           "Douglas TOTAL_VALU is for tax assessment — not a listing price or appraisal quote. Confirm with the Douglas County Assessor.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: (() => {
+          const owner = pickOwnerName(attrs);
+          return owner
+            ? [
+                {
+                  id: "douglas-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Douglas SmartGov OWNER_NAME",
+                },
+              ]
+            : [];
+        })(),
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
@@ -32898,6 +32940,43 @@ async function lookupParcelTaxAdapters(input: {
     return lookupOrangeFl(input.lat, input.lng, input.address);
   }
 
+  // Clay before Duval — Orange Park / Middleburg sit inside the Jacksonville metro bbox.
+  const clayBeforeDuvalHint =
+    input.regionCode === "FL" &&
+    (county.includes("CLAY") ||
+      addr.includes("ORANGE PARK") ||
+      addr.includes("GREEN COVE SPRINGS") ||
+      addr.includes("MIDDLEBURG") ||
+      /\b3200[0-9]\b/.test(addr) ||
+      /\b3206[58]\b/.test(addr) ||
+      /\b32073\b/.test(addr) ||
+      (input.lng >= -82.05 &&
+        input.lng <= -81.6 &&
+        input.lat >= 29.85 &&
+        input.lat <= 30.25));
+  if (clayBeforeDuvalHint) {
+    return lookupClayFl(input.lat, input.lng, input.address);
+  }
+
+  // St. Johns before Duval — Ponte Vedra / north St. Johns touch Jacksonville bbox.
+  const stJohnsBeforeDuvalHint =
+    input.regionCode === "FL" &&
+    (county.includes("ST JOHNS") ||
+      county.includes("ST. JOHNS") ||
+      county.includes("SAINT JOHNS") ||
+      addr.includes("ST AUGUSTINE") ||
+      addr.includes("SAINT AUGUSTINE") ||
+      addr.includes("PONTE VEDRA") ||
+      /\b3208[0-9]\b/.test(addr) ||
+      /\b3209[0-9]\b/.test(addr) ||
+      (input.lng >= -81.7 &&
+        input.lng <= -81.2 &&
+        input.lat >= 29.6 &&
+        input.lat <= 30.25));
+  if (stJohnsBeforeDuvalHint) {
+    return lookupStJohnsFl(input.lat, input.lng, input.address);
+  }
+
   const duvalHint =
     input.regionCode === "FL" &&
     (county.includes("DUVAL") ||
@@ -32907,7 +32986,7 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("ATLANTIC BEACH") ||
       addr.includes("NEPTUNE BEACH") ||
       /\b322[0-9]{2}\b/.test(addr) ||
-      // Duval / Jacksonville metro approx
+      // Duval / Jacksonville metro approx (Clay/St. Johns handled above)
       (input.lng >= -81.9 &&
         input.lng <= -81.35 &&
         input.lat >= 30.1 &&
@@ -33198,6 +33277,27 @@ async function lookupParcelTaxAdapters(input: {
     return lookupCharlotteFl(input.lat, input.lng, input.address);
   }
 
+  // Santa Rosa before Escambia — Milton / Gulf Breeze sit inside Pensacola metro bbox.
+  // Keep 3257x narrow (Milton 32570/71); 32578/79 are Okaloosa Niceville/Shalimar.
+  const santaRosaBeforeEscambiaHint =
+    input.regionCode === "FL" &&
+    (county.includes("SANTA ROSA") ||
+      addr.includes("MILTON") ||
+      addr.includes("GULF BREEZE") ||
+      addr.includes("NAVARRE") ||
+      /\b3256[0-9]\b/.test(addr) ||
+      /\b3257[01]\b/.test(addr) ||
+      /\b32583\b/.test(addr) ||
+      (input.lng >= -87.35 &&
+        input.lng <= -86.7 &&
+        input.lat >= 30.35 &&
+        input.lat <= 30.95 &&
+        // Exclude Okaloosa Destin/FWB coastal strip east of ~-86.85
+        input.lng <= -86.85));
+  if (santaRosaBeforeEscambiaHint) {
+    return lookupSantaRosaFl(input.lat, input.lng, input.address);
+  }
+
   const escambiaFlHint =
     input.regionCode === "FL" &&
     (county.includes("ESCAMBIA") ||
@@ -33206,8 +33306,9 @@ async function lookupParcelTaxAdapters(input: {
       /\b3250[0-9]\b/.test(addr) ||
       /\b3251[0-9]\b/.test(addr) ||
       /\b3253[0-9]\b/.test(addr) ||
+      // Escambia / Pensacola approx (Santa Rosa handled above)
       (input.lng >= -87.65 &&
-        input.lng <= -87.0 &&
+        input.lng <= -87.15 &&
         input.lat >= 30.25 &&
         input.lat <= 30.75));
   if (escambiaFlHint) {
@@ -33249,40 +33350,6 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMartinFl(input.lat, input.lng, input.address);
   }
 
-  const santaRosaFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("SANTA ROSA") ||
-      addr.includes("MILTON") ||
-      addr.includes("GULF BREEZE") ||
-      addr.includes("NAVARRE") ||
-      /\b3256[0-9]\b/.test(addr) ||
-      /\b3257[0-9]\b/.test(addr) ||
-      (input.lng >= -87.35 &&
-        input.lng <= -86.7 &&
-        input.lat >= 30.35 &&
-        input.lat <= 30.95));
-  if (santaRosaFlHint) {
-    return lookupSantaRosaFl(input.lat, input.lng, input.address);
-  }
-
-  const stJohnsFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("ST JOHNS") ||
-      county.includes("ST. JOHNS") ||
-      county.includes("SAINT JOHNS") ||
-      addr.includes("ST AUGUSTINE") ||
-      addr.includes("SAINT AUGUSTINE") ||
-      addr.includes("PONTE VEDRA") ||
-      /\b3208[0-9]\b/.test(addr) ||
-      /\b3209[0-9]\b/.test(addr) ||
-      (input.lng >= -81.7 &&
-        input.lng <= -81.2 &&
-        input.lat >= 29.6 &&
-        input.lat <= 30.25));
-  if (stJohnsFlHint) {
-    return lookupStJohnsFl(input.lat, input.lng, input.address);
-  }
-
   const indianRiverFlHint =
     input.regionCode === "FL" &&
     (county.includes("INDIAN RIVER") ||
@@ -33297,23 +33364,6 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 27.85));
   if (indianRiverFlHint) {
     return lookupIndianRiverFl(input.lat, input.lng, input.address);
-  }
-
-  const clayFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("CLAY") ||
-      addr.includes("ORANGE PARK") ||
-      addr.includes("GREEN COVE SPRINGS") ||
-      addr.includes("MIDDLEBURG") ||
-      /\b3200[0-9]\b/.test(addr) ||
-      /\b3206[58]\b/.test(addr) ||
-      /\b3207[3]\b/.test(addr) ||
-      (input.lng >= -82.05 &&
-        input.lng <= -81.6 &&
-        input.lat >= 29.85 &&
-        input.lat <= 30.25));
-  if (clayFlHint) {
-    return lookupClayFl(input.lat, input.lng, input.address);
   }
 
   const okaloosaFlHint =
