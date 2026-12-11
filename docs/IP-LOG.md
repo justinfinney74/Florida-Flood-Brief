@@ -3502,3 +3502,17 @@ Gibson, Lincoln, Warren, Franklin, Claiborne, Giles, Henry, Obion, Dyer, Carroll
 
 ### Still absent from TN_County_Parcel_Map
 Davidson, Shelby, Knox, Hamilton, Williamson (major metros — need separate CAMA)
+
+## 2026-12-11 — Hamilton TN CAMA + remaining TN_County_Parcel_Map counties
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHamiltonTn` on `gis.hamiltontn.gov/.../Parcels/MapServer/0` (APPVALUE, ASSVALUE, SALE1–3, owner, legal); batch-wired final 19 small TN counties on statewide map |
+
+### Data-sourcing methods
+- Hamilton: ADDRESS/STNUM+STNAME then point; market=`APPVALUE`, assessed=`ASSVALUE`, prior sales `SALE{n}CONSD/DATE/BOOK/PAGE`.
+- Leftover TN layers: Wayne, Van Buren, Scott, Polk, Pickett, Perry, Morgan, Moore, Meigs, Lewis, Lake, Johnson, Jackson, Houston, Hardeman, Hancock, Grundy, Clay, Bledsoe.
+
+### Still blocked
+Shelby CERT parcels lack assessed value (AGOL CERTParcel SSL legacy); Williamson CAD host SSL/empty; Knox KGIS 403; Anderson SC 500.

@@ -191,3 +191,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Batch-wired 10 more TN counties via TN_County_Parcel_Map helper (Wilson/Maury/Hamblen/Putnam/Madison/Anderson/Robertson/Greene/Coffee/Cumberland). Knox still gap.
 - **2026-12-11** — Wired 15 more TN counties + Montgomery TN custom schema + Spartanburg SC CAMA. Delco/El Paso still insufficient for IMAPS value fields.
 - **2026-12-11** — Near-complete TN_County_Parcel_Map sweep (+33). Remaining TN gaps: Davidson/Shelby/Knox/Hamilton/Williamson. Non-TN: Anderson SC, Lexington SC, El Paso CAD value, Sac/Gwinnett/Riverside still blocked.
+- **2026-12-11** — Wired Hamilton TN (Chattanooga) full CAMA + finished remaining TN_County_Parcel_Map small counties. Shelby/Williamson/Knox still open.
