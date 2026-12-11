@@ -3615,3 +3615,25 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Plains/metro deepen: Linn IA, Sarpy NE, Sheboygan WI, Racine WI, Genesee MI, St. Louis County MO
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLinnIa` ValueTotal+TaxNet+OwnerDeed; `lookupSarpyNe` CNTASSDVAL+TOTCNTTXOD; `lookupSheboyganWi` FMVAL; `lookupRacineWi` FAIRMKTVAL+CNTASSDVAL; `lookupGeneseeMi` SEV (+2× market); `lookupStlcoMo` TOTAPVAL+TOTASSMT; routing before Polk/Douglas/Milwaukee/Detroit/Jackson |
+
+### Data-sourcing methods
+- Linn IA RealEstateParcel FeatureServer — SitusAddress then envelope; ValueTotal/ValueAssessedTotal/ValueTaxableTotal + TaxNet + OwnerDeed + LegalDescription + RecorderBook/Page/Date (sale $ not published).
+- Sarpy NE LandRecordsSearch MapServer/5 Tax Parcels — SITEADDRESS then envelope; CNTASSDVAL/CNTTXBLVAL + TOTCNTTXOD + OWNERNME1 + PRPRTYDSCRP (sale $ not on extract).
+- Sheboygan WI ParcelsOD FeatureServer — SITEADDRESS then envelope; FMVAL + OWNERNME1 + CNVYNAME (sale $ not on extract).
+- Racine WI DataPortal Parcels MapServer/0 — SITEADDRESS then envelope; FAIRMKTVAL + CNTASSDVAL + TOTCNTTXOD + OWNERNME1 + PRPRTYDSCRP (sale $ not on extract).
+- Genesee MI Parcels2025County FeatureServer — PropNum+PropStreet then envelope; SEV/Assessment + OwnName + PropComb (sale $ not on extract; educational true-cash ≈ 2× SEV).
+- St. Louis County MO Pardata_JurisFeb2024 FeatureServer/5 — PROP_ADRNU+PROP_ADD then envelope; TOTAPVAL/TOTASSMT + OWNER_NAME + LEGAL (sale consideration not published).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute over point on large shared layers; Sarpy routes before Douglas; Sheboygan/Racine before Milwaukee metro cluster; Genesee before Wayne; St. Louis County before Jackson MO catch-all.
