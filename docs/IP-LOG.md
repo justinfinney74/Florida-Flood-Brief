@@ -3314,3 +3314,18 @@ No formula change.
 ### Blocked this pass
 - Gwinnett GA GC_Parcel MapServer → HTTP 403 from agent egress.
 - Orange CA OCGIS Parcels → APN/SITE_ADDRESS only (no owner/values on public layer).
+
+## 2026-12-11 — DeKalb GA + Durham NC + Greenville SC assessors
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDekalbGa` (TOTAPR1 FMV + CNTASSDVAL); `lookupDurhamNc` (TOTAL_VALU + SALE_PRICE/SITE_ADDRE); `lookupGreenvilleSc` (FAIRMKTVAL + SLPRICE + TOTTAX); GA/NC/SC routing |
+
+### Data-sourcing methods
+- DeKalb: `https://dcgis.dekalbcountyga.gov/hosted/rest/services/PropertyAppraisal/Parcels_IASWorld/FeatureServer/0` — SITEADDRESS, OWNERNME1, TOTAPR1 (FMV), CNTASSDVAL (~40%); sale $ not on extract.
+- Durham: `https://services2.arcgis.com/G5vR3cOjh6g2Ed8E/arcgis/rest/services/Parcels/FeatureServer/0` — SITE_ADDRE, OWNER_NAME, TOTAL_VALU, SALE_PRICE/DATE_SOLD/deed.
+- Greenville SC: `https://www.gcgis.org/arcgis3/rest/services/GCGIA/Greenville_Base/MapServer/37` — still publicly queryable; FAIRMKTVAL, SLPRICE, TOTTAX/PAIDDATE, OWNAM1, POWNNM.
+
+### Blocked this pass
+- Riverside CA OpenData/Assessor/50 → HTTP 403 from agent egress.

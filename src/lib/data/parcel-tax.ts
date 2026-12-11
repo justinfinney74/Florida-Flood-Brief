@@ -9298,6 +9298,159 @@ async function lookupChathamGa(
   }
 }
 
+/** DeKalb County GA — Parcels_IASWorld TOTAPR1 (FMV) + CNTASSDVAL (40%). */
+const DEKALB_GA_PARCELS_URL =
+  "https://dcgis.dekalbcountyga.gov/hosted/rest/services/PropertyAppraisal/Parcels_IASWorld/FeatureServer/0/query";
+const DEKALB_GA_OUT_FIELDS =
+  "PARCELID,SITEADDRESS,OWNERNME1,OWNERNME2,PRPRTYDSCRP,LNDVALUE,CNTASSDVAL,CNTTXBLVAL,TOTAPR1,RESYRBLT,ADDRESS_NUMBER";
+
+async function queryDekalbGaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITEADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(DEKALB_GA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", DEKALB_GA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAPR1 DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDekalbGa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "DeKalb County GA Parcels_IASWorld (PropertyAppraisal)";
+  try {
+    const attrs =
+      (await queryDekalbGaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DEKALB_GA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No DeKalb County parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PARCELID");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TOTAPR1"));
+    const assessed = num(readAttr(attrs, "CNTASSDVAL"));
+    const taxable = num(readAttr(attrs, "CNTTXBLVAL"));
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    const owner1 = readAttr(attrs, "OWNERNME1");
+    const owner2 = readAttr(attrs, "OWNERNME2");
+    const owner =
+      pickOwnerName(attrs) ||
+      (owner1 != null
+        ? owner2 != null && String(owner2).trim()
+          ? `${String(owner1).trim()}; ${String(owner2).trim()}`
+          : String(owner1).trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "PRPRTYDSCRP") != null
+        ? String(readAttr(attrs, "PRPRTYDSCRP")).trim()
+        : null);
+    const situs = readAttr(attrs, "SITEADDRESS");
+    const yr = num(readAttr(attrs, "RESYRBLT"));
+    const ownershipHistory: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "dekalb-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef: null,
+            source: "DeKalb OWNERNME1 (sale $ not on IASWorld extract)",
+          },
+        ]
+      : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "DeKalb",
+        regionCode: "GA",
+        parcelId,
+        situsAddress: situs != null ? String(situs).trim() : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `DeKalb TOTAPR1 FMV$${market.toLocaleString()} (assessed CNTASSDVAL is ~40% of FMV under GA law).`
+                : "DeKalb parcel matched; TOTAPR1 unavailable.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: yr != null && yr > 1800 && yr < 2100 ? Math.round(yr) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://dekalbcountyga.gov/departments/property-appraisal/",
+        imapLabel: parcelId
+          ? `DeKalb Property Appraisal (${parcelId})`
+          : "DeKalb County Property Appraisal",
+        method:
+          "SITEADDRESS then point on Parcels_IASWorld — TOTAPR1 fair market + CNTASSDVAL assessed. Sale amounts not on this extract.",
+        disclaimer:
+          "DeKalb TOTAPR1 / CNTASSDVAL are educational public records — not a listing price or appraisal quote. Confirm with DeKalb Property Appraisal.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "DeKalb parcel request failed",
+    };
+  }
+}
+
 const FRANKLIN_OH_PARCELS_URL =
   "https://gis.franklincountyohio.gov/hosting/rest/services/ParcelFeatures/Parcel_Features_WebMercator/FeatureServer/0/query";
 
@@ -30688,6 +30841,196 @@ async function lookupHorrySc(
   }
 }
 
+/** Greenville County SC — Tax Parcel FAIRMKTVAL + SLPRICE (gcgis still live). */
+const GREENVILLE_SC_PARCELS_URL =
+  "https://www.gcgis.org/arcgis3/rest/services/GCGIA/Greenville_Base/MapServer/37/query";
+const GREENVILLE_SC_OUT_FIELDS =
+  "PIN,OWNAM1,OWNAM2,POWNNM,STRNUM,STRPRE,LOCATE,STRTYP,STRSUF,DESCR,SLPRICE,TAXMKTVAL,FAIRMKTVAL,DEEDDATE,CUBOOK,CUPAGE,TOTTAX,SQFEET,TACRES,LANDUSE,PAIDDATE";
+
+function greenvilleScDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryGreenvilleScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `STRNUM='${parts.num}' AND UPPER(LOCATE) LIKE '%${stem}%'`;
+  const url = new URL(GREENVILLE_SC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", GREENVILLE_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "FAIRMKTVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupGreenvilleSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Greenville County SC Tax Parcel (gcgis Greenville_Base/37)";
+  try {
+    const attrs =
+      (await queryGreenvilleScByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GREENVILLE_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Greenville County parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const parcelId = pin != null ? String(pin).trim() : null;
+    const market = num(readAttr(attrs, "FAIRMKTVAL"));
+    const taxMkt = num(readAttr(attrs, "TAXMKTVAL"));
+    const taxAmt = num(readAttr(attrs, "TOTTAX"));
+    const owner1 = readAttr(attrs, "OWNAM1");
+    const owner2 = readAttr(attrs, "OWNAM2");
+    const owner =
+      pickOwnerName(attrs) ||
+      (owner1 != null
+        ? owner2 != null && String(owner2).trim()
+          ? `${String(owner1).trim()}; ${String(owner2).trim()}`
+          : String(owner1).trim()
+        : null);
+    const priorOwner = readAttr(attrs, "POWNNM");
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "DESCR") != null
+        ? String(readAttr(attrs, "DESCR")).trim()
+        : null);
+    const situs = [
+      readAttr(attrs, "STRNUM"),
+      readAttr(attrs, "STRPRE"),
+      readAttr(attrs, "LOCATE"),
+      readAttr(attrs, "STRTYP"),
+      readAttr(attrs, "STRSUF"),
+    ]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean)
+      .join(" ") || null;
+    const sale = num(readAttr(attrs, "SLPRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = greenvilleScDate(readAttr(attrs, "DEEDDATE"));
+    const paidDate = greenvilleScDate(readAttr(attrs, "PAIDDATE"));
+    const book = readAttr(attrs, "CUBOOK");
+    const page = readAttr(attrs, "CUPAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const deedRef =
+      bookStr || pageStr
+        ? `${bookStr || "—"}/${pageStr || "—"}`
+        : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || deedRef) {
+      ownershipHistory.push({
+        id: "greenville-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor:
+          priorOwner != null && String(priorOwner).trim()
+            ? String(priorOwner).trim()
+            : null,
+        grantee: owner,
+        deedRef,
+        source: "Greenville SLPRICE / DEEDDATE / CUBOOK / POWNNM",
+      });
+    }
+    const sqft = num(readAttr(attrs, "SQFEET"));
+    const acres = num(readAttr(attrs, "TACRES"));
+    const landUse = readAttr(attrs, "LANDUSE");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Greenville",
+        regionCode: "SC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: taxMkt != null && taxMkt > 0 ? taxMkt : market,
+        taxableUsd: taxMkt != null && taxMkt > 0 ? taxMkt : null,
+        marketOrJustUsd: market != null && market > 0 ? market : taxMkt,
+        taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: taxMkt != null && taxMkt > 0 ? taxMkt : market,
+            taxableUsd: taxMkt != null && taxMkt > 0 ? taxMkt : null,
+            marketOrJustUsd: market != null && market > 0 ? market : taxMkt,
+            taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+            note:
+              taxAmt != null && taxAmt > 0
+                ? `Greenville FAIRMKTVAL + TOTTAX$${taxAmt.toLocaleString()}${paidDate ? ` (paid ${paidDate})` : ""} — educational.`
+                : "Greenville FAIRMKTVAL / TAXMKTVAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.gcgis.org/",
+        imapLabel: parcelId
+          ? `Greenville Tax Parcel ${parcelId}`
+          : "Greenville County Assessor",
+        method:
+          "STRNUM+LOCATE then point on Greenville_Base Tax Parcel/37 — FAIRMKTVAL + SLPRICE + TOTTAX/PAIDDATE when published.",
+        disclaimer:
+          "Greenville fair/taxable market values, sale price, and tax amount are educational public records — not a listing price or tax bill quote. Confirm with Greenville County.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Greenville County parcel request failed",
+    };
+  }
+}
+
 /** Buncombe County NC (Asheville) — Property_2025 TotalMarketValue + SalePrice. */
 const BUNCOMBE_NC_PARCELS_URL =
   "https://gis.buncombenc.gov/arcgis/rest/services/opendata_2/MapServer/17/query";
@@ -30866,6 +31209,182 @@ async function lookupBuncombeNc(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Buncombe parcel request failed",
+    };
+  }
+}
+
+/** Durham County NC — Parcels TOTAL_VALU + SALE_PRICE / SITE_ADDRE. */
+const DURHAM_NC_PARCELS_URL =
+  "https://services2.arcgis.com/G5vR3cOjh6g2Ed8E/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const DURHAM_NC_OUT_FIELDS =
+  "PARCEL_ID,PIN,SITE_ADDRE,OWNER_NAME,OWNAM1,LAND_VALUE,BLDG_VALUE,TOTAL_VALU,DEED_BOOK,DEED_PAGE,DATE_SOLD,SALE_PRICE,LANDUSE_DESC,SUM_ACRE";
+
+function durhamNcSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    // YYYYMMDD integer common on Durham extract
+    if (raw > 19500101 && raw < 21000101) {
+      const s = String(Math.round(raw));
+      if (s.length === 8) {
+        return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+      }
+    }
+    if (raw > Date.UTC(1950, 0, 1)) {
+      return new Date(raw).toISOString().slice(0, 10);
+    }
+  }
+  const s = String(raw).trim();
+  if (/^\d{8}$/.test(s)) {
+    return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  }
+  return s && s !== "0" ? s.slice(0, 10) : null;
+}
+
+async function queryDurhamNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITE_ADDRE) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(DURHAM_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", DURHAM_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VALU DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDurhamNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Durham County NC Parcels (ArcGIS Online)";
+  try {
+    const attrs =
+      (await queryDurhamNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DURHAM_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Durham County parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PARCEL_ID") ?? readAttr(attrs, "PIN");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TOTAL_VALU"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "BLDG_VALUE"));
+    const owner = pickOwnerName(attrs);
+    const situs = readAttr(attrs, "SITE_ADDRE");
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = durhamNcSaleDate(readAttr(attrs, "DATE_SOLD"));
+    const book = readAttr(attrs, "DEED_BOOK");
+    const page = readAttr(attrs, "DEED_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const deedRef =
+      bookStr || pageStr
+        ? `${bookStr || "—"}/${pageStr || "—"}`
+        : null;
+    const ownershipHistory: ParcelTransferRow[] =
+      owner || saleUsd != null || saleDate || deedRef
+        ? [
+            {
+              id: "durham-sale",
+              dateLabel: saleDate,
+              amountUsd: saleUsd,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Durham SALE_PRICE / DATE_SOLD / DEED_BOOK",
+            },
+          ]
+        : [];
+    const acres = num(readAttr(attrs, "SUM_ACRE"));
+    const landUse = readAttr(attrs, "LANDUSE_DESC");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Durham",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs != null ? String(situs).trim() : null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Durham TOTAL_VALU).`
+                : "Durham TOTAL_VALU — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.dconc.gov/county-departments/tax-administration",
+        imapLabel: parcelId
+          ? `Durham Tax parcel ${parcelId}`
+          : "Durham County Tax",
+        method:
+          "SITE_ADDRE then point on Durham Parcels FeatureServer — TOTAL_VALU + SALE_PRICE/DATE_SOLD/deed.",
+        disclaimer:
+          "Durham TOTAL_VALU and sale fields are educational public records — not a listing price or appraisal quote. Confirm with Durham County Tax Administration.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Durham parcel request failed",
     };
   }
 }
@@ -33002,6 +33521,27 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "SC") {
+    const greenvilleScHint =
+      county.includes("GREENVILLE") ||
+      addr.includes("GREENVILLE") ||
+      addr.includes("GREER") ||
+      addr.includes("MAULDIN") ||
+      addr.includes("SIMPSONVILLE") ||
+      addr.includes("FOUNTAIN INN") ||
+      addr.includes("TRAVELERS REST") ||
+      /\b2960[1-9]\b/.test(addr) ||
+      /\b2961[1-7]\b/.test(addr) ||
+      /\b2965[0]\b/.test(addr) ||
+      /\b2966[1-2]\b/.test(addr) ||
+      /\b2968[0-1]\b/.test(addr) ||
+      /\b2968[7]\b/.test(addr) ||
+      (input.lng >= -82.65 &&
+        input.lng <= -82.15 &&
+        input.lat >= 34.6 &&
+        input.lat <= 35.15);
+    if (greenvilleScHint) {
+      return lookupGreenvilleSc(input.lat, input.lng, input.address);
+    }
     const horryScHint =
       county.includes("HORRY") ||
       addr.includes("MYRTLE BEACH") ||
@@ -36990,6 +37530,30 @@ async function lookupParcelTaxAdapters(input: {
     return lookupChathamGa(input.lat, input.lng, input.address);
   }
 
+  const dekalbGaHint =
+    input.regionCode === "GA" &&
+    (county.includes("DEKALB") ||
+      county.includes("DE KALB") ||
+      addr.includes("DECATUR") ||
+      addr.includes("STONE MOUNTAIN") ||
+      addr.includes("TUCKER") ||
+      addr.includes("LITHONIA") ||
+      addr.includes("DORAVILLE") ||
+      addr.includes("CHAMBLEE") ||
+      addr.includes("CLARKSTON") ||
+      /\b3003[023]\b/.test(addr) ||
+      /\b3008[34]\b/.test(addr) ||
+      /\b3005[8]\b/.test(addr) ||
+      /\b3031[6]\b/.test(addr) ||
+      /\b3034[15]\b/.test(addr) ||
+      (input.lng >= -84.35 &&
+        input.lng <= -84.05 &&
+        input.lat >= 33.65 &&
+        input.lat <= 33.95));
+  if (dekalbGaHint) {
+    return lookupDekalbGa(input.lat, input.lng, input.address);
+  }
+
   const fultonHint =
     input.regionCode === "GA" &&
     (county.includes("FULTON") ||
@@ -37346,6 +37910,23 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.8));
   if (buncombeNcHint) {
     return lookupBuncombeNc(input.lat, input.lng, input.address);
+  }
+
+  const durhamNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("DURHAM") ||
+      addr.includes("DURHAM") ||
+      addr.includes("ROUGEMONT") ||
+      addr.includes("BAHAMA") ||
+      /\b2770[1-9]\b/.test(addr) ||
+      /\b2771[2-3]\b/.test(addr) ||
+      /\b2757[2]\b/.test(addr) ||
+      (input.lng >= -79.05 &&
+        input.lng <= -78.75 &&
+        input.lat >= 35.85 &&
+        input.lat <= 36.15));
+  if (durhamNcHint) {
+    return lookupDurhamNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
