@@ -11167,6 +11167,357 @@ async function lookupGuilfordNc(
   }
 }
 
+/** Forsyth County NC CAD_Parcels — TOTALVALUE + LASTQUALIFIEDSALEPRICE. */
+const FORSYTH_NC_PARCELS_URL =
+  "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
+const FORSYTH_NC_OUT_FIELDS =
+  "TAXPIN,PIN,REID,PROPERTYADDRESS,CURRENTOWNERNAME1,CURRENTOWNERNAME2,TOTALVALUE,LASTQUALIFIEDSALEPRICE,CURRENTDEEDDATE,CURRENTDEEDBKPG,ACREAGE,CALCULATEDACREAGE";
+
+function forsythNcDeedDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryForsythNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PROPERTYADDRESS) LIKE '%${parts.num} %${stem}%'`;
+  const url = new URL(FORSYTH_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", FORSYTH_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (!feats.length) return null;
+    // Prefer valued parcels when several address hits return.
+    const ranked = [...feats].sort((a, b) => {
+      const va = num(readAttr(a.attributes ?? {}, "TOTALVALUE")) ?? 0;
+      const vb = num(readAttr(b.attributes ?? {}, "TOTALVALUE")) ?? 0;
+      return vb - va;
+    });
+    return ranked[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupForsythNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Forsyth County NC CAD_Parcels (FeatureServer)";
+  try {
+    // Layer is State Plane; prefer address WHERE over 4326 point miss.
+    const attrs =
+      (await queryForsythNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        FORSYTH_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Forsyth County parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "TAXPIN") ??
+      readAttr(attrs, "REID") ??
+      readAttr(attrs, "PIN");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const total = num(readAttr(attrs, "TOTALVALUE"));
+    const market = total != null && total > 0 ? total : null;
+    const owner1 = readAttr(attrs, "CURRENTOWNERNAME1");
+    const owner2 = readAttr(attrs, "CURRENTOWNERNAME2");
+    const owner =
+      pickOwnerName(attrs) ||
+      (owner1 != null
+        ? owner2 != null && String(owner2).trim()
+          ? `${String(owner1).trim()}; ${String(owner2).trim()}`
+          : String(owner1).trim()
+        : null);
+    const situs = readAttr(attrs, "PROPERTYADDRESS");
+    const sale = num(readAttr(attrs, "LASTQUALIFIEDSALEPRICE"));
+    const saleDate = forsythNcDeedDate(readAttr(attrs, "CURRENTDEEDDATE"));
+    const deedBkPg = readAttr(attrs, "CURRENTDEEDBKPG");
+    const deedRef =
+      deedBkPg != null && String(deedBkPg).trim()
+        ? String(deedBkPg).trim()
+        : null;
+    const saleAmt = sale != null && sale > 1 ? sale : null;
+    const priorSaleHistory: ParcelTransferRow[] =
+      saleAmt != null || saleDate || deedRef
+        ? [
+            {
+              id: "forsyth-sale",
+              dateLabel: saleDate,
+              amountUsd: saleAmt,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source:
+                "Forsyth LASTQUALIFIEDSALEPRICE / CURRENTDEEDDATE / CURRENTDEEDBKPG",
+            },
+          ]
+        : [];
+    const acres =
+      num(readAttr(attrs, "ACREAGE")) ??
+      num(readAttr(attrs, "CALCULATEDACREAGE"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Forsyth",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs != null ? String(situs).trim() : null,
+        assessedUsd: market,
+        taxableUsd: market,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note: "Forsyth TOTALVALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleAmt,
+        lastSaleDate: saleDate,
+        deedBook: deedRef,
+        deedPage: null,
+        imapUrl: "https://www.forsyth.cc/Tax/",
+        imapLabel: parcelId
+          ? `Forsyth TAXPIN ${parcelId}`
+          : "Forsyth County Tax",
+        method:
+          "PROPERTYADDRESS (State Plane layer) then point on Forsyth CAD_Parcels — TOTALVALUE + LASTQUALIFIEDSALEPRICE.",
+        disclaimer:
+          "Forsyth TOTALVALUE and qualified sale fields are educational public records — not a listing price or appraisal quote. Confirm on Forsyth Tax / TerraWeb.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: priorSaleHistory,
+        priorSaleHistory,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Forsyth parcel request failed",
+    };
+  }
+}
+
+/** Santa Barbara County CA Assessor_Parcels_Public1 — Net_AV / LandValue + DocDate. */
+const SANTA_BARBARA_CA_PARCELS_URL =
+  "https://services.arcgis.com/KkJhFbLnXVqahKz2/ArcGIS/rest/services/Assessor_Parcels_Public1/FeatureServer/0/query";
+const SANTA_BARBARA_CA_OUT_FIELDS =
+  "APN,Situs1,Situs2,SNum,SStreet,SStreetSuf,SDir,SCity,SZip,LandValue,StrImpr,LivImpr,Net_AV,NetSecVal,Net_Impr,DocNum,DocDate,Acreage,LandUse,SqFootage,YearBuilt,WEB_LINK,RollYear";
+
+function santaBarbaraCaDocDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function querySantaBarbaraCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(Situs1) LIKE '%${parts.num} %${stem}%' OR (SNum='${parts.num}' AND UPPER(SStreet) LIKE '%${stem}%')`;
+  const url = new URL(SANTA_BARBARA_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", SANTA_BARBARA_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Net_AV DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSantaBarbaraCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Santa Barbara County CA Assessor_Parcels_Public1";
+  try {
+    const attrs =
+      (await querySantaBarbaraCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SANTA_BARBARA_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Santa Barbara County parcel matched this address/point.",
+      };
+    }
+    const apn = readAttr(attrs, "APN");
+    const parcelId = apn != null ? String(apn).trim() : null;
+    const netAv = num(readAttr(attrs, "Net_AV"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const strImpr = num(readAttr(attrs, "StrImpr"));
+    const livImpr = num(readAttr(attrs, "LivImpr"));
+    const netImpr = num(readAttr(attrs, "Net_Impr"));
+    const assessed = netAv != null && netAv > 0 ? netAv : null;
+    const imprSum =
+      (strImpr ?? 0) + (livImpr ?? 0) > 0
+        ? (strImpr ?? 0) + (livImpr ?? 0)
+        : netImpr;
+    const situs1 = readAttr(attrs, "Situs1");
+    const situs2 = readAttr(attrs, "Situs2");
+    const situs =
+      situs1 != null
+        ? [situs1, situs2]
+            .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const docDate = santaBarbaraCaDocDate(readAttr(attrs, "DocDate"));
+    const docNum = readAttr(attrs, "DocNum");
+    const docStr = docNum != null ? String(docNum).trim() : "";
+    const ownershipHistory: ParcelTransferRow[] =
+      docDate || docStr
+        ? [
+            {
+              id: "sb-doc",
+              dateLabel: docDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: null,
+              deedRef: docStr ? `Doc ${docStr}` : null,
+              source:
+                "Santa Barbara DocDate/DocNum (sale consideration not on public GIS)",
+            },
+          ]
+        : [];
+    const acres = num(readAttr(attrs, "Acreage"));
+    const sqft = num(readAttr(attrs, "SqFootage"));
+    const yr = num(readAttr(attrs, "YearBuilt"));
+    const landUse = readAttr(attrs, "LandUse");
+    const rollYear = num(readAttr(attrs, "RollYear"));
+    const web = readAttr(attrs, "WEB_LINK");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Santa Barbara",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed,
+        taxableUsd: assessed,
+        marketOrJustUsd: assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: rollYear != null && rollYear > 1900 ? Math.round(rollYear) : null,
+        history: [
+          {
+            year: rollYear != null && rollYear > 1900 ? Math.round(rollYear) : null,
+            assessedUsd: assessed,
+            taxableUsd: assessed,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note:
+              land != null || (imprSum != null && imprSum > 0)
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${imprSum?.toLocaleString() ?? "—"} (Santa Barbara Net_AV / Prop 13 assessed).`
+                : "Santa Barbara Net_AV — Prop 13 assessed value; educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: yr != null && yr > 1800 && yr < 2100 ? Math.round(yr) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: docDate,
+        deedBook: docStr || null,
+        deedPage: null,
+        imapUrl:
+          web != null && String(web).startsWith("http")
+            ? String(web).trim()
+            : "https://sbcassessor.com/",
+        imapLabel: parcelId
+          ? `Santa Barbara Assessor APN ${parcelId}`
+          : "Santa Barbara County Assessor",
+        method:
+          "Situs1/SNum+SStreet then point on Assessor_Parcels_Public1 — Net_AV + DocDate/DocNum.",
+        disclaimer:
+          "Santa Barbara Net_AV is Prop 13 assessed value for tax purposes — not a listing price or appraisal quote. Sale consideration is not on this public extract; confirm on the Assessor site.",
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Santa Barbara parcel request failed",
+    };
+  }
+}
+
 const CUYAHOGA_PARCELS_FS =
   "https://gis.cuyahogacounty.gov/server/rest/services/CCFO/Parcel_Fabric_Taxparcels/FeatureServer/0/query";
 const CUYAHOGA_PARCELS_TABLE =
@@ -12752,7 +13103,11 @@ const DUVAL_PARCELS_URL =
   "https://services1.arcgis.com/NbEF7l0gBsrypoec/arcgis/rest/services/Parcels/FeatureServer/0/query";
 const FDOR_SOUTH_PARCELS_URL =
   "https://services1.arcgis.com/nRHtyn3uE1kyzoYc/arcgis/rest/services/FDORCadastral_SouthDistrict/FeatureServer/0/query";
-/** Statewide FL parcel extract — point queries are fast; attribute filters often time out. */
+/**
+ * Statewide FL parcel extract (FDOR NAL join).
+ * Point intersects + outFields=* often time out; prefer small envelope +
+ * CountyName / PHY_ADDR1 WHERE + explicit outFields.
+ */
 const FL_PARCELS_URL =
   "https://services5.arcgis.com/GcvM6vDlR2gM4x31/arcgis/rest/services/FL_Parcels/FeatureServer/0/query";
 /** FL_Parcels schema uses PARCEL_ID (not PARCELNO) — requesting PARCELNO 400s the query. */
@@ -12763,6 +13118,74 @@ function fdorOutFieldsForUrl(queryUrl: string): string {
   return queryUrl.includes("/FL_Parcels/")
     ? FL_PARCELS_OUT_FIELDS
     : FDOR_CADASTRAL_OUT_FIELDS;
+}
+
+/** ~40 m WGS84 envelope around a geocode (xmin,ymin,xmax,ymax). */
+function flParcelsEnvelopeGeometry(
+  lat: number,
+  lng: number,
+  delta = 0.00035,
+): string {
+  return `${lng - delta},${lat - delta},${lng + delta},${lat + delta}`;
+}
+
+/**
+ * FL_Parcels spatial hit: small envelope ∩ optional CountyName / address WHERE.
+ * Never requests outFields=* (that path routinely hangs).
+ */
+async function queryFlParcelsEnvelope(input: {
+  lat: number;
+  lng: number;
+  countyName?: string | null;
+  address?: string | null;
+  timeoutMs?: number;
+}): Promise<Record<string, unknown> | null> {
+  const county = input.countyName?.replace(/'/g, "''") ?? null;
+  const parts = input.address ? parseStreetParts(input.address) : null;
+  const clauses: string[] = [];
+  if (county) clauses.push(`CountyName='${county}'`);
+  if (parts) {
+    const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+    clauses.push(`UPPER(PHY_ADDR1) LIKE '${parts.num} %${stem}%'`);
+  }
+  const where = clauses.length ? clauses.join(" AND ") : "1=1";
+  const url = new URL(FL_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("geometry", flParcelsEnvelopeGeometry(input.lat, input.lng));
+  url.searchParams.set("geometryType", "esriGeometryEnvelope");
+  url.searchParams.set("inSR", "4326");
+  url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+  url.searchParams.set("outFields", FL_PARCELS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "JV DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(input.timeoutMs ?? 12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feat = json.features?.[0]?.attributes;
+    if (!feat) return null;
+    if (county) {
+      const got = readAttr(feat, "CountyName");
+      if (
+        got != null &&
+        String(got).trim().toUpperCase() !== county.toUpperCase()
+      ) {
+        return null;
+      }
+    }
+    return feat;
+  } catch {
+    return null;
+  }
 }
 
 function fdorSaleDate(year: unknown, month: unknown): string | null {
@@ -12879,20 +13302,31 @@ async function lookupFdorCadastralCounty(input: {
   addressTimeoutMs?: number;
 }): Promise<SourceResult<ParcelTaxRecord>> {
   try {
+    const isFlParcels = input.queryUrl.includes("/FL_Parcels/");
     const byAddress = () =>
       queryFdorCadastralByAddress(input.queryUrl, input.address, input.coNo, {
         countyName: input.countyName ?? null,
         timeoutMs: input.addressTimeoutMs,
       }).catch(() => null);
-    const byPoint = () =>
-      queryArcGisPoint<Record<string, unknown>>(
-        input.queryUrl,
-        input.lat,
-        input.lng,
-      );
-    const attrs = input.preferPoint
-      ? (await byPoint()) || (await byAddress())
-      : (await byAddress()) || (await byPoint());
+    const bySpatial = () =>
+      isFlParcels
+        ? queryFlParcelsEnvelope({
+            lat: input.lat,
+            lng: input.lng,
+            countyName: input.countyName ?? null,
+            address: input.address,
+            timeoutMs: input.addressTimeoutMs ?? 12_000,
+          })
+        : queryArcGisPoint<Record<string, unknown>>(
+            input.queryUrl,
+            input.lat,
+            input.lng,
+          );
+    // FL_Parcels: envelope-first (point + outFields=* hangs). Other cadastral: address then point.
+    const preferSpatial = input.preferPoint || isFlParcels;
+    const attrs = preferSpatial
+      ? (await bySpatial()) || (await byAddress())
+      : (await byAddress()) || (await bySpatial());
     if (!attrs) {
       return {
         status: "unavailable",
@@ -13626,31 +14060,34 @@ async function queryBrevardByAddress(
   return json.features?.[0]?.attributes ?? null;
 }
 
-/** Point-first FL_Parcels SALE_PRC1/2 deepen (attribute WHERE is flaky / slow). */
+/**
+ * FL_Parcels SALE_PRC1/2 deepen.
+ * Prefer small envelope ∩ CountyName (+ address WHERE) with explicit outFields —
+ * bare point intersects and outFields=* routinely time out on this statewide layer.
+ */
 async function queryFlParcelsSalesByCounty(
   countyName: string,
   address: string,
   lat?: number,
   lng?: number,
 ): Promise<Record<string, unknown> | null> {
-  // Prefer spatial hit — attribute filters on this statewide layer often 400/timeout.
   if (lat != null && lng != null) {
-    try {
-      const pt = await queryArcGisPoint<Record<string, unknown>>(
-        FL_PARCELS_URL,
-        lat,
-        lng,
-      );
-      const name = readAttr(pt, "CountyName");
-      if (
-        name != null &&
-        String(name).trim().toUpperCase() === countyName.toUpperCase()
-      ) {
-        return pt;
-      }
-    } catch {
-      /* fall through to address */
-    }
+    const env = await queryFlParcelsEnvelope({
+      lat,
+      lng,
+      countyName,
+      address,
+      timeoutMs: 12_000,
+    });
+    if (env) return env;
+    // Retry envelope with CountyName only (address stem can miss avenue expansions).
+    const envCountyOnly = await queryFlParcelsEnvelope({
+      lat,
+      lng,
+      countyName,
+      timeoutMs: 10_000,
+    });
+    if (envCountyOnly) return envCountyOnly;
   }
   const parts = parseStreetParts(address);
   if (!parts) return null;
@@ -13666,7 +14103,7 @@ async function queryFlParcelsSalesByCounty(
   try {
     const res = await fetch(url.toString(), {
       next: { revalidate: 86400 },
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(12_000),
     });
     if (!res.ok) return null;
     const json = (await res.json()) as {
@@ -33332,6 +33769,29 @@ async function lookupParcelTaxAdapters(input: {
     return lookupSanDiegoCa(input.lat, input.lng, input.address);
   }
 
+  const santaBarbaraCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("SANTA BARBARA") ||
+      addr.includes("SANTA BARBARA") ||
+      addr.includes("SANTA MARIA") ||
+      addr.includes("LOMPOC") ||
+      addr.includes("GOLETA") ||
+      addr.includes("CARPINTERIA") ||
+      addr.includes("SOLVANG") ||
+      addr.includes("BUELLTON") ||
+      /\b9310[0-9]\b/.test(addr) ||
+      /\b9311[0-7]\b/.test(addr) ||
+      /\b9345[4-5]\b/.test(addr) ||
+      /\b9343[6-8]\b/.test(addr) ||
+      /\b9346[0]\b/.test(addr) ||
+      (input.lng >= -120.7 &&
+        input.lng <= -119.4 &&
+        input.lat >= 34.35 &&
+        input.lat <= 35.1));
+  if (santaBarbaraCaHint) {
+    return lookupSantaBarbaraCa(input.lat, input.lng, input.address);
+  }
+
   const jeffersonAlHint =
     input.regionCode === "AL" &&
     (county.includes("JEFFERSON") ||
@@ -37929,7 +38389,27 @@ async function lookupParcelTaxAdapters(input: {
     return lookupDurhamNc(input.lat, input.lng, input.address);
   }
 
-  // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
+const forsythNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("FORSYTH") ||
+      addr.includes("WINSTON-SALEM") ||
+      addr.includes("WINSTON SALEM") ||
+      addr.includes("KERNERSVILLE") ||
+      addr.includes("CLEMMONS") ||
+      addr.includes("LEWISVILLE") ||
+      /\b2710[0-9]\b/.test(addr) ||
+      /\b2711[0-7]\b/.test(addr) ||
+      /\b2728[4]\b/.test(addr) ||
+      /\b2701[2]\b/.test(addr) ||
+      (input.lng >= -80.45 &&
+        input.lng <= -80.05 &&
+        input.lat >= 35.95 &&
+        input.lat <= 36.25));
+  if (forsythNcHint) {
+    return lookupForsythNc(input.lat, input.lng, input.address);
+  }
+
+    // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
   if (input.regionCode === "AS") {
     return {
       status: "unavailable",

@@ -3329,3 +3329,23 @@ No formula change.
 
 ### Blocked this pass
 - Riverside CA OpenData/Assessor/50 → HTTP 403 from agent egress.
+
+## 2026-12-11 — Sidecar: Forsyth NC + Santa Barbara CA + FL_Parcels envelope harden
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `queryFlParcelsEnvelope` — FL_Parcels sales/cadastral prefer small envelope ∩ CountyName/PHY_ADDR1 WHERE + explicit `FL_PARCELS_OUT_FIELDS` (avoid point/`outFields=*`); `lookupForsythNc` TOTALVALUE+LASTQUALIFIEDSALEPRICE; `lookupSantaBarbaraCa` Net_AV+DocDate; NC/CA routing |
+| `src/lib/data/parcel-public-fields.ts` | Add CURRENTOWNERNAME1/2 + OWNAM1/2 owner keys |
+
+### Data-sourcing methods
+- FL_Parcels (shared): envelope (~40 m) + `CountyName` / `PHY_ADDR1` WHERE + explicit outFields — point intersects with `outFields=*` routinely time out; statewide layer still usable for SALE_PRC1/2 deepen and FDOR-fallback counties.
+- Forsyth NC: `https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0` — PROPERTYADDRESS (State Plane; address-first), TOTALVALUE, LASTQUALIFIEDSALEPRICE, CURRENTDEEDDATE/BKPG.
+- Santa Barbara CA: `https://services.arcgis.com/KkJhFbLnXVqahKz2/ArcGIS/rest/services/Assessor_Parcels_Public1/FeatureServer/0` — Situs1/SNum+SStreet, Net_AV (Prop 13), LandValue/StrImpr/LivImpr, DocDate/DocNum (sale $ not published).
+
+### Note
+Durham NC / Buncombe NC / Greenville SC adapters already on parent branch — not re-wired by this sidecar.
+
+### Blocked / skipped this pass
+- Baker/Seminole FL: parent-owned; remain on hardened FL_Parcels path.
+- Richland SC / Larimer CO: still purchase/WMS or CSV-only for assessed values (unchanged).

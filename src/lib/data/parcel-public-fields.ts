@@ -61,6 +61,10 @@ const OWNER_KEYS = [
   "DeedHold",
   "PRIMOWNER",
   "SECOWNER",
+  "CURRENTOWNERNAME1",
+  "CURRENTOWNERNAME2",
+  "OWNAM1",
+  "OWNAM2",
 ] as const;
 
 const LEGAL_KEYS = [
