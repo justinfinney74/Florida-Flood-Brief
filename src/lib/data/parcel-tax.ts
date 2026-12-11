@@ -13092,6 +13092,508 @@ async function lookupNapaCa(
   }
 }
 
+/** Lake County OH Parcels — A_VAL_TOTAL + A_SALE_AMOUNT. */
+const LAKE_OH_PARCELS_URL =
+  "https://gis.lakecountyohio.gov/arcgis/rest/services/Sharing/LCGIS_SHARE_2023/FeatureServer/0/query";
+const LAKE_OH_OUT_FIELDS =
+  "PIN,G_FULLADDRESS,A_HOUSENO,A_ST_NAME,A_ST_TYPE,A_USPS_CITY,A_ZIPCODE,A_OWNER_NAME,A_VAL_TOTAL,A_VAL_LAND,A_VAL_BLDG,A_SALE_DATE,A_SALE_AMOUNT,A_TAX_DIST,G_TAXMAP_LNK,A_SUB_NAME";
+
+async function queryLakeOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(LAKE_OH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(G_FULLADDRESS) LIKE '${parts.num} %${stem}%' OR (A_HOUSENO='${parts.num}' AND UPPER(A_ST_NAME) LIKE '%${stem}%')`,
+  );
+  url.searchParams.set("outFields", LAKE_OH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "A_VAL_TOTAL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "A_VAL_TOTAL"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupLakeOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lake County OH Parcels (A_VAL_TOTAL)";
+  try {
+    const attrs =
+      (await queryLakeOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        LAKE_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: LAKE_OH_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "A_VAL_TOTAL DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lake County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "A_VAL_TOTAL"));
+    const land = num(readAttr(attrs, "A_VAL_LAND"));
+    const bldg = num(readAttr(attrs, "A_VAL_BLDG"));
+    const sale = num(readAttr(attrs, "A_SALE_AMOUNT"));
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "A_SALE_DATE"));
+    const ownerRaw = readAttr(attrs, "A_OWNER_NAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "A_SUB_NAME");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 3
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "G_FULLADDRESS");
+    const city = readAttr(attrs, "A_USPS_CITY");
+    const zip = readAttr(attrs, "A_ZIPCODE");
+    const taxmap = readAttr(attrs, "G_TAXMAP_LNK");
+    const marketUsd = market != null && market > 0 ? market : null;
+    const lastSale =
+      sale != null && sale > 1 && sale < 50_000_000 ? Math.round(sale) : null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "lake-oh-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Lake A_SALE_AMOUNT / A_SALE_DATE",
+            },
+          ]
+        : [];
+    const situs =
+      site != null
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            city != null ? String(city).trim() : null,
+            "OH",
+            zip != null ? String(zip).trim() : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lake",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Lake A_VAL_TOTAL).`
+                : "Lake County appraised values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          taxmap != null
+            ? String(taxmap)
+            : "https://www.lakecountyohio.gov/auditor/",
+        imapLabel: idStr ? `Lake PIN ${idStr}` : "Lake County Auditor",
+        method:
+          "G_FULLADDRESS/A_HOUSENO then envelope on Lake LCGIS_SHARE Parcels (A_VAL_TOTAL + A_SALE_AMOUNT).",
+        disclaimer:
+          "Lake County appraised values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Lake County Auditor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Lake County parcel request failed",
+    };
+  }
+}
+
+/** Trumbull County OH TaxParcels — MKT_Total_Value + SaleAmount. */
+const TRUMBULL_OH_PARCELS_URL =
+  "https://webgis.co.trumbull.oh.us/gisserver/rest/services/Maps/TaxParcels/MapServer/0/query";
+const TRUMBULL_OH_OUT_FIELDS =
+  "PARCEL_ID,PIN,mlocStrNo,mlocStrName,OwnName,DeededOwner,MKT_Total_Value,MKT_Land_Value,MKT_Impr_Value,SaleAmount,InstumentDate,ValidSale,AnnualTax,mlegalDescription,macres";
+
+async function queryTrumbullOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(TRUMBULL_OH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `mlocStrNo='${parts.num}' AND UPPER(mlocStrName) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", TRUMBULL_OH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MKT_Total_Value DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "MKT_Total_Value"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupTrumbullOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Trumbull County OH TaxParcels (MKT_Total_Value)";
+  try {
+    const attrs =
+      (await queryTrumbullOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        TRUMBULL_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: TRUMBULL_OH_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "MKT_Total_Value DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Trumbull County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "MKT_Total_Value"));
+    const land = num(readAttr(attrs, "MKT_Land_Value"));
+    const bldg = num(readAttr(attrs, "MKT_Impr_Value"));
+    const tax = num(readAttr(attrs, "AnnualTax"));
+    const sale = num(readAttr(attrs, "SaleAmount"));
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "InstumentDate"));
+    const ownerRaw =
+      readAttr(attrs, "OwnName") ?? readAttr(attrs, "DeededOwner");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "mlegalDescription");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "macres"));
+    const pin = readAttr(attrs, "PARCEL_ID") ?? readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const house = readAttr(attrs, "mlocStrNo");
+    const street = readAttr(attrs, "mlocStrName");
+    const marketUsd = market != null && market > 0 ? market : null;
+    const lastSale =
+      sale != null && sale > 1 && sale < 50_000_000 ? Math.round(sale) : null;
+    const saleDateClean =
+      saleDate != null && saleDate >= "1950-01-01" ? saleDate : null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDateClean != null || owner != null
+        ? [
+            {
+              id: "trumbull-oh-sale",
+              dateLabel: saleDateClean,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Trumbull SaleAmount / InstumentDate",
+            },
+          ]
+        : [];
+    const situs =
+      house != null || street != null
+        ? [
+            [house, street]
+              .filter((x) => x != null && String(x).trim())
+              .map((x) => String(x).replace(/\s+/g, " ").trim())
+              .join(" "),
+            "OH",
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Trumbull",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${bldg?.toLocaleString() ?? "—"} (Trumbull MKT_Total_Value).`
+                : "Trumbull County market values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDateClean,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://auditor.co.trumbull.oh.us/",
+        imapLabel: idStr ? `Trumbull parcel ${idStr}` : "Trumbull County Auditor",
+        method:
+          "mlocStrNo+mlocStrName then envelope on Trumbull TaxParcels (MKT_Total_Value + SaleAmount).",
+        disclaimer:
+          "Trumbull County market values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Trumbull County Auditor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory:
+          lastSale != null || saleDateClean != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Trumbull County parcel request failed",
+    };
+  }
+}
+
+/** Solano County CA Parcels — valtv (total value). */
+const SOLANO_CA_PARCELS_URL =
+  "https://services8.arcgis.com/yZMpWjUY470LlO5I/arcgis/rest/services/solano_parcels/FeatureServer/0/query";
+const SOLANO_CA_OUT_FIELDS =
+  "taxmapno,p_address,valland,valimp,valtv,taxinfo,taxmaplink,govt_owned";
+
+async function querySolanoCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(SOLANO_CA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(p_address) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", SOLANO_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "valtv DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "valtv"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupSolanoCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Solano County CA Parcels (valtv)";
+  try {
+    const attrs =
+      (await querySolanoCaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SOLANO_CA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SOLANO_CA_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "valtv DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Solano County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "valtv"));
+    const land = num(readAttr(attrs, "valland"));
+    const bldg = num(readAttr(attrs, "valimp"));
+    const pin = readAttr(attrs, "taxmapno");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "p_address");
+    const taxinfo = readAttr(attrs, "taxinfo");
+    const marketUsd = market != null && market > 0 ? market : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Solano",
+        regionCode: "CA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, CA`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${bldg?.toLocaleString() ?? "—"} (Solano valtv).`
+                : "Solano County assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          taxinfo != null
+            ? String(taxinfo)
+            : "https://www.solanocounty.com/depts/ar/",
+        imapLabel: idStr ? `Solano tax map ${idStr}` : "Solano County Assessor",
+        method:
+          "p_address then envelope on Solano Parcels (valtv/valland/valimp). Sale dollars not on this extract.",
+        disclaimer:
+          "Solano County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale consideration is not published on this extract; confirm with the Assessor/Recorder.",
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Solano County parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -33978,6 +34480,29 @@ async function lookupParcelTaxAdapters(input: {
     return lookupSfAssessor(input.lat, input.lng, input.address);
   }
 
+  // Solano before Napa — Fairfield/Vacaville bbox overlaps Napa valley west edge.
+  const solanoCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("SOLANO") ||
+      addr.includes("FAIRFIELD") ||
+      addr.includes("VACAVILLE") ||
+      addr.includes("VALLEJO") ||
+      addr.includes("BENICIA") ||
+      addr.includes("SUISUN") ||
+      addr.includes("DIXON") ||
+      /\b9453[345]\b/.test(addr) ||
+      /\b9459[01]\b/.test(addr) ||
+      /\b9568[78]\b/.test(addr) ||
+      /\b9451[0]\b/.test(addr) ||
+      (input.lng >= -122.3 &&
+        input.lng <= -121.7 &&
+        input.lat >= 38.05 &&
+        input.lat <= 38.55 &&
+        !county.includes("NAPA")));
+  if (solanoCaHint) {
+    return lookupSolanoCa(input.lat, input.lng, input.address);
+  }
+
   const napaCaHint =
     input.regionCode === "CA" &&
     (county.includes("NAPA") ||
@@ -33992,9 +34517,12 @@ async function lookupParcelTaxAdapters(input: {
       /\b9451[5]\b/.test(addr) ||
       /\b9459[9]\b/.test(addr) ||
       (input.lng >= -122.45 &&
-        input.lng <= -122.15 &&
-        input.lat >= 38.15 &&
-        input.lat <= 38.65));
+        input.lng <= -122.2 &&
+        input.lat >= 38.2 &&
+        input.lat <= 38.65 &&
+        !addr.includes("FAIRFIELD") &&
+        !addr.includes("VALLEJO") &&
+        !addr.includes("VACAVILLE")));
   if (napaCaHint) {
     return lookupNapaCa(input.lat, input.lng, input.address);
   }
@@ -38339,6 +38867,50 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.55));
   if (lorainOhHint) {
     return lookupLorainOh(input.lat, input.lng, input.address);
+  }
+
+  // Lake (Mentor / Willoughby / Painesville) — east of Cuyahoga.
+  const lakeOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("LAKE") ||
+      addr.includes("MENTOR") ||
+      addr.includes("WILLOUGHBY") ||
+      addr.includes("PAINESVILLE") ||
+      addr.includes("EASTLAKE") ||
+      addr.includes("WICKLIFFE") ||
+      (addr.includes("MADISON") && /\b440\d{2}\b/.test(addr)) ||
+      /\b4406[0]\b/.test(addr) ||
+      /\b4409[45]\b/.test(addr) ||
+      /\b4407[7]\b/.test(addr) ||
+      /\b4405[7]\b/.test(addr) ||
+      (input.lng >= -81.55 &&
+        input.lng <= -81.05 &&
+        input.lat >= 41.55 &&
+        input.lat <= 41.85));
+  if (lakeOhHint) {
+    return lookupLakeOh(input.lat, input.lng, input.address);
+  }
+
+  // Trumbull (Warren / Niles / Girard) — NE Ohio.
+  const trumbullOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("TRUMBULL") ||
+      (addr.includes("WARREN") &&
+        !addr.includes("WARRENSVILLE") &&
+        (county.includes("TRUMBULL") || /\b4448[1-5]\b/.test(addr))) ||
+      addr.includes("NILES") ||
+      addr.includes("GIRARD") ||
+      addr.includes("CORTLAND") ||
+      addr.includes("HOWLAND") ||
+      /\b4448[1-5]\b/.test(addr) ||
+      /\b4444[6]\b/.test(addr) ||
+      /\b4441[0]\b/.test(addr) ||
+      (input.lng >= -81.05 &&
+        input.lng <= -80.55 &&
+        input.lat >= 41.1 &&
+        input.lat <= 41.45));
+  if (trumbullOhHint) {
+    return lookupTrumbullOh(input.lat, input.lng, input.address);
   }
 
   // Wave A Midwest flagship — Cuyahoga (Cleveland) public Fiscal Officer fabric

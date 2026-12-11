@@ -3404,3 +3404,22 @@ No formula change.
 ### Original design / UI decisions
 - Douglas Omaha NE re-smoked unchanged.
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Lake OH + Trumbull OH + Solano CA adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLakeOh` A_VAL_TOTAL+A_SALE_AMOUNT; `lookupTrumbullOh` MKT_Total_Value+SaleAmount; `lookupSolanoCa` valtv; Solano-before-Napa routing |
+
+### Data-sourcing methods
+- Lake County LCGIS_SHARE_2023/0 — G_FULLADDRESS + A_VAL_* + A_SALE_AMOUNT/A_SALE_DATE + A_OWNER_NAME.
+- Trumbull TaxParcels MapServer/0 — mlocStrNo+mlocStrName; MKT_Total_Value + SaleAmount/InstumentDate + OwnName.
+- Solano Parcels FeatureServer/0 — p_address; valtv/valland/valimp (no sale $ on extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
