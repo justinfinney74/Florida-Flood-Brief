@@ -17,6 +17,8 @@ const OWNER_KEYS = [
   "OWNERNME",
   "OWNERNME1",
   "OWNERNME2",
+  "ownernme1",
+  "ownernme2",
   "OwnerName",
   "OWNERNAME",
   "ownerName",
@@ -85,6 +87,8 @@ const LEGAL_KEYS = [
   "DESCRIPTION",
   "SITUS_LEGAL",
   "Legal",
+  "prprtydscrp",
+  "ABB_LEGAL",
 ] as const;
 
 function asCleanString(v: unknown): string | null {

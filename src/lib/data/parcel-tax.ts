@@ -9687,6 +9687,194 @@ async function lookupHennepin(
   }
 }
 
+/** Anoka County MN — Met Council Parcels layer 0 (EMV + SALE_VALUE). */
+const ANOKA_MN_PARCELS_URL =
+  "https://arcgis.metc.state.mn.us/data1/rest/services/parcels/Parcels/FeatureServer/0/query";
+const ANOKA_MN_OUT_FIELDS =
+  "COUNTY_PIN,PIN,ANUMBER,ST_PRE_DIR,ST_NAME,ST_POS_TYP,CTU_NAME,ZIP,OWNER_NAME,EMV_LAND,EMV_BLDG,EMV_TOTAL,TOTAL_TAX,TAX_YEAR,SALE_DATE,SALE_VALUE,YEAR_BUILT,FIN_SQ_FT,ACRES_DEED,ABB_LEGAL,USECLASS1";
+
+async function queryAnokaMnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  // Skip N/S/E/W direction tokens — stem "W" from "100 W Main" matches almost everything.
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const addrUpper = address.toUpperCase();
+  const cityMatch =
+    addrUpper.match(/,\s*([A-Z ]+?)\s*,\s*MN\b/) ||
+    addrUpper.match(/,\s*([A-Z ]+?)\s+MN\b/);
+  const cityHint = cityMatch?.[1]?.trim().replace(/\s+/g, " ") || null;
+  let where = `ANUMBER=${Number(parts.num)} AND UPPER(ST_NAME) LIKE '%${stem}%'`;
+  if (cityHint) {
+    const cityStem = cityHint.split(" ")[0].replace(/'/g, "''");
+    where = `(${where}) AND UPPER(CTU_NAME) LIKE '%${cityStem}%'`;
+  }
+  const url = new URL(ANOKA_MN_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ANOKA_MN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "EMV_TOTAL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "EMV_TOTAL"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupAnokaMn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Anoka County MN Met Council Parcels (EMV_TOTAL)";
+  try {
+    const attrs =
+      (await queryAnokaMnByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ANOKA_MN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ANOKA_MN_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "EMV_TOTAL DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Anoka County parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "COUNTY_PIN") ?? readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const market = num(readAttr(attrs, "EMV_TOTAL"));
+    const land = num(readAttr(attrs, "EMV_LAND"));
+    const bldg = num(readAttr(attrs, "EMV_BLDG"));
+    const tax = num(readAttr(attrs, "TOTAL_TAX"));
+    const sale = num(readAttr(attrs, "SALE_VALUE"));
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SALE_DATE"));
+    const owner = pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "ABB_LEGAL");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const living = num(readAttr(attrs, "FIN_SQ_FT"));
+    const acres = num(readAttr(attrs, "ACRES_DEED"));
+    const use = readAttr(attrs, "USECLASS1");
+    const taxYear = num(readAttr(attrs, "TAX_YEAR"));
+    const marketUsd = market != null && market > 0 ? market : null;
+    const lastSale = sale != null && sale > 1 ? Math.round(sale) : null;
+    const situs = [
+      [
+        readAttr(attrs, "ANUMBER"),
+        readAttr(attrs, "ST_PRE_DIR"),
+        readAttr(attrs, "ST_NAME"),
+        readAttr(attrs, "ST_POS_TYP"),
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .join(" "),
+      readAttr(attrs, "CTU_NAME"),
+      "MN",
+      readAttr(attrs, "ZIP"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const sales =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "anoka-mn-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Anoka Met Council SALE_VALUE / SALE_DATE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Anoka",
+        regionCode: "MN",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+        taxAmountEstimated: false,
+        valuationYear: taxYear != null && taxYear > 1990 ? taxYear : null,
+        history: [
+          {
+            year: taxYear != null && taxYear > 1990 ? taxYear : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Anoka EMV_TOTAL).`
+                : "Anoka County EMV — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use) : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.anokacountymn.gov/297/Property-Records-Taxation",
+        imapLabel: idStr ? `Anoka PIN ${idStr}` : "Anoka County Assessor",
+        method:
+          "ANUMBER+ST_NAME then envelope on Met Council Anoka Parcels (EMV_TOTAL + SALE_VALUE/SALE_DATE + OWNER_NAME).",
+        disclaimer:
+          "Anoka County EMV and sale fields are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Anoka Property Records & Taxation.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Anoka County parcel request failed",
+    };
+  }
+}
+
 /** Minnesota statewide Open Parcels (MnGeo) — EMV + sale_value for counties beyond Hennepin. */
 const MN_OPEN_PARCELS_URL =
   "https://enterprise.gisdata.mn.gov/aghost/rest/services/us_mn_state_mngeo/plan_parcels_open/FeatureServer/0/query";
@@ -10894,6 +11082,8 @@ async function lookupCuyahoga(
 /** Stark County OH Auditor parcels — appraised/assessed + most-recent sale. */
 const STARK_OH_PARCELS_URL =
   "https://scgisa.starkcountyohio.gov/arcgis/rest/services/Auditor/StarkCountyParcels/FeatureServer/0/query";
+const STARK_OH_SALES_URL =
+  "https://scgisa.starkcountyohio.gov/arcgis/rest/services/Auditor/StarkCountySales/FeatureServer/0/query";
 
 function starkOhSaleDate(raw: unknown): string | null {
   const n = num(raw);
@@ -10905,6 +11095,59 @@ function starkOhSaleDate(raw: unknown): string | null {
     if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
   }
   return null;
+}
+
+async function queryStarkOhSalesByPin(
+  pin: string,
+): Promise<ParcelTransferRow[]> {
+  const safe = pin.replace(/'/g, "''");
+  const url = new URL(STARK_OH_SALES_URL);
+  url.searchParams.set("where", `PARID='${safe}'`);
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "12");
+  url.searchParams.set("orderByFields", "TRANSFER_DATE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return [];
+    const out: ParcelTransferRow[] = [];
+    for (const [i, f] of (json.features ?? []).entries()) {
+      const sale = num(readAttr(f.attributes, "SALE_PRICE"));
+      const dateLabel = starkOhSaleDate(readAttr(f.attributes, "TRANSFER_DATE"));
+      const grantor = readAttr(f.attributes, "FORMER_OWNER");
+      const grantee = readAttr(f.attributes, "NEW_OWNER");
+      const deed = readAttr(f.attributes, "INSTRUMENT_NUMBER");
+      if ((sale == null || sale <= 1) && !dateLabel) continue;
+      out.push({
+        id: `stark-sales-${i}`,
+        dateLabel,
+        amountUsd: sale != null && sale > 1 ? Math.round(sale) : null,
+        grantor:
+          grantor != null && String(grantor).trim()
+            ? String(grantor).trim()
+            : null,
+        grantee:
+          grantee != null && String(grantee).trim()
+            ? String(grantee).trim()
+            : null,
+        deedRef:
+          deed != null && String(deed).trim() ? String(deed).trim() : null,
+        source: "Stark StarkCountySales SALE_PRICE / TRANSFER_DATE",
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 async function queryStarkOhByAddress(
@@ -10990,7 +11233,7 @@ async function lookupStarkOh(
     const assessedUsd = assessed != null && assessed > 0 ? assessed : null;
     const lastSale =
       sale != null && sale > 1 ? Math.round(sale) : null;
-    const sales =
+    const localSale: ParcelTransferRow[] =
       lastSale != null || saleDate != null || owner != null
         ? [
             {
@@ -11007,6 +11250,10 @@ async function lookupStarkOh(
             },
           ]
         : [];
+    const salesLayer =
+      idStr != null ? await queryStarkOhSalesByPin(idStr) : [];
+    const sales = mergeParcelTransfers(salesLayer, localSale);
+    const latest = sales[0] ?? null;
     const situs =
       site != null
         ? [
@@ -11018,7 +11265,9 @@ async function lookupStarkOh(
         : null;
     return {
       status: "ok",
-      source,
+      source: salesLayer.length
+        ? "Stark County OH Auditor parcels + StarkCountySales"
+        : source,
       data: {
         county: "Stark",
         regionCode: "OH",
@@ -11049,20 +11298,21 @@ async function lookupStarkOh(
         landUse: landUse != null ? String(landUse) : null,
         yearBuilt: null,
         livingAreaSqft: null,
-        lastSalePriceUsd: lastSale,
-        lastSaleDate: saleDate,
+        lastSalePriceUsd: latest?.amountUsd ?? lastSale,
+        lastSaleDate: latest?.dateLabel ?? saleDate,
         deedBook: null,
         deedPage: null,
         imapUrl: "https://www.starkcountyohio.gov/auditor",
         imapLabel: idStr ? `Stark PIN ${idStr}` : "Stark County Auditor",
         method:
-          "SITE_ADDRESS1 then envelope on StarkCountyParcels FeatureServer (APPRAISED_TOTAL_VALUE + MOST_RECENT_SALE_*).",
+          "SITE_ADDRESS1 then envelope on StarkCountyParcels; multi-sale deepen via StarkCountySales by PARID.",
         disclaimer:
           "Stark County Auditor appraised/assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Auditor.",
         ownerName: owner,
         legalDescription: legal,
         ownershipHistory: sales,
-        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+        priorSaleHistory:
+          latest?.amountUsd != null || latest?.dateLabel != null ? sales : [],
       },
     };
   } catch (e) {
@@ -11070,6 +11320,190 @@ async function lookupStarkOh(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Stark County parcel request failed",
+    };
+  }
+}
+
+/** Summit County OH Tax Parcels — cntmarval + owner/legal (Akron metro). */
+const SUMMIT_OH_PARCELS_URL =
+  "https://services3.arcgis.com/3Ukh5HzAdI6WZ3KP/arcgis/rest/services/Parcels_07162026/FeatureServer/0/query";
+const SUMMIT_OH_OUT_FIELDS =
+  "parcelid,siteaddress,ownernme1,ownernme2,lndvalue,bldgvalue,cntmarval,cntassdval,cnttxblval,prprtydscrp,resyrblt,resflrarea,statedarea,cvttxdscrp,usecd,classcd";
+
+async function querySummitOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const url = new URL(SUMMIT_OH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(siteaddress) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", SUMMIT_OH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "cntmarval DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
+    const v =
+      num(readAttr(f.attributes, "cntmarval")) ??
+      num(readAttr(f.attributes, "cntassdval"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupSummitOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Summit County OH Tax Parcels (cntmarval)";
+  try {
+    const attrs =
+      (await querySummitOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SUMMIT_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SUMMIT_OH_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "cntmarval DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Summit County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "cntmarval"));
+    const assessed = num(readAttr(attrs, "cntassdval"));
+    const taxable = num(readAttr(attrs, "cnttxblval"));
+    const land = num(readAttr(attrs, "lndvalue"));
+    const bldg = num(readAttr(attrs, "bldgvalue"));
+    const pin = readAttr(attrs, "parcelid");
+    const site = readAttr(attrs, "siteaddress");
+    const ownerRaw =
+      readAttr(attrs, "ownernme1") ?? readAttr(attrs, "OWNERNME1");
+    const owner2 = readAttr(attrs, "ownernme2") ?? readAttr(attrs, "OWNERNME2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? [
+            String(ownerRaw).replace(/\s+/g, " ").trim(),
+            owner2 != null && String(owner2).trim()
+              ? String(owner2).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "prprtydscrp");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const yearBuilt = num(readAttr(attrs, "resyrblt"));
+    const living = num(readAttr(attrs, "resflrarea"));
+    const acresRaw = readAttr(attrs, "statedarea");
+    const acres =
+      acresRaw != null
+        ? num(String(acresRaw).replace(/[^0-9.]/g, ""))
+        : null;
+    const landUse =
+      readAttr(attrs, "resstrtypval") ??
+      readAttr(attrs, "cvttxdscrp") ??
+      readAttr(attrs, "usecd");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    const assessedUsd = assessed != null && assessed > 0 ? assessed : null;
+    const ownershipHistory =
+      owner != null
+        ? [
+            {
+              id: "summit-oh-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Summit ownernme1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Summit",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, OH`
+            : null,
+        assessedUsd: assessedUsd ?? marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : assessedUsd,
+        marketOrJustUsd: marketUsd ?? assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessedUsd ?? marketUsd,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Summit cntmarval).`
+                : "Summit County market/assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://fiscaloffice.summitoh.net/",
+        imapLabel: idStr ? `Summit parcel ${idStr}` : "Summit County Fiscal Office",
+        method:
+          "siteaddress then envelope on Summit Tax_Parcels (cntmarval/cntassdval + ownernme1/prprtydscrp). Sale dollars not on this extract.",
+        disclaimer:
+          "Summit County market/assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale consideration is not published on this Tax_Parcels extract; confirm with the Fiscal Office.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Summit County parcel request failed",
     };
   }
 }
@@ -36112,7 +36546,31 @@ async function lookupParcelTaxAdapters(input: {
     return lookupFranklinOh(input.lat, input.lng, input.address);
   }
 
-  // Stark (Canton/Massillon/Alliance) before Cuyahoga — NE Ohio
+  // Summit (Akron) before Stark — northern Stark bbox previously stole Akron points.
+  const summitOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("SUMMIT") ||
+      addr.includes("AKRON") ||
+      addr.includes("CUYAHOGA FALLS") ||
+      addr.includes("STOW") ||
+      addr.includes("BARBERTON") ||
+      addr.includes("HUDSON") ||
+      addr.includes("TWINSBURG") ||
+      addr.includes("MACEDONIA") ||
+      addr.includes("FAIRLAWN") ||
+      /\b4430[0-9]\b/.test(addr) ||
+      /\b4422[14]\b/.test(addr) ||
+      /\b4423[6]\b/.test(addr) ||
+      /\b4426[24]\b/.test(addr) ||
+      (input.lng >= -81.7 &&
+        input.lng <= -81.3 &&
+        input.lat >= 41.0 &&
+        input.lat <= 41.3));
+  if (summitOhHint) {
+    return lookupSummitOh(input.lat, input.lng, input.address);
+  }
+
+  // Stark (Canton/Massillon/Alliance) — keep north edge below Summit/Akron.
   const starkOhHint =
     input.regionCode === "OH" &&
     (county.includes("STARK") ||
@@ -36128,7 +36586,8 @@ async function lookupParcelTaxAdapters(input: {
       (input.lng >= -81.65 &&
         input.lng <= -81.05 &&
         input.lat >= 40.7 &&
-        input.lat <= 41.05));
+        input.lat < 41.0 &&
+        !addr.includes("AKRON")));
   if (starkOhHint) {
     return lookupStarkOh(input.lat, input.lng, input.address);
   }
@@ -36150,6 +36609,34 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.65));
   if (cuyahogaHint) {
     return lookupCuyahoga(input.lat, input.lng, input.address);
+  }
+
+  // Avoid bare "RAMSEY" — that also matches Ramsey County (St. Paul).
+  const anokaMnHint =
+    input.regionCode === "MN" &&
+    (county.includes("ANOKA") ||
+      addr.includes("ANOKA") ||
+      addr.includes("BLAINE") ||
+      addr.includes("COON RAPIDS") ||
+      addr.includes("ANDOVER") ||
+      addr.includes("FRIDLEY") ||
+      addr.includes("COLUMBIA HEIGHTS") ||
+      addr.includes("LINO LAKES") ||
+      addr.includes("SAINT FRANCIS") ||
+      addr.includes("ST FRANCIS") ||
+      addr.includes("CIRCLE PINES") ||
+      /\b5530[3-4]\b/.test(addr) ||
+      /\b5543[234]\b/.test(addr) ||
+      /\b5544[89]\b/.test(addr) ||
+      (input.lng >= -93.5 &&
+        input.lng <= -93.0 &&
+        input.lat >= 45.05 &&
+        input.lat <= 45.45 &&
+        !county.includes("RAMSEY") &&
+        !county.includes("HENNEPIN") &&
+        !county.includes("WASHINGTON")));
+  if (anokaMnHint) {
+    return lookupAnokaMn(input.lat, input.lng, input.address);
   }
 
   const hennepinHint =

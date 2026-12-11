@@ -3291,3 +3291,23 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance figures remain educational estimates.
 - Douglas Omaha NE routing (`regionCode === "NE"`) preserved; deepen is additive only.
+
+## 2026-12-11 — Summit OH + Anoka MN adapters; Stark multi-sale deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSummitOh` (cntmarval/ownernme1); `lookupAnokaMn` Met Council EMV+SALE; Stark `StarkCountySales` multi-sale merge by PARID; Summit-before-Stark routing (Akron bbox) |
+| `src/lib/data/parcel-public-fields.ts` | Add `ownernme1`/`ownernme2`/`prprtydscrp`/`ABB_LEGAL` keys |
+
+### Data-sourcing methods
+- Summit OH Tax_Parcels FeatureServer — `cntmarval`/`cntassdval` + `ownernme1` + `prprtydscrp` (envelope/address; sale dollars not on extract; public TaxParcelSales layer query broken).
+- Anoka MN Met Council `Parcels` layer 0 — `EMV_TOTAL` + `SALE_VALUE`/`SALE_DATE` + `OWNER_NAME` (ANUMBER+ST_NAME; skip N/S/E/W stem; CTU city filter).
+- Stark StarkCountySales FeatureServer — multi-sale deepen by PARID (`SALE_PRICE`/`TRANSFER_DATE`/`FORMER_OWNER`/`NEW_OWNER`).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE routing unchanged and re-smoked green.
+- Soft-preview → lead unlock → full report unchanged; insurance figures remain educational estimates.
