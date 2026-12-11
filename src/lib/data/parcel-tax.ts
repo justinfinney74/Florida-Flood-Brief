@@ -8570,12 +8570,18 @@ async function lookupMultnomahOr(
   }
 }
 
-/** Marion County OR (Salem) — not covered by Portland Metro RLIS Taxlots. */
+/** Marion County OR (Salem) — Assessor Parcels with OWNERNAME + SALEPRICE. */
 const MARION_OR_PARCELS_URL =
+  "https://services3.arcgis.com/SXXjryU22GsO8OEC/ArcGIS/rest/services/Parcels/FeatureServer/0/query";
+/** Legacy open-data view (RMV only) — envelope/point fallback if primary misses. */
+const MARION_OR_PARCELS_LEGACY_URL =
   "https://services1.arcgis.com/sYGZnQPdJ0azuLyn/arcgis/rest/services/Parcels_OpenDataView/FeatureServer/0/query";
+const MARION_OR_OUT_FIELDS =
+  "TAXLOT,TAXACCT,STREETNUM,PRE_DIR,STREETNAME,STREETTYPE,POST_DIR,SITUS,SITUSCSZ,CITY,OWNERNAME,SALEPRICE,INSTDATE,INSTNUM,INSTTYPE,RMVTOTAL,ASSDVAL,RMVLND,RMVIMP,YEARBUILT,BLDGAREA,ACRES,PROPCLASS,REFLINK,MAPLINK,PLATNAME";
 
 async function queryMarionOrByAddress(
   address: string,
+  layerUrl: string = MARION_OR_PARCELS_URL,
 ): Promise<Record<string, unknown> | null> {
   const street = address
     .split(",")[0]
@@ -8598,23 +8604,28 @@ async function queryMarionOrByAddress(
   const restSafe = rest.replace(/'/g, "''");
 
   const tryWhere = async (where: string) => {
-    const url = new URL(MARION_OR_PARCELS_URL);
+    const url = new URL(layerUrl);
     url.searchParams.set("where", where);
-    url.searchParams.set(
-      "outFields",
-      "TAXLOT,TAXACCT,STREETNUM,SITUS,SITUSCSZ,CITY,RMVTOTAL,ASSDVAL,YEARBUILT,BLDGAREA,ACRES,PROPCLASS,REFLINK,MAPLINK",
-    );
+    url.searchParams.set("outFields", MARION_OR_OUT_FIELDS);
     url.searchParams.set("returnGeometry", "false");
-    url.searchParams.set("resultRecordCount", "1");
+    url.searchParams.set("resultRecordCount", "5");
     url.searchParams.set("f", "json");
-    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
     if (!res.ok) return null;
     const json = (await res.json()) as {
       error?: { message?: string };
       features?: Array<{ attributes: Record<string, unknown> }>;
     };
-    if (json.error?.message) throw new Error(json.error.message);
-    return json.features?.[0]?.attributes ?? null;
+    if (json.error?.message) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const rmv = num(readAttr(f.attributes, "RMVTOTAL"));
+      const assd = num(readAttr(f.attributes, "ASSDVAL"));
+      return (rmv != null && rmv > 0) || (assd != null && assd > 0);
+    });
+    return feats[0]?.attributes ?? json.features?.[0]?.attributes ?? null;
   };
 
   // SITUS is full "555 LIBERTY ST SE" — STREETNUM is numeric house
@@ -8641,16 +8652,31 @@ async function lookupMarionOr(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Marion County OR Parcels_OpenDataView (Assessor open data)";
+  const source = "Marion County OR Assessor Parcels (RMVTOTAL + SALEPRICE)";
   try {
-    let attrs = await queryMarionOrByAddress(address);
-    if (!attrs) {
-      attrs = await queryArcGisPoint<Record<string, unknown>>(
+    let attrs =
+      (await queryMarionOrByAddress(address, MARION_OR_PARCELS_URL)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
         MARION_OR_PARCELS_URL,
         lat,
         lng,
-      );
-    }
+        {
+          outFields: MARION_OR_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryMarionOrByAddress(address, MARION_OR_PARCELS_LEGACY_URL)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MARION_OR_PARCELS_LEGACY_URL,
+        lat,
+        lng,
+        {
+          outFields: MARION_OR_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 12000,
+        },
+      ));
     if (!attrs) {
       return {
         status: "unavailable",
@@ -8679,6 +8705,44 @@ async function lookupMarionOr(
     const acres = num(readAttr(attrs, "ACRES"));
     const propClass = readAttr(attrs, "PROPCLASS");
     const reflink = readAttr(attrs, "REFLINK");
+    const ownerRaw = readAttr(attrs, "OWNERNAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const saleRaw = num(readAttr(attrs, "SALEPRICE"));
+    // Cap obvious multi-parcel / data-entry outliers vs typical residential RMV.
+    const lastSale =
+      saleRaw != null &&
+      saleRaw > 1 &&
+      saleRaw < 50_000_000 &&
+      (market == null || saleRaw < market * 40)
+        ? Math.round(saleRaw)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "INSTDATE"));
+    const instNum = readAttr(attrs, "INSTNUM");
+    const plat = readAttr(attrs, "PLATNAME");
+    const legal =
+      plat != null && String(plat).trim().length >= 3
+        ? String(plat).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "marion-or-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef:
+                instNum != null && String(instNum).trim()
+                  ? `Inst ${String(instNum).trim()}`
+                  : null,
+              source: "Marion SALEPRICE / INSTDATE",
+            },
+          ]
+        : [];
     const situsFull = [situs, situsCsz]
       .filter((x) => x != null && String(x).trim())
       .map(String)
@@ -8718,8 +8782,8 @@ async function lookupMarionOr(
         yearBuilt:
           yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
         livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
-        lastSalePriceUsd: null,
-        lastSaleDate: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
         deedBook: null,
         deedPage: null,
         imapUrl:
@@ -8732,11 +8796,13 @@ async function lookupMarionOr(
           ? `Marion County OR Assessor (acct ${taxacct})`
           : "Marion County OR Assessor",
         method:
-          "Address (STREETNUM+SITUS) then point query on Marion County OR Parcels_OpenDataView (RMVTOTAL → Assessed Just Value).",
+          "STREETNUM+SITUS then envelope on Marion Assessor Parcels (RMVTOTAL + OWNERNAME + SALEPRICE); legacy OpenDataView fallback.",
         disclaimer:
-          "Marion OR RMV/assessed figures are for tax assessment — not a listing price, appraisal quote, or insurance quote. Confirm with Marion County Assessment.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+          "Marion OR RMV/assessed figures and recorded sales are for tax assessment education — not a listing price, appraisal quote, or insurance quote. Confirm with Marion County Assessment.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
       },
     };
   } catch (e) {
@@ -11940,6 +12006,280 @@ async function lookupSummitOh(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Summit County parcel request failed",
+    };
+  }
+}
+
+/** Lucas County OH (Toledo) — TOTALVALUE / CNTASSDVAL + Lucas_Sales SALEAMNT. */
+const LUCAS_OH_PARCELS_URL =
+  "https://services3.arcgis.com/T8dczfwPixv79EgZ/arcgis/rest/services/Lucas_County_TaxParcels/FeatureServer/0/query";
+const LUCAS_OH_SALES_URL =
+  "https://services3.arcgis.com/T8dczfwPixv79EgZ/arcgis/rest/services/Lucas_County_TaxParcels/FeatureServer/1/query";
+const LUCAS_OH_OUT_FIELDS =
+  "PARCELID,ASSESSORNUM,SITEADDRESS,SITECITY,SITEZIP,OWNERNME1,OWNERNME2,CNVYNAME,LNDVALUE,BLDGVALUE,TOTALVALUE,CNTASSDVAL,CNTTXBLVAL,TOTCNTTXOD,YEARBUILT,RESFLRAREA,DEEDACRES,LANDACRE,USEDSCRP,CLASSDSCRP,TAXYR";
+
+async function queryLucasOhSalesByAssessor(
+  assessorNum: string,
+): Promise<ParcelTransferRow[]> {
+  const safe = assessorNum.replace(/'/g, "''");
+  const url = new URL(LUCAS_OH_SALES_URL);
+  url.searchParams.set("where", `ASSESSORNUM='${safe}'`);
+  url.searchParams.set(
+    "outFields",
+    "PARCELID,ASSESSORNUM,SITEADDRESS,RECORDDT,TRANSDT,SALEYR,GRANTOR,GRANTEE,SALEAMNT,SALEVAL,NUMPARCELS",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "12");
+  url.searchParams.set("orderByFields", "TRANSDT DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return [];
+    const out: ParcelTransferRow[] = [];
+    for (const [i, f] of (json.features ?? []).entries()) {
+      const sale = num(readAttr(f.attributes, "SALEAMNT"));
+      const dateLabel =
+        formatEpochSaleDate(readAttr(f.attributes, "TRANSDT")) ??
+        formatEpochSaleDate(readAttr(f.attributes, "RECORDDT"));
+      const grantor = readAttr(f.attributes, "GRANTOR");
+      const grantee = readAttr(f.attributes, "GRANTEE");
+      const nParcels = num(readAttr(f.attributes, "NUMPARCELS"));
+      // Skip multi-parcel bulk sales that distort unit prices.
+      if (nParcels != null && nParcels > 1) continue;
+      if ((sale == null || sale <= 1) && !dateLabel) continue;
+      out.push({
+        id: `lucas-sales-${i}`,
+        dateLabel,
+        amountUsd: sale != null && sale > 1 ? Math.round(sale) : null,
+        grantor:
+          grantor != null && String(grantor).trim()
+            ? String(grantor).replace(/\s+/g, " ").trim()
+            : null,
+        grantee:
+          grantee != null && String(grantee).trim()
+            ? String(grantee).replace(/\s+/g, " ").trim()
+            : null,
+        deedRef: null,
+        source: "Lucas_Sales SALEAMNT/TRANSDT",
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function queryLucasOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(LUCAS_OH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADDRESS) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", LUCAS_OH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTALVALUE DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
+    const v =
+      num(readAttr(f.attributes, "TOTALVALUE")) ??
+      num(readAttr(f.attributes, "CNTASSDVAL"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupLucasOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lucas County OH TaxParcels (TOTALVALUE)";
+  try {
+    const attrs =
+      (await queryLucasOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        LUCAS_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: LUCAS_OH_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTALVALUE DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lucas County parcel matched this address/point.",
+      };
+    }
+    const market =
+      num(readAttr(attrs, "TOTALVALUE")) ?? num(readAttr(attrs, "CNTASSDVAL"));
+    const assessed = num(readAttr(attrs, "CNTASSDVAL"));
+    const taxable = num(readAttr(attrs, "CNTTXBLVAL"));
+    const tax = num(readAttr(attrs, "TOTCNTTXOD"));
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    const bldg = num(readAttr(attrs, "BLDGVALUE"));
+    const pin = readAttr(attrs, "PARCELID");
+    const assessor = readAttr(attrs, "ASSESSORNUM");
+    const site = readAttr(attrs, "SITEADDRESS");
+    const city = readAttr(attrs, "SITECITY");
+    const zip = readAttr(attrs, "SITEZIP");
+    const ownerRaw = readAttr(attrs, "OWNERNME1");
+    const owner2 = readAttr(attrs, "OWNERNME2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? [
+            String(ownerRaw).replace(/\s+/g, " ").trim(),
+            owner2 != null && String(owner2).trim()
+              ? String(owner2).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "CNVYNAME");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const yearBuilt = num(readAttr(attrs, "YEARBUILT"));
+    const living = num(readAttr(attrs, "RESFLRAREA"));
+    const acres =
+      num(readAttr(attrs, "LANDACRE")) ?? num(readAttr(attrs, "DEEDACRES"));
+    const use =
+      readAttr(attrs, "USEDSCRP") ?? readAttr(attrs, "CLASSDSCRP");
+    const taxYear = num(readAttr(attrs, "TAXYR"));
+    const idStr =
+      assessor != null
+        ? String(assessor).trim()
+        : pin != null
+          ? String(pin).trim()
+          : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    const assessedUsd = assessed != null && assessed > 0 ? assessed : null;
+    const salesLayer =
+      assessor != null
+        ? await queryLucasOhSalesByAssessor(String(assessor).trim())
+        : [];
+    const ownerOnly: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "lucas-oh-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Lucas OWNERNME1",
+            },
+          ]
+        : [];
+    const sales = mergeParcelTransfers(salesLayer, ownerOnly);
+    const latest =
+      sales.find((s) => s.amountUsd != null || s.dateLabel != null) ?? null;
+    const situs =
+      site != null
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            city != null ? String(city).trim() : null,
+            "OH",
+            zip != null ? String(zip).trim() : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    return {
+      status: "ok",
+      source: salesLayer.length
+        ? "Lucas County OH TaxParcels + Lucas_Sales"
+        : source,
+      data: {
+        county: "Lucas",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: assessedUsd ?? marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : assessedUsd,
+        marketOrJustUsd: marketUsd ?? assessedUsd,
+        taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+        taxAmountEstimated: false,
+        valuationYear: taxYear != null && taxYear > 1990 ? taxYear : null,
+        history: [
+          {
+            year: taxYear != null && taxYear > 1990 ? taxYear : null,
+            assessedUsd: assessedUsd ?? marketUsd,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Lucas TOTALVALUE).`
+                : "Lucas County market/assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: latest?.amountUsd ?? null,
+        lastSaleDate: latest?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://co.lucas.oh.us/151/Auditor",
+        imapLabel: idStr ? `Lucas assessor ${idStr}` : "Lucas County Auditor",
+        method:
+          "SITEADDRESS then envelope on Lucas_Parcels_CAMA (TOTALVALUE); sale deepen via Lucas_Sales SALEAMNT by ASSESSORNUM.",
+        disclaimer:
+          "Lucas County market/assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Lucas County Auditor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory:
+          latest?.amountUsd != null || latest?.dateLabel != null
+            ? sales.filter((s) => s.amountUsd != null || s.dateLabel != null)
+            : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Lucas County parcel request failed",
     };
   }
 }
@@ -37026,6 +37366,29 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("AKRON")));
   if (starkOhHint) {
     return lookupStarkOh(input.lat, input.lng, input.address);
+  }
+
+  // Lucas (Toledo / Sylvania) — west of Cuyahoga; keep before Cleveland bbox.
+  const lucasOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("LUCAS") ||
+      addr.includes("TOLEDO") ||
+      addr.includes("SYLVANIA") ||
+      addr.includes("MAUMEE") ||
+      addr.includes("HOLLAND") ||
+      addr.includes("WHITEHOUSE") ||
+      (addr.includes("OREGON") &&
+        (addr.includes("OH") || /\b4361[6]\b/.test(addr))) ||
+      /\b4360[0-9]\b/.test(addr) ||
+      /\b4361[0-9]\b/.test(addr) ||
+      /\b4353[7]\b/.test(addr) ||
+      /\b4356[0]\b/.test(addr) ||
+      (input.lng >= -83.85 &&
+        input.lng <= -83.25 &&
+        input.lat >= 41.45 &&
+        input.lat <= 41.75));
+  if (lucasOhHint) {
+    return lookupLucasOh(input.lat, input.lng, input.address);
   }
 
   // Wave A Midwest flagship — Cuyahoga (Cleveland) public Fiscal Officer fabric

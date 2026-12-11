@@ -3330,3 +3330,21 @@ No formula change.
 ### Original design / UI decisions
 - Douglas Omaha NE re-smoked unchanged.
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Lucas OH TaxParcels + Marion OR SALEPRICE deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLucasOh` TOTALVALUE + Lucas_Sales SALEAMNT; Marion OR switched to Assessor Parcels with OWNERNAME/SALEPRICE/INSTDATE (legacy OpenDataView fallback) |
+
+### Data-sourcing methods
+- Lucas County TaxParcels FeatureServer (JasonClay) — Lucas_Parcels_CAMA TOTALVALUE/CNTASSDVAL/OWNERNME1 + Lucas_Sales SALEAMNT/TRANSDT by ASSESSORNUM (skip NUMPARCELS>1).
+- Marion County OR Assessor Parcels (`SXXjryU22GsO8OEC/.../Parcels`) — STREETNUM+SITUS then envelope; SALEPRICE capped vs outliers; legacy OpenDataView envelope fallback.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
