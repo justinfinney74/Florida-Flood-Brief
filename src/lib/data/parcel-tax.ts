@@ -4021,6 +4021,189 @@ async function lookupNashvilleDavidson(
   }
 }
 
+/** Blount County TN — BlountParcels (APPRAISAL + OWNER + PRICE; address is STREET then number). */
+const BLOUNT_TN_PARCELS_URL =
+  "https://services3.arcgis.com/NIOS5f3vobGvnGtD/arcgis/rest/services/BlountParcels/FeatureServer/0/query";
+const BLOUNT_TN_OUT_FIELDS =
+  "PARCELID,GISLINK,ADDRESS,OWNER,OWNER2,APPRAISAL,LANDVAL,IMPVAL,PRICE,SALEDATE,SALEYEAR,V_PRICE,V_SALEDATE,V_DEEDBKPG,TAXYR,CALC_ACRE,LANDUSE";
+
+function blountTnDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) {
+    return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  }
+  return s.slice(0, 10);
+}
+
+async function queryBlountTnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  // Blount ADDRESS is typically "STREET NAME 1234" (number at end).
+  const where = `UPPER(ADDRESS) LIKE '%${stem}% ${parts.num}' OR UPPER(ADDRESS) LIKE '%${stem}% ${parts.num} %'`;
+  const url = new URL(BLOUNT_TN_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BLOUNT_TN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "APPRAISAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupBlountTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Blount County TN BlountParcels (ArcGIS Online)";
+  try {
+    const attrs =
+      (await queryBlountTnByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BLOUNT_TN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Blount County TN parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PARCELID") ?? readAttr(attrs, "GISLINK");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "APPRAISAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const impr = num(readAttr(attrs, "IMPVAL"));
+    const owner1 = readAttr(attrs, "OWNER");
+    const owner2 = readAttr(attrs, "OWNER2");
+    const owner =
+      pickOwnerName(attrs) ||
+      (owner1 != null
+        ? owner2 != null && String(owner2).trim()
+          ? `${String(owner1).trim()}; ${String(owner2).trim()}`
+          : String(owner1).trim()
+        : null);
+    const situsRaw = readAttr(attrs, "ADDRESS");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale =
+      num(readAttr(attrs, "PRICE")) ?? num(readAttr(attrs, "V_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate =
+      blountTnDate(readAttr(attrs, "SALEDATE")) ||
+      blountTnDate(readAttr(attrs, "V_SALEDATE"));
+    const deed = readAttr(attrs, "V_DEEDBKPG");
+    const deedRef =
+      deed != null && String(deed).trim() ? String(deed).trim() : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || deedRef) {
+      ownershipHistory.push({
+        id: "blount-tn-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef,
+        source: "Blount PRICE/SALEDATE / V_DEEDBKPG",
+      });
+    }
+    const acres = num(readAttr(attrs, "CALC_ACRE"));
+    const landUse = readAttr(attrs, "LANDUSE");
+    const taxYear = num(readAttr(attrs, "TAXYR"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Blount",
+        regionCode: "TN",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1900 && taxYear < 2100
+            ? Math.round(taxYear)
+            : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1900 && taxYear < 2100
+                ? Math.round(taxYear)
+                : null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Blount APPRAISAL).`
+                : "Blount APPRAISAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: deedRef,
+        deedPage: null,
+        imapUrl: "https://www.blounttn.org/149/Assessor-of-Property",
+        imapLabel: parcelId
+          ? `Blount Assessor ${parcelId}`
+          : "Blount County Assessor of Property",
+        method:
+          "ADDRESS (street-then-number) then point on BlountParcels — APPRAISAL + OWNER + PRICE/SALEDATE.",
+        disclaimer:
+          "Blount appraisal/sale fields are educational public records — not a listing price or appraisal quote. Confirm with the Blount County Assessor of Property.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Blount TN parcel request failed",
+    };
+  }
+}
+
 async function queryDenverByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -7424,7 +7607,7 @@ async function lookupIslandWa(
 const PIERCE_WA_TAX_PARCELS_URL =
   "https://services2.arcgis.com/1UvBaQ5y1ubjUPmd/arcgis/rest/services/Tax_Parcels/FeatureServer/0/query";
 const PIERCE_WA_TAX_OUT_FIELDS =
-  "TaxParcelNumber,Site_Address,Delivery_Address,Land_Acres,Land_Value,Improvement_Value,Taxable_Value,Landuse_Description,Tax_Area_Code";
+  "TaxParcelNumber,Site_Address,Delivery_Address,Business_Name,Land_Acres,Land_Value,Improvement_Value,Taxable_Value,Landuse_Description,Tax_Area_Code,Legal_Description";
 
 async function queryPierceWaTaxByAddress(
   address: string,
@@ -7491,6 +7674,32 @@ async function lookupPierceWa(
       readAttr(attrs, "Site_Address") || readAttr(attrs, "Delivery_Address");
     const acres = num(readAttr(attrs, "Land_Acres"));
     const landUse = readAttr(attrs, "Landuse_Description");
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "Business_Name") != null
+        ? String(readAttr(attrs, "Business_Name")).replace(/\s+/g, " ").trim() ||
+          null
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "Legal_Description") != null
+        ? String(readAttr(attrs, "Legal_Description")).replace(/\s+/g, " ").trim() ||
+          null
+        : null);
+    const ownershipHistory: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "pierce-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef: null,
+            source:
+              "Pierce Business_Name (sale consideration not on Tax_Parcels extract)",
+          },
+        ]
+      : [];
     return {
       status: "ok",
       source,
@@ -7529,12 +7738,12 @@ async function lookupPierceWa(
         imapUrl: "https://www.piercecountywa.gov/120/Assessor-Treasurer",
         imapLabel: "Pierce County Assessor-Treasurer",
         method:
-          "Address/point on Pierce Tax_Parcels — Land_Value+Improvement_Value market deepen (VALUE extract fallback).",
+          "Address/point on Pierce Tax_Parcels — Land_Value+Improvement_Value + Business_Name/Legal_Description deepen (VALUE extract fallback).",
         disclaimer:
           "Pierce County land/improvement values are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the Assessor-Treasurer.",
-        ownerName: null,
-        legalDescription: null,
-        ownershipHistory: [],
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
         priorSaleHistory: [],
         sourceLabel: source,
         fetchedAt: new Date().toISOString(),
@@ -38497,6 +38706,26 @@ async function lookupParcelTaxAdapters(input: {
     if (lubbockTxHint) {
       return lookupLubbockCad(input.lat, input.lng, input.address);
     }
+  }
+
+  const blountTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("BLOUNT") ||
+      addr.includes("MARYVILLE") ||
+      addr.includes("ALCOA") ||
+      addr.includes("FRIENDSVILLE") ||
+      addr.includes("TOWNSEND") ||
+      (addr.includes("LOUISVILLE") && /\b37777\b/.test(addr)) ||
+      /\b3780[1-4]\b/.test(addr) ||
+      /\b3773[7]\b/.test(addr) ||
+      /\b3777[7]\b/.test(addr) ||
+      /\b3788[2]\b/.test(addr) ||
+      (input.lng >= -84.2 &&
+        input.lng <= -83.7 &&
+        input.lat >= 35.55 &&
+        input.lat <= 35.9));
+  if (blountTnHint) {
+    return lookupBlountTn(input.lat, input.lng, input.address);
   }
 
   const nashvilleHint =

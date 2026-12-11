@@ -3405,3 +3405,18 @@ No formula change.
 - Anderson SC propertyviewer: HTTP 500.
 - Lexington/Spartanburg SCDOT: token; Seminole FL: no CAMA street FS; Riverside 403; Gwinnett 404.
 - El Paso TX city layer remains ownership-only (no EPCAD values FS found).
+
+## 2026-12-11 — Pierce WA owner/legal deepen + Blount TN assessor
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Pierce Tax_Parcels now maps `Business_Name` + `Legal_Description`; new `lookupBlountTn` (APPRAISAL/OWNER/PRICE) |
+
+### Data-sourcing methods
+- Pierce WA deepen: same Tax_Parcels FeatureServer — added Business_Name (owner when present) + Legal_Description (sale $ still absent).
+- Blount TN: `https://services3.arcgis.com/NIOS5f3vobGvnGtD/arcgis/rest/services/BlountParcels/FeatureServer/0` — ADDRESS is street-then-number; APPRAISAL, LANDVAL/IMPVAL, OWNER, PRICE/SALEDATE, V_DEEDBKPG.
+
+### Still blocked
+- Knox TN absent from TN statewide public boundaries; Chattanooga Misc/Parcels owner fields show maintenance placeholder.
+- Anderson SC 500; Delaware PA PIN-only; SCDOT token; Seminole FL; Riverside/Gwinnett.
