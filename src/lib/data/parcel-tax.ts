@@ -14391,6 +14391,210 @@ async function lookupDelawareOh(
   }
 }
 
+/** Ottawa County OH Auditor parcels — Appraised_Total_100 + Consideration. */
+const OTTAWA_OH_PARCELS_URL =
+  "https://gis.co.ottawa.oh.us/arcgis/rest/services/AGS_ottawa_co_oh_GISMap/MapServer/76/query";
+const OTTAWA_OH_OUT_FIELDS =
+  "Property_ID,Parcel_Number,PARCELID,Location_Address,Owner_Contact_Name,Listed_Name,Appraised_Total_100,Appraised_Land_100,Appraised_Improvement_100,Taxable_Total_100,Current_Tax,Prior_Tax,Consideration,Date_Conveyed,Valid_Sale,Legal_Description,Land_Use_Name,Land_Use_Code,Tax_Year,Acres,Auditor_Link,Class,District_Name";
+
+async function queryOttawaOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(OTTAWA_OH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Location_Address) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", OTTAWA_OH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Appraised_Total_100 DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "Appraised_Total_100"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupOttawaOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Ottawa County OH Auditor parcels (Appraised_Total_100)";
+  try {
+    const attrs =
+      (await queryOttawaOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        OTTAWA_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: OTTAWA_OH_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "Appraised_Total_100 DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        OTTAWA_OH_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Ottawa County OH parcel matched this address/point.",
+      };
+    }
+    const parcel =
+      readAttr(attrs, "Parcel_Number") ??
+      readAttr(attrs, "PARCELID") ??
+      readAttr(attrs, "Property_ID");
+    const idStr = parcel != null ? String(parcel).trim() : null;
+    const situsRaw = readAttr(attrs, "Location_Address");
+    const situs =
+      situsRaw != null && String(situsRaw).trim()
+        ? String(situsRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const market = num(readAttr(attrs, "Appraised_Total_100"));
+    const land = num(readAttr(attrs, "Appraised_Land_100"));
+    const impr = num(readAttr(attrs, "Appraised_Improvement_100"));
+    const taxable = num(readAttr(attrs, "Taxable_Total_100"));
+    const tax = num(readAttr(attrs, "Current_Tax"));
+    const year = num(readAttr(attrs, "Tax_Year"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "Consideration"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "Date_Conveyed"));
+    const ownerRaw =
+      readAttr(attrs, "Owner_Contact_Name") ?? readAttr(attrs, "Listed_Name");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "Legal_Description");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "Acres"));
+    const landUse =
+      readAttr(attrs, "Land_Use_Name") ?? readAttr(attrs, "Class");
+    const auditor = readAttr(attrs, "Auditor_Link");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "ottawa-oh-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Ottawa Consideration / Date_Conveyed",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Ottawa",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (Ottawa Appraised_Total_100).`
+                : "Ottawa County appraised values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUse != null && String(landUse).trim()
+            ? String(landUse).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          auditor != null && String(auditor).trim().startsWith("http")
+            ? String(auditor).trim()
+            : idStr
+              ? `https://auditor.co.ottawa.oh.us/RealEstate/Summary?Property_ID=${encodeURIComponent(String(readAttr(attrs, "Property_ID") ?? ""))}`
+              : "https://auditor.co.ottawa.oh.us/",
+        imapLabel: idStr
+          ? `Ottawa Auditor ${idStr}`
+          : "Ottawa County Auditor",
+        method:
+          "Location_Address then envelope/point on Ottawa GISMap Parcels (Appraised_Total_100 + Consideration).",
+        disclaimer:
+          "Ottawa County appraised values, taxes, and recorded consideration are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Ottawa County Auditor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Ottawa County OH parcel request failed",
+    };
+  }
+}
+
 /** Whatcom County WA Public Tax Parcels — market + appraised_val_total. */
 const WHATCOM_WA_PARCELS_URL =
   "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
@@ -39899,6 +40103,32 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("AKRON")));
   if (starkOhHint) {
     return lookupStarkOh(input.lat, input.lng, input.address);
+  }
+
+  // Ottawa (Port Clinton / Oak Harbor) BEFORE Lucas — western Ottawa lng overlaps Toledo bbox.
+  const ottawaOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("OTTAWA") ||
+      addr.includes("PORT CLINTON") ||
+      addr.includes("OAK HARBOR") ||
+      addr.includes("MARBLEHEAD") ||
+      addr.includes("PUT-IN-BAY") ||
+      addr.includes("PUT IN BAY") ||
+      addr.includes("LAKESIDE") ||
+      addr.includes("ELMORE") ||
+      (addr.includes("GENOA") && !addr.includes("GENOA CITY")) ||
+      /\b4345[2]\b/.test(addr) ||
+      /\b4344[9]\b/.test(addr) ||
+      /\b4344[0]\b/.test(addr) ||
+      /\b4341[6]\b/.test(addr) ||
+      /\b4343[0]\b/.test(addr) ||
+      /\b4345[6]\b/.test(addr) ||
+      (input.lng >= -83.15 &&
+        input.lng <= -82.6 &&
+        input.lat >= 41.4 &&
+        input.lat <= 41.65));
+  if (ottawaOhHint) {
+    return lookupOttawaOh(input.lat, input.lng, input.address);
   }
 
   // Lucas (Toledo / Sylvania) — west of Cuyahoga; keep before Cleveland bbox.

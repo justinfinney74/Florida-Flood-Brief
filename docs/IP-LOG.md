@@ -3510,3 +3510,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Ottawa County OH Auditor adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOttawaOh` Appraised_Total_100 + Consideration + Current_Tax; Ottawa-before-Lucas routing (lng overlap) |
+
+### Data-sourcing methods
+- Ottawa `AGS_ottawa_co_oh_GISMap` MapServer/76 Parcels — Location_Address then envelope/point; Appraised_Total_100 (land/impr) + Taxable_Total_100 + Current_Tax + Consideration/Date_Conveyed + Owner_Contact_Name + Legal_Description + Auditor_Link.
+- Smoke: 2209 N Reiman Rd (Genoa) → appraised $218,360, sale $330,000 / 2026-09-09, tax ~$4,093. Lucas Toledo + Douglas re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
