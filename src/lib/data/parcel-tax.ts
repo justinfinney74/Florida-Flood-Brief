@@ -14814,6 +14814,218 @@ async function lookupOttawaOh(
   }
 }
 
+/** Wood County OH Vision Parcels — Total_Land+Total_Improved + Transfer_Price. */
+const WOOD_OH_PARCELS_URL =
+  "https://wcohiogis.woodcountyohio.gov/server/rest/services/Services_for_Web_Apps/Vision_Parcels/MapServer/0/query";
+const WOOD_OH_OUT_FIELDS =
+  "Identification__,Street_Number,Street_Name,Suffix,Post_Direc,City,State,Zip,Owner_Name,Deeded_Owner,Total_Land,Total_Improved,Sale_Date,Transfer_Price,Legal_Description,Primary_Use,Land_Acres,Deed_Number,Deed_Date";
+
+async function queryWoodOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WOOD_OH_PARCELS_URL);
+  // Street_Number is text on Vision_Parcels.
+  url.searchParams.set(
+    "where",
+    `Street_Number='${parts.num}' AND UPPER(Street_Name) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", WOOD_OH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Total_Improved DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const land = num(readAttr(f.attributes, "Total_Land"));
+      const impr = num(readAttr(f.attributes, "Total_Improved"));
+      return (land != null && land > 0) || (impr != null && impr > 0);
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWoodOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Wood County OH Vision Parcels (Total_Land+Improved)";
+  try {
+    const attrs =
+      (await queryWoodOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WOOD_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WOOD_OH_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "Total_Improved DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WOOD_OH_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wood County OH parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "Identification__");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const streetLine = [
+      readAttr(attrs, "Street_Number"),
+      readAttr(attrs, "Street_Name"),
+      readAttr(attrs, "Suffix"),
+      readAttr(attrs, "Post_Direc"),
+    ]
+      .filter((x) => x != null && String(x).trim() && String(x).trim() !== "0")
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const city = readAttr(attrs, "City");
+    const st = readAttr(attrs, "State");
+    const zip = readAttr(attrs, "Zip");
+    const situs = [streetLine || null, city, st, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const land = num(readAttr(attrs, "Total_Land"));
+    const impr = num(readAttr(attrs, "Total_Improved"));
+    const market =
+      land != null || impr != null
+        ? Math.round((land ?? 0) + (impr ?? 0))
+        : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    const sale = num(readAttr(attrs, "Transfer_Price"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "Sale_Date"));
+    const ownerRaw =
+      readAttr(attrs, "Owner_Name") ?? readAttr(attrs, "Deeded_Owner");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "Legal_Description");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "Land_Acres"));
+    const use = readAttr(attrs, "Primary_Use");
+    const deedNum = readAttr(attrs, "Deed_Number");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "wood-oh-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef:
+                deedNum != null && String(deedNum).trim()
+                  ? `Deed ${String(deedNum).trim()}`
+                  : null,
+              source: "Wood Transfer_Price / Sale_Date",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Wood",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (Wood Vision Total_Land+Improved).`
+                : "Wood County Vision values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Use ${String(use).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: idStr
+          ? `https://www.woodcountyohio.gov/auditor/`
+          : "https://www.woodcountyohio.gov/auditor/",
+        imapLabel: idStr
+          ? `Wood County Auditor ${idStr}`
+          : "Wood County Auditor",
+        method:
+          "Street_Number+Street_Name then envelope/point on Wood Vision_Parcels (Total_Land+Improved + Transfer_Price).",
+        disclaimer:
+          "Wood County appraised values and recorded transfer prices are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Wood County Auditor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Wood County OH parcel request failed",
+    };
+  }
+}
+
 /** Whatcom County WA Public Tax Parcels — market + appraised_val_total. */
 const WHATCOM_WA_PARCELS_URL =
   "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
@@ -40322,6 +40534,29 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("AKRON")));
   if (starkOhHint) {
     return lookupStarkOh(input.lat, input.lng, input.address);
+  }
+
+  // Wood (Bowling Green / Perrysburg) BEFORE Lucas — Perrysburg lng overlaps Toledo bbox.
+  const woodOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("WOOD") ||
+      addr.includes("BOWLING GREEN") ||
+      addr.includes("PERRYSBURG") ||
+      addr.includes("ROSSFORD") ||
+      addr.includes("NORTHWOOD") ||
+      addr.includes("WALBRIDGE") ||
+      addr.includes("HASKINS") ||
+      addr.includes("PEMBERVILLE") ||
+      /\b4340[2]\b/.test(addr) ||
+      /\b4355[1]\b/.test(addr) ||
+      /\b4346[05]\b/.test(addr) ||
+      /\b4356[5]\b/.test(addr) ||
+      (input.lng >= -83.85 &&
+        input.lng <= -83.4 &&
+        input.lat >= 41.25 &&
+        input.lat <= 41.5));
+  if (woodOhHint) {
+    return lookupWoodOh(input.lat, input.lng, input.address);
   }
 
   // Ottawa (Port Clinton / Oak Harbor) BEFORE Lucas — western Ottawa lng overlaps Toledo bbox.

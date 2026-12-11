@@ -3544,3 +3544,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Wood County OH Vision Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWoodOh` Total_Land+Total_Improved + Transfer_Price; Wood-before-Lucas routing (Perrysburg overlap) |
+
+### Data-sourcing methods
+- Wood `Services_for_Web_Apps/Vision_Parcels` MapServer/0 — Street_Number+Street_Name then envelope/point; Total_Land/Improved + Owner_Name + Legal_Description + Transfer_Price/Sale_Date.
+- Smoke: 904 Alberta, Bowling Green → market $263,300, sale $335,000 / 2025-05-16, owner RAPP. Lucas + Douglas re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
