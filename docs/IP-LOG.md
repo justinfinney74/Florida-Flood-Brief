@@ -3437,3 +3437,17 @@ No formula change.
 - Knox TN: not in TN_County_Parcel_Map; KGIS 403.
 - Hamilton/Chattanooga Misc/Parcels: values present but owner quality uneven; deferred.
 - Anderson SC propertyviewer still HTTP 500.
+
+## 2026-12-11 — Sevier + Washington + Bradley TN (TN_County_Parcel_Map helper)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupTnCountyParcelMap` + `lookupSevierTn` / `lookupWashingtonTn` / `lookupBradleyTn` |
+
+### Data-sourcing methods
+- Base: `https://services.arcgis.com/rD2ylXRs80UroD90/arcgis/rest/services/TN_County_Parcel_Map/FeatureServer/{id}`
+- Sevier L15 `Assessment_Data_78_*`; Washington L4 `Assessment_Data_90_*`; Bradley L78 `Assessment_Data_06_*` — APPRAISAL, OWNER, PRICE, SALEDATE, deed book/page; ADDRESS street-then-number.
+
+### Still blocked
+- Knox TN absent from this service; Hamilton/Chattanooga deferred; Anderson SC 500.

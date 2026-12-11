@@ -4389,6 +4389,237 @@ async function lookupRutherfordTn(
   }
 }
 
+/** Shared TN_County_Parcel_Map assessor extract (per-county Assessment_Data_* prefixes). */
+const TN_COUNTY_PARCEL_MAP_BASE =
+  "https://services.arcgis.com/rD2ylXRs80UroD90/arcgis/rest/services/TN_County_Parcel_Map/FeatureServer";
+
+type TnCountyParcelMapSpec = {
+  county: string;
+  layerId: number;
+  /** Field prefix including trailing underscore, e.g. Assessment_Data_78_ */
+  prefix: string;
+  imapUrl: string;
+};
+
+function tnCountyParcelMapDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryTnCountyParcelMapByAddress(
+  address: string,
+  spec: TnCountyParcelMapSpec,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const addrField = `${spec.prefix}ADDRESS`;
+  const apprField = `${spec.prefix}APPRAISAL`;
+  const where = `UPPER(${addrField}) LIKE '%${stem}% ${parts.num}' OR UPPER(${addrField}) LIKE '%${stem}% ${parts.num} %'`;
+  const outFields = [
+    `${spec.prefix}PARCELID`,
+    `${spec.prefix}GISLINK`,
+    `${spec.prefix}ADDRESS`,
+    `${spec.prefix}OWNER`,
+    `${spec.prefix}OWNER2`,
+    `${spec.prefix}APPRAISAL`,
+    `${spec.prefix}LANDMKTVAL`,
+    `${spec.prefix}PRICE`,
+    `${spec.prefix}SALEDATE`,
+    `${spec.prefix}DEED_BOOK`,
+    `${spec.prefix}DEED_PAGE`,
+    "Parcels_CALC_ACRE",
+  ].join(",");
+  const url = new URL(`${TN_COUNTY_PARCEL_MAP_BASE}/${spec.layerId}/query`);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", outFields);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", `${apprField} DESC`);
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupTnCountyParcelMap(
+  lat: number,
+  lng: number,
+  address: string,
+  spec: TnCountyParcelMapSpec,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = `${spec.county} County TN parcels (TN_County_Parcel_Map/${spec.layerId})`;
+  const queryUrl = `${TN_COUNTY_PARCEL_MAP_BASE}/${spec.layerId}/query`;
+  try {
+    const attrs =
+      (await queryTnCountyParcelMapByAddress(address, spec)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(queryUrl, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: `No ${spec.county} County TN parcel matched this address/point.`,
+      };
+    }
+    const p = spec.prefix;
+    const parcelIdRaw =
+      readAttr(attrs, `${p}PARCELID`) ?? readAttr(attrs, `${p}GISLINK`);
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, `${p}APPRAISAL`));
+    const land = num(readAttr(attrs, `${p}LANDMKTVAL`));
+    const owner1 = readAttr(attrs, `${p}OWNER`);
+    const owner2 = readAttr(attrs, `${p}OWNER2`);
+    const owner =
+      pickOwnerName(attrs) ||
+      (owner1 != null
+        ? owner2 != null && String(owner2).trim()
+          ? `${String(owner1).trim()}; ${String(owner2).trim()}`
+          : String(owner1).trim()
+        : null);
+    const situs = readAttr(attrs, `${p}ADDRESS`);
+    const sale = num(readAttr(attrs, `${p}PRICE`));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = tnCountyParcelMapDate(readAttr(attrs, `${p}SALEDATE`));
+    const book = readAttr(attrs, `${p}DEED_BOOK`);
+    const page = readAttr(attrs, `${p}DEED_PAGE`);
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const deedRef =
+      bookStr || pageStr
+        ? `${bookStr || "—"}/${pageStr || "—"}`
+        : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || deedRef) {
+      ownershipHistory.push({
+        id: `${spec.county.toLowerCase()}-tn-sale`,
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef,
+        source: `${spec.county} PRICE / SALEDATE / DEED_BOOK`,
+      });
+    }
+    const acres = num(readAttr(attrs, "Parcels_CALC_ACRE"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: spec.county,
+        regionCode: "TN",
+        parcelId,
+        situsAddress:
+          situs != null ? String(situs).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land market $${land.toLocaleString()} · appraisal $${market?.toLocaleString() ?? "—"} (${spec.county}).`
+                : `${spec.county} APPRAISAL — educational, not a listing price.`,
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: spec.imapUrl,
+        imapLabel: parcelId
+          ? `${spec.county} Assessor ${parcelId}`
+          : `${spec.county} County Assessor`,
+        method: `ADDRESS then point on TN_County_Parcel_Map/${spec.layerId} — APPRAISAL + PRICE/OWNER.`,
+        disclaimer: `${spec.county} appraisal/sale fields are educational public records — not a listing price or appraisal quote. Confirm with the county assessor.`,
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${spec.county} TN parcel request failed`,
+    };
+  }
+}
+
+async function lookupSevierTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Sevier",
+    layerId: 15,
+    prefix: "Assessment_Data_78_",
+    imapUrl: "https://www.seviercountytn.gov/assessor",
+  });
+}
+
+async function lookupWashingtonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Washington",
+    layerId: 4,
+    prefix: "Assessment_Data_90_",
+    imapUrl: "https://www.washingtoncountytn.org/assessor",
+  });
+}
+
+async function lookupBradleyTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Bradley",
+    layerId: 78,
+    prefix: "Assessment_Data_06_",
+    imapUrl: "https://www.bradleycountytn.gov/assessor",
+  });
+}
+
 /** Sumner County TN — TN_County_Parcel_Map layer 11 (APPRAISAL + PRICE). */
 const SUMNER_TN_PARCELS_URL =
   "https://services.arcgis.com/rD2ylXRs80UroD90/arcgis/rest/services/TN_County_Parcel_Map/FeatureServer/11/query";
@@ -4396,12 +4627,7 @@ const SUMNER_TN_OUT_FIELDS =
   "ASSESSMENT_DATA_83_PARCELID,ASSESSMENT_DATA_83_GISLINK,ASSESSMENT_DATA_83_ADDRESS,ASSESSMENT_DATA_83_OWNER,ASSESSMENT_DATA_83_OWNER2,ASSESSMENT_DATA_83_APPRAISAL,ASSESSMENT_DATA_83_LANDMKTVAL,ASSESSMENT_DATA_83_PRICE,ASSESSMENT_DATA_83_SALEDATE,ASSESSMENT_DATA_83_DEED_BOOK,ASSESSMENT_DATA_83_DEED_PAGE,Parcels_CALC_ACRE";
 
 function sumnerTnDate(raw: unknown): string | null {
-  if (raw == null) return null;
-  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
-    return new Date(raw).toISOString().slice(0, 10);
-  }
-  const s = String(raw).trim();
-  return s ? s.slice(0, 10) : null;
+  return tnCountyParcelMapDate(raw);
 }
 
 async function querySumnerTnByAddress(
@@ -39285,6 +39511,57 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.65));
   if (sullivanTnHint) {
     return lookupSullivanTn(input.lat, input.lng, input.address);
+  }
+
+  const sevierTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("SEVIER") ||
+      addr.includes("SEVIERVILLE") ||
+      addr.includes("PIGEON FORGE") ||
+      addr.includes("GATLINBURG") ||
+      addr.includes("SEYMOUR") ||
+      /\b3786[2-3]\b/.test(addr) ||
+      /\b3786[8]\b/.test(addr) ||
+      /\b3773[8]\b/.test(addr) ||
+      /\b3787[6]\b/.test(addr) ||
+      (input.lng >= -83.75 &&
+        input.lng <= -83.25 &&
+        input.lat >= 35.65 &&
+        input.lat <= 36.0));
+  if (sevierTnHint) {
+    return lookupSevierTn(input.lat, input.lng, input.address);
+  }
+
+  const washingtonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("WASHINGTON") ||
+      addr.includes("JONESBOROUGH") ||
+      addr.includes("JOHNSON CITY") ||
+      /\b3760[1-5]\b/.test(addr) ||
+      /\b3761[45]\b/.test(addr) ||
+      /\b3765[9]\b/.test(addr) ||
+      (input.lng >= -82.65 &&
+        input.lng <= -82.2 &&
+        input.lat >= 36.2 &&
+        input.lat <= 36.45 &&
+        !county.includes("SULLIVAN")));
+  if (washingtonTnHint) {
+    return lookupWashingtonTn(input.lat, input.lng, input.address);
+  }
+
+  const bradleyTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("BRADLEY") ||
+      (addr.includes("CLEVELAND") && /\b3731[1-2]\b/.test(addr)) ||
+      (addr.includes("CHARLESTON") && /\b3731[0]\b/.test(addr)) ||
+      /\b3732[3]\b/.test(addr) ||
+      /\b3735[3]\b/.test(addr) ||
+      (input.lng >= -84.95 &&
+        input.lng <= -84.7 &&
+        input.lat >= 35.05 &&
+        input.lat <= 35.3));
+  if (bradleyTnHint) {
+    return lookupBradleyTn(input.lat, input.lng, input.address);
   }
 
   const blountTnHint =
