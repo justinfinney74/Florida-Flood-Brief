@@ -8815,7 +8815,7 @@ async function lookupMarionOr(
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source = "Marion County OR Assessor Parcels (RMVTOTAL + SALEPRICE)";
   try {
-    let attrs =
+    const attrs =
       (await queryMarionOrByAddress(address, MARION_OR_PARCELS_URL)) ||
       (await queryArcGisEnvelope<Record<string, unknown>>(
         MARION_OR_PARCELS_URL,
