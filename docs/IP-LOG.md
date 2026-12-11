@@ -3683,3 +3683,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — NE TN TaxParcels (Washington / Tri-Cities) adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWashingtonTn` APPRAISAL + PRICE; reversed ADDRESS (`STREET NUM`) match; Washington/Sullivan/Carter/Unicoi-before-Nashville routing |
+
+### Data-sourcing methods
+- Johnson City `gis.johnsoncitytn.org` ParcelPublishing/TaxParcels FeatureServer/0 — multi-county NE TN extract (Washington/Sullivan/Carter/Unicoi); ADDRESS then envelope/point; APPRAISAL + IMPVAL/LANDVAL + PRICE/SALEDATE + deed + YRBLT/BASEAREA.
+- Smoke: 312 Dyer St, Johnson City → GISLINK 090047I D 01300, appraisal $220,200, sale $232,345, owner MARTIN JACKSON. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

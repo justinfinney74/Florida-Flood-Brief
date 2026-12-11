@@ -4026,6 +4026,329 @@ async function lookupNashvilleDavidson(
   }
 }
 
+/** NE TN TaxParcels (Johnson City / Washington+) — APPRAISAL + PRICE. */
+const WASHINGTON_TN_PARCELS_URL =
+  "https://gis.johnsoncitytn.org/arcgis/rest/services/ParcelPublishing/TaxParcels/FeatureServer/0/query";
+const WASHINGTON_TN_OUT_FIELDS =
+  "GISLINK,PARID,ADDRESS,OWNER,OWNER2,APPRAISAL,LANDVAL,IMPVAL,PRICE,SALEDATE,DEED_BOOK,DEED_PAGE,DEEDBKPG,YRBLT,BASEAREA,LANDUSE,COUNTYNAME,CITY,CALC_ACRE,PROPTYPE";
+
+function pickWashingtonTnFeature(
+  feats: Array<{ attributes: Record<string, unknown> }>,
+  address: string,
+): Record<string, unknown> | null {
+  if (!feats.length) return null;
+  const parts = parseStreetParts(address);
+  const stem = parts
+    ? parts.name
+        .split(" ")
+        .map((t) => t.trim())
+        .filter(
+          (t) =>
+            t &&
+            !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+              t,
+            ),
+        )[0]
+    : null;
+  const scored = feats
+    .map((f) => {
+      const a = f.attributes;
+      const market = num(readAttr(a, "APPRAISAL")) ?? 0;
+      const site = String(readAttr(a, "ADDRESS") ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      let score = market > 0 ? 10 : 0;
+      if (parts && stem) {
+        // Layer stores "STREET NUM" (reversed vs typical US).
+        if (
+          site.endsWith(` ${parts.num}`) &&
+          site.includes(stem)
+        )
+          score += 200;
+        else if (site.includes(stem) && site.includes(parts.num)) score += 40;
+      }
+      return { a, score, market };
+    })
+    .sort((x, y) => y.score - x.score || y.market - x.market);
+  return scored[0]?.a ?? null;
+}
+
+async function queryWashingtonTnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WASHINGTON_TN_PARCELS_URL);
+  // ADDRESS is "DYER ST 312" — match stem + trailing house number.
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDRESS) LIKE '%${stem}% ${parts.num}' AND APPRAISAL>0`,
+  );
+  url.searchParams.set("outFields", WASHINGTON_TN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "12");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return pickWashingtonTnFeature(json.features ?? [], address);
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWashingtonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "NE TN TaxParcels / Johnson City (APPRAISAL + PRICE)";
+  try {
+    let attrs = await queryWashingtonTnByAddress(address);
+    if (!attrs) {
+      const env = await queryArcGisEnvelope<Record<string, unknown>>(
+        WASHINGTON_TN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WASHINGTON_TN_OUT_FIELDS,
+          resultRecordCount: 12,
+          padDeg: 0.0008,
+          timeoutMs: 15000,
+        },
+      );
+      // envelope helper returns one feature — re-query pad for pick when needed
+      if (env && (num(readAttr(env, "APPRAISAL")) ?? 0) > 0) {
+        attrs = env;
+      }
+    }
+    if (!attrs || (num(readAttr(attrs, "APPRAISAL")) ?? 0) <= 0) {
+      // Prefer multi-feature envelope pick for reversed addresses near point.
+      try {
+        const url = new URL(WASHINGTON_TN_PARCELS_URL);
+        const pad = 0.0008;
+        url.searchParams.set(
+          "geometry",
+          JSON.stringify({
+            xmin: lng - pad,
+            ymin: lat - pad,
+            xmax: lng + pad,
+            ymax: lat + pad,
+            spatialReference: { wkid: 4326 },
+          }),
+        );
+        url.searchParams.set("geometryType", "esriGeometryEnvelope");
+        url.searchParams.set("inSR", "4326");
+        url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+        url.searchParams.set("where", "APPRAISAL>0");
+        url.searchParams.set("outFields", WASHINGTON_TN_OUT_FIELDS);
+        url.searchParams.set("returnGeometry", "false");
+        url.searchParams.set("resultRecordCount", "15");
+        url.searchParams.set("f", "json");
+        const res = await fetch(url.toString(), {
+          next: { revalidate: 86400 },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            features?: Array<{ attributes: Record<string, unknown> }>;
+          };
+          attrs = pickWashingtonTnFeature(json.features ?? [], address);
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!attrs || (num(readAttr(attrs, "APPRAISAL")) ?? 0) <= 0) {
+      const pt = await queryArcGisPoint<Record<string, unknown>>(
+        WASHINGTON_TN_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pt && (num(readAttr(pt, "APPRAISAL")) ?? 0) > 0) attrs = pt;
+    }
+    if (!attrs || (num(readAttr(attrs, "APPRAISAL")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No NE TN / Washington County parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "GISLINK") ?? readAttr(attrs, "PARID") ?? null;
+    const idStr = pin != null ? String(pin).replace(/\s+/g, " ").trim() : null;
+    const siteRaw = readAttr(attrs, "ADDRESS");
+    const countyName = readAttr(attrs, "COUNTYNAME");
+    const cityRaw = readAttr(attrs, "CITY");
+    const situs = [
+      siteRaw != null ? String(siteRaw).replace(/\s+/g, " ").trim() : null,
+      cityRaw != null
+        ? String(cityRaw)
+            .replace(/^\d+\s+/, "")
+            .replace(/\s+/g, " ")
+            .trim()
+        : null,
+      countyName != null
+        ? String(countyName).replace(/\s+/g, " ").trim()
+        : null,
+      "TN",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "APPRAISAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const bldg = num(readAttr(attrs, "IMPVAL"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "PRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SALEDATE"));
+    const o1 = readAttr(attrs, "OWNER");
+    const o2 = readAttr(attrs, "OWNER2");
+    const owner =
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim().length >= 2)
+        .map((x) => String(x).replace(/\s+/g, " ").trim())
+        .join(" / ") || pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DEED_BOOK");
+    const deedPageRaw = readAttr(attrs, "DEED_PAGE");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const deedBkPg = readAttr(attrs, "DEEDBKPG");
+    const deedRef =
+      deedBook && deedPage
+        ? `Book ${deedBook} / Page ${deedPage}`
+        : deedBkPg != null && String(deedBkPg).trim()
+          ? String(deedBkPg).replace(/\s+/g, " ").trim()
+          : null;
+    const landUseRaw = readAttr(attrs, "LANDUSE") ?? readAttr(attrs, "PROPTYPE");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const acres = num(readAttr(attrs, "CALC_ACRE"));
+    const yearBuilt = num(readAttr(attrs, "YRBLT"));
+    const sqft = num(readAttr(attrs, "BASEAREA"));
+    const countyLabel =
+      countyName != null && String(countyName).trim()
+        ? String(countyName)
+            .replace(/\s+County$/i, "")
+            .replace(/\s+/g, " ")
+            .trim()
+        : "Washington";
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "washington-tn-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "NE TN TaxParcels PRICE / SALEDATE",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: countyLabel,
+        regionCode: "TN",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `NE TN APPRAISAL${bldg != null ? ` (impr $${Math.round(bldg).toLocaleString()})` : ""}${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "NE TN parcel matched; appraisal unavailable on public extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft:
+          sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.washingtoncountytn.org/assessor",
+        imapLabel: idStr
+          ? `NE TN TaxParcels ${idStr}`
+          : "NE TN / Johnson City TaxParcels",
+        method:
+          "Reversed ADDRESS (STREET NUM) then envelope/point on Johnson City ParcelPublishing/TaxParcels; APPRAISAL + PRICE/SALEDATE.",
+        disclaimer:
+          "NE Tennessee appraisal and recorded sale values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor of record.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "NE TN / Washington County parcel request failed",
+    };
+  }
+}
+
 async function queryDenverByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -41516,6 +41839,31 @@ async function lookupParcelTaxAdapters(input: {
     if (lubbockTxHint) {
       return lookupLubbockCad(input.lat, input.lng, input.address);
     }
+  }
+
+  // Washington / Tri-Cities (Johnson City TaxParcels covers Washington/Sullivan/Carter/Unicoi).
+  const washingtonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("WASHINGTON") ||
+      county.includes("SULLIVAN") ||
+      county.includes("CARTER") ||
+      county.includes("UNICOI") ||
+      addr.includes("JOHNSON CITY") ||
+      addr.includes("KINGSPORT") ||
+      addr.includes("BRISTOL") ||
+      addr.includes("ELIZABETHTON") ||
+      addr.includes("ERWIN") ||
+      /\b3760[1-5]\b/.test(addr) ||
+      /\b3761[45]\b/.test(addr) ||
+      /\b3762[05]\b/.test(addr) ||
+      /\b3766[034]\b/.test(addr) ||
+      /\b3768[36]\b/.test(addr) ||
+      (input.lng >= -82.7 &&
+        input.lng <= -82.1 &&
+        input.lat >= 36.15 &&
+        input.lat <= 36.65));
+  if (washingtonTnHint) {
+    return lookupWashingtonTn(input.lat, input.lng, input.address);
   }
 
   const nashvilleHint =
