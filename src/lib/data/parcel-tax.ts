@@ -19728,6 +19728,776 @@ async function lookupRileyKs(
 
 
 
+/** Macomb County MI Tax Parcels — mborsev_0 + ownername1 + LEGAL. */
+const MACOMB_MI_PARCELS_URL =
+  "https://services6.arcgis.com/K0qS4r8AEJxrE8em/arcgis/rest/services/Macomb_County_Parcel_Data/FeatureServer/10/query";
+const MACOMB_MI_OUT_FIELDS =
+  "TAX_ID,ADDRESS,ownername1,LEGAL,mborsev_0,mbortax,propstreetcombined,propertyCityStateZip,TAX_URL,BSA_ID";
+
+async function queryMacombMiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(MACOMB_MI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDRESS) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", MACOMB_MI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "mborsev_0 DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "mborsev_0"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMacombMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Macomb County MI Tax Parcels (mborsev_0)";
+  try {
+    const attrs =
+      (await queryMacombMiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MACOMB_MI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MACOMB_MI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "mborsev_0 DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MACOMB_MI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Macomb County MI parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "TAX_ID") ?? readAttr(attrs, "BSA_ID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site =
+      readAttr(attrs, "propstreetcombined") ?? readAttr(attrs, "ADDRESS");
+    const csz = readAttr(attrs, "propertyCityStateZip");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      csz != null ? String(csz).replace(/\s+/g, " ").trim() : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const sev = num(readAttr(attrs, "mborsev_0"));
+    const taxable = num(readAttr(attrs, "mbortax"));
+    const assessedUsd = sev != null && sev > 0 ? Math.round(sev) : null;
+    const marketUsd = assessedUsd != null ? assessedUsd * 2 : null;
+    const ownerRaw = readAttr(attrs, "ownername1");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LEGAL");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const link = readAttr(attrs, "TAX_URL");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "macomb-mi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Macomb ownername1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Macomb",
+        regionCode: "MI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd:
+          taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `SEV $${assessedUsd.toLocaleString()} (educational true-cash ≈ 2× SEV). Sale $ not on extract.`
+                : "Macomb County SEV values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          link != null && String(link).trim().toLowerCase().startsWith("http")
+            ? String(link).trim()
+            : "https://bsaonline.com/",
+        imapLabel: idStr
+          ? `Macomb parcel ${idStr}`
+          : "Macomb County parcel search",
+        method:
+          "ADDRESS then envelope/point on Macomb County Tax Parcels FeatureServer/10 (mborsev_0). Sale $ not on extract.",
+        disclaimer:
+          "Macomb County SEV/taxable values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the local assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Macomb County MI parcel request failed",
+    };
+  }
+}
+
+/** Rock Island County IL Parcels_Online5 — EMV + owner1_nam + net_sale_p. */
+const ROCK_ISLAND_IL_PARCELS_URL =
+  "https://services.arcgis.com/MnSL3OxrZYrc6w4v/arcgis/rest/services/Parcels_Online5/FeatureServer/0/query";
+const ROCK_ISLAND_IL_OUT_FIELDS =
+  "PIN,site_addre,site_csz,Site_City,Site_Zip,owner1_nam,legal,EMV,EAV,gross_sale,net_sale_p,date_of_sa,YRBuilt,TOTSQFT,class";
+
+async function queryRockIslandIlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ROCK_ISLAND_IL_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(site_addre) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", ROCK_ISLAND_IL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "EMV DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "EMV"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRockIslandIl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Rock Island County IL Parcels_Online5 (EMV + sale)";
+  try {
+    const attrs =
+      (await queryRockIslandIlByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ROCK_ISLAND_IL_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ROCK_ISLAND_IL_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "EMV DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ROCK_ISLAND_IL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Rock Island County IL parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "site_addre");
+    const csz = readAttr(attrs, "site_csz");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      csz != null ? String(csz).replace(/\s+/g, " ").trim() : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const market = num(readAttr(attrs, "EMV"));
+    const assessed = num(readAttr(attrs, "EAV"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const sale =
+      num(readAttr(attrs, "net_sale_p")) ?? num(readAttr(attrs, "gross_sale"));
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "date_of_sa"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const ownerRaw = readAttr(attrs, "owner1_nam");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "legal");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const yearBuilt = num(readAttr(attrs, "YRBuilt"));
+    const sqft = num(readAttr(attrs, "TOTSQFT"));
+    const use = readAttr(attrs, "class");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "rock-island-il-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Rock Island net_sale_p / owner1_nam",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Rock Island",
+        regionCode: "IL",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Rock Island EMV/EAV — educational Assessed Just Value; not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.rockislandcounty.org/Assessor",
+        imapLabel: idStr
+          ? `Rock Island PIN ${idStr}`
+          : "Rock Island County Assessor",
+        method:
+          "site_addre then envelope/point on Rock Island Parcels_Online5 (EMV + net_sale_p).",
+        disclaimer:
+          "Rock Island County EMV/EAV and sale fields are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Rock Island County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Rock Island County IL parcel request failed",
+    };
+  }
+}
+
+/** St. Joseph County IN (South Bend) LandRecords Parcels — REALLANDVA+REALIMPROV + SALESPRICE. */
+const ST_JOSEPH_IN_PARCELS_URL =
+  "https://gis.southbendin.gov/arcgis/rest/services/LandRecords/Parcels/MapServer/1/query";
+const ST_JOSEPH_IN_OUT_FIELDS =
+  "PARCELID,PROP_ADDR,PROP_CITY,PROP_ZIP,NAME_1,LEGALDESCR,REALLANDVA,REALIMPROV,TLLDIMPROV,SALESPRICE,SALESDATE,TNETTAX,ACREAGE,CLASSCODE,PAYTAXURL";
+
+async function queryStJosephInByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ST_JOSEPH_IN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PROP_ADDR) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", ST_JOSEPH_IN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const land = num(readAttr(f.attributes, "REALLANDVA")) ?? 0;
+      const impr = num(readAttr(f.attributes, "REALIMPROV")) ?? 0;
+      return land + impr > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupStJosephIn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "St. Joseph County IN Parcels (REALLANDVA+REALIMPROV)";
+  try {
+    const attrs =
+      (await queryStJosephInByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ST_JOSEPH_IN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ST_JOSEPH_IN_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ST_JOSEPH_IN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No St. Joseph County IN parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PROP_ADDR");
+    const city = readAttr(attrs, "PROP_CITY");
+    const zip = readAttr(attrs, "PROP_ZIP");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "IN",
+      zip != null ? String(zip).replace(/\s+/g, " ").trim() : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const land = num(readAttr(attrs, "REALLANDVA"));
+    const impr = num(readAttr(attrs, "REALIMPROV"));
+    const market =
+      land != null || impr != null
+        ? Math.round((land ?? 0) + (impr ?? 0))
+        : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    const tax = num(readAttr(attrs, "TNETTAX"));
+    const sale = num(readAttr(attrs, "SALESPRICE"));
+    const saleDateRaw = readAttr(attrs, "SALESDATE");
+    const saleDate =
+      formatEpochSaleDate(saleDateRaw) ??
+      (saleDateRaw != null &&
+      String(saleDateRaw).trim() &&
+      String(saleDateRaw).trim() !== " "
+        ? String(saleDateRaw).trim()
+        : null);
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const ownerRaw = readAttr(attrs, "NAME_1");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LEGALDESCR");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const use = readAttr(attrs, "CLASSCODE");
+    const link = readAttr(attrs, "PAYTAXURL");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "st-joseph-in-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "St. Joseph SALESPRICE / NAME_1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "St. Joseph",
+        regionCode: "IN",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (St. Joseph REALLANDVA+REALIMPROV).`
+                : "St. Joseph County assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Class ${String(use).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          link != null && String(link).trim().toLowerCase().startsWith("http")
+            ? String(link).trim()
+            : "https://www.sjcindiana.com/159/Assessor",
+        imapLabel: idStr
+          ? `St. Joseph parcel ${idStr}`
+          : "St. Joseph County Assessor",
+        method:
+          "PROP_ADDR then envelope/point on South Bend LandRecords/Parcels MapServer/1 (REALLANDVA+REALIMPROV + SALESPRICE).",
+        disclaimer:
+          "St. Joseph County assessed values and sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the St. Joseph County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "St. Joseph County IN parcel request failed",
+    };
+  }
+}
+
+/** City of Billings / Yellowstone MT Parcels_FP — TotalValue + OwnerName + LegalDescr. */
+const BILLINGS_MT_PARCELS_URL =
+  "https://services9.arcgis.com/APaURdy0qM8mwYJw/arcgis/rest/services/Billings_Parcels_FP/FeatureServer/0/query";
+const BILLINGS_MT_OUT_FIELDS =
+  "PropertyID,AddressLin,OwnerName,TotalValue,TotalLandV,TotalBuild,LegalDescr,Assessment,TaxYear,TotalAcres,PropType";
+
+async function queryBillingsMtByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(BILLINGS_MT_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(AddressLin) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", BILLINGS_MT_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TotalValue"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupBillingsMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Billings / Yellowstone MT Parcels_FP (TotalValue)";
+  try {
+    const attrs =
+      (await queryBillingsMtByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        BILLINGS_MT_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: BILLINGS_MT_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BILLINGS_MT_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Billings/Yellowstone MT parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "PropertyID") ?? readAttr(attrs, "Assessment");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "AddressLin");
+    const situs =
+      site != null && String(site).trim()
+        ? `${String(site).replace(/\s+/g, " ").trim()}, Billings, MT`
+        : null;
+    const market = num(readAttr(attrs, "TotalValue"));
+    const land = num(readAttr(attrs, "TotalLandV"));
+    const bldg = num(readAttr(attrs, "TotalBuild"));
+    const year = num(readAttr(attrs, "TaxYear"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const ownerRaw = readAttr(attrs, "OwnerName");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LegalDescr");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "TotalAcres"));
+    const use = readAttr(attrs, "PropType");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "billings-mt-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Billings OwnerName",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Yellowstone",
+        regionCode: "MT",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Billings TotalValue; roll year on extract may lag). Sale $ not on extract.`
+                : "Billings/Yellowstone TotalValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.yellowstonecountymt.gov/assessor/",
+        imapLabel: idStr
+          ? `Yellowstone parcel ${idStr}`
+          : "Yellowstone County Assessor",
+        method:
+          "AddressLin then envelope/point on Billings_Parcels_FP (TotalValue). Sale $ not on extract; TaxYear on layer may lag live roll.",
+        disclaimer:
+          "Billings/Yellowstone assessed values on this public extract are educational — not a listing price, appraisal quote, or insurance quote. Confirm with the Yellowstone County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Billings/Yellowstone MT parcel request failed",
+    };
+  }
+}
+
+
+
 /** Whatcom County WA Public Tax Parcels — market + appraised_val_total. */
 const WHATCOM_WA_PARCELS_URL =
   "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
@@ -41210,6 +41980,24 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "IL") {
+    const rockIslandIlHint =
+      county.includes("ROCK ISLAND") ||
+      addr.includes("ROCK ISLAND") ||
+      addr.includes("MOLINE") ||
+      addr.includes("EAST MOLINE") ||
+      addr.includes("SILVIS") ||
+      (addr.includes("MILAN") && addr.includes("IL")) ||
+      /\b6120[1]\b/.test(addr) ||
+      /\b6126[5]\b/.test(addr) ||
+      /\b6124[4]\b/.test(addr) ||
+      /\b6126[4]\b/.test(addr) ||
+      (input.lng >= -90.7 &&
+        input.lng <= -90.35 &&
+        input.lat >= 41.4 &&
+        input.lat <= 41.6);
+    if (rockIslandIlHint) {
+      return lookupRockIslandIl(input.lat, input.lng, input.address);
+    }
     const peoriaIlHint =
       county.includes("PEORIA") ||
       addr.includes("PEORIA") ||
@@ -41467,6 +42255,19 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "MT") {
+    const billingsMtHint =
+      county.includes("YELLOWSTONE") ||
+      addr.includes("BILLINGS") ||
+      addr.includes("LAUREL") ||
+      /\b5910[1-6]\b/.test(addr) ||
+      /\b5904[4]\b/.test(addr) ||
+      (input.lng >= -108.7 &&
+        input.lng <= -108.3 &&
+        input.lat >= 45.7 &&
+        input.lat <= 45.9);
+    if (billingsMtHint) {
+      return lookupBillingsMt(input.lat, input.lng, input.address);
+    }
     return lookupMontanaCadastral(input.lat, input.lng, input.address);
   }
 
@@ -44534,6 +45335,30 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMaricopa(input.lat, input.lng, input.address);
   }
 
+  // Macomb (Warren / Sterling Heights / Clinton Twp) before Wayne/Detroit.
+  const macombMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("MACOMB") ||
+      (addr.includes("WARREN") && addr.includes("MI")) ||
+      addr.includes("STERLING HEIGHTS") ||
+      addr.includes("CLINTON TOWNSHIP") ||
+      addr.includes("CLINTON TWP") ||
+      addr.includes("ROSEVILLE") ||
+      addr.includes("ST CLAIR SHORES") ||
+      addr.includes("SAINT CLAIR SHORES") ||
+      addr.includes("ROMEO") ||
+      addr.includes("NEW BALTIMORE") ||
+      /\b480[2-9][0-9]\b/.test(addr) ||
+      /\b4831[0-5]\b/.test(addr) ||
+      (input.lng >= -83.1 &&
+        input.lng <= -82.7 &&
+        input.lat >= 42.45 &&
+        input.lat <= 42.85 &&
+        !addr.includes("DETROIT")));
+  if (macombMiHint) {
+    return lookupMacombMi(input.lat, input.lng, input.address);
+  }
+
   // Ottawa (Holland / Zeeland / Hudsonville) before Kent/Grand Rapids.
   const ottawaMiHint =
     input.regionCode === "MI" &&
@@ -46286,6 +47111,28 @@ async function lookupParcelTaxAdapters(input: {
         wiCo,
       );
     }
+  }
+
+  // St. Joseph (South Bend / Mishawaka) before Allen/Marion IN.
+  const stJosephInHint =
+    input.regionCode === "IN" &&
+    (county.includes("ST. JOSEPH") ||
+      county.includes("ST JOSEPH") ||
+      county.includes("SAINT JOSEPH") ||
+      addr.includes("SOUTH BEND") ||
+      addr.includes("MISHAWAKA") ||
+      addr.includes("OSCEOLA") ||
+      addr.includes("NEW CARLISLE") ||
+      /\b4660[0-9]\b/.test(addr) ||
+      /\b4661[0-9]\b/.test(addr) ||
+      /\b4654[4-5]\b/.test(addr) ||
+      /\b4655[2]\b/.test(addr) ||
+      (input.lng >= -86.4 &&
+        input.lng <= -86.05 &&
+        input.lat >= 41.55 &&
+        input.lat <= 41.8));
+  if (stJosephInHint) {
+    return lookupStJosephIn(input.lat, input.lng, input.address);
   }
 
   // Allen (Fort Wayne) before Marion IN — NE Indiana metro.

@@ -3677,3 +3677,23 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer envelope + CONAME attribute filter on the large statewide WI layer.
+
+## 2026-12-11 — Plains/metro deepen III: Macomb MI, Rock Island IL, St. Joseph IN, Billings MT
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMacombMi` mborsev_0 (+2×); `lookupRockIslandIl` EMV+net_sale_p; `lookupStJosephIn` REALLANDVA+REALIMPROV+SALESPRICE; `lookupBillingsMt` TotalValue; routing before Wayne/DuPage/Allen/MT cadastral |
+
+### Data-sourcing methods
+- Macomb MI Tax Parcels FeatureServer/10 — propstreetcombined/ADDRESS then envelope; mborsev_0/mbortax + ownername1 + LEGAL (educational true-cash ≈ 2× SEV; sale $ not on extract).
+- Rock Island IL Parcels_Online5 FeatureServer — site_addre then envelope; EMV/EAV + net_sale_p/gross_sale/date_of_sa + owner1_nam + legal (sale consideration published).
+- St. Joseph IN South Bend LandRecords/Parcels MapServer/1 — PROP_ADDR then envelope; REALLANDVA+REALIMPROV + SALESPRICE/SALEDATE + OWNERNAME + LEGALDESC.
+- Billings / Yellowstone MT Billings_Parcels_FP FeatureServer — AddressLin then envelope; TotalValue + owner + legal (sale $ not on extract). Prefer before statewide Montana cadastral.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Macomb before Wayne/Detroit; Rock Island before Peoria/DuPage; St. Joseph before Allen/Marion; Billings before MT statewide.
