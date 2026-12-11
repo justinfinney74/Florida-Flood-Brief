@@ -16096,6 +16096,415 @@ async function lookupWaukeshaWi(
 }
 
 
+
+/** Mahoning County OH PUBLIC_WEBSITE_CADASTRAL — TOTALMARKET + SALEAMOUNT (outFields=* required). */
+const MAHONING_OH_PARCELS_URL =
+  "https://gisapp.mahoningcountyoh.gov/arcgis/rest/services/PUBLIC_WEBSITE_CADASTRAL/MapServer/2/query";
+
+async function queryMahoningOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(MAHONING_OH_PARCELS_URL);
+  // Server rejects named outFields — only * works.
+  url.searchParams.set(
+    "where",
+    `UPPER(MVP_ADDRESS) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TOTALMARKET"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMahoningOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Mahoning County OH Cadastral (TOTALMARKET + SALEAMOUNT)";
+  try {
+    const attrs =
+      (await queryMahoningOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MAHONING_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: "*",
+          resultRecordCount: 5,
+          timeoutMs: 20000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MAHONING_OH_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Mahoning County OH parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "PARCEL_ID") ?? readAttr(attrs, "PARCELID2");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const situsRaw = readAttr(attrs, "MVP_ADDRESS");
+    const situs =
+      situsRaw != null && String(situsRaw).trim()
+        ? String(situsRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const market = num(readAttr(attrs, "TOTALMARKET"));
+    const land = num(readAttr(attrs, "MARKETLAND"));
+    const impr = num(readAttr(attrs, "MARKETIMPR"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "SALEAMOUNT"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SALEDATE"));
+    const ownerRaw =
+      readAttr(attrs, "OWNNAME3") ??
+      readAttr(attrs, "OWNNAME1") ??
+      readAttr(attrs, "OWNNAME2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LEGAL");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "ACRES"));
+    const use = readAttr(attrs, "LANDUSE");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "mahoning-oh-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Mahoning SALEAMOUNT / SALEDATE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Mahoning",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (Mahoning TOTALMARKET).`
+                : "Mahoning County market values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Use ${String(use).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.mahoningcountyoh.gov/285/Auditor",
+        imapLabel: idStr
+          ? `Mahoning Auditor ${idStr}`
+          : "Mahoning County Auditor",
+        method:
+          "MVP_ADDRESS then envelope/point on Mahoning PUBLIC_WEBSITE_CADASTRAL/2 (outFields=* required; TOTALMARKET + SALEAMOUNT).",
+        disclaimer:
+          "Mahoning County market values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Mahoning County Auditor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Mahoning County OH parcel request failed",
+    };
+  }
+}
+
+/** Kent County MI parcels via Grand Rapids Cityworks layer — SEVTRIBUNAL1 + owner/legal. */
+const KENT_MI_PARCELS_URL =
+  "https://maps.grcity.us/arcgis/rest/services/Cityworks/Cityworks_Utility_Water_Basemap/MapServer/13/query";
+const KENT_MI_OUT_FIELDS =
+  "PPN_TEXT,PNUM,OWNERNAME1,OWNERNAME2,PROPERTYADDRESS,PROPADDRESSCITY,PROPADDRESSNUMBER,PROPADDSTREET,SEVTRIBUNAL1,TAXABLETRIBUNAL1,SEVTRIBUNAL2,TAXABLETRIBUNAL2,LEGAL_DESC,ACREAGE,PROPERTYCLASS";
+
+async function queryKentMiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(KENT_MI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `PROPADDRESSNUMBER='${parts.num}' AND UPPER(PROPADDSTREET) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", KENT_MI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "SEVTRIBUNAL1 DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) {
+      const loc = new URL(KENT_MI_PARCELS_URL);
+      loc.searchParams.set(
+        "where",
+        `UPPER(PROPERTYADDRESS) LIKE '${parts.num} %${stem}%'`,
+      );
+      loc.searchParams.set("outFields", KENT_MI_OUT_FIELDS);
+      loc.searchParams.set("returnGeometry", "false");
+      loc.searchParams.set("resultRecordCount", "8");
+      loc.searchParams.set("orderByFields", "SEVTRIBUNAL1 DESC");
+      loc.searchParams.set("f", "json");
+      const res2 = await fetch(loc.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res2.ok) return null;
+      const json2 = (await res2.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+        error?: unknown;
+      };
+      if (json2.error) return null;
+      const feats2 = (json2.features ?? []).filter((f) => {
+        const v = num(readAttr(f.attributes, "SEVTRIBUNAL1"));
+        return v != null && v > 0;
+      });
+      return (feats2[0] ?? json2.features?.[0])?.attributes ?? null;
+    }
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "SEVTRIBUNAL1"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupKentMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Kent County MI parcels (SEVTRIBUNAL1 via GR Cityworks)";
+  try {
+    const attrs =
+      (await queryKentMiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        KENT_MI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: KENT_MI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "SEVTRIBUNAL1 DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        KENT_MI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Kent County MI parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "PPN_TEXT") ??
+      readAttr(attrs, "PNUM") ??
+      readAttr(attrs, "ppn_f");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const situsRaw = readAttr(attrs, "PROPERTYADDRESS");
+    const city = readAttr(attrs, "PROPADDRESSCITY");
+    const situs = [
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "MI",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const sev = num(readAttr(attrs, "SEVTRIBUNAL1"));
+    const taxable = num(readAttr(attrs, "TAXABLETRIBUNAL1"));
+    // MI SEV is typically ~50% of true cash value; surface SEV as assessed and 2× as market headline when present.
+    const assessedUsd = sev != null && sev > 0 ? Math.round(sev) : null;
+    const marketUsd = assessedUsd != null ? assessedUsd * 2 : null;
+    const ownerRaw =
+      readAttr(attrs, "OWNERNAME1") ?? readAttr(attrs, "OWNERNAME2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LEGAL_DESC");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const use = readAttr(attrs, "PROPERTYCLASS");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "kent-mi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Kent OWNERNAME1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Kent",
+        regionCode: "MI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd:
+          taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `SEV $${assessedUsd.toLocaleString()} (educational true-cash ≈ 2× SEV). Sale $ not on this extract.`
+                : "Kent County SEV values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Class ${String(use).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://app.kentcountymi.gov/PropertySearch/appStart",
+        imapLabel: idStr
+          ? `Kent Property Search ${idStr}`
+          : "Kent County Property Search",
+        method:
+          "PROPADDRESSNUMBER+PROPADDSTREET then envelope/point on GR Cityworks Kent County Parcels (SEVTRIBUNAL1). Sale $ not on extract.",
+        disclaimer:
+          "Kent County SEV/taxable values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale history is not on this public extract; confirm with the local assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Kent County MI parcel request failed",
+    };
+  }
+}
+
+
 /** Whatcom County WA Public Tax Parcels — market + appraised_val_total. */
 const WHATCOM_WA_PARCELS_URL =
   "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
@@ -40715,6 +41124,34 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMaricopa(input.lat, input.lng, input.address);
   }
 
+  // Kent (Grand Rapids) before Wayne/Detroit — west Michigan.
+  const kentMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("KENT") ||
+      addr.includes("GRAND RAPIDS") ||
+      addr.includes("KENTWOOD") ||
+      addr.includes("WYOMING") ||
+      addr.includes("WALKER") ||
+      addr.includes("EAST GRAND RAPIDS") ||
+      addr.includes("ADA") ||
+      addr.includes("ROCKFORD") ||
+      addr.includes("LOWELL") ||
+      addr.includes("CASCADE") ||
+      /\b4950[0-9]\b/.test(addr) ||
+      /\b4951[0-9]\b/.test(addr) ||
+      /\b4952[0-9]\b/.test(addr) ||
+      /\b4953[0-9]\b/.test(addr) ||
+      /\b4954[0-8]\b/.test(addr) ||
+      /\b4930[1]\b/.test(addr) ||
+      /\b4932[1]\b/.test(addr) ||
+      (input.lng >= -85.85 &&
+        input.lng <= -85.35 &&
+        input.lat >= 42.8 &&
+        input.lat <= 43.25));
+  if (kentMiHint) {
+    return lookupKentMi(input.lat, input.lng, input.address);
+  }
+
   const detroitHint =
     input.regionCode === "MI" &&
     (county.includes("WAYNE") ||
@@ -41825,6 +42262,30 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   // Trumbull (Warren / Niles / Girard) — NE Ohio.
+  // Mahoning (Youngstown / Boardman / Austintown) BEFORE Trumbull —
+  // shared NE Ohio metro edge.
+  const mahoningOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("MAHONING") ||
+      addr.includes("YOUNGSTOWN") ||
+      addr.includes("BOARDMAN") ||
+      addr.includes("AUSTINTOWN") ||
+      addr.includes("CANFIELD") ||
+      addr.includes("POLAND") ||
+      addr.includes("STRUTHERS") ||
+      /\b4450[0-9]\b/.test(addr) ||
+      /\b4451[0-5]\b/.test(addr) ||
+      /\b4440[6]\b/.test(addr) ||
+      /\b4451[4]\b/.test(addr) ||
+      (input.lng >= -80.9 &&
+        input.lng <= -80.5 &&
+        input.lat >= 40.95 &&
+        input.lat <= 41.15 &&
+        !county.includes("TRUMBULL")));
+  if (mahoningOhHint) {
+    return lookupMahoningOh(input.lat, input.lng, input.address);
+  }
+
   const trumbullOhHint =
     input.regionCode === "OH" &&
     (county.includes("TRUMBULL") ||

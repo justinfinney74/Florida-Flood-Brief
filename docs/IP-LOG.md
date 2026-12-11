@@ -3581,3 +3581,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Mahoning OH + Kent MI adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMahoningOh` TOTALMARKET+SALEAMOUNT (outFields=* quirk); `lookupKentMi` SEVTRIBUNAL1 (+2× market headline); routing before Trumbull/Wayne |
+
+### Data-sourcing methods
+- Mahoning PUBLIC_WEBSITE_CADASTRAL MapServer/2 — MVP_ADDRESS then envelope; TOTALMARKET/MARKETLAND/MARKETIMPR + SALEAMOUNT/SALEDATE + OWNNAME* + LEGAL. Named outFields rejected by server.
+- Kent via Grand Rapids Cityworks MapServer/13 — PROPADDRESSNUMBER+PROPADDSTREET then envelope; SEVTRIBUNAL1/TAXABLETRIBUNAL1 + OWNERNAME1 + LEGAL_DESC (sale $ not on extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
