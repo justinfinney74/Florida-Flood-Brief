@@ -9727,6 +9727,23 @@ function formatEpochSaleDate(v: unknown): string | null {
         return `${yyyy}-${String(mm).padStart(2, "0")}-01`;
       }
     }
+    // Buncombe NC DeedDate: "20210304"
+    const ymd = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (ymd) {
+      const yyyy = Number(ymd[1]);
+      const mm = Number(ymd[2]);
+      const dd = Number(ymd[3]);
+      if (
+        yyyy >= 1950 &&
+        yyyy <= 2100 &&
+        mm >= 1 &&
+        mm <= 12 &&
+        dd >= 1 &&
+        dd <= 31
+      ) {
+        return `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+      }
+    }
     if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
     // CT CAMA and similar: "7/11/2019 12:00:00 AM"
     const mdY = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
@@ -11580,6 +11597,298 @@ function formatMeckSaleDate(raw: unknown): string | null {
   const y = d.getUTCFullYear();
   if (y < 1900 || y > 2100) return null;
   return d.toISOString().slice(0, 10);
+}
+
+/** Buncombe County NC (Asheville) property_bc_dis — TotalMarketValue + SalePrice. */
+const BUNCOMBE_NC_PARCELS_URL =
+  "https://gis.buncombecounty.org/arcgis/rest/services/property_bc_dis/MapServer/1/query";
+const BUNCOMBE_NC_OUT_FIELDS =
+  "pin,pinnum,owner,HouseNumber,direction,streetname,StreetType,CityName,Zipcode,TotalMarketValue,AppraisedValue,TaxValue,LandValue,BuildingValue,SalePrice,DeedDate,DeedBook,DeedPage,Acreage,propcard,TaxYear,Address,LandUse";
+
+function buncombeCentroid(
+  geom: { x?: number; y?: number; rings?: number[][][] } | undefined,
+): { lng: number; lat: number } | null {
+  if (!geom) return null;
+  if (typeof geom.x === "number" && typeof geom.y === "number") {
+    return { lng: geom.x, lat: geom.y };
+  }
+  const ring = geom.rings?.[0];
+  if (!ring?.length) return null;
+  let sx = 0;
+  let sy = 0;
+  for (const [x, y] of ring) {
+    sx += x;
+    sy += y;
+  }
+  return { lng: sx / ring.length, lat: sy / ring.length };
+}
+
+function pickBuncombeFeature(
+  feats: Array<{
+    attributes: Record<string, unknown>;
+    geometry?: { x?: number; y?: number; rings?: number[][][] };
+  }>,
+  near?: { lat: number; lng: number },
+): Record<string, unknown> | null {
+  const valued = feats.filter((f) => {
+    const m =
+      num(readAttr(f.attributes, "TotalMarketValue")) ??
+      num(readAttr(f.attributes, "AppraisedValue"));
+    return m != null && m > 0 && m < 50_000_000;
+  });
+  if (!valued.length) return null;
+  if (near) {
+    valued.sort((a, b) => {
+      const ca = buncombeCentroid(a.geometry);
+      const cb = buncombeCentroid(b.geometry);
+      const da = ca
+        ? (ca.lat - near.lat) ** 2 + (ca.lng - near.lng) ** 2
+        : Number.POSITIVE_INFINITY;
+      const db = cb
+        ? (cb.lat - near.lat) ** 2 + (cb.lng - near.lng) ** 2
+        : Number.POSITIVE_INFINITY;
+      return da - db;
+    });
+    return valued[0]?.attributes ?? null;
+  }
+  // Prefer a sold residential-scale unit over blank commercial shells.
+  valued.sort((a, b) => {
+    const sa = num(readAttr(a.attributes, "SalePrice")) ?? 0;
+    const sb = num(readAttr(b.attributes, "SalePrice")) ?? 0;
+    if ((sa > 0) !== (sb > 0)) return sb > 0 ? 1 : -1;
+    const ma =
+      num(readAttr(a.attributes, "TotalMarketValue")) ??
+      num(readAttr(a.attributes, "AppraisedValue")) ??
+      0;
+    const mb =
+      num(readAttr(b.attributes, "TotalMarketValue")) ??
+      num(readAttr(b.attributes, "AppraisedValue")) ??
+      0;
+    return mb - ma;
+  });
+  return valued[0]?.attributes ?? null;
+}
+
+async function queryBuncombeNcByAddress(
+  address: string,
+  near?: { lat: number; lng: number },
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(BUNCOMBE_NC_PARCELS_URL);
+  // HouseNumber is text; TotalMarketValue is also text — filter client-side.
+  url.searchParams.set(
+    "where",
+    `HouseNumber='${parts.num}' AND UPPER(streetname) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", BUNCOMBE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "true");
+  url.searchParams.set("outSR", "4326");
+  url.searchParams.set("resultRecordCount", "50");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{
+        attributes: Record<string, unknown>;
+        geometry?: { x?: number; y?: number; rings?: number[][][] };
+      }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return pickBuncombeFeature(json.features ?? [], near);
+  } catch {
+    return null;
+  }
+}
+
+async function lookupBuncombeNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Buncombe County NC property_bc_dis (TotalMarketValue)";
+  try {
+    let attrs = await queryBuncombeNcByAddress(address, { lat, lng });
+    if (!attrs) {
+      const env = await queryArcGisEnvelope<Record<string, unknown>>(
+        BUNCOMBE_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: BUNCOMBE_NC_OUT_FIELDS,
+          resultRecordCount: 15,
+          timeoutMs: 15000,
+        },
+      );
+      if (env && (num(readAttr(env, "TotalMarketValue")) ?? 0) > 0) {
+        attrs = env;
+      }
+    }
+    if (!attrs) {
+      const pt = await queryArcGisPoint<Record<string, unknown>>(
+        BUNCOMBE_NC_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pt && (num(readAttr(pt, "TotalMarketValue")) ?? 0) > 0) attrs = pt;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Buncombe County parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "pin") ?? readAttr(attrs, "pinnum");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const streetLine = [
+      readAttr(attrs, "HouseNumber"),
+      readAttr(attrs, "direction"),
+      readAttr(attrs, "streetname"),
+      readAttr(attrs, "StreetType"),
+    ]
+      .filter((x) => x != null && String(x).trim() && String(x).trim() !== "0")
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const city = readAttr(attrs, "CityName");
+    const zip = readAttr(attrs, "Zipcode");
+    const situs = [streetLine || null, city, zip != null ? `NC ${zip}` : "NC"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market =
+      num(readAttr(attrs, "TotalMarketValue")) ??
+      num(readAttr(attrs, "AppraisedValue"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const bldg = num(readAttr(attrs, "BuildingValue"));
+    const taxVal = num(readAttr(attrs, "TaxValue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DeedDate"));
+    const ownerRaw = readAttr(attrs, "owner");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const year = num(readAttr(attrs, "TaxYear"));
+    const acres = num(readAttr(attrs, "Acreage"));
+    const landUse = readAttr(attrs, "LandUse");
+    const deedBook = readAttr(attrs, "DeedBook");
+    const deedPage = readAttr(attrs, "DeedPage");
+    const propcard = readAttr(attrs, "propcard");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "buncombe-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef:
+                deedBook != null &&
+                String(deedBook).trim() &&
+                deedPage != null &&
+                String(deedPage).trim()
+                  ? `Book ${String(deedBook).trim()} / Page ${String(deedPage).trim()}`
+                  : null,
+              source: "Buncombe SalePrice / DeedDate",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Buncombe",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: taxVal != null && taxVal > 0 ? Math.round(taxVal) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxVal != null && taxVal > 0 ? Math.round(taxVal) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Buncombe TotalMarketValue).`
+                : "Buncombe TotalMarketValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUse != null && String(landUse).trim()
+            ? String(landUse).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook:
+          deedBook != null && String(deedBook).trim()
+            ? String(deedBook).trim()
+            : null,
+        deedPage:
+          deedPage != null && String(deedPage).trim()
+            ? String(deedPage).trim()
+            : null,
+        imapUrl:
+          propcard != null && String(propcard).trim().startsWith("http")
+            ? String(propcard).trim()
+            : idStr
+              ? `https://www.buncombecounty.org/governing/depts/tax/`
+              : "https://www.buncombecounty.org/governing/depts/tax/",
+        imapLabel: idStr
+          ? `Buncombe Tax PIN ${idStr}`
+          : "Buncombe County Tax",
+        method:
+          "HouseNumber+streetname (condo unit pick by max TotalMarketValue) then envelope/point on property_bc_dis Property.",
+        disclaimer:
+          "Buncombe County market values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Buncombe County Tax Department.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Buncombe County NC parcel request failed",
+    };
+  }
 }
 
 async function lookupMeckNc(
@@ -41267,6 +41576,25 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 39.95));
   if (marionHint) {
     return lookupMarionIndy(input.lat, input.lng, input.address);
+  }
+
+  // Buncombe (Asheville) before Meck/Wake — western NC.
+  const buncombeHint =
+    input.regionCode === "NC" &&
+    (county.includes("BUNCOMBE") ||
+      addr.includes("ASHEVILLE") ||
+      addr.includes("WEAVERVILLE") ||
+      addr.includes("BLACK MOUNTAIN") ||
+      addr.includes("WOODFIN") ||
+      /\b2880[0-9]\b/.test(addr) ||
+      /\b2870[4]\b/.test(addr) ||
+      /\b2871[1]\b/.test(addr) ||
+      (input.lng >= -82.75 &&
+        input.lng <= -82.35 &&
+        input.lat >= 35.4 &&
+        input.lat <= 35.75));
+  if (buncombeHint) {
+    return lookupBuncombeNc(input.lat, input.lng, input.address);
   }
 
   // Charlotte / Mecklenburg before Wake — both NC

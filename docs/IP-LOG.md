@@ -3580,3 +3580,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Buncombe County NC (Asheville) property adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBuncombeNc` TotalMarketValue + SalePrice; nearest-geometry condo disambiguation; `formatEpochSaleDate` YYYYMMDD |
+
+### Data-sourcing methods
+- Buncombe `property_bc_dis` MapServer/1 Property — HouseNumber+streetname (returnGeometry; pick nearest valued unit) then envelope/point; TotalMarketValue/AppraisedValue + SalePrice + DeedDate/Book/Page + owner.
+- Smoke: 7 Patton Pl → market $193,300, sale $292,000 / 2022-04-07, owner SEICKEL. Douglas green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
