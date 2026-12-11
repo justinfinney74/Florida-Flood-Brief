@@ -12644,6 +12644,68 @@ function lookupFlHealthCounty(input: {
   });
 }
 
+
+async function deepenSalesFromFlHealth(
+  sales: Array<{
+    id: string;
+    dateLabel: string | null;
+    amountUsd: number | null;
+    grantor: string | null;
+    grantee: string | null;
+    deedRef: string | null;
+    source: string;
+  }>,
+  input: {
+    layerId: number;
+    coNo: number | null;
+    address: string;
+    lat: number;
+    lng: number;
+    county: string;
+  },
+): Promise<{
+  sales: typeof sales;
+  owner: string | null;
+  legal: string | null;
+}> {
+  const hasPriced = sales.some((s) => (s.amountUsd ?? 0) > 0);
+  if (hasPriced) {
+    return { sales, owner: null, legal: null };
+  }
+  const attrs =
+    (await queryFdorCadastralByAddress(
+      flHealthParcelsUrl(input.layerId),
+      input.address,
+      input.coNo,
+      { timeoutMs: 12_000 },
+    ).catch(() => null)) ||
+    (await queryFdorCadastralEnvelope(
+      flHealthParcelsUrl(input.layerId),
+      input.lat,
+      input.lng,
+    ).catch(() => null));
+  if (!attrs) return { sales, owner: null, legal: null };
+  const fdor = fdorSaleSlots(
+    attrs,
+    `${input.county} Health EHWATER SALE_PRC1/2 / OR_BOOK`,
+  );
+  const seen = new Set(
+    sales.map((s) => `${s.dateLabel ?? ""}|${s.amountUsd ?? ""}`),
+  );
+  const merged = [...sales];
+  for (const s of fdor) {
+    const key = `${s.dateLabel ?? ""}|${s.amountUsd ?? ""}`;
+    if (seen.has(key)) continue;
+    merged.push(s);
+    seen.add(key);
+  }
+  return {
+    sales: merged,
+    owner: pickOwnerName(attrs),
+    legal: pickLegalDescription(attrs),
+  };
+}
+
 function fdorOutFieldsForUrl(queryUrl: string): string {
   return queryUrl.includes("/FL_Parcels/")
     ? FL_PARCELS_OUT_FIELDS
@@ -13479,17 +13541,41 @@ async function lookupPasco(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
+  // Pasco_Parcels_With_Assemblage often returns empty / ownerless rows from this
+  // environment; Florida Health EHWATER/50 publishes OWN_NAME + SALE_PRC reliably.
+  const health = await lookupFlHealthCounty({
+    lat,
+    lng,
+    address,
+    county: "Pasco",
+    layerId: 50,
+    coNo: 61,
+    imapUrl: "https://www.pascopa.com/",
+    imapLabel: "Pasco County Property Appraiser",
+  });
+  if (
+    health.status === "ok" &&
+    health.data &&
+    (health.data.ownerName ||
+      (health.data.priorSaleHistory &&
+        health.data.priorSaleHistory.some((s) => (s.amountUsd ?? 0) > 0)))
+  ) {
+    return health;
+  }
+
   const source = "Pasco County Parcels With Assemblage (public ArcGIS Online)";
   try {
     const attrs =
       (await queryPascoByAddress(address)) ||
       (await queryArcGisPoint<Record<string, unknown>>(PASCO_PARCELS_URL, lat, lng));
     if (!attrs) {
-      return {
-        status: "unavailable",
-        source,
-        note: "No Pasco County parcel matched this address/point.",
-      };
+      return health.status === "ok"
+        ? health
+        : {
+            status: "unavailable",
+            source,
+            note: "No Pasco County parcel matched this address/point.",
+          };
     }
     const market = num(readAttr(attrs, "JUST_VALUE"));
     const assessed = num(readAttr(attrs, "ASSD_VAL_C"));
@@ -13505,7 +13591,7 @@ async function lookupPasco(
       readAttr(attrs, "SITE_ADDRE") != null
         ? String(readAttr(attrs, "SITE_ADDRE")).replace(/\s+/g, " ").trim()
         : null;
-    const owner =
+    let owner =
       pickOwnerName(attrs) ||
       [readAttr(attrs, "OWNER_NAME"), readAttr(attrs, "OWNER_NA_1")]
         .map((x) => (x != null ? String(x).trim() : ""))
@@ -13534,21 +13620,31 @@ async function lookupPasco(
             },
           ]
         : [];
-    const flSalesAttrs = await queryFlParcelsSalesByCounty(
-      "Pasco",
-      address,
-      lat,
-      lng,
-    );
+    let flSalesAttrs =
+      (await queryFdorCadastralByAddress(
+        flHealthParcelsUrl(50),
+        address,
+        61,
+        { timeoutMs: 12_000 },
+      ).catch(() => null)) ||
+      (await queryFlParcelsSalesByCounty("Pasco", address, lat, lng));
     const flSales = flSalesAttrs
-      ? fdorSaleSlots(flSalesAttrs, "Pasco FL_Parcels SALE_PRC1/2 / OR_BOOK")
+      ? fdorSaleSlots(
+          flSalesAttrs,
+          flSalesAttrs && readAttr(flSalesAttrs, "CO_NO") != null
+            ? "Pasco Health EHWATER SALE_PRC1/2 / OR_BOOK"
+            : "Pasco FL_Parcels SALE_PRC1/2 / OR_BOOK",
+        )
       : [];
+    if (!owner && flSalesAttrs) {
+      owner = pickOwnerName(flSalesAttrs);
+    }
     const sales = flSales.length ? flSales : localTransfer;
     const latest = sales[0] ?? null;
     return {
       status: "ok",
       source: flSales.length
-        ? "Pasco Parcels With Assemblage + FL_Parcels sale slots (public)"
+        ? "Pasco Parcels With Assemblage + Health/FL sale slots (public)"
         : source,
       data: {
         county: "Pasco",
@@ -13588,9 +13684,9 @@ async function lookupPasco(
           ? `Pasco Property Appraiser (parcel ${parcelId})`
           : "Pasco County Property Appraiser",
         method:
-          "Pasco_Parcels_With_Assemblage for owner/just; FL_Parcels SALE_PRC1/2 multi-sale deepen by CountyName=Pasco.",
+          "Prefer Florida Health EHWATER/50 for owner/sale; assemblage JUST_VALUE fallback; Health/FL_Parcels SALE deepen.",
         disclaimer:
-          "Pasco values and FL_Parcels sale slots are educational public records — not a tax bill or listing price. Confirm on PASCOPA.",
+          "Pasco values and sale slots are educational public records — not a tax bill or listing price. Confirm on PASCOPA.",
         ownerName: owner,
         legalDescription:
           pickLegalDescription(attrs) ||
@@ -13612,19 +13708,22 @@ async function lookupPasco(
             : [],
         priorSaleHistory: sales,
         sourceLabel: flSales.length
-          ? "Pasco Parcels With Assemblage + FL_Parcels sale slots (public)"
+          ? "Pasco Parcels With Assemblage + Health/FL sale slots (public)"
           : source,
         fetchedAt: new Date().toISOString(),
       },
     };
   } catch (e) {
-    return {
-      status: "unavailable",
-      source,
-      note: e instanceof Error ? e.message : "Pasco parcel request failed",
-    };
+    return health.status === "ok"
+      ? health
+      : {
+          status: "unavailable",
+          source,
+          note: e instanceof Error ? e.message : "Pasco parcel request failed",
+        };
   }
 }
+
 
 /** Brevard County Parcel Property (gis.brevardfl.gov) — public PA fields, no MLS. */
 const BREVARD_PARCELS_URL =
@@ -13764,7 +13863,7 @@ async function lookupBrevard(
       .map((x) => (x != null ? String(x).trim() : ""))
       .filter(Boolean)
       .join(" ") || null;
-    const owner =
+    let owner =
       pickOwnerName(attrs) ||
       [readAttr(attrs, "OWNER_NAME1"), readAttr(attrs, "OWNER_NAME2")]
         .map((x) => (x != null ? String(x).trim() : ""))
@@ -13772,16 +13871,28 @@ async function lookupBrevard(
         .join("; ") ||
       null;
     const salesAttrs = await queryBrevardFlParcelsSales(address, lat, lng);
-    const sales = salesAttrs
+    let sales = salesAttrs
       ? fdorSaleSlots(
           salesAttrs,
           "Brevard FL_Parcels SALE_PRC1/2 / OR_BOOK",
         )
       : [];
+    const healthDeepen = await deepenSalesFromFlHealth(sales, {
+      layerId: 4,
+      coNo: 15,
+      address,
+      lat,
+      lng,
+      county: "Brevard",
+    });
+    sales = healthDeepen.sales;
+    if (!owner && healthDeepen.owner) owner = healthDeepen.owner;
     const latest = sales[0] ?? null;
     return {
       status: "ok",
-      source,
+      source: sales.some((s) => (s.amountUsd ?? 0) > 0)
+        ? "Brevard Parcel Property + Health/FL sale slots (public)"
+        : source,
       data: {
         county: "Brevard",
         regionCode: "FL",
@@ -14368,6 +14479,25 @@ async function lookupNassauFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
+  // Prefer Health EHWATER/44 when Nassau AGO extract is thin on SALE.
+  const health = await lookupFlHealthCounty({
+    lat,
+    lng,
+    address,
+    county: "Nassau",
+    layerId: 44,
+    coNo: 55,
+    imapUrl: "https://www.nassauflpa.com/",
+    imapLabel: "Nassau County Property Appraiser",
+  });
+  if (
+    health.status === "ok" &&
+    health.data &&
+    (health.data.priorSaleHistory?.some((s) => (s.amountUsd ?? 0) > 0) ||
+      health.data.ownerName)
+  ) {
+    return health;
+  }
   return lookupFdorCadastralCounty({
     lat,
     lng,
@@ -15384,20 +15514,33 @@ async function lookupLeonFl(
       readAttr(attrs, "SITEADDR") != null
         ? String(readAttr(attrs, "SITEADDR")).replace(/\s+/g, " ").trim()
         : null;
-    const owner = pickOwnerName(attrs);
-    const legal = pickLegalDescription(attrs);
+    let owner = pickOwnerName(attrs);
+    let legal = pickLegalDescription(attrs);
     const parnalSales = leonSaleSlots(attrs);
     const threeYearSales = parcelId
       ? await queryLeonSalesByParid(parcelId)
       : [];
     // Prefer last-3-years layer (grantor/grantee + more rows); fall back to Parnal slots.
-    const sales = threeYearSales.length > 0 ? threeYearSales : parnalSales;
+    let sales = threeYearSales.length > 0 ? threeYearSales : parnalSales;
+    const leonHealth = await deepenSalesFromFlHealth(sales, {
+      layerId: 35,
+      coNo: 47,
+      address,
+      lat,
+      lng,
+      county: "Leon",
+    });
+    sales = leonHealth.sales;
+    if (!owner && leonHealth.owner) owner = leonHealth.owner;
+    if (!legal && leonHealth.legal) legal = leonHealth.legal;
     const last = sales[0];
     const yearBuilt = num(readAttr(attrs, "YR_BLT"));
     const sqft = num(readAttr(attrs, "BASE_SQ_FT"));
     return {
       status: "ok",
-      source,
+      source: sales.some((s) => (s.amountUsd ?? 0) > 0)
+        ? "Leon Parnal + Health/3yr sale slots (public)"
+        : source,
       data: {
         county: "Leon",
         regionCode: "FL",
@@ -16036,7 +16179,7 @@ async function lookupFlaglerFl(
       .map((x) => (x != null ? String(x).trim() : ""))
       .filter(Boolean)
       .join(" ") || null;
-    const owner =
+    let owner =
       pickOwnerName(attrs) ||
       (readAttr(attrs, "file_as_name") != null
         ? String(readAttr(attrs, "file_as_name")).trim()
@@ -16046,7 +16189,7 @@ async function lookupFlaglerFl(
       (readAttr(attrs, "Legal") != null
         ? String(readAttr(attrs, "Legal")).trim()
         : null);
-    const sales: Array<{
+    let sales: Array<{
       id: string;
       dateLabel: string | null;
       amountUsd: number | null;
@@ -16055,7 +16198,7 @@ async function lookupFlaglerFl(
       deedRef: string | null;
       source: string;
     }> = flaglerSaleSlots(attrs);
-    // #4 deepen: merge FL_Parcels SALE_PRC1/2 when local Flagler sale slots are thin
+    // Deepen: FL_Parcels then Health EHWATER/16 when local Flagler sale slots are thin
     if (sales.length < 2) {
       const flSalesAttrs = await queryFlParcelsSalesByCounty(
         "Flagler",
@@ -16078,6 +16221,18 @@ async function lookupFlaglerFl(
           seen.add(key);
         }
       }
+    }
+    const flaglerHealth = await deepenSalesFromFlHealth(sales, {
+      layerId: 16,
+      coNo: 28,
+      address,
+      lat,
+      lng,
+      county: "Flagler",
+    });
+    sales = flaglerHealth.sales;
+    if (!owner && flaglerHealth.owner) {
+      owner = flaglerHealth.owner;
     }
     const last = sales[0];
     const land = num(readAttr(attrs, "mktland"));

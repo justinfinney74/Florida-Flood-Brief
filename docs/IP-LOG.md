@@ -3361,3 +3361,15 @@ No formula change.
 
 ### Design note
 - Census county dispatch covers geocoded lookups; ZIP/bbox heuristics still matter for partial addresses — neighbor ZIP bands (347/346/3253/3495) and metro bboxes were stealing Osceola/Hernando/Okaloosa/Martin/Clay/Pinellas.
+
+## 2026-12-11 — Pasco/Brevard/Flagler/Leon/Nassau owner+sale deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `deepenSalesFromFlHealth`; Pasco prefers Health EHWATER/50 (assemblage ownerless); Brevard/Flagler/Leon merge Health SALE when thin; Nassau prefers Health/44 |
+| `scripts/smoke-fl-pasco-brevard-deepen.mjs` | Owner/sale smoke for the five counties |
+
+### Data-sourcing methods
+- Pasco: `EHWATER/Parcels/MapServer/50` (CO_NO=61) — OWN_NAME + SALE_PRC when assemblage returns empty/ownerless.
+- Brevard Health/4, Flagler Health/16, Leon Health/35, Nassau Health/44 — SALE_PRC1/2 deepen beside county PA layers.
