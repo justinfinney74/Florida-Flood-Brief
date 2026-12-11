@@ -12233,7 +12233,9 @@ async function lookupDekalbGa(
             taxAmountUsd: null,
             note:
               market != null
-                ? `DeKalb TOTAPR1 FMV$${market.toLocaleString()} (assessed CNTASSDVAL is ~40% of FMV under GA law).`
+                ? `DeKalb TOTAPR1 FMV$${market.toLocaleString()}${
+                    land != null ? ` · land $${land.toLocaleString()}` : ""
+                  } (assessed CNTASSDVAL is ~40% of FMV under GA law).`
                 : "DeKalb parcel matched; TOTAPR1 unavailable.",
           },
         ],
@@ -34589,8 +34591,6 @@ async function lookupCharlestonSc(
 /** Dorchester County SC — Parcel_PUBLIC (OWNER + SALE_PRICE/GRANTOR; no assessed $). */
 const DORCHESTER_SC_PARCELS_URL =
   "https://services.arcgis.com/ehmkfEMN55hUsomR/arcgis/rest/services/Parcel_PUBLIC/FeatureServer/0/query";
-const DORCHESTER_SC_OUT_FIELDS =
-  "TMS,FULL_TMS,OWNER,GRANTOR,GRANTEE,SALE_PRICE,SALE_DATE,DEED,PROPERTY_L,TAXED_ACRE,GIS_ACREAG,ZONINGCODE,ACCOUNTNO,SUBDIVISIO";
 
 function dorchesterScDate(raw: unknown): string | null {
   if (raw == null) return null;
@@ -34604,11 +34604,12 @@ function dorchesterScDate(raw: unknown): string | null {
 async function lookupDorchesterSc(
   lat: number,
   lng: number,
-  _address: string,
+  address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source = "Dorchester County SC Parcel_PUBLIC (ArcGIS Online)";
   try {
     // Layer has no reliable situs street field — point query only.
+    void address;
     const attrs = await queryArcGisPoint<Record<string, unknown>>(
       DORCHESTER_SC_PARCELS_URL,
       lat,
@@ -34731,8 +34732,6 @@ async function lookupDorchesterSc(
  */
 const HORRY_SC_PARCELS_URL =
   "https://gisportal.horrycounty.org/server/rest/services/ClosedData/ParcelLandRecords/FeatureServer/0/query";
-const HORRY_SC_OUT_FIELDS =
-  "OwnerName,LegalDescr,SaleDate,DeedBook,DeedPage,AssessedLand,MarketLand,AssessedImprv,MarketImprv,AssessedProp,MarketProp,TaxableProp,PINtext,TMS,LandUseCode,Acreage";
 
 function horryScSaleDate(raw: unknown): string | null {
   if (raw == null) return null;
