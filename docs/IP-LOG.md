@@ -3785,3 +3785,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Door County WI Parcel Map adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDoorWi` FAIR_MARKE + NET_PROPER; Door-before-Rock/Dane NE WI peninsula routing |
+
+### Data-sourcing methods
+- Door `gis.co.door.wi.us` Parcel_Map_Image MapServer/8 — PROPERTY_A then envelope/point; FAIR_MARKE + TOTAL_LAND/TOTAL_IMPR + NET_PROPER tax + LEGAL_DESC + owner. Sale $ not on extract.
+- Smoke: 3657 N Lake Michigan Dr, Sturgeon Bay → PIN 0240201272611D, FMV $323,900, tax $1,816.60, owner EBEL. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

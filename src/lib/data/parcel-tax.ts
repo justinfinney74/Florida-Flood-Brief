@@ -16001,6 +16001,213 @@ async function lookupPierceWi(
   }
 }
 
+/** Door County WI Parcel Map — FAIR_MARKE + NET_PROPER tax. */
+const DOOR_WI_PARCELS_URL =
+  "https://gis.co.door.wi.us/arcgis/rest/services/Parcel_Map_Image/MapServer/8/query";
+const DOOR_WI_OUT_FIELDS =
+  "PIN,PROPERTY_A,LAST_NAME,FIRST_NAME,CO_OWNER,FAIR_MARKE,TOTAL_LAND,TOTAL_IMPR,NET_PROPER,DEEDED_ACR,LEGAL_DESC,TAX_YEAR,MUNICIPALI,VALUATION_";
+
+async function queryDoorWiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(DOOR_WI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PROPERTY_A) LIKE '${parts.num} %${stem}%' AND FAIR_MARKE>0`,
+  );
+  url.searchParams.set("outFields", DOOR_WI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "FAIR_MARKE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDoorWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Door County WI Parcel Map (FAIR_MARKE + NET_PROPER)";
+  try {
+    const attrs =
+      (await queryDoorWiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DOOR_WI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: DOOR_WI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "FAIR_MARKE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DOOR_WI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "FAIR_MARKE")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Door County WI parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const street = readAttr(attrs, "PROPERTY_A");
+    const muni = readAttr(attrs, "MUNICIPALI");
+    const situs = [
+      street != null ? String(street).replace(/\s+/g, " ").trim() : null,
+      muni != null
+        ? String(muni)
+            .replace(/^TOWN OF\s+/i, "")
+            .replace(/^CITY OF\s+/i, "")
+            .replace(/\s+/g, " ")
+            .trim()
+        : null,
+      "WI",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "FAIR_MARKE"));
+    const land = num(readAttr(attrs, "TOTAL_LAND"));
+    const bldg = num(readAttr(attrs, "TOTAL_IMPR"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const taxAmt = num(readAttr(attrs, "NET_PROPER"));
+    const taxYear =
+      num(readAttr(attrs, "TAX_YEAR")) ?? num(readAttr(attrs, "VALUATION_"));
+    const acres = num(readAttr(attrs, "DEEDED_ACR"));
+    const first = readAttr(attrs, "FIRST_NAME");
+    const last = readAttr(attrs, "LAST_NAME");
+    const co = readAttr(attrs, "CO_OWNER");
+    const ownerParts = [
+      first != null && String(first).trim() ? String(first).trim() : null,
+      last != null && String(last).trim() ? String(last).trim() : null,
+    ].filter(Boolean);
+    const ownerBase = ownerParts.length
+      ? ownerParts.join(" ").replace(/\s+/g, " ").trim()
+      : null;
+    const owner =
+      [ownerBase, co != null && String(co).trim() ? String(co).trim() : null]
+        .filter(Boolean)
+        .join(" / ") || pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LEGAL_DESC");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "door-wi-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef: null,
+            source: "Door WI owner name",
+          },
+        ]
+      : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Door",
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd:
+          taxAmt != null && taxAmt > 0 ? Math.round(taxAmt * 100) / 100 : null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd:
+              taxAmt != null && taxAmt > 0
+                ? Math.round(taxAmt * 100) / 100
+                : null,
+            note:
+              marketUsd != null
+                ? `Door FAIR_MARKE${land != null ? ` (land $${Math.round(land).toLocaleString()})` : ""}${bldg != null ? ` · impr $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Door parcel matched; market unavailable on public extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.door.wi.gov/166/Real-Property-Lister",
+        imapLabel: idStr
+          ? `Door County parcel ${idStr}`
+          : "Door County Real Property Lister",
+        method:
+          "PROPERTY_A then envelope/point on Parcel_Map_Image MapServer/8; FAIR_MARKE + NET_PROPER. Sale $ not on this extract.",
+        disclaimer:
+          "Door County fair market values and net property tax amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Sale consideration is not published on this extract; confirm with the Door County Real Property Lister.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Door County WI parcel request failed",
+    };
+  }
+}
+
 /** Rock County WI Tax Parcel Layer — TOTAL_VALUE + owner/legal. */
 const ROCK_WI_PARCELS_URL =
   "https://rockgis.co.rock.wi.us/rockpub/rest/services/TaxParcels/Tax_Parcel_Layer/FeatureServer/26/query";
@@ -44327,6 +44534,28 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 44.9));
   if (pierceWiHint) {
     return lookupPierceWi(input.lat, input.lng, input.address);
+  }
+
+  // Door (Sturgeon Bay / Egg Harbor) — NE WI peninsula.
+  const doorWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("DOOR") ||
+      addr.includes("STURGEON BAY") ||
+      addr.includes("EGG HARBOR") ||
+      addr.includes("FISH CREEK") ||
+      addr.includes("SISTER BAY") ||
+      addr.includes("BAILEYS HARBOR") ||
+      addr.includes("WASHINGTON ISLAND") ||
+      /\b5423[5]\b/.test(addr) ||
+      /\b5420[9]\b/.test(addr) ||
+      /\b5421[2]\b/.test(addr) ||
+      /\b5423[4]\b/.test(addr) ||
+      (input.lng >= -87.45 &&
+        input.lng <= -86.8 &&
+        input.lat >= 44.7 &&
+        input.lat <= 45.45));
+  if (doorWiHint) {
+    return lookupDoorWi(input.lat, input.lng, input.address);
   }
 
   // Rock (Janesville / Beloit) before Dane — south of Madison bbox.
