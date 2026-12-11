@@ -3666,3 +3666,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave2: Washoe/Pima/Horry/Waukesha/Oakland/Deschutes + Macomb/Beaufort/New Hanover
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Nine public GIS assessor adapters with neighbor-safe ZIP/bbox routing (Beaufort+Horry→Charleston; Pima→Maricopa; Washoe→Clark; Macomb+Oakland→Wayne; Waukesha→Milwaukee; Deschutes→Multnomah; New Hanover→Buncombe/Meck/Wake) |
+
+### Data-sourcing methods
+- Washoe NV WashoeDataShare — TOTALAPR/TOTALASS + SALEPRICE; Pima AZ LandRecords — FCV/LIMNET; Horry SC Addresses→Parcels TMS — MarketProp; Waukesha WI TaxParcel_2K — CNTASSDVALUE; Oakland MI Tax Parcel Plus — ASSESSEDVALUE; Deschutes OR Hosted Taxlots — rmv_total + sales.
+- **Macomb MI** Macomb_County_Parcel_Data/10 — mborsev_0/mbortax + ownername1/LEGAL/TAX_URL.
+- **Beaufort SC** EnerGov MapServer/1 — GisFile_Appraised/Assessed + SalePrice/SaleDate + deed + legal.
+- **New Hanover NC** IASTAX FeatureServer/1 — ADRNO+ADRSTR → APRTOT + SALE_PRICE/SALE_DATE + OWN1/LEGAL1.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
