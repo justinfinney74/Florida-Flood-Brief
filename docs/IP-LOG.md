@@ -3597,3 +3597,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Wood County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWoodWi` ESTFMKVALUE + CNTASSDVALUE; Wood-before-Rock/Dane WI routing |
+
+### Data-sourcing methods
+- WoodCountyWiGIS AGO `Parcels` FeatureServer/0 — ADDNUM+STREETNAME then envelope/point; ESTFMKVALUE (estimated fair market) + CNTASSDVALUE + LND/IMP + OWNERNME1 + TAXURL. Sale $ not on extract.
+- Smoke: 1120 Clark St, Wisconsin Rapids → market $113,500 / assessed $89,600, owner WAYPA. Douglas green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

@@ -13472,6 +13472,223 @@ async function lookupGreeneOh(
   }
 }
 
+/** Wood County WI Parcels — ESTFMKVALUE + CNTASSDVALUE (statewide parcel schema). */
+const WOOD_WI_PARCELS_URL =
+  "https://services2.arcgis.com/kTzzDJBaecBOZCjk/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const WOOD_WI_OUT_FIELDS =
+  "PARCELID,TAXPARCELID,OWNERNME1,OWNERNME2,SITEADRESS,PSTLADRESS,ADDNUM,PREFIX,STREETNAME,STREETTYPE,SUFFIX,PLACENAME,ZIPCODE,ESTFMKVALUE,CNTASSDVALUE,LNDVALUE,IMPVALUE,PROPCLASS,ASSDACRES,TAXURL,TAXROLLYEAR";
+
+async function queryWoodWiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WOOD_WI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `ADDNUM='${parts.num}' AND UPPER(STREETNAME) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", WOOD_WI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? [])
+      .map((f) => f.attributes)
+      .filter((a) => {
+        const v =
+          num(readAttr(a, "ESTFMKVALUE")) ?? num(readAttr(a, "CNTASSDVALUE"));
+        return v != null && v > 0;
+      });
+    feats.sort((a, b) => {
+      const ma = num(readAttr(a, "ESTFMKVALUE")) ?? 0;
+      const mb = num(readAttr(b, "ESTFMKVALUE")) ?? 0;
+      return mb - ma;
+    });
+    return feats[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWoodWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Wood County WI Parcels (ESTFMKVALUE)";
+  try {
+    const attrs =
+      (await queryWoodWiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WOOD_WI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WOOD_WI_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WOOD_WI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const marketRaw = attrs
+      ? num(readAttr(attrs, "ESTFMKVALUE")) ??
+        num(readAttr(attrs, "CNTASSDVALUE"))
+      : null;
+    if (!attrs || marketRaw == null || marketRaw <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wood County WI parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "PARCELID") ?? readAttr(attrs, "TAXPARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADRESS");
+    const place = readAttr(attrs, "PLACENAME");
+    const zip = readAttr(attrs, "ZIPCODE");
+    const streetLine = [
+      readAttr(attrs, "ADDNUM"),
+      readAttr(attrs, "PREFIX"),
+      readAttr(attrs, "STREETNAME"),
+      readAttr(attrs, "STREETTYPE"),
+      readAttr(attrs, "SUFFIX"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const situs =
+      (site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : streetLine) || null;
+    const situsFull = [situs, place, zip != null ? `WI ${zip}` : "WI"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "CNTASSDVALUE"));
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    const impr = num(readAttr(attrs, "IMPVALUE"));
+    const marketUsd = Math.round(marketRaw);
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const owner1 = readAttr(attrs, "OWNERNME1");
+    const owner2 = readAttr(attrs, "OWNERNME2");
+    const owner =
+      owner1 != null && String(owner1).trim().length >= 2
+        ? [
+            String(owner1).replace(/\s+/g, " ").trim(),
+            owner2 != null && String(owner2).trim()
+              ? String(owner2).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const year = num(readAttr(attrs, "TAXROLLYEAR"));
+    const acres = num(readAttr(attrs, "ASSDACRES"));
+    const propClass = readAttr(attrs, "PROPCLASS");
+    const taxUrl = readAttr(attrs, "TAXURL");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "wood-wi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Wood County OWNERNME1",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Wood",
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: situsFull || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (Wood ESTFMKVALUE / CNTASSDVALUE).`
+                : "Wood County ESTFMKVALUE — educational Assessed Just Value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          propClass != null && String(propClass).trim()
+            ? `Class ${String(propClass).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          taxUrl != null && String(taxUrl).trim().startsWith("http")
+            ? String(taxUrl).trim()
+            : "https://propertytax.co.wood.wi.us/",
+        imapLabel: idStr
+          ? `Wood County tax parcel ${idStr}`
+          : "Wood County tax search",
+        method:
+          "ADDNUM+STREETNAME then envelope/point on Wood County Parcels (ESTFMKVALUE). Sale $ not on this extract.",
+        disclaimer:
+          "Wood County estimated fair market / assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale consideration is not published on this extract; confirm with the Wood County Treasurer.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Wood County WI parcel request failed",
+    };
+  }
+}
+
 /** Rock County WI Tax Parcel Layer — TOTAL_VALUE + owner/legal. */
 const ROCK_WI_PARCELS_URL =
   "https://rockgis.co.rock.wi.us/rockpub/rest/services/TaxParcels/Tax_Parcel_Layer/FeatureServer/26/query";
@@ -41476,6 +41693,25 @@ async function lookupParcelTaxAdapters(input: {
       input.address,
       county,
     );
+  }
+
+  // Wood (Wisconsin Rapids / Marshfield) — central WI, before Rock/Dane.
+  const woodWiHint =
+    input.regionCode === "WI" &&
+    ((county.includes("WOOD") && !county.includes("WOODFORD")) ||
+      addr.includes("WISCONSIN RAPIDS") ||
+      addr.includes("MARSHFIELD") ||
+      addr.includes("NEKOOSA") ||
+      addr.includes("PORT EDWARDS") ||
+      /\b5449[45]\b/.test(addr) ||
+      /\b5444[9]\b/.test(addr) ||
+      /\b5445[7]\b/.test(addr) ||
+      (input.lng >= -90.2 &&
+        input.lng <= -89.6 &&
+        input.lat >= 44.25 &&
+        input.lat <= 44.75));
+  if (woodWiHint) {
+    return lookupWoodWi(input.lat, input.lng, input.address);
   }
 
   // Rock (Janesville / Beloit) before Dane — south of Madison bbox.
