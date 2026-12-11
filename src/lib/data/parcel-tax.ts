@@ -31389,6 +31389,504 @@ async function lookupDurhamNc(
   }
 }
 
+/** York County SC — Parcels Owner1 / SalePrice / AprTotVal (ArcGIS Online). */
+const YORK_SC_PARCELS_URL =
+  "https://services1.arcgis.com/2AGLxyiJoNiVHKwq/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const YORK_SC_OUT_FIELDS =
+  "TAXMAPID,ParcelID,Owner1,Owner2,PreviousOwner,PropertyAddress,LegalDescription,SalePrice,DateSold,AprTotVal,AprLandVal,AprBldgVal,AsdTotVal,TaxTotVal,FinishedSQFT,GISSizeAC,LandUseDesc,PlatBook,PlatPage";
+
+function yorkScDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryYorkScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(YORK_SC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", YORK_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "AprTotVal DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupYorkSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "York County SC Parcels (ArcGIS Online)";
+  try {
+    const attrs =
+      (await queryYorkScByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        YORK_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No York County SC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "TAXMAPID") ?? readAttr(attrs, "ParcelID");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "AprTotVal"));
+    const assessed = num(readAttr(attrs, "AsdTotVal"));
+    const taxTot = num(readAttr(attrs, "TaxTotVal"));
+    const land = num(readAttr(attrs, "AprLandVal"));
+    const bldg = num(readAttr(attrs, "AprBldgVal"));
+    const owner1 = readAttr(attrs, "Owner1");
+    const owner2 = readAttr(attrs, "Owner2");
+    const owner =
+      pickOwnerName(attrs) ||
+      (owner1 != null
+        ? owner2 != null && String(owner2).trim()
+          ? `${String(owner1).trim()}; ${String(owner2).trim()}`
+          : String(owner1).trim()
+        : null);
+    const priorOwner = readAttr(attrs, "PreviousOwner");
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LegalDescription") != null
+        ? String(readAttr(attrs, "LegalDescription")).trim()
+        : null);
+    const situs = readAttr(attrs, "PropertyAddress");
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = yorkScDate(readAttr(attrs, "DateSold"));
+    const book = readAttr(attrs, "PlatBook");
+    const page = readAttr(attrs, "PlatPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const deedRef =
+      bookStr || pageStr
+        ? `Plat ${bookStr || "—"}/${pageStr || "—"}`
+        : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || priorOwner) {
+      ownershipHistory.push({
+        id: "york-sc-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor:
+          priorOwner != null && String(priorOwner).trim()
+            ? String(priorOwner).trim()
+            : null,
+        grantee: owner,
+        deedRef,
+        source: "York SC SalePrice / DateSold / PreviousOwner",
+      });
+    }
+    const acres = num(readAttr(attrs, "GISSizeAC"));
+    const sqft = num(readAttr(attrs, "FinishedSQFT"));
+    const landUse = readAttr(attrs, "LandUseDesc");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "York",
+        regionCode: "SC",
+        parcelId,
+        situsAddress:
+          situs != null ? String(situs).replace(/\s+/g, " ").trim() : null,
+        assessedUsd:
+          assessed != null && assessed > 0
+            ? assessed
+            : market != null && market > 0
+              ? market
+              : taxTot,
+        taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+        marketOrJustUsd: market != null && market > 0 ? market : taxTot,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+            marketOrJustUsd: market != null && market > 0 ? market : taxTot,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (York AprTotVal).`
+                : "York AprTotVal / AsdTotVal — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.yorkcountygov.com/150/Assessor",
+        imapLabel: parcelId
+          ? `York Assessor ${parcelId}`
+          : "York County Assessor",
+        method:
+          "PropertyAddress then point on York Parcels FeatureServer — AprTotVal + SalePrice/DateSold/PreviousOwner.",
+        disclaimer:
+          "York appraisal/sale fields are educational public records — not a listing price or appraisal quote. Confirm with the York County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "York County SC parcel request failed",
+    };
+  }
+}
+
+/** Cumberland County NC — Tax/Parcels MapServer (OWNER + PKG_SALE_PRICE + TOTAL_PROP_VALUE). */
+const CUMBERLAND_NC_PARCELS_URL =
+  "https://gis.co.cumberland.nc.us/server/rest/services/Tax/Parcels/MapServer/0/query";
+const CUMBERLAND_NC_OUT_FIELDS =
+  "REID,PARCEL_PK,OWNER,ADDRESS,LOCATION_ADDR,TOTAL_PROP_VALUE,TOTAL_LAND_VALUE_ASSESSED,TOTAL_BLDG_VALUE_ASSESSED,PKG_SALE_PRICE,PKG_SALE_DATE,DEED_BOOK,DEED_PAGE,DEED_DATE,PHYADDR_STR_NUM,PHYADDR_STR,PHYADDR_STR_TYPE,LAND_CLASS";
+
+function cumberlandNcDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryCumberlandNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `PHYADDR_STR_NUM='${parts.num}' AND UPPER(PHYADDR_STR) LIKE '%${stem}%'`;
+  const url = new URL(CUMBERLAND_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CUMBERLAND_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_PROP_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCumberlandNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Cumberland County NC Tax Parcels (gis.co.cumberland.nc.us)";
+  try {
+    const attrs =
+      (await queryCumberlandNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CUMBERLAND_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cumberland County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "REID") ?? readAttr(attrs, "PARCEL_PK");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TOTAL_PROP_VALUE"));
+    const land = num(readAttr(attrs, "TOTAL_LAND_VALUE_ASSESSED"));
+    const bldg = num(readAttr(attrs, "TOTAL_BLDG_VALUE_ASSESSED"));
+    const owner = pickOwnerName(attrs);
+    const situs =
+      readAttr(attrs, "ADDRESS") ?? readAttr(attrs, "LOCATION_ADDR");
+    const sale = num(readAttr(attrs, "PKG_SALE_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate =
+      cumberlandNcDate(readAttr(attrs, "PKG_SALE_DATE")) ||
+      cumberlandNcDate(readAttr(attrs, "DEED_DATE"));
+    const book = readAttr(attrs, "DEED_BOOK");
+    const page = readAttr(attrs, "DEED_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const deedRef =
+      bookStr || pageStr
+        ? `${bookStr || "—"}/${pageStr || "—"}`
+        : null;
+    const ownershipHistory: ParcelTransferRow[] =
+      owner || saleUsd != null || saleDate || deedRef
+        ? [
+            {
+              id: "cumberland-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: saleUsd,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Cumberland PKG_SALE_PRICE / PKG_SALE_DATE / DEED_BOOK",
+            },
+          ]
+        : [];
+    const landUse = readAttr(attrs, "LAND_CLASS");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cumberland",
+        regionCode: "NC",
+        parcelId,
+        situsAddress:
+          situs != null ? String(situs).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Cumberland TOTAL_PROP_VALUE).`
+                : "Cumberland TOTAL_PROP_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.cumberlandcountync.gov/departments/tax-group",
+        imapLabel: parcelId
+          ? `Cumberland Tax REID ${parcelId}`
+          : "Cumberland County Tax",
+        method:
+          "PHYADDR then point on Cumberland Tax/Parcels MapServer — TOTAL_PROP_VALUE + PKG_SALE_PRICE/deed.",
+        disclaimer:
+          "Cumberland assessed/sale fields are educational public records — not a listing price or appraisal quote. Confirm with Cumberland County Tax.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Cumberland County NC parcel request failed",
+    };
+  }
+}
+
+/** Forsyth County GA — Public Tax_Parcel (CNTASSDVAL; owner not on extract). */
+const FORSYTH_GA_PARCELS_URL =
+  "https://geo.forsythco.com/gis/rest/services/Public/Tax_Parcel/FeatureServer/0/query";
+const FORSYTH_GA_OUT_FIELDS =
+  "PARCELID,SITEADDRESS,PSTLADDRESS,CNTASSDVAL,CNTTXBLVAL,LNDVALUE,PRVASSDVAL,RESYRBLT,BLDGAREA,RESFLRAREA,CLASSDSCRP,USEDSCRP,Link,TaxBillLink,STATEDAREA";
+
+async function queryForsythGaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITEADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(FORSYTH_GA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", FORSYTH_GA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "CNTASSDVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupForsythGa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Forsyth County GA Tax_Parcel (geo.forsythco.com)";
+  try {
+    const attrs =
+      (await queryForsythGaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        FORSYTH_GA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Forsyth County GA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PARCELID");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const assessed = num(readAttr(attrs, "CNTASSDVAL"));
+    const taxable = num(readAttr(attrs, "CNTTXBLVAL"));
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    // GA assessed is ~40% of FMV; derive educational FMV headline when only assessed is present.
+    const market =
+      assessed != null && assessed > 0 ? assessed / 0.4 : null;
+    const situs = readAttr(attrs, "SITEADDRESS");
+    const yr = num(readAttr(attrs, "RESYRBLT"));
+    const sqft =
+      num(readAttr(attrs, "RESFLRAREA")) ?? num(readAttr(attrs, "BLDGAREA"));
+    const acres = num(readAttr(attrs, "STATEDAREA"));
+    const landUse =
+      readAttr(attrs, "USEDSCRP") ?? readAttr(attrs, "CLASSDSCRP");
+    const link = readAttr(attrs, "Link") ?? readAttr(attrs, "TaxBillLink");
+    const imapUrl =
+      link != null && String(link).startsWith("http")
+        ? String(link)
+        : "https://www.forsythco.com/Departments-Offices/Tax-Assessor";
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Forsyth",
+        regionCode: "GA",
+        parcelId,
+        situsAddress:
+          situs != null ? String(situs).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              assessed != null
+                ? `Forsyth CNTASSDVAL $${assessed.toLocaleString()} (~40% of FMV under GA law; land $${land?.toLocaleString() ?? "—"}). Owner name not on this public extract.`
+                : "Forsyth Tax_Parcel matched; CNTASSDVAL unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: yr != null && yr > 1800 && yr < 2100 ? Math.round(yr) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl,
+        imapLabel: parcelId
+          ? `Forsyth Tax Assessor (${parcelId})`
+          : "Forsyth County Tax Assessor",
+        method:
+          "SITEADDRESS then point on Forsyth Public/Tax_Parcel — CNTASSDVAL + LNDVALUE. Owner/sale $ not on extract.",
+        disclaimer:
+          "Forsyth CNTASSDVAL is an educational public assessment (~40% of FMV) — not a listing price or appraisal quote. Owner names and sale prices are not on this GIS extract; confirm on the county/qPublic portal.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Forsyth GA parcel request failed",
+    };
+  }
+}
+
 const EBR_TAX_PARCELS_URL =
   "https://services.arcgis.com/KYvXadMcgf0K1EzK/arcgis/rest/services/Tax_Parcels_2026/FeatureServer/0/query";
 const EBR_OUT_FIELDS =
@@ -33561,6 +34059,26 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.3);
     if (horryScHint) {
       return lookupHorrySc(input.lat, input.lng, input.address);
+    }
+    const yorkScHint =
+      county.includes("YORK") ||
+      addr.includes("ROCK HILL") ||
+      addr.includes("FORT MILL") ||
+      addr.includes("FT MILL") ||
+      addr.includes("TEGA CAY") ||
+      addr.includes("YORK SC") ||
+      addr.includes("CLOVER") ||
+      /\b2971[5]\b/.test(addr) ||
+      /\b2973[0-3]\b/.test(addr) ||
+      /\b2974[5]\b/.test(addr) ||
+      /\b2970[8]\b/.test(addr) ||
+      /\b2974[2]\b/.test(addr) ||
+      (input.lng >= -81.45 &&
+        input.lng <= -80.85 &&
+        input.lat >= 34.8 &&
+        input.lat <= 35.15);
+    if (yorkScHint) {
+      return lookupYorkSc(input.lat, input.lng, input.address);
     }
     const charlestonScHint =
       county.includes("CHARLESTON") ||
@@ -37530,6 +38048,22 @@ async function lookupParcelTaxAdapters(input: {
     return lookupChathamGa(input.lat, input.lng, input.address);
   }
 
+  const forsythGaHint =
+    input.regionCode === "GA" &&
+    (county.includes("FORSYTH") ||
+      addr.includes("CUMMING") ||
+      addr.includes("SUWANEE") ||
+      (addr.includes("ALPHARETTA") && /\b3000[45]\b/.test(addr)) ||
+      /\b3002[48]\b/.test(addr) ||
+      /\b3004[01]\b/.test(addr) ||
+      (input.lng >= -84.25 &&
+        input.lng <= -83.95 &&
+        input.lat >= 34.05 &&
+        input.lat <= 34.35));
+  if (forsythGaHint) {
+    return lookupForsythGa(input.lat, input.lng, input.address);
+  }
+
   const dekalbGaHint =
     input.regionCode === "GA" &&
     (county.includes("DEKALB") ||
@@ -37927,6 +38461,26 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.15));
   if (durhamNcHint) {
     return lookupDurhamNc(input.lat, input.lng, input.address);
+  }
+
+  const cumberlandNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CUMBERLAND") ||
+      addr.includes("FAYETTEVILLE") ||
+      addr.includes("HOPE MILLS") ||
+      addr.includes("SPRING LAKE") ||
+      addr.includes("FORT LIBERTY") ||
+      addr.includes("FORT BRAGG") ||
+      /\b2830[1-9]\b/.test(addr) ||
+      /\b2831[0-4]\b/.test(addr) ||
+      /\b2839[0-1]\b/.test(addr) ||
+      /\b2834[8]\b/.test(addr) ||
+      (input.lng >= -79.15 &&
+        input.lng <= -78.7 &&
+        input.lat >= 34.9 &&
+        input.lat <= 35.25));
+  if (cumberlandNcHint) {
+    return lookupCumberlandNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

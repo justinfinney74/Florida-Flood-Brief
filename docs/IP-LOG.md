@@ -3329,3 +3329,21 @@ No formula change.
 
 ### Blocked this pass
 - Riverside CA OpenData/Assessor/50 → HTTP 403 from agent egress.
+
+## 2026-12-11 — York SC + Cumberland NC + Forsyth GA assessors
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupYorkSc` (AprTotVal/SalePrice/PreviousOwner); `lookupCumberlandNc` (TOTAL_PROP_VALUE/PKG_SALE_PRICE); `lookupForsythGa` (CNTASSDVAL; owner absent); SC/NC/GA routing |
+
+### Data-sourcing methods
+- York SC: `https://services1.arcgis.com/2AGLxyiJoNiVHKwq/arcgis/rest/services/Parcels/FeatureServer/0` — PropertyAddress, Owner1, PreviousOwner, SalePrice/DateSold, AprTotVal/AsdTotVal.
+- Cumberland NC: `https://gis.co.cumberland.nc.us/server/rest/services/Tax/Parcels/MapServer/0` — OWNER, ADDRESS/PHYADDR_*, TOTAL_PROP_VALUE, PKG_SALE_PRICE/DATE, deed.
+- Forsyth GA: `https://geo.forsythco.com/gis/rest/services/Public/Tax_Parcel/FeatureServer/0` — SITEADDRESS, CNTASSDVAL/CNTTXBLVAL/LNDVALUE; **owner + sale $ not on extract** (qPublic Link only).
+
+### Blocked this pass
+- New Hanover NC Parcels FeatureServer: PIN/acres only (no owner/value/sale).
+- Sacramento County Parcels (5NARefyPVtAeuJPU): APN/situs only — no owner/values.
+- Spartanburg SCDOT parcel layer: token required.
+- Forsyth NC / Winston-Salem hosts: DNS unresolved from agent egress.
