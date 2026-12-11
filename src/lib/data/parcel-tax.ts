@@ -12695,7 +12695,17 @@ async function queryFdorCadastralByAddress(
     tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? stem
   ).replace(/'/g, "''");
   // Prefer non-UPPER LIKE — UPPER(PHY_ADDR1) forces full scans / timeouts on statewide layers.
-  const where = `${filterClause}PHY_ADDR1 LIKE '${parts.num} %${streetStem}%'`;
+  // Some FDOR extracts zero-pad house numbers (e.g. Citrus "01795 W MAIN ST").
+  const numVariants = Array.from(
+    new Set([
+      parts.num,
+      parts.num.replace(/^0+/, "") || parts.num,
+      parts.num.padStart(5, "0"),
+    ]),
+  );
+  const where = `${filterClause}(${numVariants
+    .map((n) => `PHY_ADDR1 LIKE '${n} %${streetStem}%'`)
+    .join(" OR ")})`;
   const url = new URL(queryUrl);
   url.searchParams.set("where", where);
   url.searchParams.set(
@@ -16366,9 +16376,40 @@ async function lookupElPasoTx(
 
 
 
-/** Seminole FDOR-schema parcels republished by Florida Health EHWATER (county MapServer/58). */
-const SEMINOLE_FL_HEALTH_PARCELS_URL =
-  "https://maps.floridahealth.gov/server/rest/services/EHWATER/Parcels/MapServer/58/query";
+
+/** Florida Health EHWATER county parcel extracts — FDOR schema (OWN/JV/SALE/S_LEGAL). */
+const FL_HEALTH_EHWATER_PARCELS_BASE =
+  "https://maps.floridahealth.gov/server/rest/services/EHWATER/Parcels/MapServer";
+
+function flHealthEhwatersQueryUrl(layerId: number): string {
+  return `${FL_HEALTH_EHWATER_PARCELS_BASE}/${layerId}/query`;
+}
+
+async function lookupFlHealthEhwatersCounty(input: {
+  lat: number;
+  lng: number;
+  address: string;
+  county: string;
+  layerId: number;
+  coNo: number;
+  imapUrl: string;
+  imapLabel: string;
+}): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat: input.lat,
+    lng: input.lng,
+    address: input.address,
+    county: input.county,
+    queryUrl: flHealthEhwatersQueryUrl(input.layerId),
+    coNo: input.coNo,
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: `${input.county} County parcels (Florida Health EHWATER MapServer/${input.layerId})`,
+    imapUrl: input.imapUrl,
+    imapLabel: input.imapLabel,
+  });
+}
 
 async function lookupSeminoleFl(
   lat: number,
@@ -16376,19 +16417,14 @@ async function lookupSeminoleFl(
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
   // Casselberry Service_Area_Parcels are polygons-only. Statewide FDOR/FL_Parcels
-  // attribute scans for CO_NO=69 often time out; this county extract answers
-  // PHY_ADDR1 + JV/SALE fast and accepts 4326 envelopes.
-  return lookupFdorCadastralCounty({
+  // attribute scans for CO_NO=69 often time out; EHWATER county extract is fast.
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Seminole",
-    queryUrl: SEMINOLE_FL_HEALTH_PARCELS_URL,
+    layerId: 58,
     coNo: 69,
-    countyName: null,
-    preferPoint: false,
-    addressTimeoutMs: 20_000,
-    source: "Seminole County parcels (Florida Health EHWATER MapServer/58)",
     imapUrl: "https://www.scpafl.org/",
     imapLabel: "Seminole County Property Appraiser",
   });
@@ -16399,17 +16435,13 @@ async function lookupOsceolaFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Osceola",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Osceola",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Osceola County via FL_Parcels public extract (point-first)",
+    layerId: 48,
+    coNo: 59,
     imapUrl: "https://www.property-appraiser.org/osceola/",
     imapLabel: "Osceola County Property Appraiser",
   });
@@ -16614,17 +16646,13 @@ async function lookupStLucieFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Saint Lucie",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Saint Lucie",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "St. Lucie County via FL_Parcels public extract (point-first)",
+    layerId: 55,
+    coNo: 66,
     imapUrl: "https://www.paslc.org/",
     imapLabel: "St. Lucie County Property Appraiser",
   });
@@ -16635,17 +16663,13 @@ async function lookupMartinFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Martin",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Martin",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Martin County via FL_Parcels public extract (point-first)",
+    layerId: 41,
+    coNo: 53,
     imapUrl: "https://www.pa.martin.fl.us/",
     imapLabel: "Martin County Property Appraiser",
   });
@@ -16656,17 +16680,13 @@ async function lookupSantaRosaFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Santa Rosa",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Santa Rosa",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Santa Rosa County via FL_Parcels public extract (point-first)",
+    layerId: 56,
+    coNo: 67,
     imapUrl: "https://www.srcpa.org/",
     imapLabel: "Santa Rosa County Property Appraiser",
   });
@@ -16677,17 +16697,13 @@ async function lookupStJohnsFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Saint Johns",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Saint Johns",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "St. Johns County via FL_Parcels public extract (point-first)",
+    layerId: 54,
+    coNo: 65,
     imapUrl: "https://www.sjcpa.us/",
     imapLabel: "St. Johns County Property Appraiser",
   });
@@ -16698,17 +16714,13 @@ async function lookupIndianRiverFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Indian River",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Indian River",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Indian River County via FL_Parcels public extract (point-first)",
+    layerId: 29,
+    coNo: 41,
     imapUrl: "https://www.ircpa.org/",
     imapLabel: "Indian River County Property Appraiser",
   });
@@ -16720,17 +16732,13 @@ async function lookupClayFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Clay",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Clay",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Clay County via FL_Parcels public extract (point-first)",
+    layerId: 9,
+    coNo: 20,
     imapUrl: "https://www.ccpao.com/",
     imapLabel: "Clay County Property Appraiser",
   });
@@ -16742,17 +16750,13 @@ async function lookupOkaloosaFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Okaloosa",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Okaloosa",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Okaloosa County via FL_Parcels public extract (point-first)",
+    layerId: 45,
+    coNo: 56,
     imapUrl: "https://www.okaloosapa.com/",
     imapLabel: "Okaloosa County Property Appraiser",
   });
@@ -16764,17 +16768,13 @@ async function lookupWaltonFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Walton",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Walton",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Walton County via FL_Parcels public extract (point-first)",
+    layerId: 65,
+    coNo: 76,
     imapUrl: "https://www.waltonpa.com/",
     imapLabel: "Walton County Property Appraiser",
   });
@@ -16786,17 +16786,13 @@ async function lookupCitrusFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Citrus",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Citrus",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Citrus County via FL_Parcels public extract (point-first)",
+    layerId: 8,
+    coNo: 19,
     imapUrl: "https://www.citruspa.org/",
     imapLabel: "Citrus County Property Appraiser",
   });
@@ -16808,17 +16804,13 @@ async function lookupHernandoFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Hernando",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Hernando",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Hernando County via FL_Parcels public extract (point-first)",
+    layerId: 25,
+    coNo: 37,
     imapUrl: "https://www.hernandocounty.us/departments/departments-f-m/property-appraiser",
     imapLabel: "Hernando County Property Appraiser",
   });
@@ -16830,17 +16822,13 @@ async function lookupSumterFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Sumter",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Sumter",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Sumter County via FL_Parcels public extract (point-first)",
+    layerId: 59,
+    coNo: 70,
     imapUrl: "https://www.sumterpa.com/",
     imapLabel: "Sumter County Property Appraiser",
   });
@@ -16852,17 +16840,13 @@ async function lookupHighlandsFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Highlands",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Highlands",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Highlands County via FL_Parcels public extract (point-first)",
+    layerId: 26,
+    coNo: 38,
     imapUrl: "https://www.hcpao.org/",
     imapLabel: "Highlands County Property Appraiser",
   });
@@ -16874,17 +16858,13 @@ async function lookupJacksonFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Jackson",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Jackson",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Jackson County via FL_Parcels public extract (point-first)",
+    layerId: 30,
+    coNo: 42,
     imapUrl: "https://www.jacksonpa.com/",
     imapLabel: "Jackson County Property Appraiser",
   });
@@ -16896,17 +16876,13 @@ async function lookupPutnamFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Putnam",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Putnam",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Putnam County via FL_Parcels public extract (point-first)",
+    layerId: 53,
+    coNo: 64,
     imapUrl: "https://www.putnam-fl.com/appraiser/",
     imapLabel: "Putnam County Property Appraiser",
   });
@@ -16918,17 +16894,13 @@ async function lookupColumbiaFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Columbia",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Columbia",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Columbia County via FL_Parcels public extract (point-first)",
+    layerId: 11,
+    coNo: 22,
     imapUrl: "https://www.columbiapa.com/",
     imapLabel: "Columbia County Property Appraiser",
   });
@@ -16940,17 +16912,13 @@ async function lookupLevyFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Levy",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Levy",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Levy County via FL_Parcels public extract (point-first)",
+    layerId: 36,
+    coNo: 48,
     imapUrl: "https://www.levyappraiser.com/",
     imapLabel: "Levy County Property Appraiser",
   });
@@ -17181,17 +17149,13 @@ async function lookupBradfordFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Bradford",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Bradford",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Bradford County via FL_Parcels public extract (point-first)",
+    layerId: 3,
+    coNo: 14,
     imapUrl: "https://www.bradfordappraiser.com/",
     imapLabel: "Bradford County Property Appraiser",
   });
@@ -17203,17 +17167,13 @@ async function lookupCalhounFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Calhoun",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Calhoun",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Calhoun County via FL_Parcels public extract (point-first)",
+    layerId: 6,
+    coNo: 17,
     imapUrl: "https://www.calhounpa.com/",
     imapLabel: "Calhoun County Property Appraiser",
   });
@@ -17225,17 +17185,13 @@ async function lookupDeSotoFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "DeSoto",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "DeSoto",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "DeSoto County via FL_Parcels public extract (point-first)",
+    layerId: 12,
+    coNo: 24,
     imapUrl: "https://www.desotopa.com/",
     imapLabel: "DeSoto County Property Appraiser",
   });
@@ -17247,17 +17203,13 @@ async function lookupDixieFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Dixie",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Dixie",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Dixie County via FL_Parcels public extract (point-first)",
+    layerId: 13,
+    coNo: 25,
     imapUrl: "https://www.dixiepa.com/",
     imapLabel: "Dixie County Property Appraiser",
   });
@@ -17269,17 +17221,13 @@ async function lookupFranklinFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Franklin",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Franklin",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Franklin County via FL_Parcels public extract (point-first)",
+    layerId: 17,
+    coNo: 29,
     imapUrl: "https://www.franklinpa.com/",
     imapLabel: "Franklin County Property Appraiser",
   });
@@ -17291,17 +17239,13 @@ async function lookupGadsdenFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Gadsden",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Gadsden",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Gadsden County via FL_Parcels public extract (point-first)",
+    layerId: 18,
+    coNo: 30,
     imapUrl: "https://www.gadsdenpa.com/",
     imapLabel: "Gadsden County Property Appraiser",
   });
@@ -17313,17 +17257,13 @@ async function lookupGilchristFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Gilchrist",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Gilchrist",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Gilchrist County via FL_Parcels public extract (point-first)",
+    layerId: 19,
+    coNo: 31,
     imapUrl: "https://www.gilchristpa.com/",
     imapLabel: "Gilchrist County Property Appraiser",
   });
@@ -17335,17 +17275,13 @@ async function lookupGladesFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Glades",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Glades",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Glades County via FL_Parcels public extract (point-first)",
+    layerId: 20,
+    coNo: 32,
     imapUrl: "https://www.gladespa.com/",
     imapLabel: "Glades County Property Appraiser",
   });
@@ -17357,17 +17293,13 @@ async function lookupGulfFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Gulf",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Gulf",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Gulf County via FL_Parcels public extract (point-first)",
+    layerId: 21,
+    coNo: 33,
     imapUrl: "https://www.gulfpa.com/",
     imapLabel: "Gulf County Property Appraiser",
   });
@@ -17379,17 +17311,13 @@ async function lookupHamiltonFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Hamilton",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Hamilton",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Hamilton County via FL_Parcels public extract (point-first)",
+    layerId: 22,
+    coNo: 34,
     imapUrl: "https://www.hamiltonpa.com/",
     imapLabel: "Hamilton County Property Appraiser",
   });
@@ -17401,17 +17329,13 @@ async function lookupHardeeFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Hardee",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Hardee",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Hardee County via FL_Parcels public extract (point-first)",
+    layerId: 23,
+    coNo: 35,
     imapUrl: "https://www.hardeepa.com/",
     imapLabel: "Hardee County Property Appraiser",
   });
@@ -17423,17 +17347,13 @@ async function lookupHendryFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Hendry",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Hendry",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Hendry County via FL_Parcels public extract (point-first)",
+    layerId: 24,
+    coNo: 36,
     imapUrl: "https://www.hendrypa.com/",
     imapLabel: "Hendry County Property Appraiser",
   });
@@ -17445,17 +17365,13 @@ async function lookupHolmesFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Holmes",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Holmes",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Holmes County via FL_Parcels public extract (point-first)",
+    layerId: 28,
+    coNo: 40,
     imapUrl: "https://www.holmespa.com/",
     imapLabel: "Holmes County Property Appraiser",
   });
@@ -17467,17 +17383,13 @@ async function lookupJeffersonFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Jefferson",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Jefferson",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Jefferson County via FL_Parcels public extract (point-first)",
+    layerId: 31,
+    coNo: 43,
     imapUrl: "https://www.jeffersonpa.com/",
     imapLabel: "Jefferson County Property Appraiser",
   });
@@ -17489,17 +17401,13 @@ async function lookupLafayetteFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Lafayette",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Lafayette",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Lafayette County via FL_Parcels public extract (point-first)",
+    layerId: 32,
+    coNo: 44,
     imapUrl: "https://www.lafayettepa.com/",
     imapLabel: "Lafayette County Property Appraiser",
   });
@@ -17511,17 +17419,13 @@ async function lookupLibertyFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Liberty",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Liberty",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Liberty County via FL_Parcels public extract (point-first)",
+    layerId: 37,
+    coNo: 49,
     imapUrl: "https://www.libertypa.com/",
     imapLabel: "Liberty County Property Appraiser",
   });
@@ -17533,17 +17437,13 @@ async function lookupMadisonFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Madison",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Madison",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Madison County via FL_Parcels public extract (point-first)",
+    layerId: 38,
+    coNo: 50,
     imapUrl: "https://www.madisonpa.com/",
     imapLabel: "Madison County Property Appraiser",
   });
@@ -17798,17 +17698,13 @@ async function lookupOkeechobeeFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Okeechobee",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Okeechobee",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Okeechobee County via FL_Parcels public extract (point-first)",
+    layerId: 46,
+    coNo: 57,
     imapUrl: "https://www.okeechobeepa.com/",
     imapLabel: "Okeechobee County Property Appraiser",
   });
@@ -17820,17 +17716,13 @@ async function lookupSuwanneeFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Suwannee",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Suwannee",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Suwannee County via FL_Parcels public extract (point-first)",
+    layerId: 60,
+    coNo: 71,
     imapUrl: "https://www.suwanneepa.com/",
     imapLabel: "Suwannee County Property Appraiser",
   });
@@ -17842,17 +17734,13 @@ async function lookupTaylorFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Taylor",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Taylor",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Taylor County via FL_Parcels public extract (point-first)",
+    layerId: 61,
+    coNo: 72,
     imapUrl: "https://www.taylorpa.com/",
     imapLabel: "Taylor County Property Appraiser",
   });
@@ -17864,17 +17752,13 @@ async function lookupUnionFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Union",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Union",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Union County via FL_Parcels public extract (point-first)",
+    layerId: 62,
+    coNo: 73,
     imapUrl: "https://www.unionpa.com/",
     imapLabel: "Union County Property Appraiser",
   });
@@ -17886,17 +17770,13 @@ async function lookupWakullaFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Wakulla",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Wakulla",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Wakulla County via FL_Parcels public extract (point-first)",
+    layerId: 64,
+    coNo: 75,
     imapUrl: "https://www.wakullapa.com/",
     imapLabel: "Wakulla County Property Appraiser",
   });
@@ -17908,17 +17788,13 @@ async function lookupWashingtonFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  return lookupFlHealthEhwatersCounty({
     lat,
     lng,
     address,
     county: "Washington",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Washington",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Washington County via FL_Parcels public extract (point-first)",
+    layerId: 66,
+    coNo: 77,
     imapUrl: "https://www.washingtonpa.com/",
     imapLabel: "Washington County Property Appraiser",
   });
@@ -32303,6 +32179,88 @@ async function lookupParcelTaxAdapters(input: {
   const county = (input.countyHint || "").toUpperCase();
   const addr = input.address.toUpperCase();
 
+  // Explicit Census/countyHint wins over ZIP/city/bbox heuristics (neighbor ZIP bands overlap heavily).
+  if (input.regionCode === "FL" && county) {
+    const flByCountyHint = ((): (() => Promise<SourceResult<ParcelTaxRecord>>) | null => {
+      const c = county.replace(/\./g, " ").replace(/\s+/g, " ").trim();
+      const call =
+        (fn: (lat: number, lng: number, address: string) => Promise<SourceResult<ParcelTaxRecord>>) =>
+        () =>
+          fn(input.lat, input.lng, input.address);
+      if (c.includes("MANATEE")) return call(lookupManatee);
+      if (c.includes("PINELLAS")) return call(lookupPinellas);
+      if (c.includes("HILLSBOROUGH")) return call(lookupHillsborough);
+      if (c.includes("PALM BEACH")) return call(lookupPalmBeach);
+      if (c.includes("MONROE")) return call(lookupMonroeFl);
+      if (c.includes("BROWARD")) return call(lookupBroward);
+      if (c.includes("SARASOTA")) return call(lookupSarasota);
+      if (c.includes("MIAMI") || c.includes("DADE")) return call(lookupMiamiDade);
+      if (c.includes("ORANGE") && !c.includes("ORANGE PARK")) return call(lookupOrangeFl);
+      if (c.includes("DUVAL")) return call(lookupDuval);
+      if (c.includes("LEE") && !c.includes("LEESBURG")) return call(lookupLeeFl);
+      if (c.includes("COLLIER")) return call(lookupCollierFl);
+      if (c.includes("VOLUSIA")) return call(lookupVolusia);
+      if (c.includes("PASCO")) return call(lookupPasco);
+      if (c.includes("BREVARD")) return call(lookupBrevard);
+      if (c.includes("LAKE") && !c.includes("LAKE MARY")) return call(lookupLakeFl);
+      if (c.includes("POLK")) return call(lookupPolkFl);
+      if (c.includes("NASSAU")) return call(lookupNassauFl);
+      if (c.includes("MARION")) return call(lookupMarionFl);
+      if (c.includes("ALACHUA")) return call(lookupAlachuaFl);
+      if (c.includes("LEON")) return call(lookupLeonFl);
+      if (c.includes("FLAGLER")) return call(lookupFlaglerFl);
+      if (c.includes("BAY") && !c.includes("DAYTONA")) return call(lookupBayFl);
+      if (c.includes("SEMINOLE")) return call(lookupSeminoleFl);
+      if (c.includes("OSCEOLA")) return call(lookupOsceolaFl);
+      if (c.includes("CHARLOTTE")) return call(lookupCharlotteFl);
+      if (c.includes("ESCAMBIA")) return call(lookupEscambiaFl);
+      if (c.includes("ST LUCIE") || c.includes("SAINT LUCIE")) return call(lookupStLucieFl);
+      if (c.includes("MARTIN")) return call(lookupMartinFl);
+      if (c.includes("SANTA ROSA")) return call(lookupSantaRosaFl);
+      if (c.includes("ST JOHNS") || c.includes("SAINT JOHNS")) return call(lookupStJohnsFl);
+      if (c.includes("INDIAN RIVER")) return call(lookupIndianRiverFl);
+      if (c.includes("CLAY")) return call(lookupClayFl);
+      if (c.includes("OKALOOSA")) return call(lookupOkaloosaFl);
+      if (c.includes("WALTON")) return call(lookupWaltonFl);
+      if (c.includes("CITRUS")) return call(lookupCitrusFl);
+      if (c.includes("HERNANDO")) return call(lookupHernandoFl);
+      if (c.includes("SUMTER")) return call(lookupSumterFl);
+      if (c.includes("HIGHLANDS")) return call(lookupHighlandsFl);
+      if (c.includes("JACKSON") && !c.includes("JACKSONVILLE")) return call(lookupJacksonFl);
+      if (c.includes("PUTNAM")) return call(lookupPutnamFl);
+      if (c.includes("COLUMBIA")) return call(lookupColumbiaFl);
+      if (c.includes("LEVY")) return call(lookupLevyFl);
+      if (c.includes("BAKER")) return call(lookupBakerFl);
+      if (c.includes("BRADFORD")) return call(lookupBradfordFl);
+      if (c.includes("CALHOUN")) return call(lookupCalhounFl);
+      if (c.includes("DESOTO") || c.includes("DE SOTO")) return call(lookupDeSotoFl);
+      if (c.includes("DIXIE")) return call(lookupDixieFl);
+      if (c.includes("FRANKLIN")) return call(lookupFranklinFl);
+      if (c.includes("GADSDEN")) return call(lookupGadsdenFl);
+      if (c.includes("GILCHRIST")) return call(lookupGilchristFl);
+      if (c.includes("GLADES")) return call(lookupGladesFl);
+      if (c.includes("GULF")) return call(lookupGulfFl);
+      if (c.includes("HAMILTON")) return call(lookupHamiltonFl);
+      if (c.includes("HARDEE")) return call(lookupHardeeFl);
+      if (c.includes("HENDRY")) return call(lookupHendryFl);
+      if (c.includes("HOLMES")) return call(lookupHolmesFl);
+      if (c.includes("JEFFERSON")) return call(lookupJeffersonFl);
+      if (c.includes("LAFAYETTE")) return call(lookupLafayetteFl);
+      if (c.includes("LIBERTY")) return call(lookupLibertyFl);
+      if (c.includes("MADISON")) return call(lookupMadisonFl);
+      if (c.includes("OKEECHOBEE")) return call(lookupOkeechobeeFl);
+      if (c.includes("SUWANNEE")) return call(lookupSuwanneeFl);
+      if (c.includes("TAYLOR")) return call(lookupTaylorFl);
+      if (c.includes("UNION")) return call(lookupUnionFl);
+      if (c.includes("WAKULLA")) return call(lookupWakullaFl);
+      if (c.includes("WASHINGTON")) return call(lookupWashingtonFl);
+      return null;
+    })();
+    if (flByCountyHint) {
+      return flByCountyHint();
+    }
+  }
+
   // Manatee before Sarasota — Bradenton Beach / barrier-island points sit near the
   // old Sarasota spatial fallback bbox and must not be stolen.
   const manateeHint =
@@ -32324,6 +32282,26 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 27.65));
   if (manateeHint) {
     return lookupManatee(input.lat, input.lng, input.address);
+  }
+
+  // Pinellas before Hillsborough — 337xx / peninsula bbox must not be stolen by 336/Hillsborough spatial.
+  const pinellasHint =
+    input.regionCode === "FL" &&
+    (county.includes("PINELLAS") ||
+      addr.includes("ST PETERSBURG") ||
+      addr.includes("SAINT PETERSBURG") ||
+      addr.includes("CLEARWATER") ||
+      addr.includes("LARGO") ||
+      addr.includes("PINELLAS") ||
+      addr.includes("PALM HARBOR") ||
+      /\b337[0-9]{2}\b/.test(addr) ||
+      // Pinellas peninsula approx
+      (input.lng >= -82.85 &&
+        input.lng <= -82.55 &&
+        input.lat >= 27.6 &&
+        input.lat <= 28.2));
+  if (pinellasHint) {
+    return lookupPinellas(input.lat, input.lng, input.address);
   }
 
   const hillsboroughHint =
@@ -32406,25 +32384,6 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 26.35));
   if (browardHint) {
     return lookupBroward(input.lat, input.lng, input.address);
-  }
-
-  const pinellasHint =
-    input.regionCode === "FL" &&
-    (county.includes("PINELLAS") ||
-      addr.includes("ST PETERSBURG") ||
-      addr.includes("SAINT PETERSBURG") ||
-      addr.includes("CLEARWATER") ||
-      addr.includes("LARGO") ||
-      addr.includes("PINELLAS") ||
-      addr.includes("PALM HARBOR") ||
-      /\b337[0-9]{2}\b/.test(addr) ||
-      // Pinellas peninsula approx
-      (input.lng >= -82.85 &&
-        input.lng <= -82.55 &&
-        input.lat >= 27.6 &&
-        input.lat <= 28.2));
-  if (pinellasHint) {
-    return lookupPinellas(input.lat, input.lng, input.address);
   }
 
   const sarasotaHint =
@@ -33162,7 +33121,7 @@ async function lookupParcelTaxAdapters(input: {
       // Duval / Jacksonville metro approx
       (input.lng >= -81.9 &&
         input.lng <= -81.35 &&
-        input.lat >= 30.1 &&
+        input.lat >= 30.2 &&
         input.lat <= 30.55));
   if (duvalHint) {
     return lookupDuval(input.lat, input.lng, input.address);
@@ -33222,6 +33181,22 @@ async function lookupParcelTaxAdapters(input: {
     return lookupVolusia(input.lat, input.lng, input.address);
   }
 
+  const hernandoFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("HERNANDO") ||
+      addr.includes("BROOKSVILLE") ||
+      addr.includes("SPRING HILL") ||
+      /\b3460[0-9]\b/.test(addr) ||
+      /\b3461[0-9]\b/.test(addr) ||
+      /\b3461[3-4]\b/.test(addr) ||
+      (input.lng >= -82.7 &&
+        input.lng <= -82.15 &&
+        input.lat >= 28.4 &&
+        input.lat <= 28.7));
+  if (hernandoFlHint) {
+    return lookupHernandoFl(input.lat, input.lng, input.address);
+  }
+
   const pascoHint =
     input.regionCode === "FL" &&
     (county.includes("PASCO") ||
@@ -33231,12 +33206,20 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("DADE CITY") ||
       addr.includes("LAND O LAKES") ||
       addr.includes("HOLIDAY") ||
-      /\b346[0-9]{2}\b/.test(addr) ||
-      // Pasco County approx bbox
+      // Pasco ZIPs (exclude Hernando Spring Hill 3460x–3461x)
+      /\b3463[0-9]\b/.test(addr) ||
+      /\b3465[0-9]\b/.test(addr) ||
+      /\b3466[0-9]\b/.test(addr) ||
+      /\b3467[0-9]\b/.test(addr) ||
+      /\b3468[0-9]\b/.test(addr) ||
+      /\b3469[0-9]\b/.test(addr) ||
+      /\b3352[3-5]\b/.test(addr) ||
+      /\b3354[0-4]\b/.test(addr) ||
+      // Pasco County approx bbox (keep south of Hernando Spring Hill ~28.48)
       (input.lng >= -82.85 &&
         input.lng <= -82.05 &&
         input.lat >= 28.15 &&
-        input.lat <= 28.5));
+        input.lat <= 28.42));
   if (pascoHint) {
     return lookupPasco(input.lat, input.lng, input.address);
   }
@@ -33269,7 +33252,16 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("TAVARES") ||
       addr.includes("MOUNT DORA") ||
       addr.includes("GROVELAND") ||
-      /\b347[0-9]{2}\b/.test(addr) ||
+      // Lake ZIPs (avoid Osceola 3474x–3476x and Sumter 3478x overlap)
+      /\b3471[1-5]\b/.test(addr) ||
+      /\b3473[1-7]\b/.test(addr) ||
+      /\b3474[8-9]\b/.test(addr) ||
+      /\b3475[3-6]\b/.test(addr) ||
+      /\b3476[2]\b/.test(addr) ||
+      /\b3478[8-9]\b/.test(addr) ||
+      /\b3479[7]\b/.test(addr) ||
+      /\b3215[9]\b/.test(addr) ||
+      /\b3272[6]\b/.test(addr) ||
       // Lake County FL approx bbox
       (input.lng >= -81.95 &&
         input.lng <= -81.35 &&
@@ -33469,32 +33461,14 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("CANTONMENT") ||
       /\b3250[0-9]\b/.test(addr) ||
       /\b3251[0-9]\b/.test(addr) ||
-      /\b3253[0-9]\b/.test(addr) ||
+      /\b3252[0-6]\b/.test(addr) ||
+      // avoid 3253x–3254x Okaloosa (Crestview / Fort Walton)
       (input.lng >= -87.65 &&
         input.lng <= -87.0 &&
         input.lat >= 30.25 &&
         input.lat <= 30.75));
   if (escambiaFlHint) {
     return lookupEscambiaFl(input.lat, input.lng, input.address);
-  }
-
-  const stLucieFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("ST LUCIE") ||
-      county.includes("ST. LUCIE") ||
-      county.includes("SAINT LUCIE") ||
-      addr.includes("FORT PIERCE") ||
-      addr.includes("PORT ST LUCIE") ||
-      addr.includes("PORT SAINT LUCIE") ||
-      /\b3494[0-9]\b/.test(addr) ||
-      /\b3495[0-9]\b/.test(addr) ||
-      /\b3498[0-9]\b/.test(addr) ||
-      (input.lng >= -80.65 &&
-        input.lng <= -80.2 &&
-        input.lat >= 27.15 &&
-        input.lat <= 27.55));
-  if (stLucieFlHint) {
-    return lookupStLucieFl(input.lat, input.lng, input.address);
   }
 
   const martinFlHint =
@@ -33511,6 +33485,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 27.25));
   if (martinFlHint) {
     return lookupMartinFl(input.lat, input.lng, input.address);
+  }
+
+  const stLucieFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("ST LUCIE") ||
+      county.includes("ST. LUCIE") ||
+      county.includes("SAINT LUCIE") ||
+      addr.includes("FORT PIERCE") ||
+      addr.includes("PORT ST LUCIE") ||
+      addr.includes("PORT SAINT LUCIE") ||
+      /\b3494[0-9]\b/.test(addr) ||
+      /\b3495[0-5]\b/.test(addr) ||
+      /\b3495[89]\b/.test(addr) ||
+      /\b3498[0-9]\b/.test(addr) ||
+      // 34956–34957 are Martin (Jensen Beach) — not St. Lucie
+      (input.lng >= -80.65 &&
+        input.lng <= -80.2 &&
+        input.lat >= 27.3 &&
+        input.lat <= 27.55));
+  if (stLucieFlHint) {
+    return lookupStLucieFl(input.lat, input.lng, input.address);
   }
 
   const santaRosaFlHint =
@@ -33629,22 +33624,6 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 29.05));
   if (citrusFlHint) {
     return lookupCitrusFl(input.lat, input.lng, input.address);
-  }
-
-  const hernandoFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("HERNANDO") ||
-      addr.includes("BROOKSVILLE") ||
-      addr.includes("SPRING HILL") ||
-      /\b3460[0-9]\b/.test(addr) ||
-      /\b3461[0-9]\b/.test(addr) ||
-      /\b3461[3-4]\b/.test(addr) ||
-      (input.lng >= -82.7 &&
-        input.lng <= -82.15 &&
-        input.lat >= 28.4 &&
-        input.lat <= 28.7));
-  if (hernandoFlHint) {
-    return lookupHernandoFl(input.lat, input.lng, input.address);
   }
 
   const sumterFlHint =
@@ -33775,9 +33754,9 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("BLOUNTSTOWN") ||
       /\b3242[4]\b/.test(addr) ||
       (input.lng >= -85.35 &&
-        input.lng <= -84.85 &&
-        input.lat >= 30.3 &&
-        input.lat <= 30.6));
+        input.lng <= -84.95 &&
+        input.lat >= 30.35 &&
+        input.lat <= 30.55));
   if (calhounFlHint) {
     return lookupCalhounFl(input.lat, input.lng, input.address);
   }

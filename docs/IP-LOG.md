@@ -3314,3 +3314,18 @@ No formula change.
 
 ### Design note
 - Large shared FL layers fail on point queries / UPPER scans; county extracts + envelopes work. Street stem must not be a lone cardinal direction.
+
+## 2026-12-11 — FL EHWATER county extracts + prior-sale routing
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupFlHealthEhwatersCounty` over Florida Health EHWATER MapServer layers 0–66; migrated 40 former `FL_Parcels` point-first counties to county extracts (Osceola, St. Lucie, Martin, Santa Rosa, St. Johns, Indian River, Clay, Okaloosa, Walton, Citrus, Hernando, Sumter, Highlands, Jackson, Putnam, Columbia, Levy, Bradford, Calhoun, DeSoto, Dixie, Franklin, Gadsden, Gilchrist, Glades, Gulf, Hamilton, Hardee, Hendry, Holmes, Jefferson, Lafayette, Liberty, Madison, Okeechobee, Suwannee, Taylor, Union, Wakulla, Washington + Seminole refactor); FL `countyHint` early dispatch; Pinellas before Hillsborough; narrowed Lake/Pasco/Escambia/St. Lucie ZIP bands + Duval/Calhoun bboxes |
+| `scripts/smoke-fl-ehwaters.mjs` | Owner/legal/sale smoke harness for EHWATER counties |
+
+### Data-sourcing methods
+- Florida Health `EHWATER/Parcels/MapServer/{layerId}` — FDOR schema (`OWN_NAME`, `PHY_ADDR1`, `S_LEGAL`, `JV`/`AV_SD`/`TV_SD`, `SALE_PRC1/2` + `SALE_YR/MO` + `OR_BOOK/PAGE`); address-first `PHY_ADDR1 LIKE` (no `UPPER()`); `CO_NO` per county extract (e.g. Osceola 59, Hernando 37, Sumter 70, Clay 20, Okaloosa 56, Martin 53, Liberty 49, Seminole 69).
+- Routing: Census `countyHint` wins before ZIP/city/bbox; Pinellas before Hillsborough; Lake no longer claims all `347xx` (Osceola/Sumter); Pasco excludes Hernando `3460x–3461x`; Escambia drops Okaloosa `3253x`; St. Lucie excludes Martin `34956–34957`.
+
+### Design note
+- Statewide `FL_Parcels` attribute filters hang/miss prior-sale for many mid/rural counties; per-county Health extracts return owner + legal + sale slots in ~2s.
