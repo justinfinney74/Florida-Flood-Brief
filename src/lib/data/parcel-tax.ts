@@ -4412,6 +4412,178 @@ async function lookupNewHanoverNc(
   }
 }
 
+/** Cabarrus County NC — MapCabarrusPropertyData (market/assessed + PIN + deed/sale). */
+const CABARRUS_NC_PARCELS_URL =
+  "https://location.cabarruscounty.us/arcgishost/rest/services/Hosted/MapCabarrusPropertyData12_NEW/FeatureServer/0/query";
+const CABARRUS_NC_FALLBACK_URL =
+  "https://location.cabarruscounty.us/arcgishost/rest/services/TaxParcelsDash/TaxParcelsDash/MapServer/0/query";
+
+async function lookupCabarrusNc(
+  lat: number,
+  lng: number,
+  _address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Cabarrus County NC MapCabarrusPropertyData12_NEW";
+  try {
+    // Public layers expose market/assessed/sale but no situs street —
+    // rely on geocoded point (report pipeline always has lat/lng).
+    const attrs =
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CABARRUS_NC_PARCELS_URL,
+        lat,
+        lng,
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CABARRUS_NC_FALLBACK_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cabarrus County NC parcel matched this point.",
+      };
+    }
+    const market = num(
+      readAttr(attrs, "marketvalue") ?? readAttr(attrs, "MarketValue"),
+    );
+    const assessed = num(
+      readAttr(attrs, "assessedvalue") ?? readAttr(attrs, "AssessedValue"),
+    );
+    const land = num(
+      readAttr(attrs, "landvalue") ?? readAttr(attrs, "LandValue"),
+    );
+    const bldg = num(
+      readAttr(attrs, "buildingvalue") ?? readAttr(attrs, "BuildingValue"),
+    );
+    const ownerRaw =
+      readAttr(attrs, "acctname1") ?? readAttr(attrs, "AcctName1");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const sale = num(
+      readAttr(attrs, "saleprice") ?? readAttr(attrs, "SalePrice"),
+    );
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleYear = num(
+      readAttr(attrs, "saleyear") ?? readAttr(attrs, "SaleYear"),
+    );
+    const saleDate =
+      saleYear != null && saleYear > 1900
+        ? `${Math.round(saleYear)}`
+        : null;
+    const acres = num(
+      readAttr(attrs, "calculated_acreage") ??
+        readAttr(attrs, "CALCULATED_ACREAGE") ??
+        readAttr(attrs, "landunits"),
+    );
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "legaldesc") != null
+        ? String(readAttr(attrs, "legaldesc")).trim()
+        : null);
+    const city =
+      readAttr(attrs, "mailcity") ?? readAttr(attrs, "MailCity");
+    const parcelIdRaw =
+      readAttr(attrs, "pin14") ??
+      readAttr(attrs, "PIN14") ??
+      readAttr(attrs, "acctnumber") ??
+      readAttr(attrs, "OBJECTID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const book = readAttr(attrs, "deedbook");
+    const page = readAttr(attrs, "deedpage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "cabarrus-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Cabarrus saleprice / saleyear / deedbook",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cabarrus",
+        regionCode: "NC",
+        parcelId,
+        situsAddress:
+          city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+        assessedUsd:
+          assessed != null && assessed > 0
+            ? assessed
+            : market != null && market > 0
+              ? market
+              : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · market $${market?.toLocaleString() ?? "—"} (Cabarrus).`
+                : "Cabarrus marketvalue/assessedvalue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.cabarruscounty.us/departments/tax",
+        imapLabel: parcelId
+          ? `Cabarrus Tax ${parcelId}`
+          : "Cabarrus County Tax",
+        method:
+          "Point on MapCabarrusPropertyData12_NEW (TaxParcelsDash fallback) — market/assessed + PIN/deed/sale (no situs street on public layer).",
+        disclaimer:
+          "Cabarrus market/assessed values are educational public records — not a listing price or insurance quote. Situs street is not published on the public property FeatureServer.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Cabarrus NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -6197,7 +6369,198 @@ async function lookupSpartanburgSc(
   }
 }
 
+/** Beaufort County SC — EnerGov MapServer parcels (appraised + assessed + owner/sale). */
+const BEAUFORT_SC_PARCELS_URL =
+  "https://gis.beaufortcountysc.gov/server/rest/services/EnerGov/MapServer/1/query";
+const BEAUFORT_SC_OUT_FIELDS =
+  "GisFile_PIN,ParcelPIN,GisFile_SitusAddre,GisFile_Owner1,GisFile_Owner2,GisFile_Land,GisFile_Improvemen,GisFile_Appraised,GisFile_Assessed,GisFile_Taxable,GisFile_Capped,GisFile_SalePrice,GisFile_SaleDate,GisFile_Book,GisFile_Page,GisFile_LegalDescr,GisFile_Acres,GisFile_ResSquareF,GisFile_MinYrBuilt,GisFile_ClassCode,GisFile_AreaName";
 
+async function queryBeaufortScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(GisFile_SitusAddre) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(BEAUFORT_SC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BEAUFORT_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "GisFile_Appraised DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupBeaufortSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Beaufort County SC EnerGov Parcels (EnerGov/1)";
+  try {
+    const attrs =
+      (await queryBeaufortScByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BEAUFORT_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Beaufort County SC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "GisFile_PIN") ?? readAttr(attrs, "ParcelPIN");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "GisFile_Land"));
+    const bldg = num(readAttr(attrs, "GisFile_Improvemen"));
+    const appraised = num(readAttr(attrs, "GisFile_Appraised"));
+    const market =
+      appraised != null && appraised > 0
+        ? appraised
+        : land != null || bldg != null
+          ? (land ?? 0) + (bldg ?? 0)
+          : null;
+    const assessed = num(readAttr(attrs, "GisFile_Assessed"));
+    const taxable = num(readAttr(attrs, "GisFile_Taxable"));
+    const ownerRaw = readAttr(attrs, "GisFile_Owner1");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "GisFile_SitusAddre");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "GisFile_SalePrice"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "GisFile_SaleDate");
+    let saleDate: string | null = null;
+    if (saleDateRaw != null) {
+      const s = String(saleDateRaw).trim();
+      const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      saleDate = m
+        ? `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`
+        : tnCountyParcelMapDate(saleDateRaw);
+    }
+    const book = readAttr(attrs, "GisFile_Book");
+    const page = readAttr(attrs, "GisFile_Page");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "GisFile_LegalDescr") != null
+        ? String(readAttr(attrs, "GisFile_LegalDescr")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "GisFile_Acres"));
+    const living = num(readAttr(attrs, "GisFile_ResSquareF"));
+    const yearBuilt = num(readAttr(attrs, "GisFile_MinYrBuilt"));
+    const landUse = readAttr(attrs, "GisFile_ClassCode");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "beaufort-sc-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Beaufort GisFile_SalePrice / SaleDate",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Beaufort",
+        regionCode: "SC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd:
+          assessed != null && assessed > 0
+            ? assessed
+            : market != null && market > 0
+              ? market
+              : null,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} · appraised $${market?.toLocaleString() ?? "—"} (Beaufort; assessed is typically 6%/4% ratio).`
+                : "Beaufort GisFile_Appraised / Assessed — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 && yearBuilt < 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.beaufortcountysc.gov/assessor",
+        imapLabel: parcelId
+          ? `Beaufort Assessor ${parcelId}`
+          : "Beaufort County Assessor",
+        method:
+          "ADDRESS then point on EnerGov/1 — GisFile_Appraised/Assessed + owner/sale.",
+        disclaimer:
+          "Beaufort appraised/assessed values are educational public records — not a listing price or insurance quote. SC assessed ratios differ from market/appraised totals.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Beaufort SC parcel request failed",
+    };
+  }
+}
 
 async function lookupHaywoodTn(
   lat: number,
@@ -38773,6 +39136,29 @@ async function lookupParcelTaxAdapters(input: {
     if (berkeleyScHint) {
       return lookupBerkeleySc(input.lat, input.lng, input.address);
     }
+    const beaufortScHint =
+      county.includes("BEAUFORT") ||
+      addr.includes("HILTON HEAD") ||
+      addr.includes("BLUFFTON") ||
+      addr.includes("BEAUFORT") ||
+      addr.includes("PORT ROYAL") ||
+      addr.includes("LADY ISLAND") ||
+      addr.includes("LADYS ISLAND") ||
+      addr.includes("LADY'S ISLAND") ||
+      addr.includes("SHELDON") ||
+      addr.includes("YEMASSEE") ||
+      /\b2990[1-9]\b/.test(addr) ||
+      /\b2991[0-5]\b/.test(addr) ||
+      /\b2992[0-9]\b/.test(addr) ||
+      /\b2993[5]\b/.test(addr) ||
+      /\b2994[05]\b/.test(addr) ||
+      (input.lng >= -81.15 &&
+        input.lng <= -80.55 &&
+        input.lat >= 32.05 &&
+        input.lat <= 32.65);
+    if (beaufortScHint) {
+      return lookupBeaufortSc(input.lat, input.lng, input.address);
+    }
     const charlestonScHint =
       county.includes("CHARLESTON") ||
       addr.includes("CHARLESTON") ||
@@ -44603,6 +44989,30 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.35));
   if (newHanoverNcHint) {
     return lookupNewHanoverNc(input.lat, input.lng, input.address);
+  }
+
+  const cabarrusNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CABARRUS") ||
+      addr.includes("CONCORD") ||
+      addr.includes("KANNAPOLIS") ||
+      addr.includes("HARRISBURG NC") ||
+      addr.includes("HARRISBURG, NC") ||
+      (addr.includes("HARRISBURG") && /\bNC\b/.test(addr)) ||
+      addr.includes("MIDLAND") ||
+      addr.includes("MOUNT PLEASANT NC") ||
+      addr.includes("MT PLEASANT NC") ||
+      /\b2802[5-7]\b/.test(addr) ||
+      /\b2807[5]\b/.test(addr) ||
+      /\b2808[1-3]\b/.test(addr) ||
+      /\b2812[4]\b/.test(addr) ||
+      /\b2803[6]\b/.test(addr) ||
+      (input.lng >= -80.85 &&
+        input.lng <= -80.4 &&
+        input.lat >= 35.2 &&
+        input.lat <= 35.55));
+  if (cabarrusNcHint) {
+    return lookupCabarrusNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

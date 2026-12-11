@@ -3574,3 +3574,22 @@ Shelby no assessed value; Knox 403; Anderson SC 500; Charleston already wired bu
 
 ### Still blocked
 Sacramento public parcels lack assessed value; Riverside 403; Shelby no value; Knox/Anderson; Delco PIN-only; Utah Assr_Parcels geometry-only (LIR path may already cover).
+
+## 2026-12-11 — Beaufort SC EnerGov + Cabarrus NC MapCabarrus
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBeaufortSc` on `EnerGov/MapServer/1` (GisFile_Appraised/Assessed/owner/sale) |
+| `src/lib/data/parcel-tax.ts` | `lookupCabarrusNc` on `MapCabarrusPropertyData12_NEW` + TaxParcelsDash fallback (market/assessed/PIN/deed) |
+
+### Data-sourcing methods
+- **Beaufort SC:** Address `UPPER(GisFile_SitusAddre) LIKE 'num %stem%'`; point via shared `queryArcGisPoint` (distance retries). Appraised = market-ish; Assessed/Taxable are ratio-reduced SC values.
+- **Cabarrus NC:** Point-first (no situs street on public layers). String market/assessed values parsed via `num()`.
+
+### Samples
+- Beaufort: `100 LAUREL BAY RD` → appraised 488800 / assessed 11640 / sale 253000 (2018).
+- Cabarrus: Concord courthouse point → pin14 `56209756090000`, market/assessed ≈ $16.3M.
+
+### Still blocked
+Anderson SC PropertyViewer_2026 HTTP 500; Sacramento parcels no assessed value; Riverside county GIS 403 / CREST clips are city-only; Knox TN queryable:false; Delco 319 project only ~297 parcels (not countywide); Shelby no value fields.

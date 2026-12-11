@@ -196,3 +196,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Berkeley SC CAD_API (Goose Creek / Moncks Corner). Shelby still no public assessed-value REST field.
 - **2026-12-11** — Wired Gwinnett GA via dwrarcgis BackgroundData (TOTVAL1/owner/grantor). mapvis host empty from agent network.
 - **2026-12-11** — Wired New Hanover NC (Wilmington) via IASTAX APRTOT/owner/sale. Sac/Riverside still no usable value REST.
+- **2026-12-11** — Wired Beaufort SC EnerGov (appraised/assessed/sale) + Cabarrus NC MapCabarrusProperty (market/assessed/PIN). Anderson/Sac/Riverside/Knox/Delco countywide still blocked.
