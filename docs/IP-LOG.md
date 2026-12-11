@@ -3561,3 +3561,23 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Butler OH + Montgomery OH + Allen IN + Washoe NV + Waukesha WI adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupButlerOh` VCurYr/MKTVCurYr+PRICE; `lookupMontgomeryOh` CAMA APPRTOTAL+SALE; `lookupAllenIn` Total_Value+Sales_Price; `lookupWashoeNv` TOTALAPR+SALEPRICE; `lookupWaukeshaWi` CNTASSDVALUE; Oracle `dd-MMM-yy` sale-date parse; routing before Hamilton/Greene/Clark/Marion/Milwaukee |
+
+### Data-sourcing methods
+- Butler `basemap_wgs84` MapServer/1 — ADRNO+ADRSTR / LOCATION then envelope; VCurYr/MKTVCurYr + PRICE/SALEDT + OWNER + LEGAL*.
+- Montgomery Auditor CAMA MapServer/15 (non-spatial) — PARLOC address; APPRTOTAL/ASSDTOTAL + SALE_PRICE/SALE_DATE/SALE_OLDOWN + OWNER_NAME1 + LEGAL* (polygon join layer 7 timeout-prone).
+- Allen AC_Parcel_iMap FeatureServer/20 — PropertyAddress1 then envelope; Total_Value + Sales_Price/Sale_Date + OwnerofRecord + Legal_Description.
+- WashoeGIS Parcels FeatureServer/0 — STREETNUM+STREET / FullAddress then envelope; TOTALAPR/TOTALASS + SALEPRICE/SALEDATE + FIRSTNAME/LASTNAME.
+- Waukesha Web_Tax_Parcel FeatureServer/2 — SITEADRESS then envelope; CNTASSDVALUE/ESTFMKVALUE + OWNERNAMEFULL (sale $ not on extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

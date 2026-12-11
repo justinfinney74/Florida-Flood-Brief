@@ -9754,6 +9754,39 @@ function formatEpochSaleDate(v: unknown): string | null {
         return `${yyyy}-${String(mm).padStart(2, "0")}-01`;
       }
     }
+    // Butler OH Vision / Oracle style: "07-MAY-25" or "07-MAY-2025"
+    const ora = s.match(
+      /^(\d{1,2})-([A-Za-z]{3})-(\d{2}|\d{4})$/,
+    );
+    if (ora) {
+      const months: Record<string, number> = {
+        JAN: 1,
+        FEB: 2,
+        MAR: 3,
+        APR: 4,
+        MAY: 5,
+        JUN: 6,
+        JUL: 7,
+        AUG: 8,
+        SEP: 9,
+        OCT: 10,
+        NOV: 11,
+        DEC: 12,
+      };
+      const dd = Number(ora[1]);
+      const mm = months[ora[2].toUpperCase()];
+      let yyyy = Number(ora[3]);
+      if (ora[3].length === 2) yyyy += yyyy >= 50 ? 1900 : 2000;
+      if (
+        mm != null &&
+        yyyy >= 1950 &&
+        yyyy <= 2100 &&
+        dd >= 1 &&
+        dd <= 31
+      ) {
+        return `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+      }
+    }
     return s;
   }
   return null;
@@ -15025,6 +15058,1043 @@ async function lookupWoodOh(
     };
   }
 }
+
+
+/** Butler County OH basemap_wgs84 Parcels — VCurYr/MKTVCurYr + PRICE/SALEDT. */
+const BUTLER_OH_PARCELS_URL =
+  "https://maps.bcohio.gov/server/rest/services/basemap_wgs84/MapServer/1/query";
+const BUTLER_OH_OUT_FIELDS =
+  "PIN,OWNER,LOCATION,LEGAL1,LEGAL2,LEGAL3,ADRNO,ADRDIR,ADRSTR,ADRSUF,LANDVAL,VCurYr,MKTVCurYr,PRICE,SALEDT,YRBLT,SFLA,ACRES";
+
+async function queryButlerOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(BUTLER_OH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `ADRNO=${parts.num} AND UPPER(ADRSTR) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", BUTLER_OH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "VCurYr DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    let feats = json.features ?? [];
+    if (!feats.length) {
+      const loc = new URL(BUTLER_OH_PARCELS_URL);
+      loc.searchParams.set(
+        "where",
+        `UPPER(LOCATION) LIKE '%${parts.num} %${stem}%'`,
+      );
+      loc.searchParams.set("outFields", BUTLER_OH_OUT_FIELDS);
+      loc.searchParams.set("returnGeometry", "false");
+      loc.searchParams.set("resultRecordCount", "8");
+      loc.searchParams.set("orderByFields", "VCurYr DESC");
+      loc.searchParams.set("f", "json");
+      const res2 = await fetch(loc.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res2.ok) return null;
+      const json2 = (await res2.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+        error?: unknown;
+      };
+      if (json2.error) return null;
+      feats = json2.features ?? [];
+    }
+    const valued = feats.filter((f) => {
+      const v =
+        num(readAttr(f.attributes, "MKTVCurYr")) ??
+        num(readAttr(f.attributes, "VCurYr"));
+      return v != null && v > 0;
+    });
+    return (valued[0] ?? feats[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupButlerOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Butler County OH Auditor Parcels (VCurYr + PRICE)";
+  try {
+    const attrs =
+      (await queryButlerOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        BUTLER_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: BUTLER_OH_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "VCurYr DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BUTLER_OH_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Butler County OH parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const situsRaw = readAttr(attrs, "LOCATION");
+    const situs =
+      situsRaw != null && String(situsRaw).trim()
+        ? String(situsRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const market =
+      num(readAttr(attrs, "MKTVCurYr")) ?? num(readAttr(attrs, "VCurYr"));
+    const assessed = num(readAttr(attrs, "VCurYr"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const sale = num(readAttr(attrs, "PRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SALEDT"));
+    const ownerRaw = readAttr(attrs, "OWNER");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalParts = [readAttr(attrs, "LEGAL1"), readAttr(attrs, "LEGAL2"), readAttr(attrs, "LEGAL3")]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim());
+    const legal =
+      legalParts.length > 0
+        ? legalParts.join(" ")
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "ACRES"));
+    const yearBuilt = num(readAttr(attrs, "YRBLT"));
+    const living = num(readAttr(attrs, "SFLA"));
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "butler-oh-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Butler PRICE / SALEDT",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Butler",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land $${land.toLocaleString()} · VCurYr/MKTVCurYr (Butler Auditor).`
+                : "Butler County appraised values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: idStr
+          ? `https://www.butlercountyauditor.org/`
+          : "https://www.butlercountyauditor.org/",
+        imapLabel: idStr
+          ? `Butler Auditor ${idStr}`
+          : "Butler County Auditor",
+        method:
+          "ADRNO+ADRSTR / LOCATION then envelope/point on Butler basemap_wgs84 Parcels (VCurYr/MKTVCurYr + PRICE).",
+        disclaimer:
+          "Butler County appraised values and recorded sale prices are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Butler County Auditor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Butler County OH parcel request failed",
+    };
+  }
+}
+
+/** Montgomery County OH Auditor CAMA (table) — APPRTOTAL + SALE_PRICE/DATE + owner/legal. */
+const MONTGOMERY_OH_CAMA_URL =
+  "https://gis.mcohio.org/server/rest/services/VantagePoints/AUDGIS_B1/MapServer/15/query";
+const MONTGOMERY_OH_CAMA_OUT_FIELDS =
+  "PARID,PARLOC,OWNER_NAME1,OWNER_NAME2,APPRTOTAL,ASSDTOTAL,APPRLAND,APPRBLDG,SALE_PRICE,SALE_DATE,SALE_OLDOWN,LEGAL1,LEGAL2,LEGAL3,ACRES";
+
+async function queryMontgomeryOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(MONTGOMERY_OH_CAMA_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PARLOC) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", MONTGOMERY_OH_CAMA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(String(readAttr(f.attributes, "APPRTOTAL") ?? "").replace(/,/g, ""));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMontgomeryOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Montgomery County OH Auditor CAMA (APPRTOTAL + SALE)";
+  try {
+    // CAMA is a non-spatial table — address match is the supported public path.
+    // Spatial parcel polygons (AUDGIS_B1/7) time out from this agent with join prefixes.
+    void lat;
+    void lng;
+    const attrs = await queryMontgomeryOhByAddress(address);
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Montgomery County OH CAMA row matched this address.",
+      };
+    }
+    const pin = readAttr(attrs, "PARID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const situsRaw = readAttr(attrs, "PARLOC");
+    const situs =
+      situsRaw != null && String(situsRaw).trim()
+        ? String(situsRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const market = num(
+      String(readAttr(attrs, "APPRTOTAL") ?? "").replace(/,/g, ""),
+    );
+    const taxable = num(
+      String(readAttr(attrs, "ASSDTOTAL") ?? "").replace(/,/g, ""),
+    );
+    const land = num(
+      String(readAttr(attrs, "APPRLAND") ?? "").replace(/,/g, ""),
+    );
+    const bldg = num(
+      String(readAttr(attrs, "APPRBLDG") ?? "").replace(/,/g, ""),
+    );
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(
+      String(readAttr(attrs, "SALE_PRICE") ?? "").replace(/,/g, ""),
+    );
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SALE_DATE"));
+    const ownerRaw =
+      readAttr(attrs, "OWNER_NAME1") ?? readAttr(attrs, "OWNER_NAME2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const priorOwnerRaw = readAttr(attrs, "SALE_OLDOWN");
+    const priorOwner =
+      priorOwnerRaw != null && String(priorOwnerRaw).trim().length >= 2
+        ? String(priorOwnerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalParts = [
+      readAttr(attrs, "LEGAL1"),
+      readAttr(attrs, "LEGAL2"),
+      readAttr(attrs, "LEGAL3"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim());
+    const legal =
+      legalParts.length > 0
+        ? legalParts.join(" ")
+        : pickLegalDescription(attrs);
+    const acres = num(String(readAttr(attrs, "ACRES") ?? "").replace(/,/g, ""));
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "montgomery-oh-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: priorOwner,
+              grantee: owner,
+              deedRef: null,
+              source: "Montgomery CAMA SALE_PRICE / SALE_DATE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Montgomery",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd:
+          taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Montgomery APPRTOTAL).`
+                : "Montgomery County appraised values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.mcohio.org/597/Property-Search",
+        imapLabel: idStr
+          ? `Montgomery Auditor ${idStr}`
+          : "Montgomery County Auditor",
+        method:
+          "PARLOC address match on Montgomery Auditor CAMA table (APPRTOTAL + SALE_PRICE). Spatial join polygons currently timeout-prone.",
+        disclaimer:
+          "Montgomery County appraised values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Montgomery County Auditor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Montgomery County OH parcel request failed",
+    };
+  }
+}
+
+/** Allen County IN AC Parcel iMap — Total_Value + Sales_Price + Legal_Description. */
+const ALLEN_IN_PARCELS_URL =
+  "https://gis.acimap.us/acfw/rest/services/Parcels/AC_Parcel_iMap_org/FeatureServer/20/query";
+const ALLEN_IN_OUT_FIELDS =
+  "PIN,OwnerofRecord,PropertyAddress1,PropertyCity,PropertyState,Land_Value,Improvement_Value,Total_Value,Sale_Date,Sales_Price,Legal_Description,Legal_Acreage,YearBuilt,Property_Class_Description,Zip_Code";
+
+async function queryAllenInByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ALLEN_IN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PropertyAddress1) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", ALLEN_IN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Total_Value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "Total_Value"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupAllenIn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Allen County IN AC Parcel iMap (Total_Value + Sales_Price)";
+  try {
+    const attrs =
+      (await queryAllenInByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ALLEN_IN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ALLEN_IN_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "Total_Value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ALLEN_IN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Allen County IN parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const house = readAttr(attrs, "PropertyAddress1");
+    const city = readAttr(attrs, "PropertyCity");
+    const st = readAttr(attrs, "PropertyState");
+    const zip = readAttr(attrs, "Zip_Code");
+    const situs = [
+      house != null ? String(house).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).trim() : null,
+      st != null ? String(st).trim() : "IN",
+      zip != null ? String(zip).trim() : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const market = num(readAttr(attrs, "Total_Value"));
+    const land = num(readAttr(attrs, "Land_Value"));
+    const impr = num(readAttr(attrs, "Improvement_Value"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "Sales_Price"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "Sale_Date"));
+    const ownerRaw = readAttr(attrs, "OwnerofRecord");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "Legal_Description");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "Legal_Acreage"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const use = readAttr(attrs, "Property_Class_Description");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "allen-in-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Allen Sales_Price / Sale_Date",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Allen",
+        regionCode: "IN",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (Allen Total_Value).`
+                : "Allen County assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? String(use).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://acimap.us/assessors.html",
+        imapLabel: idStr ? `Allen iMap ${idStr}` : "Allen County iMap",
+        method:
+          "PropertyAddress1 then envelope/point on Allen AC_Parcel_iMap FeatureServer/20 (Total_Value + Sales_Price).",
+        disclaimer:
+          "Allen County assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Allen County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Allen County IN parcel request failed",
+    };
+  }
+}
+
+/** Washoe County NV WashoeGIS Parcels — TOTALAPR + SALEPRICE/SALEDATE + owner. */
+const WASHOE_NV_PARCELS_URL =
+  "https://gisenterprise.washoecounty.gov/server/rest/services/WashoeGIS/Parcels/FeatureServer/0/query";
+const WASHOE_NV_OUT_FIELDS =
+  "APN,PIN,STREETNUM,STREETDIR,STREET,FullAddress,FIRSTNAME,LASTNAME,TOTALASS,TOTALAPR,LANDAPR,BUILDAPR,SALEPRICE,SALEDATE,YEARBLT,LAND_USE,TAXYEAR,SITUSZIP";
+
+async function queryWashoeNvByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WASHOE_NV_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `STREETNUM=${parts.num} AND UPPER(STREET) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", WASHOE_NV_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTALAPR DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) {
+      // Fallback: FullAddress text match when STREETNUM typed queries fail.
+      const loc = new URL(WASHOE_NV_PARCELS_URL);
+      loc.searchParams.set(
+        "where",
+        `UPPER(FullAddress) LIKE '${parts.num} %${stem}%'`,
+      );
+      loc.searchParams.set("outFields", WASHOE_NV_OUT_FIELDS);
+      loc.searchParams.set("returnGeometry", "false");
+      loc.searchParams.set("resultRecordCount", "8");
+      loc.searchParams.set("orderByFields", "TOTALAPR DESC");
+      loc.searchParams.set("f", "json");
+      const res2 = await fetch(loc.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!res2.ok) return null;
+      const json2 = (await res2.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+        error?: unknown;
+      };
+      if (json2.error) return null;
+      const feats2 = (json2.features ?? []).filter((f) => {
+        const v = num(readAttr(f.attributes, "TOTALAPR"));
+        return v != null && v > 0;
+      });
+      return (feats2[0] ?? json2.features?.[0])?.attributes ?? null;
+    }
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TOTALAPR"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWashoeNv(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Washoe County NV WashoeGIS Parcels (TOTALAPR + SALEPRICE)";
+  try {
+    const attrs =
+      (await queryWashoeNvByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WASHOE_NV_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WASHOE_NV_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTALAPR DESC",
+          timeoutMs: 20000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WASHOE_NV_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Washoe County NV parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "APN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const full = readAttr(attrs, "FullAddress");
+    const situs =
+      full != null && String(full).trim()
+        ? String(full).replace(/\s+/g, " ").trim()
+        : null;
+    const market = num(readAttr(attrs, "TOTALAPR"));
+    const assessed = num(readAttr(attrs, "TOTALASS"));
+    const land = num(readAttr(attrs, "LANDAPR"));
+    const bldg = num(readAttr(attrs, "BUILDAPR"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const sale = num(readAttr(attrs, "SALEPRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 500_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40 || marketUsd < 1000)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SALEDATE"));
+    const first = readAttr(attrs, "FIRSTNAME");
+    const last = readAttr(attrs, "LASTNAME");
+    const ownerJoined = [first, last]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const owner =
+      ownerJoined.length >= 2 ? ownerJoined : pickOwnerName(attrs);
+    const yearBuilt = num(readAttr(attrs, "YEARBLT"));
+    const taxYear = num(readAttr(attrs, "TAXYEAR"));
+    const use = readAttr(attrs, "LAND_USE");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "washoe-nv-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Washoe SALEPRICE / SALEDATE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Washoe",
+        regionCode: "NV",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: assessedUsd ?? marketUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null,
+            assessedUsd: assessedUsd ?? marketUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Washoe TOTALAPR; taxable TOTALASS ≈ 35%).`
+                : "Washoe County taxable/appraised values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Use ${String(use).trim()}`
+            : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 && yearBuilt <= new Date().getFullYear() + 2
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: idStr
+          ? `https://www.washoecounty.gov/assessor/`
+          : "https://www.washoecounty.gov/assessor/",
+        imapLabel: idStr
+          ? `Washoe Assessor ${idStr}`
+          : "Washoe County Assessor",
+        method:
+          "STREETNUM+STREET / FullAddress then envelope/point on WashoeGIS Parcels (TOTALAPR + SALEPRICE).",
+        disclaimer:
+          "Washoe County appraised/taxable values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Washoe County Assessor.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Washoe County NV parcel request failed",
+    };
+  }
+}
+
+/** Waukesha County WI Web_Tax_Parcel — CNTASSDVALUE + owner (sale $ not on extract). */
+const WAUKESHA_WI_PARCELS_URL =
+  "https://gis.waukeshacounty.gov/host/rest/services/Web_Tax_Parcel/FeatureServer/2/query";
+const WAUKESHA_WI_OUT_FIELDS =
+  "TAXKEY,SITEADRESS,OWNERNAMEFULL,OWNERNME1,OWNERNME2,CNTASSDVALUE,ESTFMKVALUE,LNDVALUE,IMPVALUE,NETPRPTA,TAXROLLYEAR,PROPCLASS,PLACENAME,ZIPCODE,DEEDACRES,GISAcres";
+
+async function queryWaukeshaWiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WAUKESHA_WI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADRESS) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", WAUKESHA_WI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "CNTASSDVALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v =
+        num(readAttr(f.attributes, "CNTASSDVALUE")) ??
+        num(readAttr(f.attributes, "ESTFMKVALUE"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWaukeshaWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Waukesha County WI Web_Tax_Parcel (CNTASSDVALUE)";
+  try {
+    const attrs =
+      (await queryWaukeshaWiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WAUKESHA_WI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WAUKESHA_WI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "CNTASSDVALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WAUKESHA_WI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Waukesha County WI parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "TAXKEY");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const situsRaw = readAttr(attrs, "SITEADRESS");
+    const place = readAttr(attrs, "PLACENAME");
+    const zip = readAttr(attrs, "ZIPCODE");
+    const situs = [
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null,
+      place != null ? String(place).trim() : null,
+      "WI",
+      zip != null ? String(zip).trim() : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const assessed = num(readAttr(attrs, "CNTASSDVALUE"));
+    const fmv = num(readAttr(attrs, "ESTFMKVALUE"));
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    const impr = num(readAttr(attrs, "IMPVALUE"));
+    const tax = num(readAttr(attrs, "NETPRPTA"));
+    const year = num(readAttr(attrs, "TAXROLLYEAR"));
+    const marketUsd =
+      fmv != null && fmv > 0
+        ? Math.round(fmv)
+        : assessed != null && assessed > 0
+          ? Math.round(assessed)
+          : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const ownerRaw =
+      readAttr(attrs, "OWNERNAMEFULL") ??
+      readAttr(attrs, "OWNERNME1") ??
+      readAttr(attrs, "OWNERNME2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const acres =
+      num(readAttr(attrs, "DEEDACRES")) ?? num(readAttr(attrs, "GISAcres"));
+    const use = readAttr(attrs, "PROPCLASS");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "waukesha-wi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Waukesha OWNERNAMEFULL",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Waukesha",
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (Waukesha CNTASSDVALUE).`
+                : "Waukesha County assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Class ${String(use).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://gis.waukeshacounty.gov/",
+        imapLabel: idStr
+          ? `Waukesha Tax Key ${idStr}`
+          : "Waukesha County GIS",
+        method:
+          "SITEADRESS then envelope/point on Waukesha Web_Tax_Parcel (CNTASSDVALUE). Sale $ not on this extract.",
+        disclaimer:
+          "Waukesha County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale history is not on this public extract; confirm with the county.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Waukesha County WI parcel request failed",
+    };
+  }
+}
+
 
 /** Whatcom County WA Public Tax Parcels — market + appraised_val_total. */
 const WHATCOM_WA_PARCELS_URL =
@@ -40276,6 +41346,28 @@ async function lookupParcelTaxAdapters(input: {
     return lookupFultonGa(input.lat, input.lng, input.address);
   }
 
+  // Washoe (Reno / Sparks / Incline) BEFORE Clark — northern Nevada.
+  const washoeNvHint =
+    input.regionCode === "NV" &&
+    (county.includes("WASHOE") ||
+      addr.includes("RENO") ||
+      addr.includes("SPARKS") ||
+      addr.includes("INCLINE") ||
+      addr.includes("SUN VALLEY") ||
+      addr.includes("VERDI") ||
+      /\b8950[0-9]\b/.test(addr) ||
+      /\b8951[0-9]\b/.test(addr) ||
+      /\b8952[0-3]\b/.test(addr) ||
+      /\b8945[1]\b/.test(addr) ||
+      /\b8943[1]\b/.test(addr) ||
+      (input.lng >= -120.1 &&
+        input.lng <= -119.5 &&
+        input.lat >= 39.3 &&
+        input.lat <= 39.7));
+  if (washoeNvHint) {
+    return lookupWashoeNv(input.lat, input.lng, input.address);
+  }
+
   const clarkHint =
     input.regionCode === "NV" &&
     (county.includes("CLARK") ||
@@ -40432,6 +41524,30 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("BERKS")));
   if (lehighPaHint) {
     return lookupLehighPa(input.lat, input.lng, input.address);
+  }
+
+  // Butler (Hamilton city / Middletown / West Chester) BEFORE Hamilton County —
+  // City of Hamilton is Butler County; Cincinnati is Hamilton County.
+  const butlerOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("BUTLER") ||
+      addr.includes("MIDDLETOWN") ||
+      addr.includes("WEST CHESTER") ||
+      addr.includes("OXFORD") ||
+      (addr.includes("FAIRFIELD") &&
+        (addr.includes("OH") || /\b4501[4]\b/.test(addr))) ||
+      (addr.includes("MONROE") && addr.includes("OH")) ||
+      /\b4501[1-5]\b/.test(addr) ||
+      /\b4504[24]\b/.test(addr) ||
+      /\b4506[79]\b/.test(addr) ||
+      /\b4505[6]\b/.test(addr) ||
+      (input.lng >= -84.83 &&
+        input.lng <= -84.33 &&
+        input.lat >= 39.28 &&
+        input.lat <= 39.59 &&
+        !addr.includes("CINCINNATI")));
+  if (butlerOhHint) {
+    return lookupButlerOh(input.lat, input.lng, input.address);
   }
 
   const hamiltonOhHint =
@@ -40606,6 +41722,37 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.75));
   if (lucasOhHint) {
     return lookupLucasOh(input.lat, input.lng, input.address);
+  }
+
+  // Montgomery (Dayton / Kettering / Huber Heights) BEFORE Greene —
+  // eastern Montgomery lng can sit near Greene/Beavercreek.
+  const montgomeryOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("MONTGOMERY") ||
+      addr.includes("DAYTON") ||
+      addr.includes("KETTERING") ||
+      addr.includes("CENTERVILLE") ||
+      addr.includes("MIAMISBURG") ||
+      addr.includes("VANDALIA") ||
+      addr.includes("ENGLEWOOD") ||
+      addr.includes("HUBER HEIGHTS") ||
+      addr.includes("TROTWOOD") ||
+      addr.includes("OAKWOOD") ||
+      /\b4540[0-9]\b/.test(addr) ||
+      /\b4541[0-9]\b/.test(addr) ||
+      /\b4542[0-9]\b/.test(addr) ||
+      /\b4543[0]\b/.test(addr) ||
+      /\b4544[0]\b/.test(addr) ||
+      /\b4545[8-9]\b/.test(addr) ||
+      (input.lng >= -84.45 &&
+        input.lng <= -84.05 &&
+        input.lat >= 39.55 &&
+        input.lat <= 39.9 &&
+        !addr.includes("XENIA") &&
+        !addr.includes("BEAVERCREEK") &&
+        !addr.includes("FAIRBORN")));
+  if (montgomeryOhHint) {
+    return lookupMontgomeryOh(input.lat, input.lng, input.address);
   }
 
   // Greene (Xenia / Beavercreek / Fairborn / Jamestown) — SW Ohio.
@@ -40946,8 +42093,61 @@ async function lookupParcelTaxAdapters(input: {
         input.lng <= -87.85 &&
         input.lat >= 42.9 &&
         input.lat <= 43.2));
+
+  // Waukesha (Brookfield / New Berlin / Pewaukee) BEFORE Milwaukee —
+  // western Milwaukee metro overlaps Waukesha county edge.
+  const waukeshaWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("WAUKESHA") ||
+      addr.includes("WAUKESHA") ||
+      addr.includes("BROOKFIELD") ||
+      addr.includes("NEW BERLIN") ||
+      addr.includes("PEWAUKEE") ||
+      addr.includes("OCONOMOWOC") ||
+      addr.includes("MUSKEGO") ||
+      addr.includes("MENOMONEE FALLS") ||
+      /\b5300[5]\b/.test(addr) ||
+      /\b5304[5]\b/.test(addr) ||
+      /\b5305[1]\b/.test(addr) ||
+      /\b5306[6]\b/.test(addr) ||
+      /\b5307[2]\b/.test(addr) ||
+      /\b5315[1]\b/.test(addr) ||
+      /\b5318[6-8]\b/.test(addr) ||
+      (input.lng >= -88.55 &&
+        input.lng <= -88.05 &&
+        input.lat >= 42.85 &&
+        input.lat <= 43.2 &&
+        !addr.includes("MILWAUKEE") &&
+        !addr.includes("WAUWATOSA") &&
+        !addr.includes("WEST ALLIS")));
+  if (waukeshaWiHint) {
+    return lookupWaukeshaWi(input.lat, input.lng, input.address);
+  }
+
   if (milwaukeeHint) {
     return lookupMilwaukee(input.lat, input.lng, input.address);
+  }
+
+  // Allen (Fort Wayne) before Marion IN — NE Indiana metro.
+  const allenInHint =
+    input.regionCode === "IN" &&
+    (county.includes("ALLEN") ||
+      addr.includes("FORT WAYNE") ||
+      addr.includes("FT WAYNE") ||
+      addr.includes("NEW HAVEN") ||
+      addr.includes("WOODBURN") ||
+      addr.includes("HUNTERTOWN") ||
+      /\b4680[0-9]\b/.test(addr) ||
+      /\b4681[0-9]\b/.test(addr) ||
+      /\b4682[0-9]\b/.test(addr) ||
+      /\b4683[5]\b/.test(addr) ||
+      /\b4677[4]\b/.test(addr) ||
+      (input.lng >= -85.35 &&
+        input.lng <= -84.85 &&
+        input.lat >= 40.95 &&
+        input.lat <= 41.25));
+  if (allenInHint) {
+    return lookupAllenIn(input.lat, input.lng, input.address);
   }
 
   // Monroe (Bloomington) before Marion IN — south-central Indiana.
