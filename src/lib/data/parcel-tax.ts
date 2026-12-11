@@ -12162,6 +12162,259 @@ async function queryDurhamNcByAddress(
   }
 }
 
+/** Forsyth County NC NCPTS PWA + TaxPolygon — TOTALVALUE + LASTQUALIFIEDSALEPRICE. */
+const FORSYTH_NC_PWA_URL =
+  "https://maps.co.forsyth.nc.us/arcgis/rest/services/NCPTS/PWA_table/FeatureServer/1/query";
+const FORSYTH_NC_POLY_URL =
+  "https://maps.co.forsyth.nc.us/arcgis/rest/services/NCPTS/PWA_table/FeatureServer/0/query";
+const FORSYTH_NC_PWA_FIELDS =
+  "REID,PIN,PROPERTYADDRESS,CURRENTOWNERNAME1,CURRENTOWNERNAME2,TOTALVALUE,ACREAGE,LASTQUALIFIEDSALEPRICE,CURRENTDEEDBKPG,CURRENTDEEDDATE,RESCOMYRBLT,RESCOMSQFT,ASSESSMENTMETHOD";
+
+async function queryForsythNcPwaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(FORSYTH_NC_PWA_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PROPERTYADDRESS) LIKE '${parts.num} %${stem}%' AND TOTALVALUE<>'0'`,
+  );
+  url.searchParams.set("outFields", FORSYTH_NC_PWA_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (!feats.length) return null;
+    // Prefer pre-direction match when present (E/W collisions).
+    const preDir = parts.name
+      .split(" ")
+      .map((t) => t.trim())
+      .find((t) => /^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+    if (preDir) {
+      const hit = feats.find((f) => {
+        const site = String(readAttr(f.attributes, "PROPERTYADDRESS") ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ");
+        return new RegExp(
+          `^${parts.num}\\s+${preDir}\\s+${stem}\\b`,
+        ).test(site);
+      });
+      if (hit) return hit.attributes;
+    }
+    return feats[0].attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function queryForsythNcPwaByReid(
+  reid: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = reid.replace(/'/g, "''");
+  const url = new URL(FORSYTH_NC_PWA_URL);
+  url.searchParams.set("where", `REID='${safe}'`);
+  url.searchParams.set("outFields", FORSYTH_NC_PWA_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "3");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupForsythNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Forsyth County NC NCPTS PWA (TOTALVALUE)";
+  try {
+    let attrs = await queryForsythNcPwaByAddress(address);
+    if (!attrs) {
+      const poly =
+        (await queryArcGisEnvelope<Record<string, unknown>>(
+          FORSYTH_NC_POLY_URL,
+          lat,
+          lng,
+          {
+            outFields: "TAXPIN,REID,TAXPIN16,CALCULATEDACREAGE",
+            resultRecordCount: 5,
+            timeoutMs: 15000,
+          },
+        )) ||
+        (await queryArcGisPoint<Record<string, unknown>>(
+          FORSYTH_NC_POLY_URL,
+          lat,
+          lng,
+        ));
+      const reid = poly ? readAttr(poly, "REID") : null;
+      if (reid != null) {
+        attrs = await queryForsythNcPwaByReid(String(reid).trim());
+      }
+    }
+    if (!attrs || (num(readAttr(attrs, "TOTALVALUE")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Forsyth County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "REID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const situsRaw = readAttr(attrs, "PROPERTYADDRESS");
+    const situs =
+      situsRaw != null && String(situsRaw).trim()
+        ? `${String(situsRaw).replace(/\s+/g, " ").trim()}, NC`
+        : null;
+    const market = num(readAttr(attrs, "TOTALVALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "LASTQUALIFIEDSALEPRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "CURRENTDEEDDATE"));
+    const o1 = readAttr(attrs, "CURRENTOWNERNAME1");
+    const o2 = readAttr(attrs, "CURRENTOWNERNAME2");
+    const owner =
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim().length >= 2)
+        .map((x) => String(x).replace(/\s+/g, " ").trim())
+        .join(" / ") || pickOwnerName(attrs);
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const yearBuilt = num(readAttr(attrs, "RESCOMYRBLT"));
+    const sqft = num(readAttr(attrs, "RESCOMSQFT"));
+    const deedRaw = readAttr(attrs, "CURRENTDEEDBKPG");
+    let deedBook: string | null = null;
+    let deedPage: string | null = null;
+    if (deedRaw != null && String(deedRaw).includes("-")) {
+      const [b, p] = String(deedRaw).split("-", 2);
+      deedBook = b?.trim() || null;
+      deedPage = p?.trim() || null;
+    }
+    const deedRef =
+      deedBook && deedPage
+        ? `Book ${deedBook} / Page ${deedPage}`
+        : deedRaw != null && String(deedRaw).trim()
+          ? String(deedRaw).replace(/\s+/g, " ").trim()
+          : null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "forsyth-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Forsyth LASTQUALIFIEDSALEPRICE / CURRENTDEEDDATE",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Forsyth",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? "Forsyth NCPTS TOTALVALUE — educational assessed value, not a listing price."
+                : "Forsyth parcel matched; market unavailable on public extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.forsyth.cc/TaxAdmin/",
+        imapLabel: idStr
+          ? `Forsyth Tax Admin ${idStr}`
+          : "Forsyth County Tax Administration",
+        method:
+          "PROPERTYADDRESS on NCPTS_PWA table; TaxPolygon envelope/point → REID join for TOTALVALUE + LASTQUALIFIEDSALEPRICE.",
+        disclaimer:
+          "Forsyth County assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Forsyth County Tax Administration.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Forsyth County NC parcel request failed",
+    };
+  }
+}
+
 async function lookupDurhamNc(
   lat: number,
   lng: number,
@@ -42457,6 +42710,24 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.75));
   if (buncombeHint) {
     return lookupBuncombeNc(input.lat, input.lng, input.address);
+  }
+
+  // Forsyth (Winston-Salem) before Durham/Wake — Piedmont Triad.
+  const forsythNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("FORSYTH") ||
+      addr.includes("WINSTON") ||
+      addr.includes("KERNERSVILLE") ||
+      addr.includes("CLEMMONS") ||
+      addr.includes("LEWISVILLE") ||
+      /\b2710[1-9]\b/.test(addr) ||
+      /\b2711[0-6]\b/.test(addr) ||
+      (input.lng >= -80.45 &&
+        input.lng <= -80.05 &&
+        input.lat >= 35.95 &&
+        input.lat <= 36.3));
+  if (forsythNcHint) {
+    return lookupForsythNc(input.lat, input.lng, input.address);
   }
 
   // Durham before Wake — Triangle; avoid Raleigh bbox bleed.

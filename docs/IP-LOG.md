@@ -3649,3 +3649,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Forsyth County NC NCPTS PWA adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupForsythNc` TOTALVALUE + LASTQUALIFIEDSALEPRICE; TaxPolygon REID join; Forsyth-before-Durham/Wake routing |
+
+### Data-sourcing methods
+- Forsyth `maps.co.forsyth.nc.us` NCPTS/PWA_table FeatureServer/1 NCPTS_PWA — PROPERTYADDRESS then TaxPolygon envelope/point → REID; TOTALVALUE (text) + LASTQUALIFIEDSALEPRICE + CURRENTDEEDDATE/BKPG + owner + year/sqft.
+- Smoke: 3540 Fieldstone Dr, Winston-Salem → PIN 6847-00-6328.000, market $180,000, sale $220,000, owner WILSON. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
