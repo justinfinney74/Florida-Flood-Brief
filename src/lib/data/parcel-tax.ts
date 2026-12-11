@@ -9567,6 +9567,23 @@ function formatEpochSaleDate(v: unknown): string | null {
       }
     }
     if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    // CT CAMA and similar: "7/11/2019 12:00:00 AM"
+    const mdY = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (mdY) {
+      const mm = Number(mdY[1]);
+      const dd = Number(mdY[2]);
+      const yyyy = Number(mdY[3]);
+      if (
+        yyyy >= 1950 &&
+        yyyy <= 2100 &&
+        mm >= 1 &&
+        mm <= 12 &&
+        dd >= 1 &&
+        dd <= 31
+      ) {
+        return `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+      }
+    }
     return s;
   }
   return null;
@@ -12733,6 +12750,344 @@ async function lookupDaneWi(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Dane County parcel request failed",
+    };
+  }
+}
+
+/** Lorain County OH Ownership Parcels — MARKETTOTAL + LASTSALEPRICE. */
+const LORAIN_OH_PARCELS_URL =
+  "https://services1.arcgis.com/vGBb7WYV10mOJRNM/arcgis/rest/services/OwnershipParcels_2025_Public_View/FeatureServer/1/query";
+const LORAIN_OH_OUT_FIELDS =
+  "PARCELID,SITEADDRESS,OWNERNME1,OWNERNME2,MARKETTOTAL,MARKETLAND,MARKETBUILDING,CNTASSDVAL,CNTTXBLVAL,LASTSALEPRICE,LASTSALEDATE,LASTSALEVALID,CNVYNAME,PRPRTYDSCRP,TAXFULLYEAR,RESYRBLT,RESFLRAREA,ACRES,USEDSCRP,STREETNAME";
+
+async function queryLorainOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(LORAIN_OH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADDRESS) LIKE '${parts.num} %${stem}%' OR (UPPER(STREETNAME) LIKE '%${stem}%' AND UPPER(SITEADDRESS) LIKE '${parts.num} %')`,
+  );
+  url.searchParams.set("outFields", LORAIN_OH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MARKETTOTAL DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "MARKETTOTAL"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupLorainOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lorain County OH Ownership Parcels (MARKETTOTAL)";
+  try {
+    const attrs =
+      (await queryLorainOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        LORAIN_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: LORAIN_OH_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "MARKETTOTAL DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lorain County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "MARKETTOTAL"));
+    const assessed = num(readAttr(attrs, "CNTASSDVAL"));
+    const taxable = num(readAttr(attrs, "CNTTXBLVAL"));
+    const land = num(readAttr(attrs, "MARKETLAND"));
+    const bldg = num(readAttr(attrs, "MARKETBUILDING"));
+    const tax = num(readAttr(attrs, "TAXFULLYEAR"));
+    const sale = num(readAttr(attrs, "LASTSALEPRICE"));
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "LASTSALEDATE"));
+    const ownerRaw = readAttr(attrs, "OWNERNME1");
+    const owner2 = readAttr(attrs, "OWNERNME2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? [
+            String(ownerRaw).replace(/\s+/g, " ").trim(),
+            owner2 != null && String(owner2).trim()
+              ? String(owner2).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const legalRaw =
+      readAttr(attrs, "CNVYNAME") ?? readAttr(attrs, "PRPRTYDSCRP");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const yearBuilt = num(readAttr(attrs, "RESYRBLT"));
+    const living = num(readAttr(attrs, "RESFLRAREA"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const use = readAttr(attrs, "USEDSCRP");
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADDRESS");
+    const marketUsd = market != null && market > 0 ? market : null;
+    const lastSale =
+      sale != null && sale > 1 && sale < 50_000_000 ? Math.round(sale) : null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "lorain-oh-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Lorain LASTSALEPRICE / LASTSALEDATE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lorain",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? String(site).replace(/\s+/g, " ").trim()
+            : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : assessed,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : marketUsd,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : assessed,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Lorain MARKETTOTAL).`
+                : "Lorain County market values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.loraincounty.com/auditor/",
+        imapLabel: idStr ? `Lorain parcel ${idStr}` : "Lorain County Auditor",
+        method:
+          "SITEADDRESS/STREETNAME then envelope on Lorain OwnershipParcels_2025 (MARKETTOTAL + LASTSALEPRICE).",
+        disclaimer:
+          "Lorain County market values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Lorain County Auditor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Lorain County parcel request failed",
+    };
+  }
+}
+
+/** Napa County CA Public Parcels — TotalLandImprValue market. */
+const NAPA_CA_PARCELS_URL =
+  "https://services1.arcgis.com/Ko5rxt00spOfjMqj/arcgis/rest/services/Napa_County_Public_Parcels/FeatureServer/1/query";
+const NAPA_CA_OUT_FIELDS =
+  "ASMT,ASMTWithDash,StreetAddr,FullSitusAddress1,FullSitusAddress2,Zip,Landuse1,LandUseDescription,Descr,CurrentMarketLandValue,CurrentStructuralImprValue,TotalLandImprValue,NetAssessedValues,Acres,YearBuilt,Building_Size_SqFt";
+
+async function queryNapaCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(NAPA_CA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(FullSitusAddress1) LIKE '${parts.num} %${stem}%' OR UPPER(StreetAddr) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", NAPA_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalLandImprValue DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
+    const v =
+      num(readAttr(f.attributes, "TotalLandImprValue")) ??
+      num(readAttr(f.attributes, "NetAssessedValues"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupNapaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Napa County CA Public Parcels (TotalLandImprValue)";
+  try {
+    const attrs =
+      (await queryNapaCaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        NAPA_CA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: NAPA_CA_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TotalLandImprValue DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Napa County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TotalLandImprValue"));
+    const assessed = num(readAttr(attrs, "NetAssessedValues"));
+    const land = num(readAttr(attrs, "CurrentMarketLandValue"));
+    const bldg = num(readAttr(attrs, "CurrentStructuralImprValue"));
+    const pin =
+      readAttr(attrs, "ASMTWithDash") ?? readAttr(attrs, "ASMT");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site =
+      readAttr(attrs, "FullSitusAddress1") ?? readAttr(attrs, "StreetAddr");
+    const legalRaw = readAttr(attrs, "Descr");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const use =
+      readAttr(attrs, "LandUseDescription") ?? readAttr(attrs, "Landuse1");
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const living = num(readAttr(attrs, "Building_Size_SqFt"));
+    const acres = num(readAttr(attrs, "Acres"));
+    const marketUsd = market != null && market > 0 ? market : null;
+    const assessedUsd = assessed != null && assessed > 0 ? assessed : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Napa",
+        regionCode: "CA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? String(site).replace(/\s+/g, " ").trim()
+            : null,
+        assessedUsd: assessedUsd ?? marketUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd ?? assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessedUsd ?? marketUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${bldg?.toLocaleString() ?? "—"} (Napa TotalLandImprValue).`
+                : "Napa County market/assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.countyofnapa.org/Assessor/",
+        imapLabel: idStr ? `Napa ASMT ${idStr}` : "Napa County Assessor",
+        method:
+          "FullSitusAddress1/StreetAddr then envelope on Napa Public Parcels (TotalLandImprValue). Sale dollars not on this extract.",
+        disclaimer:
+          "Napa County market/assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale consideration is not published on this extract; confirm with the Assessor.",
+        ownerName: pickOwnerName(attrs),
+        legalDescription: legal,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Napa County parcel request failed",
     };
   }
 }
@@ -32432,7 +32787,7 @@ async function lookupNjModiv(
 const CT_CAMA_PARCELS_URL =
   "https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/arcgis/rest/services/Connecticut_CAMA_and_Parcel_Layer_2025/FeatureServer/0/query";
 const CT_CAMA_OUT_FIELDS =
-  "Parcel_ID,Full_Address,Town_Name,Property_City,Assessed_Total,Assessed_Land,Assessed_Building,Appraised_Land,Valuation_Year,Land_Acres,State_Use,State_Use_Description,Occupancy,Parcel_Type,Zone";
+  "Parcel_ID,Full_Address,Town_Name,Property_City,Owner,Co_Owner,Assessed_Total,Assessed_Land,Assessed_Building,Appraised_Land,Appraised_Building,Valuation_Year,Land_Acres,State_Use,State_Use_Description,Occupancy,Parcel_Type,Zone,Sale_Price,Sale_Date,Prior_Sale_Price,Prior_Sale_Date";
 
 async function queryCtCamaByAddress(
   address: string,
@@ -32488,6 +32843,17 @@ async function lookupCtCama(
   try {
     const attrs =
       (await queryCtCamaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CT_CAMA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CT_CAMA_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "Assessed_Total DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
       (await queryArcGisPoint<Record<string, unknown>>(CT_CAMA_PARCELS_URL, lat, lng));
     if (!attrs) {
       return {
@@ -32506,6 +32872,63 @@ async function lookupCtCama(
     const year = num(readAttr(attrs, "Valuation_Year"));
     const acres = num(readAttr(attrs, "Land_Acres"));
     const idStr = pid != null ? String(pid).trim() : null;
+    const ownerRaw = readAttr(attrs, "Owner");
+    const coOwner = readAttr(attrs, "Co_Owner");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? [
+            String(ownerRaw).replace(/\s+/g, " ").trim(),
+            coOwner != null && String(coOwner).trim()
+              ? String(coOwner).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const sale = num(readAttr(attrs, "Sale_Price"));
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "Sale_Date"));
+    const priorSale = num(readAttr(attrs, "Prior_Sale_Price"));
+    const priorDate = formatEpochSaleDate(readAttr(attrs, "Prior_Sale_Date"));
+    const lastSale =
+      sale != null && sale > 1 && sale < 50_000_000 ? Math.round(sale) : null;
+    const priorSaleUsd =
+      priorSale != null && priorSale > 1 && priorSale < 50_000_000
+        ? Math.round(priorSale)
+        : null;
+    const sales: ParcelTransferRow[] = [];
+    if (lastSale != null || saleDate != null) {
+      sales.push({
+        id: "ct-cama-sale",
+        dateLabel: saleDate,
+        amountUsd: lastSale,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "CT CAMA Sale_Price / Sale_Date",
+      });
+    }
+    if (priorSaleUsd != null || priorDate != null) {
+      sales.push({
+        id: "ct-cama-prior-sale",
+        dateLabel: priorDate,
+        amountUsd: priorSaleUsd,
+        grantor: null,
+        grantee: null,
+        deedRef: null,
+        source: "CT CAMA Prior_Sale_Price / Prior_Sale_Date",
+      });
+    }
+    if (sales.length === 0 && owner != null) {
+      sales.push({
+        id: "ct-cama-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "CT CAMA Owner",
+      });
+    }
     return {
       status: "ok",
       source,
@@ -32546,18 +32969,23 @@ async function lookupCtCama(
         })(),
         yearBuilt: null,
         livingAreaSqft: null,
-        lastSalePriceUsd: null,
-        lastSaleDate: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
         deedBook: null,
         deedPage: null,
         imapUrl: "https://portal.ct.gov/opm/igpp/services/parcel-and-cama-data",
         imapLabel: idStr ? `CT CAMA parcel ${idStr}` : "Connecticut CAMA / parcel data",
         method:
-          "Address (Full_Address + Town_Name) then point query on Connecticut_CAMA_and_Parcel_Layer_2025 (Assessed_Total).",
+          "Address (Full_Address + Town_Name) then envelope/point on Connecticut_CAMA_and_Parcel_Layer_2025 (Assessed_Total + Sale_Price + Owner).",
         disclaimer:
-          "Connecticut CAMA assessed values are for tax purposes — not a listing price or appraisal. Confirm with the local assessor.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+          "Connecticut CAMA assessed values and recorded sales are for tax purposes — not a listing price or appraisal. Confirm with the local assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory:
+          lastSale != null || saleDate != null || priorSaleUsd != null
+            ? sales.filter((s) => s.amountUsd != null || s.dateLabel != null)
+            : [],
       },
     };
   } catch (e) {
@@ -33548,6 +33976,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 37.84));
   if (sfHint) {
     return lookupSfAssessor(input.lat, input.lng, input.address);
+  }
+
+  const napaCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("NAPA") ||
+      addr.includes("NAPA") ||
+      addr.includes("AMERICAN CANYON") ||
+      addr.includes("ST HELENA") ||
+      addr.includes("SAINT HELENA") ||
+      addr.includes("CALISTOGA") ||
+      addr.includes("YOUNTVILLE") ||
+      /\b9455[89]\b/.test(addr) ||
+      /\b9457[4]\b/.test(addr) ||
+      /\b9451[5]\b/.test(addr) ||
+      /\b9459[9]\b/.test(addr) ||
+      (input.lng >= -122.45 &&
+        input.lng <= -122.15 &&
+        input.lat >= 38.15 &&
+        input.lat <= 38.65));
+  if (napaCaHint) {
+    return lookupNapaCa(input.lat, input.lng, input.address);
   }
 
   const sonomaCaHint =
@@ -37866,6 +38315,30 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 39.9));
   if (greeneOhHint) {
     return lookupGreeneOh(input.lat, input.lng, input.address);
+  }
+
+  // Lorain (Elyria / Lorain / Avon / Vermilion) — west of Cuyahoga.
+  const lorainOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("LORAIN") ||
+      addr.includes("ELYRIA") ||
+      addr.includes("LORAIN") ||
+      addr.includes("AVON") ||
+      addr.includes("AVON LAKE") ||
+      addr.includes("VERMILION") ||
+      addr.includes("AMHERST") ||
+      addr.includes("NORTH RIDGEVILLE") ||
+      /\b4403[5]\b/.test(addr) ||
+      /\b4405[2]\b/.test(addr) ||
+      /\b4401[12]\b/.test(addr) ||
+      /\b4408[9]\b/.test(addr) ||
+      /\b4400[1]\b/.test(addr) ||
+      (input.lng >= -82.45 &&
+        input.lng <= -81.9 &&
+        input.lat >= 41.2 &&
+        input.lat <= 41.55));
+  if (lorainOhHint) {
+    return lookupLorainOh(input.lat, input.lng, input.address);
   }
 
   // Wave A Midwest flagship — Cuyahoga (Cleveland) public Fiscal Officer fabric

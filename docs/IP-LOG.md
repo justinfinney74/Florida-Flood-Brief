@@ -3385,3 +3385,22 @@ No formula change.
 ### Original design / UI decisions
 - Douglas Omaha NE re-smoked unchanged.
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Lorain OH + Napa CA; CT CAMA sale/owner deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLorainOh` MARKETTOTAL+LASTSALEPRICE; `lookupNapaCa` TotalLandImprValue; CT CAMA Owner/Sale_Price/Prior_Sale + envelope fallback; `formatEpochSaleDate` MM/DD/YYYY |
+
+### Data-sourcing methods
+- Lorain OwnershipParcels_2025_Public_View/1 — SITEADDRESS then envelope; MARKETTOTAL + LASTSALEPRICE/LASTSALEDATE + OWNERNME1.
+- Napa Public Parcels/1 — StreetAddr/FullSitusAddress1; TotalLandImprValue + NetAssessedValues + YearBuilt (no sale $).
+- CT CAMA 2025 — Sale_Price/Sale_Date + Prior_Sale_* + Owner; envelope before point.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
