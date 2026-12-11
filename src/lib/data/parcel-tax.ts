@@ -18096,6 +18096,1207 @@ async function lookupStlcoMo(
 
 
 
+/** Peoria County IL Tax_Parcels — total_assessed_value + owner_name + LEGAL. */
+const PEORIA_IL_PARCELS_URL =
+  "https://services.arcgis.com/iPiPjILCMYxPZWTc/arcgis/rest/services/Tax_Parcels/FeatureServer/5/query";
+const PEORIA_IL_OUT_FIELDS =
+  "PIN,owner_name,prop_street,CITY,STATE,PZIP,LEGAL,land_lot_value,improvements_value,total_assessed_value,year_built,total_living_area,HOUSE_,DIR,STREET,Acres,PropClass";
+
+async function queryPeoriaIlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(PEORIA_IL_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `HOUSE_='${parts.num}' AND UPPER(STREET) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", PEORIA_IL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "total_assessed_value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "total_assessed_value"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPeoriaIl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Peoria County IL Tax_Parcels (total_assessed_value)";
+  try {
+    const attrs =
+      (await queryPeoriaIlByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        PEORIA_IL_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: PEORIA_IL_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "total_assessed_value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PEORIA_IL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Peoria County IL parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "prop_street");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "PZIP");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "IL",
+      zip != null ? String(zip).replace(/\s+/g, " ").trim() : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const assessed = num(readAttr(attrs, "total_assessed_value"));
+    const land = num(readAttr(attrs, "land_lot_value"));
+    const impr = num(readAttr(attrs, "improvements_value"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const ownerRaw = readAttr(attrs, "owner_name");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LEGAL");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const yearBuilt = num(readAttr(attrs, "year_built"));
+    const sqft = num(readAttr(attrs, "total_living_area"));
+    const acres = num(readAttr(attrs, "Acres"));
+    const use = readAttr(attrs, "PropClass");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "peoria-il-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Peoria owner_name",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Peoria",
+        regionCode: "IL",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Peoria total_assessed_value). Sale $ not on extract.`
+                : "Peoria County assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.peoriacounty.gov/465/Parcel-Search",
+        imapLabel: idStr ? `Peoria PIN ${idStr}` : "Peoria County Assessor",
+        method:
+          "HOUSE_+STREET then envelope/point on Peoria Tax_Parcels FeatureServer/5 (total_assessed_value). Sale $ not on extract.",
+        disclaimer:
+          "Peoria County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Peoria County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Peoria County IL parcel request failed",
+    };
+  }
+}
+
+/** Scott County IA Cadastral Parcel — TotVal + SalePrice + DeedHold + LegalDesc. */
+const SCOTT_IA_PARCELS_URL =
+  "https://services.arcgis.com/ovln19YRWV44nBqV/arcgis/rest/services/Cadastral/FeatureServer/3/query";
+const SCOTT_IA_OUT_FIELDS =
+  "PIN,PropertyAddress,DeedHold,DeedHold2,LegalDesc1,LegalDesc2,LegalDesc3,LandVal,DwellVal,ImpVal,TotVal,SaleDate,SalePrice,Net_AC,PropClass,PQLink";
+
+async function queryScottIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(SCOTT_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", SCOTT_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotVal DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TotVal"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupScottIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Scott County IA Cadastral (TotVal + SalePrice)";
+  try {
+    const attrs =
+      (await queryScottIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SCOTT_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SCOTT_IA_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TotVal DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SCOTT_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Scott County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PropertyAddress");
+    const situs =
+      site != null && String(site).trim()
+        ? `${String(site).replace(/\s+/g, " ").trim()}, IA`
+        : null;
+    const market = num(readAttr(attrs, "TotVal"));
+    const land = num(readAttr(attrs, "LandVal"));
+    const dwell = num(readAttr(attrs, "DwellVal"));
+    const impr = num(readAttr(attrs, "ImpVal"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SaleDate"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const ownerRaw =
+      readAttr(attrs, "DeedHold") ?? readAttr(attrs, "DeedHold2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalParts = [
+      readAttr(attrs, "LegalDesc1"),
+      readAttr(attrs, "LegalDesc2"),
+      readAttr(attrs, "LegalDesc3"),
+    ]
+      .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+      .filter((s) => s.length >= 2);
+    const legal =
+      legalParts.length > 0
+        ? legalParts.join(" ")
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "Net_AC"));
+    const use = readAttr(attrs, "PropClass");
+    const link = readAttr(attrs, "PQLink");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "scott-ia-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Scott SalePrice / SaleDate / DeedHold",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Scott",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Scott TotVal).`
+                : "Scott County assessed total — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          link != null && String(link).trim().toLowerCase().startsWith("http")
+            ? String(link).trim()
+            : "https://www.scottcountyiowa.gov/assessor",
+        imapLabel: idStr ? `Scott PIN ${idStr}` : "Scott County Assessor",
+        method:
+          "PropertyAddress then envelope/point on Scott Cadastral FeatureServer/3 (TotVal + SalePrice).",
+        disclaimer:
+          "Scott County assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Scott County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Scott County IA parcel request failed",
+    };
+  }
+}
+
+/** Story County IA parcels — AssessedTotalValue + OwnerName + Legal. */
+const STORY_IA_PARCELS_URL =
+  "https://apps.storycounty.com/arcgis/rest/services/parcels/MapServer/0/query";
+const STORY_IA_OUT_FIELDS =
+  "PARCELID,FullSitus,SitusCityName,SitusPostalCode,OwnerName,Legal,AssessedTotalValue,FullTotalValue,TaxableTotalValue,NetTaxes,FullLandValue,FullBuildingValue,FullDwellingValue,DeededBook,DeededPage,DeededDate,PropertyClass";
+
+async function queryStoryIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(STORY_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(FullSitus) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", STORY_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "AssessedTotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v =
+        num(readAttr(f.attributes, "AssessedTotalValue")) ??
+        num(readAttr(f.attributes, "FullTotalValue"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupStoryIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Story County IA parcels (AssessedTotalValue)";
+  try {
+    const attrs =
+      (await queryStoryIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        STORY_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: STORY_IA_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "AssessedTotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        STORY_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Story County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "FullSitus");
+    const city = readAttr(attrs, "SitusCityName");
+    const zip = readAttr(attrs, "SitusPostalCode");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "IA",
+      zip != null ? String(zip).replace(/\s+/g, " ").trim() : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const market =
+      num(readAttr(attrs, "FullTotalValue")) ??
+      num(readAttr(attrs, "AssessedTotalValue"));
+    const assessed = num(readAttr(attrs, "AssessedTotalValue")) ?? market;
+    const taxable = num(readAttr(attrs, "TaxableTotalValue"));
+    const tax = num(readAttr(attrs, "NetTaxes"));
+    const land = num(readAttr(attrs, "FullLandValue"));
+    const bldg =
+      (num(readAttr(attrs, "FullBuildingValue")) ?? 0) +
+      (num(readAttr(attrs, "FullDwellingValue")) ?? 0);
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const ownerRaw = readAttr(attrs, "OwnerName");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "Legal");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const book = readAttr(attrs, "DeededBook");
+    const page = readAttr(attrs, "DeededPage");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Bk ${String(book).trim()}${page != null && String(page).trim() ? ` Pg ${String(page).trim()}` : ""}`
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DeededDate"));
+    const use = readAttr(attrs, "PropertyClass");
+    const sales: ParcelTransferRow[] =
+      owner != null || deedRef != null || saleDate != null
+        ? [
+            {
+              id: "story-ia-owner",
+              dateLabel: saleDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Story OwnerName / DeededBook-Page",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Story",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+            note:
+              land != null || bldg > 0
+                ? `Land $${land?.toLocaleString() ?? "—"} · building/dwelling $${bldg.toLocaleString()} (Story AssessedTotalValue). Sale $ not on extract.`
+                : "Story County assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.storycountyiowa.gov/assessor",
+        imapLabel: idStr
+          ? `Story parcel ${idStr}`
+          : "Story County Assessor",
+        method:
+          "FullSitus then envelope/point on Story County parcels MapServer (AssessedTotalValue + NetTaxes). Sale consideration not published.",
+        disclaimer:
+          "Story County assessed values and tax nets are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Story County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Story County IA parcel request failed",
+    };
+  }
+}
+
+/** Ottawa County MI ParcelsPublic — SEVValue + OwnerName + LegalDesc. */
+const OTTAWA_MI_PARCELS_URL =
+  "https://gis.miottawa.org/arcgis/rest/services/HostedServices/ParcelsPublic/FeatureServer/0/query";
+const OTTAWA_MI_OUT_FIELDS =
+  "FinalPIN,PropertyAddress,PropertyCity,PropertyZip,OwnerName,AssessedValue,SEVValue,TaxableValue,LegalDesc,PropertyClassDescription,AddressNumber,StreetName,Acreage";
+
+async function queryOttawaMiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(OTTAWA_MI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `AddressNumber=${parts.num} AND UPPER(StreetName) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", OTTAWA_MI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "SEVValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) {
+      const loc = new URL(OTTAWA_MI_PARCELS_URL);
+      loc.searchParams.set(
+        "where",
+        `UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%'`,
+      );
+      loc.searchParams.set("outFields", OTTAWA_MI_OUT_FIELDS);
+      loc.searchParams.set("returnGeometry", "false");
+      loc.searchParams.set("resultRecordCount", "8");
+      loc.searchParams.set("orderByFields", "SEVValue DESC");
+      loc.searchParams.set("f", "json");
+      const res2 = await fetch(loc.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res2.ok) return null;
+      const json2 = (await res2.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+        error?: unknown;
+      };
+      if (json2.error) return null;
+      const feats2 = (json2.features ?? []).filter((f) => {
+        const v = num(readAttr(f.attributes, "SEVValue"));
+        return v != null && v > 0;
+      });
+      return (feats2[0] ?? json2.features?.[0])?.attributes ?? null;
+    }
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "SEVValue"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupOttawaMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Ottawa County MI ParcelsPublic (SEVValue)";
+  try {
+    const attrs =
+      (await queryOttawaMiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        OTTAWA_MI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: OTTAWA_MI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "SEVValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        OTTAWA_MI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Ottawa County MI parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "FinalPIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PropertyAddress");
+    const city = readAttr(attrs, "PropertyCity");
+    const zip = readAttr(attrs, "PropertyZip");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "MI",
+      zip != null ? String(zip).replace(/\s+/g, " ").trim() : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const sev =
+      num(readAttr(attrs, "SEVValue")) ??
+      num(readAttr(attrs, "AssessedValue"));
+    const taxable = num(readAttr(attrs, "TaxableValue"));
+    const assessedUsd = sev != null && sev > 0 ? Math.round(sev) : null;
+    const marketUsd = assessedUsd != null ? assessedUsd * 2 : null;
+    const ownerRaw = readAttr(attrs, "OwnerName");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LegalDesc");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "Acreage"));
+    const use = readAttr(attrs, "PropertyClassDescription");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "ottawa-mi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Ottawa OwnerName",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Ottawa",
+        regionCode: "MI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd:
+          taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `SEV $${assessedUsd.toLocaleString()} (educational true-cash ≈ 2× SEV). Sale $ not on extract.`
+                : "Ottawa County SEV values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.miottawa.org/Assessor/",
+        imapLabel: idStr
+          ? `Ottawa parcel ${idStr}`
+          : "Ottawa County Assessor",
+        method:
+          "AddressNumber+StreetName then envelope/point on Ottawa ParcelsPublic (SEVValue). Sale $ not on extract.",
+        disclaimer:
+          "Ottawa County SEV/taxable values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Ottawa County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Ottawa County MI parcel request failed",
+    };
+  }
+}
+
+/** Kalamazoo County MI Parcels 2025 — SAR1_MBOR (SEV) + ONERNAME1 + legaldesc. */
+const KALAMAZOO_MI_PARCELS_URL =
+  "https://services3.arcgis.com/RGltUbqpl4h9E3Qh/arcgis/rest/services/Parcels_2025/FeatureServer/11/query";
+const KALAMAZOO_MI_OUT_FIELDS =
+  "PELNUMBER,ONERNAME1,ONERNAME2,PCOMBINED,PSSNUMBER,PSSSTREET,PRESSCITY,SAR1_MBOR,TAX,legaldesc,Acres,PRTYCLSTXT,WEBLINK";
+
+async function queryKalamazooMiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(KALAMAZOO_MI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `PSSNUMBER='${parts.num}' AND UPPER(PSSSTREET) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", KALAMAZOO_MI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "SAR1_MBOR DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) {
+      const loc = new URL(KALAMAZOO_MI_PARCELS_URL);
+      loc.searchParams.set(
+        "where",
+        `UPPER(PCOMBINED) LIKE '${parts.num} %${stem}%'`,
+      );
+      loc.searchParams.set("outFields", KALAMAZOO_MI_OUT_FIELDS);
+      loc.searchParams.set("returnGeometry", "false");
+      loc.searchParams.set("resultRecordCount", "8");
+      loc.searchParams.set("orderByFields", "SAR1_MBOR DESC");
+      loc.searchParams.set("f", "json");
+      const res2 = await fetch(loc.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res2.ok) return null;
+      const json2 = (await res2.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+        error?: unknown;
+      };
+      if (json2.error) return null;
+      const feats2 = (json2.features ?? []).filter((f) => {
+        const v = num(readAttr(f.attributes, "SAR1_MBOR"));
+        return v != null && v > 0;
+      });
+      return (feats2[0] ?? json2.features?.[0])?.attributes ?? null;
+    }
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "SAR1_MBOR"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupKalamazooMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Kalamazoo County MI Parcels 2025 (SAR1_MBOR)";
+  try {
+    const attrs =
+      (await queryKalamazooMiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        KALAMAZOO_MI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: KALAMAZOO_MI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "SAR1_MBOR DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        KALAMAZOO_MI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Kalamazoo County MI parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PELNUMBER");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PCOMBINED");
+    const city = readAttr(attrs, "PRESSCITY");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "MI",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const sev = num(readAttr(attrs, "SAR1_MBOR"));
+    const taxable = num(readAttr(attrs, "TAX"));
+    const assessedUsd = sev != null && sev > 0 ? Math.round(sev) : null;
+    const marketUsd = assessedUsd != null ? assessedUsd * 2 : null;
+    const ownerRaw =
+      readAttr(attrs, "ONERNAME1") ?? readAttr(attrs, "ONERNAME2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "legaldesc");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "Acres"));
+    const use = readAttr(attrs, "PRTYCLSTXT");
+    const link = readAttr(attrs, "WEBLINK");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "kalamazoo-mi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Kalamazoo ONERNAME1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Kalamazoo",
+        regionCode: "MI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd:
+          taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `SEV/MBOR $${assessedUsd.toLocaleString()} (educational true-cash ≈ 2×). Sale $ not on extract.`
+                : "Kalamazoo County SEV values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          link != null && String(link).trim().toLowerCase().startsWith("http")
+            ? String(link).trim()
+            : "https://www.kalcounty.com/equalization/",
+        imapLabel: idStr
+          ? `Kalamazoo parcel ${idStr}`
+          : "Kalamazoo County Equalization",
+        method:
+          "PSSNUMBER+PSSSTREET then envelope/point on Kalamazoo Parcels_2025/11 (SAR1_MBOR). Sale $ not on extract.",
+        disclaimer:
+          "Kalamazoo County SEV/taxable values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Kalamazoo County Equalization.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Kalamazoo County MI parcel request failed",
+    };
+  }
+}
+
+/** Fond du Lac County WI Parcels_Hub — TOTAL_VAL + OWN_FULL + DESC_. */
+const FOND_DU_LAC_WI_PARCELS_URL =
+  "https://services3.arcgis.com/7YXkvZxnb69oxbTb/arcgis/rest/services/Parcels_Hub/FeatureServer/0/query";
+const FOND_DU_LAC_WI_OUT_FIELDS =
+  "PIN,SITE_ADDR,OWN_FULL,TOTAL_VAL,LND_VAL,IMPR_VAL,DESC_,ASSMT_YEAR,ST_NUMBER,ST_NAME,MUNI,PAR_NUM";
+
+async function queryFondDuLacWiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(FOND_DU_LAC_WI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `ST_NUMBER='${parts.num}' AND UPPER(ST_NAME) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", FOND_DU_LAC_WI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TOTAL_VAL"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupFondDuLacWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Fond du Lac County WI Parcels_Hub (TOTAL_VAL)";
+  try {
+    const attrs =
+      (await queryFondDuLacWiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        FOND_DU_LAC_WI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: FOND_DU_LAC_WI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_VAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        FOND_DU_LAC_WI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Fond du Lac County WI parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "PAR_NUM");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITE_ADDR");
+    const muni = readAttr(attrs, "MUNI");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      muni != null ? String(muni).replace(/\s+/g, " ").trim() : null,
+      "WI",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const market = num(readAttr(attrs, "TOTAL_VAL"));
+    const land = num(readAttr(attrs, "LND_VAL"));
+    const impr = num(readAttr(attrs, "IMPR_VAL"));
+    const year = num(readAttr(attrs, "ASSMT_YEAR"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const ownerRaw = readAttr(attrs, "OWN_FULL");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "DESC_");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "fdl-wi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Fond du Lac OWN_FULL",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Fond du Lac",
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Fond du Lac TOTAL_VAL). Sale $ not on extract.`
+                : "Fond du Lac County values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.fdlco.wi.gov/departments/land-information",
+        imapLabel: idStr
+          ? `Fond du Lac parcel ${idStr}`
+          : "Fond du Lac County Land Information",
+        method:
+          "ST_NUMBER+ST_NAME then envelope/point on Fond du Lac Parcels_Hub (TOTAL_VAL). Sale $ not on extract.",
+        disclaimer:
+          "Fond du Lac County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Fond du Lac County WI parcel request failed",
+    };
+  }
+}
+
+
+
 /** Whatcom County WA Public Tax Parcels — market + appraised_val_total. */
 const WHATCOM_WA_PARCELS_URL =
   "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
@@ -39578,6 +40779,22 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "IL") {
+    const peoriaIlHint =
+      county.includes("PEORIA") ||
+      addr.includes("PEORIA") ||
+      addr.includes("BARTONVILLE") ||
+      addr.includes("PEORIA HEIGHTS") ||
+      addr.includes("CHILLICOTHE") ||
+      /\b6160[0-9]\b/.test(addr) ||
+      /\b6161[0-5]\b/.test(addr) ||
+      /\b6152[5]\b/.test(addr) ||
+      (input.lng >= -89.8 &&
+        input.lng <= -89.4 &&
+        input.lat >= 40.55 &&
+        input.lat <= 40.9);
+    if (peoriaIlHint) {
+      return lookupPeoriaIl(input.lat, input.lng, input.address);
+    }
     // DuPage before Cook — Cook bbox previously swallowed Bloomingdale/Naperville.
     const dupageHint =
       county.includes("DUPAGE") ||
@@ -39696,6 +40913,41 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "IA") {
+    const scottIaHint =
+      county.includes("SCOTT") ||
+      addr.includes("DAVENPORT") ||
+      addr.includes("BETTENDORF") ||
+      addr.includes("ELDRIDGE") ||
+      addr.includes("LE CLAIRE") ||
+      addr.includes("LECLAIRE") ||
+      /\b5280[0-9]\b/.test(addr) ||
+      /\b5272[2]\b/.test(addr) ||
+      /\b5274[8]\b/.test(addr) ||
+      /\b5275[3]\b/.test(addr) ||
+      (input.lng >= -90.85 &&
+        input.lng <= -90.4 &&
+        input.lat >= 41.45 &&
+        input.lat <= 41.75);
+    if (scottIaHint) {
+      return lookupScottIa(input.lat, input.lng, input.address);
+    }
+    const storyIaHint =
+      county.includes("STORY") ||
+      addr.includes("AMES") ||
+      (addr.includes("NEVADA") && addr.includes("IA")) ||
+      addr.includes("STORY CITY") ||
+      addr.includes("HUXLEY") ||
+      /\b5001[0-4]\b/.test(addr) ||
+      /\b5020[1]\b/.test(addr) ||
+      /\b5020[8]\b/.test(addr) ||
+      /\b5023[6]\b/.test(addr) ||
+      (input.lng >= -93.8 &&
+        input.lng <= -93.35 &&
+        input.lat >= 41.9 &&
+        input.lat <= 42.2);
+    if (storyIaHint) {
+      return lookupStoryIa(input.lat, input.lng, input.address);
+    }
     const linnIaHint =
       county.includes("LINN") ||
       addr.includes("CEDAR RAPIDS") ||
@@ -42837,6 +44089,50 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMaricopa(input.lat, input.lng, input.address);
   }
 
+  // Ottawa (Holland / Zeeland / Hudsonville) before Kent/Grand Rapids.
+  const ottawaMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("OTTAWA") ||
+      addr.includes("HOLLAND") ||
+      addr.includes("ZEELAND") ||
+      addr.includes("HUDSONVILLE") ||
+      addr.includes("JENISON") ||
+      addr.includes("ALLENDALE") ||
+      /\b4942[34]\b/.test(addr) ||
+      /\b4946[4]\b/.test(addr) ||
+      /\b4942[6]\b/.test(addr) ||
+      /\b4941[7]\b/.test(addr) ||
+      /\b4942[8]\b/.test(addr) ||
+      (input.lng >= -86.25 &&
+        input.lng <= -85.75 &&
+        input.lat >= 42.75 &&
+        input.lat <= 43.15 &&
+        !addr.includes("GRAND RAPIDS")));
+  if (ottawaMiHint) {
+    return lookupOttawaMi(input.lat, input.lng, input.address);
+  }
+
+  // Kalamazoo before Kent/Wayne.
+  const kalamazooMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("KALAMAZOO") ||
+      addr.includes("KALAMAZOO") ||
+      (addr.includes("PORTAGE") && addr.includes("MI")) ||
+      addr.includes("OSHTAMO") ||
+      addr.includes("COMSTOCK") ||
+      addr.includes("PLAINWELL") ||
+      /\b4900[0-9]\b/.test(addr) ||
+      /\b4901[0-9]\b/.test(addr) ||
+      /\b4902[4]\b/.test(addr) ||
+      /\b4908[0]\b/.test(addr) ||
+      (input.lng >= -85.8 &&
+        input.lng <= -85.35 &&
+        input.lat >= 42.1 &&
+        input.lat <= 42.45));
+  if (kalamazooMiHint) {
+    return lookupKalamazooMi(input.lat, input.lng, input.address);
+  }
+
   // Kent (Grand Rapids) before Wayne/Detroit — west Michigan.
   const kentMiHint =
     input.regionCode === "MI" &&
@@ -44240,6 +45536,22 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   // Rock (Janesville / Beloit) before Dane — south of Madison bbox.
+  const fondDuLacWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("FOND DU LAC") ||
+      addr.includes("FOND DU LAC") ||
+      addr.includes("NORTH FOND DU LAC") ||
+      (addr.includes("RIPON") && addr.includes("WI")) ||
+      /\b5493[5-7]\b/.test(addr) ||
+      /\b5497[1]\b/.test(addr) ||
+      (input.lng >= -88.65 &&
+        input.lng <= -88.25 &&
+        input.lat >= 43.65 &&
+        input.lat <= 43.95));
+  if (fondDuLacWiHint) {
+    return lookupFondDuLacWi(input.lat, input.lng, input.address);
+  }
+
   const sheboyganWiHint =
     input.regionCode === "WI" &&
     (county.includes("SHEBOYGAN") ||

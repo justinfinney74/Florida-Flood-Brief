@@ -3637,3 +3637,25 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer envelope + attribute over point on large shared layers; Sarpy routes before Douglas; Sheboygan/Racine before Milwaukee metro cluster; Genesee before Wayne; St. Louis County before Jackson MO catch-all.
+
+## 2026-12-11 — Plains/metro deepen II: Peoria IL, Scott/Story IA, Ottawa/Kalamazoo MI, Fond du Lac WI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPeoriaIl` total_assessed_value; `lookupScottIa` TotVal+SalePrice; `lookupStoryIa` AssessedTotalValue; `lookupOttawaMi` SEVValue (+2×); `lookupKalamazooMi` SAR1_MBOR (+2×); `lookupFondDuLacWi` TOTAL_VAL; routing before DuPage/Polk/Kent/Milwaukee |
+
+### Data-sourcing methods
+- Peoria IL Tax_Parcels FeatureServer/5 — HOUSE_+STREET then envelope; total_assessed_value + land/improvements + owner_name + LEGAL (sale $ not on extract).
+- Scott IA Cadastral FeatureServer/3 — PropertyAddress then envelope; TotVal + SalePrice/SaleDate + DeedHold + LegalDesc* (sale consideration published).
+- Story IA parcels MapServer — FullSitus then envelope; AssessedTotalValue/FullTotalValue + NetTaxes + OwnerName + Legal + DeededBook/Page/Date (sale $ not published).
+- Ottawa MI ParcelsPublic FeatureServer — AddressNumber+StreetName then envelope; SEVValue/AssessedValue + OwnerName + LegalDesc (educational true-cash ≈ 2× SEV).
+- Kalamazoo MI Parcels_2025 FeatureServer/11 — PSSNUMBER+PSSSTREET then envelope; SAR1_MBOR + TAX + ONERNAME1 + legaldesc (educational true-cash ≈ 2×).
+- Fond du Lac WI Parcels_Hub FeatureServer — ST_NUMBER+ST_NAME then envelope; TOTAL_VAL + OWN_FULL + DESC_ (sale $ not on extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Scott IA is a sale-history deepen for Quad Cities.
