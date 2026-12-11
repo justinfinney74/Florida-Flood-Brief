@@ -3299,3 +3299,18 @@ No formula change.
 ### Data-sourcing methods
 - Guilford: `https://gcgis.guilfordcountync.gov/arcgis/rest/services/GISDV/Parcels/FeatureServer/0` — LOCATION_ADDR, Owner, PROPERTY_DESCR, Total_Assessed/Land/Building, DEED_DATE/Deed (sale $ not published; Owner_History is attachment URL).
 - San Diego: `https://gis-public.sandiegocounty.gov/arcgis/rest/services/PDS/PDS_Layers/MapServer/0` — SITUS_ADDRESS+STREET, ASR_LAND/IMPR/TOTAL, OWN_NAME1–3, LEGLDESC, DOCDATE/DOCNMBR (sale consideration not published).
+
+## 2026-12-11 — Baker CAMA + Seminole Health parcels + FL routing
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Baker CAMA adapter (`gis14.cama.io` BakerCounty_Basemap); Seminole via Florida Health EHWATER MapServer/58 (FDOR schema CO_NO=69); `queryFdorCadastralByAddress` drops UPPER and skips N/S/E/W stem tokens; Monroe before Broward + Seminole before Orange routing fixes; `FDOR_STATEWIDE_CADASTRAL_URL` kept as Baker fallback |
+
+### Data-sourcing methods
+- Baker: `https://gis14.cama.io/arcgis/rest/services/Baker/BakerCounty_Basemap/MapServer/0` — owner_addr LIKE, else 4326 envelope; tax_val/tax/price/dos; FDOR CO_NO=12 fallback.
+- Seminole: `https://maps.floridahealth.gov/server/rest/services/EHWATER/Parcels/MapServer/58` — county extract with OWN_NAME/JV/SALE/S_LEGAL; statewide FDOR CO_NO=69 attribute scans timed out for Sanford samples.
+- Routing: Seminole ZIPs/cities before Orange `327xx`; Monroe Keys before Broward `330xx`.
+
+### Design note
+- Large shared FL layers fail on point queries / UPPER scans; county extracts + envelopes work. Street stem must not be a lone cardinal direction.

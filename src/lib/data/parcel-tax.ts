@@ -12605,6 +12605,9 @@ const FL_PARCELS_URL =
 /** FL_Parcels schema uses PARCEL_ID (not PARCELNO) — requesting PARCELNO 400s the query. */
 const FL_PARCELS_OUT_FIELDS =
   "PARCEL_ID,CO_NO,CountyName,OWN_NAME,PHY_ADDR1,PHY_CITY,PHY_ZIPCD,S_LEGAL,LND_VAL,JV,AV_SD,TV_SD,SALE_PRC1,SALE_YR1,SALE_MO1,OR_BOOK1,OR_PAGE1,SALE_PRC2,SALE_YR2,SALE_MO2,OR_BOOK2,OR_PAGE2,ACT_YR_BLT,TOT_LVG_AR,DOR_UC";
+/** FDOR Florida Statewide Cadastral (AGO) — CO_NO + PHY_ADDR1 attribute queries; 4326 point/envelope often SRID-rejects. */
+const FDOR_STATEWIDE_CADASTRAL_URL =
+  "https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0/query";
 
 function fdorOutFieldsForUrl(queryUrl: string): string {
   return queryUrl.includes("/FL_Parcels/")
@@ -12686,7 +12689,13 @@ async function queryFdorCadastralByAddress(
       : coNo != null
         ? `CO_NO=${coNo} AND `
         : "";
-  const where = `${filterClause}UPPER(PHY_ADDR1) LIKE '${parts.num} %${stem}%'`;
+  // Skip leading N/S/E/W so "1101 E 1ST ST" stems on 1ST, not E (LIKE '%E%' 400s / mismatches).
+  const tokens = parts.name.split(/\s+/).filter(Boolean);
+  const streetStem = (
+    tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? stem
+  ).replace(/'/g, "''");
+  // Prefer non-UPPER LIKE — UPPER(PHY_ADDR1) forces full scans / timeouts on statewide layers.
+  const where = `${filterClause}PHY_ADDR1 LIKE '${parts.num} %${streetStem}%'`;
   const url = new URL(queryUrl);
   url.searchParams.set("where", where);
   url.searchParams.set(
@@ -12697,17 +12706,17 @@ async function queryFdorCadastralByAddress(
   url.searchParams.set("resultRecordCount", "8");
   url.searchParams.set("orderByFields", "JV DESC");
   url.searchParams.set("f", "json");
-  const timeoutMs = opts?.timeoutMs;
+  const timeoutMs = opts?.timeoutMs ?? 25_000;
   const res = await fetch(url.toString(), {
     next: { revalidate: 86400 },
-    ...(timeoutMs != null
-      ? { signal: AbortSignal.timeout(timeoutMs) }
-      : {}),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) return null;
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
   };
+  if (json.error) return null;
   return json.features?.[0]?.attributes ?? null;
 }
 
@@ -12736,7 +12745,7 @@ async function lookupFdorCadastralCounty(input: {
         input.queryUrl,
         input.lat,
         input.lng,
-      );
+      ).catch(() => null);
     const attrs = input.preferPoint
       ? (await byPoint()) || (await byAddress())
       : (await byAddress()) || (await byPoint());
@@ -16357,23 +16366,29 @@ async function lookupElPasoTx(
 
 
 
+/** Seminole FDOR-schema parcels republished by Florida Health EHWATER (county MapServer/58). */
+const SEMINOLE_FL_HEALTH_PARCELS_URL =
+  "https://maps.floridahealth.gov/server/rest/services/EHWATER/Parcels/MapServer/58/query";
+
 async function lookupSeminoleFl(
   lat: number,
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  // FL_Parcels attribute filters often time out; prefer point then short address try.
+  // Casselberry Service_Area_Parcels are polygons-only. Statewide FDOR/FL_Parcels
+  // attribute scans for CO_NO=69 often time out; this county extract answers
+  // PHY_ADDR1 + JV/SALE fast and accepts 4326 envelopes.
   return lookupFdorCadastralCounty({
     lat,
     lng,
     address,
     county: "Seminole",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Seminole",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Seminole County via FL_Parcels public extract (point-first)",
+    queryUrl: SEMINOLE_FL_HEALTH_PARCELS_URL,
+    coNo: 69,
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Seminole County parcels (Florida Health EHWATER MapServer/58)",
     imapUrl: "https://www.scpafl.org/",
     imapLabel: "Seminole County Property Appraiser",
   });
@@ -16942,25 +16957,222 @@ async function lookupLevyFl(
 }
 
 
+/** Baker County CAMA basemap parcels — owner_addr street match + envelope (point-first FL_Parcels timed out). */
+const BAKER_CAMA_PARCELS_URL =
+  "https://gis14.cama.io/arcgis/rest/services/Baker/BakerCounty_Basemap/MapServer/0/query";
+const BAKER_CAMA_OUT_FIELDS =
+  "PIN,parcel_id,dsp_strap,owner_name,owner_addr,use_dscr,tax_val,tax,price,dos,bld_heat_area,cap_val,adj_cap_val";
+
+async function queryBakerCamaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `owner_addr LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(BAKER_CAMA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BAKER_CAMA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "tax_val DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryBakerCamaEnvelope(
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  const pad = 0.0012;
+  const url = new URL(BAKER_CAMA_PARCELS_URL);
+  url.searchParams.set(
+    "geometry",
+    JSON.stringify({
+      xmin: lng - pad,
+      ymin: lat - pad,
+      xmax: lng + pad,
+      ymax: lat + pad,
+      spatialReference: { wkid: 4326 },
+    }),
+  );
+  url.searchParams.set("geometryType", "esriGeometryEnvelope");
+  url.searchParams.set("inSR", "4326");
+  url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+  url.searchParams.set("outFields", BAKER_CAMA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "tax_val DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function lookupBakerFl(
   lat: number,
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
-    lat,
-    lng,
-    address,
-    county: "Baker",
-    queryUrl: FL_PARCELS_URL,
-    coNo: null,
-    countyName: "Baker",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Baker County via FL_Parcels public extract (point-first)",
-    imapUrl: "https://www.bakerpa.com/",
-    imapLabel: "Baker County Property Appraiser",
-  });
+  const source = "Baker County CAMA parcels (gis14.cama.io BakerCounty_Basemap)";
+  try {
+    const attrs =
+      (await queryBakerCamaByAddress(address)) ||
+      (await queryBakerCamaEnvelope(lat, lng));
+    if (!attrs) {
+      // Fallback: FDOR statewide cadastral CO_NO=12 attribute search (no 4326 spatial).
+      return lookupFdorCadastralCounty({
+        lat,
+        lng,
+        address,
+        county: "Baker",
+        queryUrl: FDOR_STATEWIDE_CADASTRAL_URL,
+        coNo: 12,
+        countyName: null,
+        preferPoint: false,
+        addressTimeoutMs: 35_000,
+        source: "Baker County via FDOR Florida Statewide Cadastral (CO_NO=12)",
+        imapUrl: "https://www.bakerpa.com/",
+        imapLabel: "Baker County Property Appraiser",
+      });
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "dsp_strap");
+    const parcelId = pin != null ? String(pin).trim() : null;
+    const owner = pickOwnerName(attrs);
+    const taxVal = num(readAttr(attrs, "tax_val"));
+    const taxAmt = num(readAttr(attrs, "tax"));
+    const salePrice = num(readAttr(attrs, "price"));
+    const saleDateRaw = readAttr(attrs, "dos");
+    const saleDate =
+      saleDateRaw != null ? String(saleDateRaw).trim().slice(0, 10) || null : null;
+    const use = readAttr(attrs, "use_dscr");
+    const living = num(readAttr(attrs, "bld_heat_area"));
+    const ownerAddr = readAttr(attrs, "owner_addr");
+    const sales: ParcelTransferRow[] =
+      (salePrice != null && salePrice > 0) || saleDate
+        ? [
+            {
+              id: "baker-cama-sale",
+              dateLabel: saleDate,
+              amountUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Baker CAMA price / dos",
+            },
+          ]
+        : [];
+    let flSales: ParcelTransferRow[] = [];
+    const flSalesAttrs = await queryFlParcelsSalesByCounty(
+      "Baker",
+      address,
+      lat,
+      lng,
+    );
+    if (flSalesAttrs) {
+      flSales = fdorSaleSlots(
+        flSalesAttrs,
+        "Baker FL_Parcels SALE_PRC1/2 / OR_BOOK",
+      );
+    }
+    const prior = sales.length ? sales : flSales;
+    const last = prior[0] ?? null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Baker",
+        regionCode: "FL",
+        parcelId,
+        situsAddress:
+          ownerAddr != null ? String(ownerAddr).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: taxVal != null && taxVal > 0 ? taxVal : null,
+        taxableUsd: taxVal != null && taxVal > 0 ? taxVal : null,
+        marketOrJustUsd: taxVal != null && taxVal > 0 ? taxVal : null,
+        taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: taxVal != null && taxVal > 0 ? taxVal : null,
+            taxableUsd: taxVal != null && taxVal > 0 ? taxVal : null,
+            marketOrJustUsd: taxVal != null && taxVal > 0 ? taxVal : null,
+            taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+            note: "Baker CAMA tax_val / tax — educational public roll, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: living != null && living > 0 ? living : null,
+        lastSalePriceUsd: last?.amountUsd ?? null,
+        lastSaleDate: last?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.bakerpa.com/",
+        imapLabel: parcelId
+          ? `Baker Property Appraiser (${parcelId})`
+          : "Baker County Property Appraiser",
+        method:
+          "owner_addr then small envelope on BakerCounty_Basemap MapServer/0 (tax_val, tax, price/dos); FL_Parcels sale merge when CAMA sale empty.",
+        disclaimer:
+          "Baker CAMA values and recorded sales are educational public records — not a tax bill or listing price. Confirm on Baker PA.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: prior.length
+          ? prior
+          : owner
+            ? [
+                {
+                  id: "baker-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Baker CAMA owner_name",
+                },
+              ]
+            : [],
+        priorSaleHistory: prior,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Baker parcel request failed",
+    };
+  }
 }
 
 
@@ -32152,6 +32364,28 @@ async function lookupParcelTaxAdapters(input: {
     return lookupPalmBeach(input.lat, input.lng, input.address);
   }
 
+  // Monroe Keys before Broward — 3304x Key West was swallowed by broad 330xx Broward ZIP match.
+  const monroeBeforeBrowardHint =
+    input.regionCode === "FL" &&
+    (county.includes("MONROE") ||
+      county.includes("KEY WEST") ||
+      addr.includes("KEY WEST") ||
+      addr.includes("MARATHON") ||
+      addr.includes("KEY LARGO") ||
+      addr.includes("ISLAMORADA") ||
+      addr.includes("BIG PINE") ||
+      /\b3304[0-9]\b/.test(addr) ||
+      /\b3303[67]\b/.test(addr) ||
+      /\b3305[0-2]\b/.test(addr) ||
+      /\b33070\b/.test(addr) ||
+      (input.lng >= -82.0 &&
+        input.lng <= -80.2 &&
+        input.lat >= 24.4 &&
+        input.lat <= 25.4));
+  if (monroeBeforeBrowardHint) {
+    return lookupMonroeFl(input.lat, input.lng, input.address);
+  }
+
   const browardHint =
     input.regionCode === "FL" &&
     (county.includes("BROWARD") ||
@@ -32164,7 +32398,7 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("DAVIE") ||
       addr.includes("PLANTATION") ||
       /\b333[0-9]{2}\b/.test(addr) ||
-      /\b330[0-9]{2}\b/.test(addr) ||
+      /\b330(04|09|19|2[0-9]|6[0-9]|7[0-7])\b/.test(addr) ||
       // Broward County approx bbox
       (input.lng >= -80.45 &&
         input.lng <= -80.05 &&
@@ -32877,6 +33111,25 @@ async function lookupParcelTaxAdapters(input: {
     return lookupVtParcels(input.lat, input.lng, input.address);
   }
 
+  // Seminole before Orange — 327xx ZIPs overlap (Sanford 32771 is Seminole, not Orlando).
+  const seminoleBeforeOrangeHint =
+    input.regionCode === "FL" &&
+    (county.includes("SEMINOLE") ||
+      addr.includes("SANFORD") ||
+      addr.includes("LAKE MARY") ||
+      addr.includes("ALTAMONTE SPRINGS") ||
+      addr.includes("CASSELBERRY") ||
+      addr.includes("WINTER SPRINGS") ||
+      addr.includes("OVIEDO") ||
+      /\b327(01|07|08|14|15|16|18|30|32|33|46|50|65|71|73|79|95)\b/.test(addr) ||
+      (input.lng >= -81.5 &&
+        input.lng <= -81.05 &&
+        input.lat >= 28.6 &&
+        input.lat <= 28.9));
+  if (seminoleBeforeOrangeHint) {
+    return lookupSeminoleFl(input.lat, input.lng, input.address);
+  }
+
   const orangeFlHint =
     input.regionCode === "FL" &&
     (county.includes("ORANGE") ||
@@ -32886,7 +33139,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("OCOEE") ||
       addr.includes("WINTER GARDEN") ||
       /\b328[0-9]{2}\b/.test(addr) ||
-      /\b327[0-9]{2}\b/.test(addr) ||
+      // Orange-only 327xx band (exclude Seminole ZIPs handled above)
+      /\b327(03|12|51|57|68|89|9[0-8])\b/.test(addr) ||
       // Orange County FL / Orlando metro approx
       (input.lng >= -81.65 &&
         input.lng <= -81.15 &&
