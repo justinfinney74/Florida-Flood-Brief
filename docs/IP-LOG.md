@@ -3612,3 +3612,22 @@ Anderson SC PropertyViewer_2026 HTTP 500; Sacramento parcels no assessed value; 
 
 ### Still blocked
 Anderson SC PropertyViewer HTTP 500; Sacramento no assessed value; Riverside 403/city CREST clips; Knox queryable:false; Delco 319 subset-only; Richland no public value FS located this pass.
+
+## 2026-12-11 — Rowan / Iredell / Union NC tax layers
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRowanNc` on `Public/RowanTaxParcels` (TOT_VAL/owner/sale) |
+| `src/lib/data/parcel-tax.ts` | `lookupIredellNc` on `Data/TaxSQL_Parcels` (Total_Value; point-first) |
+| `src/lib/data/parcel-tax.ts` | `lookupUnionNc` on `Property_Tax_Live` Parcels + Assessed_Value AV join |
+
+### Data-sourcing methods
+- **Rowan:** Address on PROP_ADDRESS; TOT_VAL/LANDFMV/IMP_FMV; SALE_AMT/DATESOLD/DEED*.
+- **Iredell:** Point-first (STREET filters unreliable); HouseNumber fallback with client-side street stem match.
+- **Union:** Address on Parcels.Address → parcel_number join to Assessed_Value `assess_category='AV'` (atlas host). Owner/sale not on public value layer.
+
+### Samples
+- Rowan: `100 N MAIN ST` → TOT_VAL 76218 / sale 70000.
+- Iredell: Statesville point → Total_Value 1467970 / owner HOLLAND PROPERTIES.
+- Union: Monroe point parcel `09232262` → market_total 1459300 / Address 150 WINCHESTER AVE.

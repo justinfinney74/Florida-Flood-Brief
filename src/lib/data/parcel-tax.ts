@@ -4767,6 +4767,599 @@ async function lookupGastonNc(
   }
 }
 
+/** Rowan County NC — Public/RowanTaxParcels (TOT_VAL + owner/sale). */
+const ROWAN_NC_PARCELS_URL =
+  "https://gis.rowancountync.gov/arcgis/rest/services/Public/RowanTaxParcels/MapServer/0/query";
+const ROWAN_NC_OUT_FIELDS =
+  "PIN,PARCEL_ID,PROP_ADDRESS,PHYSADDR,OWNNAME,OWN2,TOT_VAL,LANDFMV,IMP_FMV,SALE_AMT,DATESOLD,DEEDBOOK,DEEDPAGE,LEG_DESC,CALCACRE,DEEDACRE,TAX_YEAR,ST_NAME,ST_TYPE";
+
+async function queryRowanNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PROP_ADDRESS) LIKE '${parts.num} %${stem}%' OR UPPER(PHYSADDR) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(ROWAN_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ROWAN_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOT_VAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRowanNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Rowan County NC Tax Parcels (Public/RowanTaxParcels/0)";
+  try {
+    const attrs =
+      (await queryRowanNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ROWAN_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Rowan County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "PARCEL_ID");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LANDFMV"));
+    const bldg = num(readAttr(attrs, "IMP_FMV"));
+    const tot = num(readAttr(attrs, "TOT_VAL"));
+    const landBldg =
+      (land ?? 0) + (bldg ?? 0) > 0 ? (land ?? 0) + (bldg ?? 0) : null;
+    const market =
+      tot != null && tot > 0 ? tot : landBldg != null && landBldg > 0 ? landBldg : null;
+    const ownerRaw = readAttr(attrs, "OWNNAME");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw =
+      readAttr(attrs, "PROP_ADDRESS") ?? readAttr(attrs, "PHYSADDR");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SALE_AMT"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = tnCountyParcelMapDate(readAttr(attrs, "DATESOLD"));
+    const book = readAttr(attrs, "DEEDBOOK");
+    const page = readAttr(attrs, "DEEDPAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LEG_DESC") != null
+        ? String(readAttr(attrs, "LEG_DESC")).trim()
+        : null);
+    const acres =
+      num(readAttr(attrs, "CALCACRE")) ?? num(readAttr(attrs, "DEEDACRE"));
+    const valYear = num(readAttr(attrs, "TAX_YEAR"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "rowan-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Rowan SALE_AMT / DATESOLD",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Rowan",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          valYear != null && valYear > 1990 ? Math.round(valYear) : null,
+        history: [
+          {
+            year:
+              valYear != null && valYear > 1990 ? Math.round(valYear) : null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} · TOT_VAL $${market?.toLocaleString() ?? "—"} (Rowan).`
+                : "Rowan TOT_VAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.rowancountync.gov/273/Tax-Administrator",
+        imapLabel: parcelId
+          ? `Rowan Tax ${parcelId}`
+          : "Rowan County Tax",
+        method:
+          "ADDRESS then point on Public/RowanTaxParcels — TOT_VAL + owner/sale.",
+        disclaimer:
+          "Rowan assessed/market values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Rowan NC parcel request failed",
+    };
+  }
+}
+
+/** Iredell County NC — Data/TaxSQL_Parcels (Total_Value + owner/sale; point-first). */
+const IREDELL_NC_PARCELS_URL =
+  "https://maps.iredellcountync.gov/server/rest/services/Data/TaxSQL_Parcels/FeatureServer/0/query";
+
+async function lookupIredellNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Iredell County NC TaxSQL_Parcels (Data/TaxSQL_Parcels/0)";
+  try {
+    // Street attribute filters are unreliable on this host; HouseNumber works.
+    // Prefer point, then fall back to HouseNumber-only address filter.
+    let attrs = await queryArcGisPoint<Record<string, unknown>>(
+      IREDELL_NC_PARCELS_URL,
+      lat,
+      lng,
+    );
+    if (!attrs) {
+      const parts = parseStreetParts(address);
+      if (parts) {
+        const url = new URL(IREDELL_NC_PARCELS_URL);
+        url.searchParams.set("where", `HouseNumber='${parts.num}'`);
+        url.searchParams.set(
+          "outFields",
+          "PIN,HouseNumber,SDIR,STREET,STYPE,ST_SUFFIX,Jan1Own1,Name,Total_Value,Land_Value,Bldg_Value,Sales_Price,Sale_Date,DWBook,DWPage,Actual_Heated_Area,TaxAcres,Description,Tax_Year,AYB",
+        );
+        url.searchParams.set("returnGeometry", "false");
+        url.searchParams.set("resultRecordCount", "12");
+        url.searchParams.set("orderByFields", "Total_Value DESC");
+        url.searchParams.set("f", "json");
+        try {
+          const res = await fetch(url.toString(), {
+            headers: { Accept: "application/json" },
+            signal: AbortSignal.timeout(12_000),
+          });
+          if (res.ok) {
+            const json = (await res.json()) as {
+              features?: Array<{ attributes?: Record<string, unknown> }>;
+              error?: unknown;
+            };
+            if (!json.error) {
+              const stem = parts.name.split(" ")[0].toUpperCase();
+              const feats = json.features ?? [];
+              const match =
+                feats.find((f) => {
+                  const st = String(
+                    readAttr(f.attributes ?? {}, "STREET") ?? "",
+                  ).toUpperCase();
+                  return st.includes(stem);
+                }) ?? feats[0];
+              attrs = match?.attributes ?? null;
+            }
+          }
+        } catch {
+          /* fall through */
+        }
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Iredell County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null
+        ? String(parcelIdRaw).replace(/\.0+$/, "").trim()
+        : null;
+    const market = num(readAttr(attrs, "Total_Value"));
+    const land = num(readAttr(attrs, "Land_Value"));
+    const bldg = num(readAttr(attrs, "Bldg_Value"));
+    const ownerRaw =
+      readAttr(attrs, "Jan1Own1") ?? readAttr(attrs, "Name");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situs = [
+      readAttr(attrs, "HouseNumber"),
+      readAttr(attrs, "SDIR"),
+      readAttr(attrs, "STREET"),
+      readAttr(attrs, "STYPE"),
+      readAttr(attrs, "ST_SUFFIX"),
+    ]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean)
+      .join(" ");
+    const sale = num(readAttr(attrs, "Sales_Price"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "Sale_Date");
+    let saleDate: string | null = null;
+    if (saleDateRaw != null) {
+      const s = String(saleDateRaw).trim();
+      const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      saleDate = m
+        ? `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`
+        : tnCountyParcelMapDate(saleDateRaw);
+    }
+    const book = readAttr(attrs, "DWBook");
+    const page = readAttr(attrs, "DWPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "Description") != null
+        ? String(readAttr(attrs, "Description")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "TaxAcres"));
+    const living = num(readAttr(attrs, "Actual_Heated_Area"));
+    const yearBuilt = num(readAttr(attrs, "AYB"));
+    const valYear = num(readAttr(attrs, "Tax_Year"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "iredell-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Iredell Sales_Price / Sale_Date",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Iredell",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          valYear != null && valYear > 1990 ? Math.round(valYear) : null,
+        history: [
+          {
+            year:
+              valYear != null && valYear > 1990 ? Math.round(valYear) : null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · Total_Value $${market?.toLocaleString() ?? "—"} (Iredell).`
+                : "Iredell Total_Value — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 && yearBuilt < 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.iredellcountync.gov/218/Tax-Administration",
+        imapLabel: parcelId
+          ? `Iredell Tax ${parcelId}`
+          : "Iredell County Tax",
+        method:
+          "Point (then HouseNumber filter) on TaxSQL_Parcels — Total_Value + owner/sale.",
+        disclaimer:
+          "Iredell tax values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Iredell NC parcel request failed",
+    };
+  }
+}
+
+/** Union County NC — Property_Tax_Live Parcels + Assessed_Value (market_total). */
+const UNION_NC_PARCELS_URL =
+  "https://atlas.unioncountync.gov/server/rest/services/Property_Tax_Live/Parcels/MapServer/0/query";
+const UNION_NC_VALUES_URL =
+  "https://atlas.unioncountync.gov/server/rest/services/Property_Tax_Live/Assessed_Value/MapServer/2/query";
+
+async function queryUnionNcValuesByParcel(
+  parcelNumber: string,
+): Promise<Record<string, unknown> | null> {
+  const pn = parcelNumber.replace(/'/g, "''").trim();
+  if (!pn) return null;
+  const url = new URL(UNION_NC_VALUES_URL);
+  url.searchParams.set(
+    "where",
+    `parcel_number='${pn}' AND assess_category='AV'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "parcel_number,parcel_year,market_building,market_land,market_total,assess_category",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryUnionNcByAddress(
+  address: string,
+): Promise<{
+  parcel?: Record<string, unknown>;
+  values?: Record<string, unknown> | null;
+} | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(Address) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(UNION_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set(
+    "outFields",
+    "parcel_number,parcel_year,Address,land_use,use_code_group",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const parcel = json.features?.[0]?.attributes;
+    if (!parcel) return null;
+    const pn = readAttr(parcel, "parcel_number");
+    const values =
+      pn != null ? await queryUnionNcValuesByParcel(String(pn)) : null;
+    return { parcel, values };
+  } catch {
+    return null;
+  }
+}
+
+async function lookupUnionNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Union County NC Property_Tax_Live (Parcels + Assessed_Value)";
+  try {
+    const byAddr = await queryUnionNcByAddress(address);
+    let parcel = byAddr?.parcel ?? null;
+    let values = byAddr?.values ?? null;
+    if (!values) {
+      values = await queryArcGisPoint<Record<string, unknown>>(
+        UNION_NC_VALUES_URL,
+        lat,
+        lng,
+      );
+      if (values && !parcel) {
+        const pn = readAttr(values, "parcel_number");
+        if (pn != null) {
+          const url = new URL(UNION_NC_PARCELS_URL);
+          url.searchParams.set(
+            "where",
+            `parcel_number='${String(pn).replace(/'/g, "''")}'`,
+          );
+          url.searchParams.set(
+            "outFields",
+            "parcel_number,parcel_year,Address,land_use,use_code_group",
+          );
+          url.searchParams.set("returnGeometry", "false");
+          url.searchParams.set("f", "json");
+          try {
+            const res = await fetch(url.toString(), {
+              headers: { Accept: "application/json" },
+              signal: AbortSignal.timeout(12_000),
+            });
+            if (res.ok) {
+              const json = (await res.json()) as {
+                features?: Array<{ attributes?: Record<string, unknown> }>;
+              };
+              parcel = json.features?.[0]?.attributes ?? null;
+            }
+          } catch {
+            /* optional situs */
+          }
+          if (
+            values &&
+            String(readAttr(values, "assess_category") ?? "") !== "AV"
+          ) {
+            const refreshed = await queryUnionNcValuesByParcel(String(pn));
+            if (refreshed) values = refreshed;
+          }
+        }
+      }
+    }
+    if (!values && !parcel) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Union County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(values ?? {}, "parcel_number") ??
+      readAttr(parcel ?? {}, "parcel_number");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(values ?? {}, "market_total"));
+    const land = num(readAttr(values ?? {}, "market_land"));
+    const bldg = num(readAttr(values ?? {}, "market_building"));
+    const situsRaw = readAttr(parcel ?? {}, "Address");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const landUse =
+      readAttr(parcel ?? {}, "use_code_group") ??
+      readAttr(parcel ?? {}, "land_use");
+    const valYear = num(readAttr(values ?? {}, "parcel_year"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Union",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          valYear != null && valYear > 1990 ? Math.round(valYear) : null,
+        history: [
+          {
+            year:
+              valYear != null && valYear > 1990 ? Math.round(valYear) : null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · market_total $${market?.toLocaleString() ?? "—"} (Union AV).`
+                : "Union market_total — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.unioncountync.gov/government/departments-a-d/county-assessor",
+        imapLabel: parcelId
+          ? `Union Tax ${parcelId}`
+          : "Union County Tax",
+        method:
+          "ADDRESS on Property_Tax_Live/Parcels then Assessed_Value AV join (point fallback) — market_total.",
+        disclaimer:
+          "Union market values are educational public records — not a listing price or insurance quote. Owner/sale fields are not on the public Assessed_Value layer.",
+        ownerName: null,
+        legalDescription: null,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Union NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -45428,6 +46021,77 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.45));
   if (gastonNcHint) {
     return lookupGastonNc(input.lat, input.lng, input.address);
+  }
+
+  const rowanNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ROWAN") ||
+      addr.includes("SALISBURY") ||
+      addr.includes("SPENCER") ||
+      addr.includes("EAST SPENCER") ||
+      addr.includes("CHINA GROVE") ||
+      addr.includes("LANDIS") ||
+      addr.includes("ROCKWELL") ||
+      addr.includes("FAITH NC") ||
+      /\b2814[4-7]\b/.test(addr) ||
+      /\b2802[3]\b/.test(addr) ||
+      /\b2803[9]\b/.test(addr) ||
+      /\b2807[2]\b/.test(addr) ||
+      /\b2808[8]\b/.test(addr) ||
+      /\b2813[8]\b/.test(addr) ||
+      /\b2815[9]\b/.test(addr) ||
+      (input.lng >= -80.75 &&
+        input.lng <= -80.3 &&
+        input.lat >= 35.45 &&
+        input.lat <= 35.85));
+  if (rowanNcHint) {
+    return lookupRowanNc(input.lat, input.lng, input.address);
+  }
+
+  const iredellNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("IREDELL") ||
+      addr.includes("STATESVILLE") ||
+      addr.includes("MOORESVILLE") ||
+      addr.includes("TROUTMAN") ||
+      addr.includes("HARMONY NC") ||
+      /\b2862[5-7]\b/.test(addr) ||
+      /\b2867[7]\b/.test(addr) ||
+      /\b2811[5-7]\b/.test(addr) ||
+      /\b2701[3]\b/.test(addr) ||
+      /\b2816[6]\b/.test(addr) ||
+      (input.lng >= -81.15 &&
+        input.lng <= -80.65 &&
+        input.lat >= 35.5 &&
+        input.lat <= 36.05));
+  if (iredellNcHint) {
+    return lookupIredellNc(input.lat, input.lng, input.address);
+  }
+
+  const unionNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("UNION") ||
+      addr.includes("MONROE") ||
+      addr.includes("WAXHAW") ||
+      addr.includes("INDIAN TRAIL") ||
+      addr.includes("MATTHEWS") ||
+      addr.includes("STALLINGS") ||
+      addr.includes("WEDDINGTON") ||
+      addr.includes("MARVIN") ||
+      addr.includes("MINERAL SPRINGS") ||
+      addr.includes("WINGATE") ||
+      /\b2811[0-2]\b/.test(addr) ||
+      /\b2817[3]\b/.test(addr) ||
+      /\b2807[9]\b/.test(addr) ||
+      /\b2810[4]\b/.test(addr) ||
+      /\b2810[3]\b/.test(addr) ||
+      /\b2817[4]\b/.test(addr) ||
+      (input.lng >= -80.85 &&
+        input.lng <= -80.35 &&
+        input.lat >= 34.8 &&
+        input.lat <= 35.2));
+  if (unionNcHint) {
+    return lookupUnionNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
