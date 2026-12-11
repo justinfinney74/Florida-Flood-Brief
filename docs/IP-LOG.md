@@ -3561,3 +3561,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Peoria County IL Tax_Parcels + Residential_Sales
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPeoriaIl` total_assessed_value (market≈÷⅓) + Residential_Sales net_selling_price; Peoria-before-DuPage/Cook IL routing |
+
+### Data-sourcing methods
+- Peoria AGO `Tax_Parcels` FeatureServer/5 — HOUSE_/STREET or prop_street then envelope; total_assessed_value + land/impr + owner + legal.
+- `Residential_Sales` FeatureServer/0 join by PIN → net_selling_price / date_of_sale.
+- IL statutory ~⅓ assessment → marketOrJustUsd = assessed÷⅓ (educational equalization).
+- Smoke: 106 E McClure Ave → assessed $59,370 / market ~$178k, sale $183,700 / 2026-06-30. Douglas green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

@@ -29840,6 +29840,264 @@ async function lookupCookIl(
   }
 }
 
+/** Peoria County IL Tax_Parcels — total_assessed_value (×3 market heuristic) + Residential_Sales. */
+const PEORIA_IL_PARCELS_URL =
+  "https://services.arcgis.com/iPiPjILCMYxPZWTc/arcgis/rest/services/Tax_Parcels/FeatureServer/5/query";
+const PEORIA_IL_SALES_URL =
+  "https://services.arcgis.com/iPiPjILCMYxPZWTc/arcgis/rest/services/Residential_Sales/FeatureServer/0/query";
+const PEORIA_IL_OUT_FIELDS =
+  "PIN,owner_name,prop_street,CITY,STATE,PZIP,LEGAL,land_lot_value,improvements_value,total_assessed_value,year_built,total_living_area,n_bedrooms,HOUSE_,DIR,STREET,PropClass,Acres";
+/** Illinois statutory assessed is typically ~1/3 of fair cash value. */
+const PEORIA_IL_ASSESSMENT_RATIO = 1 / 3;
+
+async function queryPeoriaIlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const tryWhere = async (where: string) => {
+    const url = new URL(PEORIA_IL_PARCELS_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", PEORIA_IL_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "8");
+    url.searchParams.set("orderByFields", "total_assessed_value DESC");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "total_assessed_value"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  };
+  return (
+    (await tryWhere(
+      `HOUSE_='${parts.num}' AND UPPER(STREET) LIKE '%${stem}%'`,
+    )) ||
+    (await tryWhere(
+      `UPPER(prop_street) LIKE '${parts.num} %${stem}%'`,
+    ))
+  );
+}
+
+async function queryPeoriaIlSaleByPin(
+  pin: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = pin.replace(/'/g, "''").replace(/-/g, "");
+  const url = new URL(PEORIA_IL_SALES_URL);
+  url.searchParams.set(
+    "where",
+    `parcel_number='${safe}' OR parcel_id='${safe}'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "parcel_number,prop_street,net_selling_price,date_of_sale,total_assessed_value,document_number",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "date_of_sale DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "net_selling_price"));
+      return v != null && v > 1;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPeoriaIl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Peoria County IL Tax_Parcels + Residential_Sales";
+  try {
+    const attrs =
+      (await queryPeoriaIlByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        PEORIA_IL_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: PEORIA_IL_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "total_assessed_value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PEORIA_IL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Peoria County IL parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const situsRaw = readAttr(attrs, "prop_street");
+    const city = readAttr(attrs, "CITY");
+    const st = readAttr(attrs, "STATE");
+    const zip = readAttr(attrs, "PZIP");
+    const situs = [
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null,
+      city,
+      st,
+      zip,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "total_assessed_value"));
+    const land = num(readAttr(attrs, "land_lot_value"));
+    const impr = num(readAttr(attrs, "improvements_value"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd =
+      assessedUsd != null
+        ? Math.round(assessedUsd / PEORIA_IL_ASSESSMENT_RATIO)
+        : null;
+    const saleRow = idStr ? await queryPeoriaIlSaleByPin(idStr) : null;
+    const sale = saleRow ? num(readAttr(saleRow, "net_selling_price")) : null;
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = saleRow
+      ? formatEpochSaleDate(readAttr(saleRow, "date_of_sale"))
+      : null;
+    const doc = saleRow ? readAttr(saleRow, "document_number") : null;
+    const ownerRaw = readAttr(attrs, "owner_name");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LEGAL");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const yearBuilt = num(readAttr(attrs, "year_built"));
+    const living = num(readAttr(attrs, "total_living_area"));
+    const acres = num(readAttr(attrs, "Acres"));
+    const propClass = readAttr(attrs, "PropClass");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "peoria-il-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef:
+                doc != null && String(doc).trim()
+                  ? `Doc ${String(doc).trim()}`
+                  : null,
+              source: "Peoria Residential_Sales net_selling_price",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Peoria",
+        regionCode: "IL",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Assessed $${assessedUsd.toLocaleString()} (land $${land?.toLocaleString() ?? "—"} · impr $${impr?.toLocaleString() ?? "—"}); market/just ≈ assessed÷⅓ (IL statutory).`
+                : "Peoria assessed values unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          propClass != null && String(propClass).trim()
+            ? `Class ${String(propClass).trim()}`
+            : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.peoriacounty.gov/215/Supervisor-of-Assessments",
+        imapLabel: idStr
+          ? `Peoria Assessor PIN ${idStr}`
+          : "Peoria County Assessor",
+        method:
+          "HOUSE_/STREET or prop_street then envelope on Tax_Parcels; Residential_Sales join by PIN for net_selling_price. Market/just = assessed÷⅓.",
+        disclaimer:
+          "Peoria County assessed values use Illinois’ ~⅓ statutory assessment; market/just is an educational equalization estimate — not a listing price, appraisal quote, or insurance quote. Confirm with the Peoria County Supervisor of Assessments.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Peoria County IL parcel request failed",
+    };
+  }
+}
+
 async function lookupAdaId(
   lat: number,
   lng: number,
@@ -36485,6 +36743,24 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "IL") {
+    // Peoria before Cook/DuPage fallback — central IL metro.
+    const peoriaHint =
+      county.includes("PEORIA") ||
+      addr.includes("PEORIA") ||
+      addr.includes("BARTONVILLE") ||
+      addr.includes("BELLEVUE") ||
+      addr.includes("WEST PEORIA") ||
+      addr.includes("CHILLICOTHE") ||
+      /\b6160[0-9]\b/.test(addr) ||
+      /\b6152[3]\b/.test(addr) ||
+      /\b6155[4]\b/.test(addr) ||
+      (input.lng >= -89.8 &&
+        input.lng <= -89.4 &&
+        input.lat >= 40.55 &&
+        input.lat <= 40.9);
+    if (peoriaHint) {
+      return lookupPeoriaIl(input.lat, input.lng, input.address);
+    }
     // DuPage before Cook — Cook bbox previously swallowed Bloomingdale/Naperville.
     const dupageHint =
       county.includes("DUPAGE") ||
