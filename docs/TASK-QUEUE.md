@@ -194,3 +194,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Hamilton TN (Chattanooga) full CAMA + finished remaining TN_County_Parcel_Map small counties. Shelby/Williamson/Knox still open.
 - **2026-12-11** — Wired Williamson TN (Brentwood/Franklin) via HTTP DataPull + Forsyth NC CAD_Parcels (Winston-Salem). Shelby/Knox still blocked.
 - **2026-12-11** — Wired Berkeley SC CAD_API (Goose Creek / Moncks Corner). Shelby still no public assessed-value REST field.
+- **2026-12-11** — Wired Gwinnett GA via dwrarcgis BackgroundData (TOTVAL1/owner/grantor). mapvis host empty from agent network.

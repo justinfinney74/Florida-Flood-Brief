@@ -12324,6 +12324,176 @@ async function queryDekalbGaByAddress(
   }
 }
 
+/** Gwinnett County GA — BackgroundData Parcel layer (TOTVAL1 + owner + grantor). */
+const GWINNETT_GA_PARCELS_URL =
+  "https://dwrarcgis.gwinnettcounty.com/server/rest/services/Gwinnett_Services/BackgroundData/MapServer/2/query";
+const GWINNETT_GA_OUT_FIELDS =
+  "PIN,TAXPIN,LOCADDR,ADDRESS,OWNER1,OWNER2,TOTVAL1,LANDVAL1,DWLGVAL1,TAXTOT1,LEGAL1,STRNUM,STRNAME,GRANTOR1,DOC1REF,CALCULATED,DEEDEDACRE";
+
+async function queryGwinnettGaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(LOCADDR) LIKE '${parts.num} %${stem}%' OR (STRNUM=${parts.num} AND UPPER(STRNAME) LIKE '%${stem}%')`;
+  const url = new URL(GWINNETT_GA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", GWINNETT_GA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupGwinnettGa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Gwinnett County GA parcels (Gwinnett_Services/BackgroundData/2)";
+  try {
+    const attrs =
+      (await queryGwinnettGaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GWINNETT_GA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Gwinnett County parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "TAXPIN");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TOTVAL1"));
+    const land = num(readAttr(attrs, "LANDVAL1"));
+    const dwell = num(readAttr(attrs, "DWLGVAL1"));
+    const taxTot = num(readAttr(attrs, "TAXTOT1"));
+    const owner1 = readAttr(attrs, "OWNER1");
+    const owner2 = readAttr(attrs, "OWNER2");
+    const owner =
+      pickOwnerName(attrs) ||
+      (owner1 != null
+        ? owner2 != null && String(owner2).trim()
+          ? `${String(owner1).trim()}; ${String(owner2).trim()}`
+          : String(owner1).trim()
+        : null);
+    const grantor = readAttr(attrs, "GRANTOR1");
+    const situsRaw = readAttr(attrs, "LOCADDR") ?? readAttr(attrs, "ADDRESS");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LEGAL1") != null
+        ? String(readAttr(attrs, "LEGAL1")).trim()
+        : null);
+    const deedRefRaw = readAttr(attrs, "DOC1REF");
+    const deedRef =
+      deedRefRaw != null && String(deedRefRaw).trim()
+        ? String(deedRefRaw).trim()
+        : null;
+    const acres =
+      num(readAttr(attrs, "CALCULATED")) ?? num(readAttr(attrs, "DEEDEDACRE"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || grantor != null || deedRef) {
+      ownershipHistory.push({
+        id: "gwinnett-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor:
+          grantor != null && String(grantor).trim()
+            ? String(grantor).trim()
+            : null,
+        grantee: owner,
+        deedRef,
+        source: "Gwinnett OWNER1 / GRANTOR1 / DOC1REF",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Gwinnett",
+        regionCode: "GA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: taxTot != null && taxTot > 0 ? taxTot : null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: taxTot != null && taxTot > 0 ? taxTot : null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · TOTVAL1 $${market?.toLocaleString() ?? "—"} (Gwinnett; Georgia 40% assessment ratio may apply to taxable).`
+                : "Gwinnett TOTVAL1 — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: deedRef,
+        deedPage: null,
+        imapUrl: "https://www.gwinnettcounty.com/web/gwinnett/Departments/TaxAssessor",
+        imapLabel: parcelId
+          ? `Gwinnett PIN ${parcelId}`
+          : "Gwinnett County Tax Assessor",
+        method:
+          "ADDRESS then point on Gwinnett BackgroundData/2 — TOTVAL1 + OWNER1/GRANTOR1.",
+        disclaimer:
+          "Gwinnett values are educational public records — not a listing price or insurance quote. Confirm with the Tax Assessor (GA 40% assessment ratio).",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Gwinnett GA parcel request failed",
+    };
+  }
+}
+
 async function lookupDekalbGa(
   lat: number,
   lng: number,
@@ -43599,11 +43769,35 @@ async function lookupParcelTaxAdapters(input: {
     return lookupChathamGa(input.lat, input.lng, input.address);
   }
 
+  const gwinnettGaHint =
+    input.regionCode === "GA" &&
+    (county.includes("GWINNETT") ||
+      addr.includes("LAWRENCEVILLE") ||
+      addr.includes("DULUTH") ||
+      addr.includes("NORCROSS") ||
+      addr.includes("SNELLVILLE") ||
+      addr.includes("SUWANEE") ||
+      addr.includes("BUFORD") ||
+      addr.includes("LILBURN") ||
+      addr.includes("SUGAR HILL") ||
+      addr.includes("PEACHTREE CORNERS") ||
+      /\b3004[3-7]\b/.test(addr) ||
+      /\b3009[26]\b/.test(addr) ||
+      /\b3002[4]\b/.test(addr) ||
+      /\b3001[79]\b/.test(addr) ||
+      /\b3051[9]\b/.test(addr) ||
+      (input.lng >= -84.2 &&
+        input.lng <= -83.85 &&
+        input.lat >= 33.75 &&
+        input.lat <= 34.15));
+  if (gwinnettGaHint) {
+    return lookupGwinnettGa(input.lat, input.lng, input.address);
+  }
+
   const forsythGaHint =
     input.regionCode === "GA" &&
     (county.includes("FORSYTH") ||
       addr.includes("CUMMING") ||
-      addr.includes("SUWANEE") ||
       (addr.includes("ALPHARETTA") && /\b3000[45]\b/.test(addr)) ||
       /\b3002[48]\b/.test(addr) ||
       /\b3004[01]\b/.test(addr) ||

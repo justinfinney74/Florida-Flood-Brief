@@ -3544,3 +3544,18 @@ Shelby scgis legacy SSL renegotiation; Knox KGIS 403; Anderson SC 500; Lexington
 
 ### Still blocked this pass
 Shelby scgis CERT parcels (legacy SSL works but no assessed value fields); Knox 403; Anderson SC 500; El Paso CAD Cloudflare; Sacramento/Gwinnett/Riverside unresolved.
+
+## 2026-12-11 — Gwinnett County GA BackgroundData parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGwinnettGa` on `dwrarcgis.gwinnettcounty.com/.../Gwinnett_Services/BackgroundData/MapServer/2` |
+
+### Data-sourcing methods
+- Address via LOCADDR / STRNUM+STRNAME, then point.
+- TOTVAL1 (string), LANDVAL1, DWLGVAL1, TAXTOT1, OWNER1/2, GRANTOR1, DOC1REF, LEGAL1.
+- Note: gis3.gwinnettcounty.com/mapvis was empty/blocked from this environment; dwrarcgis host answers.
+
+### Still blocked
+Shelby no assessed value; Knox 403; Anderson SC 500; Charleston already wired but host often times out; Sacramento/Riverside/El Paso unresolved.
