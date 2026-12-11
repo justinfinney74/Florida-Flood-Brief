@@ -3712,3 +3712,26 @@ Catawba public parcels acreage-only; Florence TOTBDGVAL building-only; Anderson 
 - Wilson: downtown point → TotalFMVCurrent 45545 (city parcel).
 - Harnett: `100 S MAIN ST` Lillington → market 381642 / sale 600000 (2017).
 - Craven: `100 W MAIN ST` → totval 130470 / sale 60000.
+
+## 2026-12-11 — Cleveland / Carteret / Yadkin NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupClevelandNc` on GISWebsite/Parcels (COUNTY_TOTAL_VALUE + owner; sale $ absent) |
+| `src/lib/data/parcel-tax.ts` | `lookupCarteretNc` on AGOL Morehead_City_-_Parcel_Data (~64k countywide Total_EMV + SALE_PRICE) |
+| `src/lib/data/parcel-tax.ts` | `lookupYadkinNc` on BASIC_LOOKUP2 tax_view_fc (LAND_FMV+BLDG_FMV + SALES_AMT) |
+
+### Data-sourcing methods
+- **Cleveland:** Address on COUNTY_ADDRESS; COUNTY_TOTAL/LAND/BUILDING_VALUE; COUNTY_OWNER_*; deed book/page (no sale $).
+- **Carteret:** Address on PropertyAd; Total_EMV + LAND_VALUE/STRUC_VAL; OWNER; SALE_PRICE/SaleDate; service name is city-branded but covers Beaufort/Newport/etc.
+- **Yadkin:** Address on STREET_ADDRESS; market = LAND_FMV_CURRENT + BLDG_FMV_CURRENT; NAME1; SALES_AMT; DEED_*; TAXCARD IMAP link.
+
+### Samples
+- Cleveland: `100 W MAIN ST` → COUNTY_TOTAL_VALUE 253351.
+- Carteret: `101 QUAIL RUN CT` Newport → Total_EMV 672754 / SALE_PRICE 325000.
+- Yadkin: point/query BLDG_FMV top → combined FMV ~$23.5M (DIONE PROPERTY) / sale 39570000.
+
+### Still blocked / skipped
+- Burke NC Parcels_VIEWER — TOTAL_PROP_VALUE null on public layer (owner/deed only).
+- Davidson NC hosts unresolved/timeout; Catawba iasWorld token; Anderson/Pickens/Richland/Lexington SC hosts unresolved or 404 this pass.

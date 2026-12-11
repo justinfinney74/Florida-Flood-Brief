@@ -7350,6 +7350,546 @@ async function lookupCravenNc(
   }
 }
 
+
+/** Cleveland County NC — GISWebsite/Parcels (COUNTY_TOTAL_VALUE + owner). */
+const CLEVELAND_NC_PARCELS_URL =
+  "https://gis.clevelandcounty.com/arcgis/rest/services/GISWebsite/Parcels/FeatureServer/0/query";
+const CLEVELAND_NC_OUT_FIELDS =
+  "GIS_PIN,COUNTY_PID,COUNTY_ADDRESS,COUNTY_OWNER_1,COUNTY_OWNER_2,COUNTY_TOTAL_VALUE,COUNTY_LAND_VALUE,COUNTY_BUILDING_VALUE,COUNTY_DEED,COUNTY_PAGE,COUNTY_ACRES,COUNTY_DESC_3,COUNTY_TAX_YEAR";
+
+async function queryClevelandNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(COUNTY_ADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(CLEVELAND_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CLEVELAND_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "COUNTY_TOTAL_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupClevelandNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Cleveland County NC Parcels (GISWebsite/Parcels/0)";
+  try {
+    const attrs =
+      (await queryClevelandNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CLEVELAND_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cleveland County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "GIS_PIN") ?? readAttr(attrs, "COUNTY_PID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "COUNTY_TOTAL_VALUE"));
+    const land = num(readAttr(attrs, "COUNTY_LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "COUNTY_BUILDING_VALUE"));
+    const o1 = readAttr(attrs, "COUNTY_OWNER_1");
+    const o2 = readAttr(attrs, "COUNTY_OWNER_2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "COUNTY_ADDRESS");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const book = readAttr(attrs, "COUNTY_DEED");
+    const page = readAttr(attrs, "COUNTY_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "COUNTY_DESC_3") != null
+        ? String(readAttr(attrs, "COUNTY_DESC_3")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "COUNTY_ACRES"));
+    const taxYear = num(readAttr(attrs, "COUNTY_TAX_YEAR"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "cleveland-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Cleveland COUNTY_OWNER / DEED",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cleveland",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · COUNTY_TOTAL_VALUE $${market?.toLocaleString() ?? "—"} (Cleveland).`
+                : "Cleveland COUNTY_TOTAL_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.clevelandcounty.com/main/departments/tax.php",
+        imapLabel: parcelId
+          ? `Cleveland Tax ${parcelId}`
+          : "Cleveland County Tax",
+        method:
+          "ADDRESS then point on GISWebsite/Parcels — COUNTY_TOTAL_VALUE + owner (sale $ not on layer).",
+        disclaimer:
+          "Cleveland values are educational public records — not a listing price or insurance quote. Sale consideration is not published on the public parcels layer.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Cleveland NC parcel request failed",
+    };
+  }
+}
+
+/** Carteret County NC — AGOL Tax Parcel Data (Total_EMV + owner/sale; countywide despite Morehead service name). */
+const CARTERET_NC_PARCELS_URL =
+  "https://services1.arcgis.com/S43FtmdNwd7ad0P0/arcgis/rest/services/Morehead_City_-_Parcel_Data/FeatureServer/0/query";
+const CARTERET_NC_OUT_FIELDS =
+  "PIN15,GISPIN,OWNER,OWNER2,PropertyAd,SITE_HOUSE,SITE_ST,SITE_CITY,Total_EMV,LAND_VALUE,STRUC_VAL,OTHER_VAL,SALE_PRICE,SaleDate,DBOOK,DPAGE,LEGAL_DESC,DeededAcre,Y_BLT_HOUS,HtdSqFt";
+
+async function queryCarteretNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PropertyAd) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(CARTERET_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CARTERET_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Total_EMV DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCarteretNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Carteret County NC Tax Parcel Data (AGOL Morehead_City_-_Parcel_Data/0)";
+  try {
+    const attrs =
+      (await queryCarteretNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CARTERET_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Carteret County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN15") ?? readAttr(attrs, "GISPIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "Total_EMV"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "STRUC_VAL"));
+    const o1 = readAttr(attrs, "OWNER");
+    const o2 = readAttr(attrs, "OWNER2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "PropertyAd");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "SaleDate");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      saleDate = String(saleDateRaw).trim().slice(0, 10);
+    }
+    const book = readAttr(attrs, "DBOOK");
+    const page = readAttr(attrs, "DPAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LEGAL_DESC") != null
+        ? String(readAttr(attrs, "LEGAL_DESC")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "DeededAcre"));
+    const yearBuilt = num(readAttr(attrs, "Y_BLT_HOUS"));
+    const sqft = num(readAttr(attrs, "HtdSqFt"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "carteret-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Carteret SALE_PRICE / SaleDate",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Carteret",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${bldg?.toLocaleString() ?? "—"} · Total_EMV $${market?.toLocaleString() ?? "—"} (Carteret).`
+                : "Carteret Total_EMV — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.carteretcountync.gov/238/Tax",
+        imapLabel: parcelId
+          ? `Carteret Tax ${parcelId}`
+          : "Carteret County Tax",
+        method:
+          "ADDRESS then point on AGOL Carteret Tax Parcel Data (~64k countywide) — Total_EMV + OWNER/SALE_PRICE.",
+        disclaimer:
+          "Carteret EMV/sale fields are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Carteret NC parcel request failed",
+    };
+  }
+}
+
+/** Yadkin County NC — BASIC_LOOKUP2 tax_view_fc (LAND/BLDG FMV + owner/sale). */
+const YADKIN_NC_PARCELS_URL =
+  "https://gis.yadkincountync.gov/arcgis/rest/services/BASIC_LOOKUP2/FeatureServer/2/query";
+const YADKIN_NC_OUT_FIELDS =
+  "PIN,PARCEL_NO,STREET_ADDRESS,NAME1,NAME2,LAND_FMV_CURRENT,BLDG_FMV_CURRENT,LAND_ASV_CURRENT,SALES_AMT,DEED_DATE,DEED_BOOK,DEED_PAGE,TOTAL_ACRES,YEAR_BUILT,FINISHED_AREA,DESCRIPTION,TAXCARD";
+
+async function queryYadkinNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const whereNum = `UPPER(STREET_ADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(YADKIN_NC_PARCELS_URL);
+  url.searchParams.set("where", whereNum);
+  url.searchParams.set("outFields", YADKIN_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "BLDG_FMV_CURRENT DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupYadkinNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Yadkin County NC tax_view_fc (BASIC_LOOKUP2/2)";
+  try {
+    const attrs =
+      (await queryYadkinNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        YADKIN_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Yadkin County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "PARCEL_NO");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND_FMV_CURRENT"));
+    const bldg = num(readAttr(attrs, "BLDG_FMV_CURRENT"));
+    const assessedLand = num(readAttr(attrs, "LAND_ASV_CURRENT"));
+    const market =
+      land != null || bldg != null
+        ? (land ?? 0) + (bldg ?? 0)
+        : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    const n1 = readAttr(attrs, "NAME1");
+    const n2 = readAttr(attrs, "NAME2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [n1, n2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "STREET_ADDRESS");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SALES_AMT"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "DEED_DATE");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      saleDate = String(saleDateRaw).trim().slice(0, 10);
+    }
+    const book = readAttr(attrs, "DEED_BOOK");
+    const page = readAttr(attrs, "DEED_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "DESCRIPTION") != null
+        ? String(readAttr(attrs, "DESCRIPTION")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "TOTAL_ACRES"));
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "FINISHED_AREA"));
+    const taxcard = readAttr(attrs, "TAXCARD");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "yadkin-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Yadkin SALES_AMT / DEED_DATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Yadkin",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd:
+          assessedLand != null && assessedLand > 0 && (bldg == null || bldg === 0)
+            ? assessedLand
+            : marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land FMV $${land?.toLocaleString() ?? "—"} · building FMV $${bldg?.toLocaleString() ?? "—"} · combined $${marketUsd?.toLocaleString() ?? "—"} (Yadkin).`
+                : "Yadkin LAND/BLDG FMV — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl:
+          taxcard != null && String(taxcard).startsWith("http")
+            ? String(taxcard)
+            : "https://www.yadkincountync.gov/159/Tax",
+        imapLabel: parcelId
+          ? `Yadkin Tax ${parcelId}`
+          : "Yadkin County Tax",
+        method:
+          "ADDRESS then point on BASIC_LOOKUP2 tax_view_fc — LAND_FMV+BLDG_FMV + NAME1/SALES_AMT.",
+        disclaimer:
+          "Yadkin FMV/sale fields are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Yadkin NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -48324,6 +48864,69 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.35));
   if (cravenNcHint) {
     return lookupCravenNc(input.lat, input.lng, input.address);
+  }
+
+  const clevelandNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CLEVELAND") ||
+      addr.includes("SHELBY") ||
+      addr.includes("KINGS MOUNTAIN") ||
+      addr.includes("BOILING SPRINGS") ||
+      addr.includes("GROVER") ||
+      addr.includes("LAWNDALE") ||
+      /\b2815[02]\b/.test(addr) ||
+      /\b2808[6]\b/.test(addr) ||
+      /\b2807[3]\b/.test(addr) ||
+      /\b2801[7]\b/.test(addr) ||
+      (input.lng >= -81.75 &&
+        input.lng <= -81.3 &&
+        input.lat >= 35.15 &&
+        input.lat <= 35.5));
+  if (clevelandNcHint) {
+    return lookupClevelandNc(input.lat, input.lng, input.address);
+  }
+
+  const carteretNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CARTERET") ||
+      addr.includes("MOREHEAD CITY") ||
+      addr.includes("BEAUFORT") ||
+      addr.includes("NEWPORT") ||
+      addr.includes("ATLANTIC BEACH") ||
+      addr.includes("EMERALD ISLE") ||
+      addr.includes("PINE KNOLL") ||
+      addr.includes("CEDAR POINT") ||
+      /\b2851[2]\b/.test(addr) ||
+      /\b2851[6]\b/.test(addr) ||
+      /\b2855[7]\b/.test(addr) ||
+      /\b2857[0]\b/.test(addr) ||
+      /\b2858[4]\b/.test(addr) ||
+      /\b2859[4]\b/.test(addr) ||
+      (input.lng >= -77.15 &&
+        input.lng <= -76.3 &&
+        input.lat >= 34.6 &&
+        input.lat <= 35.0));
+  if (carteretNcHint) {
+    return lookupCarteretNc(input.lat, input.lng, input.address);
+  }
+
+  const yadkinNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("YADKIN") ||
+      addr.includes("YADKINVILLE") ||
+      addr.includes("JONESVILLE") ||
+      addr.includes("BOONVILLE") ||
+      addr.includes("EAST BEND") ||
+      /\b2705[5]\b/.test(addr) ||
+      /\b2701[1]\b/.test(addr) ||
+      /\b2701[8]\b/.test(addr) ||
+      /\b2700[9]\b/.test(addr) ||
+      (input.lng >= -80.85 &&
+        input.lng <= -80.45 &&
+        input.lat >= 36.05 &&
+        input.lat <= 36.3));
+  if (yadkinNcHint) {
+    return lookupYadkinNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

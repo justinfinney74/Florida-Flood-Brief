@@ -203,3 +203,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Onslow (TAXMARKETVALUE), Pitt (CurTaxValue), Orange NC (VALUATION) assessor layers.
 - **2026-12-11** — Wired Randolph NC (TOT_REAL_VALUE) + Wayne NC Goldsboro (TOTVALUE/SALEPRICE). Davidson host timeout; Catawba iasWorld token; Anderson still 500.
 - **2026-12-11** — Wired Wake (TOTAL_VALUE_ASSD), Wilson (TotalFMVCurrent), Harnett (TotalMarketValue), Craven (totval) NC assessor layers.
+- **2026-12-11** — Wired Cleveland (COUNTY_TOTAL_VALUE), Carteret (Total_EMV countywide AGOL), Yadkin (LAND+BLDG FMV) NC assessor layers. Burke values null; Davidson/Catawba/Anderson still blocked.
