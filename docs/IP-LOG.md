@@ -3378,3 +3378,13 @@ No formula change.
 - Columbia SC Parcels_Address: owner/TMS only (no assessed/sale $) — insufficient for IMAPS deepen.
 - Spartanburg/Lexington SCDOT SC_Parcels: token required.
 - Riverside 403; Gwinnett 404; Hays already wired with stronger CAD.
+
+## 2026-12-11 — Dorchester SC Parcel_PUBLIC (owner/sale)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDorchesterSc` point-first OWNER/GRANTOR/GRANTEE + SALE_PRICE (no assessed $ / no situs street) |
+
+### Data-sourcing methods
+- Dorchester SC: `https://services.arcgis.com/ehmkfEMN55hUsomR/arcgis/rest/services/Parcel_PUBLIC/FeatureServer/0` — TMS, OWNER, GRANTOR/GRANTEE, SALE_PRICE/SALE_DATE, DEED; assessed values not published.

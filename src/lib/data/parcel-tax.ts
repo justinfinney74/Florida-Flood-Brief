@@ -31423,6 +31423,145 @@ async function lookupCharlestonSc(
   }
 }
 
+/** Dorchester County SC — Parcel_PUBLIC (OWNER + SALE_PRICE/GRANTOR; no assessed $). */
+const DORCHESTER_SC_PARCELS_URL =
+  "https://services.arcgis.com/ehmkfEMN55hUsomR/arcgis/rest/services/Parcel_PUBLIC/FeatureServer/0/query";
+const DORCHESTER_SC_OUT_FIELDS =
+  "TMS,FULL_TMS,OWNER,GRANTOR,GRANTEE,SALE_PRICE,SALE_DATE,DEED,PROPERTY_L,TAXED_ACRE,GIS_ACREAG,ZONINGCODE,ACCOUNTNO,SUBDIVISIO";
+
+function dorchesterScDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function lookupDorchesterSc(
+  lat: number,
+  lng: number,
+  _address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Dorchester County SC Parcel_PUBLIC (ArcGIS Online)";
+  try {
+    // Layer has no reliable situs street field — point query only.
+    const attrs = await queryArcGisPoint<Record<string, unknown>>(
+      DORCHESTER_SC_PARCELS_URL,
+      lat,
+      lng,
+    );
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Dorchester County parcel matched this point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "TMS") ?? readAttr(attrs, "FULL_TMS");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "OWNER") != null
+        ? String(readAttr(attrs, "OWNER")).trim() || null
+        : null);
+    const grantor = readAttr(attrs, "GRANTOR");
+    const grantee =
+      readAttr(attrs, "GRANTEE") != null
+        ? String(readAttr(attrs, "GRANTEE")).trim()
+        : owner;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = dorchesterScDate(readAttr(attrs, "SALE_DATE"));
+    const deed = readAttr(attrs, "DEED");
+    const deedRef = deed != null && String(deed).trim() ? String(deed).trim() : null;
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "PROPERTY_L") != null
+        ? String(readAttr(attrs, "PROPERTY_L")).trim() || null
+        : null);
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || grantor) {
+      ownershipHistory.push({
+        id: "dorchester-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor:
+          grantor != null && String(grantor).trim()
+            ? String(grantor).trim()
+            : null,
+        grantee: grantee || owner,
+        deedRef,
+        source: "Dorchester SALE_PRICE / SALE_DATE / GRANTOR / GRANTEE",
+      });
+    }
+    const acres =
+      num(readAttr(attrs, "TAXED_ACRE")) ?? num(readAttr(attrs, "GIS_ACREAG"));
+    const zoning = readAttr(attrs, "ZONINGCODE");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Dorchester",
+        regionCode: "SC",
+        parcelId,
+        situsAddress: null,
+        assessedUsd: null,
+        taxableUsd: null,
+        marketOrJustUsd: null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: null,
+            taxableUsd: null,
+            marketOrJustUsd: null,
+            taxAmountUsd: null,
+            note:
+              "Dorchester Parcel_PUBLIC publishes owner/sale/deed — assessed/just value is not on this extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: zoning != null ? String(zoning).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: deedRef,
+        deedPage: null,
+        imapUrl: "https://www.dorchestercountysc.gov/government/assessor",
+        imapLabel: parcelId
+          ? `Dorchester Assessor TMS ${parcelId}`
+          : "Dorchester County Assessor",
+        method:
+          "Point query on Dorchester Parcel_PUBLIC — OWNER/GRANTOR/GRANTEE + SALE_PRICE. No situs street or assessed value on extract.",
+        disclaimer:
+          "Dorchester sale/owner fields are educational public records — assessed values are not published on this GIS layer. Confirm with the Dorchester County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Dorchester County SC parcel request failed",
+    };
+  }
+}
+
 /**
  * Horry County SC (Myrtle Beach) — ParcelLandRecords public GIS.
  * No situs street field; point-first like Charleston. Sale consideration not published.
@@ -34841,6 +34980,24 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.15);
     if (yorkScHint) {
       return lookupYorkSc(input.lat, input.lng, input.address);
+    }
+    const dorchesterScHint =
+      county.includes("DORCHESTER") ||
+      addr.includes("SUMMERVILLE") ||
+      addr.includes("SAINT GEORGE") ||
+      addr.includes("ST GEORGE") ||
+      addr.includes("ST. GEORGE") ||
+      addr.includes("RIDGEVILLE") ||
+      addr.includes("HARLEYVILLE") ||
+      /\b2948[35]\b/.test(addr) ||
+      /\b2947[27]\b/.test(addr) ||
+      /\b2944[8]\b/.test(addr) ||
+      (input.lng >= -80.65 &&
+        input.lng <= -80.15 &&
+        input.lat >= 32.85 &&
+        input.lat <= 33.3);
+    if (dorchesterScHint) {
+      return lookupDorchesterSc(input.lat, input.lng, input.address);
     }
     const charlestonScHint =
       county.includes("CHARLESTON") ||
