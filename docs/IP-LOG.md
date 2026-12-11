@@ -3324,3 +3324,15 @@ No formula change.
 ### Data-sourcing methods
 - Santa Rosa 56, Clay 9, St. Johns 54, Okaloosa 45, Walton 65 — same Health EHWATER FDOR schema as Seminole/Escambia/Monroe.
 - Douglas SmartGov: `PROPERTY_A LIKE '{num} %{stem}%'` after stripping N/S/E/W; outFields OWNER_NAME/LEGAL1–3. Omaha sample 5202 Underwood Ave still unmatched on public layer (no UNDERWOOD situs rows returned).
+
+## 2026-12-11 — Bulk FL Health EHWATER migrate + more neighbor routing
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Migrated 35 rural/coastal FL_Parcels adapters to EHWATER county MapServers via `flHealthParcelsQueryUrl` |
+| `src/lib/data/parcel-tax.ts` | Routing: Osceola before Lake; Putnam before St. Johns; Martin before St. Lucie; Orange city tokens require `, CITY` / `CITY, FL` (not street-name Apopka) |
+
+### Data-sourcing methods
+- EHWATER layers for Osceola/Martin/St. Lucie/Indian River/Citrus/Hernando/Sumter/Highlands/Putnam/Columbia/Levy/Bradford/panhandle inland counties (same FDOR schema as Seminole).
+- Lake ZIP list narrowed so Kissimmee 3474x stays Osceola.

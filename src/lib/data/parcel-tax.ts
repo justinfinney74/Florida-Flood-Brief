@@ -16230,12 +16230,12 @@ async function lookupOsceolaFl(
     lng,
     address,
     county: "Osceola",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(48),
     coNo: null,
-    countyName: "Osceola",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Osceola County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Osceola County parcels (Florida Health EHWATER MapServer/48)",
     imapUrl: "https://www.property-appraiser.org/osceola/",
     imapLabel: "Osceola County Property Appraiser",
   });
@@ -16273,12 +16273,12 @@ async function lookupStLucieFl(
     lng,
     address,
     county: "Saint Lucie",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(55),
     coNo: null,
-    countyName: "Saint Lucie",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "St. Lucie County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Saint Lucie County parcels (Florida Health EHWATER MapServer/55)",
     imapUrl: "https://www.paslc.org/",
     imapLabel: "St. Lucie County Property Appraiser",
   });
@@ -16294,12 +16294,12 @@ async function lookupMartinFl(
     lng,
     address,
     county: "Martin",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(41),
     coNo: null,
-    countyName: "Martin",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Martin County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Martin County parcels (Florida Health EHWATER MapServer/41)",
     imapUrl: "https://www.pa.martin.fl.us/",
     imapLabel: "Martin County Property Appraiser",
   });
@@ -16357,12 +16357,12 @@ async function lookupIndianRiverFl(
     lng,
     address,
     county: "Indian River",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(29),
     coNo: null,
-    countyName: "Indian River",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Indian River County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Indian River County parcels (Florida Health EHWATER MapServer/29)",
     imapUrl: "https://www.ircpa.org/",
     imapLabel: "Indian River County Property Appraiser",
   });
@@ -16445,12 +16445,12 @@ async function lookupCitrusFl(
     lng,
     address,
     county: "Citrus",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(8),
     coNo: null,
-    countyName: "Citrus",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Citrus County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Citrus County parcels (Florida Health EHWATER MapServer/8)",
     imapUrl: "https://www.citruspa.org/",
     imapLabel: "Citrus County Property Appraiser",
   });
@@ -16467,12 +16467,12 @@ async function lookupHernandoFl(
     lng,
     address,
     county: "Hernando",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(25),
     coNo: null,
-    countyName: "Hernando",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Hernando County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Hernando County parcels (Florida Health EHWATER MapServer/25)",
     imapUrl: "https://www.hernandocounty.us/departments/departments-f-m/property-appraiser",
     imapLabel: "Hernando County Property Appraiser",
   });
@@ -16489,12 +16489,12 @@ async function lookupSumterFl(
     lng,
     address,
     county: "Sumter",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(59),
     coNo: null,
-    countyName: "Sumter",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Sumter County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Sumter County parcels (Florida Health EHWATER MapServer/59)",
     imapUrl: "https://www.sumterpa.com/",
     imapLabel: "Sumter County Property Appraiser",
   });
@@ -16511,12 +16511,12 @@ async function lookupHighlandsFl(
     lng,
     address,
     county: "Highlands",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(26),
     coNo: null,
-    countyName: "Highlands",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Highlands County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Highlands County parcels (Florida Health EHWATER MapServer/26)",
     imapUrl: "https://www.hcpao.org/",
     imapLabel: "Highlands County Property Appraiser",
   });
@@ -16533,12 +16533,12 @@ async function lookupJacksonFl(
     lng,
     address,
     county: "Jackson",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(30),
     coNo: null,
-    countyName: "Jackson",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Jackson County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Jackson County parcels (Florida Health EHWATER MapServer/30)",
     imapUrl: "https://www.jacksonpa.com/",
     imapLabel: "Jackson County Property Appraiser",
   });
@@ -16555,12 +16555,12 @@ async function lookupPutnamFl(
     lng,
     address,
     county: "Putnam",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(53),
     coNo: null,
-    countyName: "Putnam",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Putnam County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Putnam County parcels (Florida Health EHWATER MapServer/53)",
     imapUrl: "https://www.putnam-fl.com/appraiser/",
     imapLabel: "Putnam County Property Appraiser",
   });
@@ -16577,12 +16577,12 @@ async function lookupColumbiaFl(
     lng,
     address,
     county: "Columbia",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(11),
     coNo: null,
-    countyName: "Columbia",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Columbia County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Columbia County parcels (Florida Health EHWATER MapServer/11)",
     imapUrl: "https://www.columbiapa.com/",
     imapLabel: "Columbia County Property Appraiser",
   });
@@ -16599,12 +16599,12 @@ async function lookupLevyFl(
     lng,
     address,
     county: "Levy",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(36),
     coNo: null,
-    countyName: "Levy",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Levy County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Levy County parcels (Florida Health EHWATER MapServer/36)",
     imapUrl: "https://www.levyappraiser.com/",
     imapLabel: "Levy County Property Appraiser",
   });
@@ -16847,12 +16847,12 @@ async function lookupBradfordFl(
     lng,
     address,
     county: "Bradford",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(3),
     coNo: null,
-    countyName: "Bradford",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Bradford County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Bradford County parcels (Florida Health EHWATER MapServer/3)",
     imapUrl: "https://www.bradfordappraiser.com/",
     imapLabel: "Bradford County Property Appraiser",
   });
@@ -16869,12 +16869,12 @@ async function lookupCalhounFl(
     lng,
     address,
     county: "Calhoun",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(6),
     coNo: null,
-    countyName: "Calhoun",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Calhoun County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Calhoun County parcels (Florida Health EHWATER MapServer/6)",
     imapUrl: "https://www.calhounpa.com/",
     imapLabel: "Calhoun County Property Appraiser",
   });
@@ -16891,12 +16891,12 @@ async function lookupDeSotoFl(
     lng,
     address,
     county: "DeSoto",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(12),
     coNo: null,
-    countyName: "DeSoto",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "DeSoto County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "DeSoto County parcels (Florida Health EHWATER MapServer/12)",
     imapUrl: "https://www.desotopa.com/",
     imapLabel: "DeSoto County Property Appraiser",
   });
@@ -16913,12 +16913,12 @@ async function lookupDixieFl(
     lng,
     address,
     county: "Dixie",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(13),
     coNo: null,
-    countyName: "Dixie",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Dixie County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Dixie County parcels (Florida Health EHWATER MapServer/13)",
     imapUrl: "https://www.dixiepa.com/",
     imapLabel: "Dixie County Property Appraiser",
   });
@@ -16935,12 +16935,12 @@ async function lookupFranklinFl(
     lng,
     address,
     county: "Franklin",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(17),
     coNo: null,
-    countyName: "Franklin",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Franklin County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Franklin County parcels (Florida Health EHWATER MapServer/17)",
     imapUrl: "https://www.franklinpa.com/",
     imapLabel: "Franklin County Property Appraiser",
   });
@@ -16957,12 +16957,12 @@ async function lookupGadsdenFl(
     lng,
     address,
     county: "Gadsden",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(18),
     coNo: null,
-    countyName: "Gadsden",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Gadsden County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Gadsden County parcels (Florida Health EHWATER MapServer/18)",
     imapUrl: "https://www.gadsdenpa.com/",
     imapLabel: "Gadsden County Property Appraiser",
   });
@@ -16979,12 +16979,12 @@ async function lookupGilchristFl(
     lng,
     address,
     county: "Gilchrist",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(19),
     coNo: null,
-    countyName: "Gilchrist",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Gilchrist County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Gilchrist County parcels (Florida Health EHWATER MapServer/19)",
     imapUrl: "https://www.gilchristpa.com/",
     imapLabel: "Gilchrist County Property Appraiser",
   });
@@ -17001,12 +17001,12 @@ async function lookupGladesFl(
     lng,
     address,
     county: "Glades",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(20),
     coNo: null,
-    countyName: "Glades",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Glades County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Glades County parcels (Florida Health EHWATER MapServer/20)",
     imapUrl: "https://www.gladespa.com/",
     imapLabel: "Glades County Property Appraiser",
   });
@@ -17023,12 +17023,12 @@ async function lookupGulfFl(
     lng,
     address,
     county: "Gulf",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(21),
     coNo: null,
-    countyName: "Gulf",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Gulf County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Gulf County parcels (Florida Health EHWATER MapServer/21)",
     imapUrl: "https://www.gulfpa.com/",
     imapLabel: "Gulf County Property Appraiser",
   });
@@ -17045,12 +17045,12 @@ async function lookupHamiltonFl(
     lng,
     address,
     county: "Hamilton",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(22),
     coNo: null,
-    countyName: "Hamilton",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Hamilton County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Hamilton County parcels (Florida Health EHWATER MapServer/22)",
     imapUrl: "https://www.hamiltonpa.com/",
     imapLabel: "Hamilton County Property Appraiser",
   });
@@ -17067,12 +17067,12 @@ async function lookupHardeeFl(
     lng,
     address,
     county: "Hardee",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(23),
     coNo: null,
-    countyName: "Hardee",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Hardee County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Hardee County parcels (Florida Health EHWATER MapServer/23)",
     imapUrl: "https://www.hardeepa.com/",
     imapLabel: "Hardee County Property Appraiser",
   });
@@ -17089,12 +17089,12 @@ async function lookupHendryFl(
     lng,
     address,
     county: "Hendry",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(24),
     coNo: null,
-    countyName: "Hendry",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Hendry County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Hendry County parcels (Florida Health EHWATER MapServer/24)",
     imapUrl: "https://www.hendrypa.com/",
     imapLabel: "Hendry County Property Appraiser",
   });
@@ -17111,12 +17111,12 @@ async function lookupHolmesFl(
     lng,
     address,
     county: "Holmes",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(28),
     coNo: null,
-    countyName: "Holmes",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Holmes County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Holmes County parcels (Florida Health EHWATER MapServer/28)",
     imapUrl: "https://www.holmespa.com/",
     imapLabel: "Holmes County Property Appraiser",
   });
@@ -17133,12 +17133,12 @@ async function lookupJeffersonFl(
     lng,
     address,
     county: "Jefferson",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(31),
     coNo: null,
-    countyName: "Jefferson",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Jefferson County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Jefferson County parcels (Florida Health EHWATER MapServer/31)",
     imapUrl: "https://www.jeffersonpa.com/",
     imapLabel: "Jefferson County Property Appraiser",
   });
@@ -17155,12 +17155,12 @@ async function lookupLafayetteFl(
     lng,
     address,
     county: "Lafayette",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(32),
     coNo: null,
-    countyName: "Lafayette",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Lafayette County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Lafayette County parcels (Florida Health EHWATER MapServer/32)",
     imapUrl: "https://www.lafayettepa.com/",
     imapLabel: "Lafayette County Property Appraiser",
   });
@@ -17177,12 +17177,12 @@ async function lookupLibertyFl(
     lng,
     address,
     county: "Liberty",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(37),
     coNo: null,
-    countyName: "Liberty",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Liberty County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Liberty County parcels (Florida Health EHWATER MapServer/37)",
     imapUrl: "https://www.libertypa.com/",
     imapLabel: "Liberty County Property Appraiser",
   });
@@ -17199,12 +17199,12 @@ async function lookupMadisonFl(
     lng,
     address,
     county: "Madison",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(38),
     coNo: null,
-    countyName: "Madison",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Madison County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Madison County parcels (Florida Health EHWATER MapServer/38)",
     imapUrl: "https://www.madisonpa.com/",
     imapLabel: "Madison County Property Appraiser",
   });
@@ -17243,12 +17243,12 @@ async function lookupOkeechobeeFl(
     lng,
     address,
     county: "Okeechobee",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(46),
     coNo: null,
-    countyName: "Okeechobee",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Okeechobee County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Okeechobee County parcels (Florida Health EHWATER MapServer/46)",
     imapUrl: "https://www.okeechobeepa.com/",
     imapLabel: "Okeechobee County Property Appraiser",
   });
@@ -17265,12 +17265,12 @@ async function lookupSuwanneeFl(
     lng,
     address,
     county: "Suwannee",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(60),
     coNo: null,
-    countyName: "Suwannee",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Suwannee County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Suwannee County parcels (Florida Health EHWATER MapServer/60)",
     imapUrl: "https://www.suwanneepa.com/",
     imapLabel: "Suwannee County Property Appraiser",
   });
@@ -17287,12 +17287,12 @@ async function lookupTaylorFl(
     lng,
     address,
     county: "Taylor",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(61),
     coNo: null,
-    countyName: "Taylor",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Taylor County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Taylor County parcels (Florida Health EHWATER MapServer/61)",
     imapUrl: "https://www.taylorpa.com/",
     imapLabel: "Taylor County Property Appraiser",
   });
@@ -17309,12 +17309,12 @@ async function lookupUnionFl(
     lng,
     address,
     county: "Union",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(62),
     coNo: null,
-    countyName: "Union",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Union County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Union County parcels (Florida Health EHWATER MapServer/62)",
     imapUrl: "https://www.unionpa.com/",
     imapLabel: "Union County Property Appraiser",
   });
@@ -17331,12 +17331,12 @@ async function lookupWakullaFl(
     lng,
     address,
     county: "Wakulla",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(64),
     coNo: null,
-    countyName: "Wakulla",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Wakulla County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Wakulla County parcels (Florida Health EHWATER MapServer/64)",
     imapUrl: "https://www.wakullapa.com/",
     imapLabel: "Wakulla County Property Appraiser",
   });
@@ -17353,12 +17353,12 @@ async function lookupWashingtonFl(
     lng,
     address,
     county: "Washington",
-    queryUrl: FL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(66),
     coNo: null,
-    countyName: "Washington",
-    preferPoint: true,
-    addressTimeoutMs: 8000,
-    source: "Washington County via FL_Parcels public extract (point-first)",
+    countyName: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Washington County parcels (Florida Health EHWATER MapServer/66)",
     imapUrl: "https://www.washingtonpa.com/",
     imapLabel: "Washington County Property Appraiser",
   });
@@ -32925,9 +32925,13 @@ async function lookupParcelTaxAdapters(input: {
     (county.includes("ORANGE") ||
       addr.includes("ORLANDO") ||
       addr.includes("WINTER PARK") ||
-      addr.includes("APOPKA") ||
-      addr.includes("OCOEE") ||
-      addr.includes("WINTER GARDEN") ||
+      // City tokens only — street names like "N Apopka Ave" (Citrus) must not match.
+      /\bAPOPKA,\s*FL\b/.test(addr) ||
+      /, APOPKA\b/.test(addr) ||
+      /\bOCOEE,\s*FL\b/.test(addr) ||
+      /, OCOEE\b/.test(addr) ||
+      /\bWINTER GARDEN,\s*FL\b/.test(addr) ||
+      /, WINTER GARDEN\b/.test(addr) ||
       /\b328[0-9]{2}\b/.test(addr) ||
       // Orange-only 327xx band (exclude Seminole ZIPs handled above)
       /\b327(03|12|51|57|68|89|9[0-8])\b/.test(addr) ||
@@ -32958,6 +32962,22 @@ async function lookupParcelTaxAdapters(input: {
     return lookupClayFl(input.lat, input.lng, input.address);
   }
 
+  // Putnam before St. Johns — Palatka sits inside a naive St. Johns west/south bbox.
+  const putnamBeforeStJohnsHint =
+    input.regionCode === "FL" &&
+    (county.includes("PUTNAM") ||
+      addr.includes("PALATKA") ||
+      addr.includes("INTERLACHEN") ||
+      /\b3217[0-9]\b/.test(addr) ||
+      /\b3214[0-9]\b/.test(addr) ||
+      (input.lng >= -81.95 &&
+        input.lng <= -81.45 &&
+        input.lat >= 29.4 &&
+        input.lat <= 29.85));
+  if (putnamBeforeStJohnsHint) {
+    return lookupPutnamFl(input.lat, input.lng, input.address);
+  }
+
   // St. Johns before Duval — Ponte Vedra / north St. Johns touch Jacksonville bbox.
   const stJohnsBeforeDuvalHint =
     input.regionCode === "FL" &&
@@ -32969,9 +32989,9 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("PONTE VEDRA") ||
       /\b3208[0-9]\b/.test(addr) ||
       /\b3209[0-9]\b/.test(addr) ||
-      (input.lng >= -81.7 &&
+      (input.lng >= -81.55 &&
         input.lng <= -81.2 &&
-        input.lat >= 29.6 &&
+        input.lat >= 29.7 &&
         input.lat <= 30.25));
   if (stJohnsBeforeDuvalHint) {
     return lookupStJohnsFl(input.lat, input.lng, input.address);
@@ -33087,6 +33107,25 @@ async function lookupParcelTaxAdapters(input: {
     return lookupBrevard(input.lat, input.lng, input.address);
   }
 
+  // Osceola before Lake — Kissimmee 3474x was swallowed by broad Lake 347xx ZIP match.
+  const osceolaBeforeLakeHint =
+    input.regionCode === "FL" &&
+    (county.includes("OSCEOLA") ||
+      addr.includes("KISSIMMEE") ||
+      addr.includes("ST CLOUD") ||
+      addr.includes("SAINT CLOUD") ||
+      addr.includes("CELEBRATION") ||
+      /\b3474[0-9]\b/.test(addr) ||
+      /\b3475[0-9]\b/.test(addr) ||
+      /\b3476[0-9]\b/.test(addr) ||
+      (input.lng >= -81.55 &&
+        input.lng <= -80.85 &&
+        input.lat >= 27.85 &&
+        input.lat <= 28.45));
+  if (osceolaBeforeLakeHint) {
+    return lookupOsceolaFl(input.lat, input.lng, input.address);
+  }
+
   const lakeFlHint =
     input.regionCode === "FL" &&
     (county === "LAKE" ||
@@ -33103,11 +33142,12 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("TAVARES") ||
       addr.includes("MOUNT DORA") ||
       addr.includes("GROVELAND") ||
-      /\b347[0-9]{2}\b/.test(addr) ||
-      // Lake County FL approx bbox
+      // Lake-only 347xx (exclude Osceola Kissimmee/St Cloud 3474x–3476x handled above)
+      /\b347(1[1-5]|31|3[67]|4[89]|5[356]|6[0-2]|8[78]|97)\b/.test(addr) ||
+      // Lake County FL approx bbox (south of Clermont; Osceola handled above)
       (input.lng >= -81.95 &&
         input.lng <= -81.35 &&
-        input.lat >= 28.35 &&
+        input.lat >= 28.45 &&
         input.lat <= 29.15));
   if (lakeFlHint) {
     return lookupLakeFl(input.lat, input.lng, input.address);
@@ -33240,25 +33280,6 @@ async function lookupParcelTaxAdapters(input: {
     return lookupBayFl(input.lat, input.lng, input.address);
   }
 
-  const osceolaFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("OSCEOLA") ||
-      addr.includes("KISSIMMEE") ||
-      addr.includes("ST CLOUD") ||
-      addr.includes("SAINT CLOUD") ||
-      addr.includes("CELEBRATION") ||
-      /\b3474[0-9]\b/.test(addr) ||
-      /\b3475[0-9]\b/.test(addr) ||
-      /\b3476[0-9]\b/.test(addr) ||
-      // Osceola County approx bbox
-      (input.lng >= -81.55 &&
-        input.lng <= -80.85 &&
-        input.lat >= 27.85 &&
-        input.lat <= 28.45));
-  if (osceolaFlHint) {
-    return lookupOsceolaFl(input.lat, input.lng, input.address);
-  }
-
   const charlotteFlHint =
     input.regionCode === "FL" &&
     (county.includes("CHARLOTTE") ||
@@ -33315,26 +33336,8 @@ async function lookupParcelTaxAdapters(input: {
     return lookupEscambiaFl(input.lat, input.lng, input.address);
   }
 
-  const stLucieFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("ST LUCIE") ||
-      county.includes("ST. LUCIE") ||
-      county.includes("SAINT LUCIE") ||
-      addr.includes("FORT PIERCE") ||
-      addr.includes("PORT ST LUCIE") ||
-      addr.includes("PORT SAINT LUCIE") ||
-      /\b3494[0-9]\b/.test(addr) ||
-      /\b3495[0-9]\b/.test(addr) ||
-      /\b3498[0-9]\b/.test(addr) ||
-      (input.lng >= -80.65 &&
-        input.lng <= -80.2 &&
-        input.lat >= 27.15 &&
-        input.lat <= 27.55));
-  if (stLucieFlHint) {
-    return lookupStLucieFl(input.lat, input.lng, input.address);
-  }
-
-  const martinFlHint =
+  // Martin before St. Lucie — Stuart sits inside the Port St. Lucie metro bbox.
+  const martinBeforeStLucieHint =
     input.regionCode === "FL" &&
     (county.includes("MARTIN") ||
       addr.includes("STUART") ||
@@ -33346,8 +33349,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lng <= -80.1 &&
         input.lat >= 26.95 &&
         input.lat <= 27.25));
-  if (martinFlHint) {
+  if (martinBeforeStLucieHint) {
     return lookupMartinFl(input.lat, input.lng, input.address);
+  }
+
+  const stLucieFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("ST LUCIE") ||
+      county.includes("ST. LUCIE") ||
+      county.includes("SAINT LUCIE") ||
+      addr.includes("FORT PIERCE") ||
+      addr.includes("PORT ST LUCIE") ||
+      addr.includes("PORT SAINT LUCIE") ||
+      /\b3494[0-9]\b/.test(addr) ||
+      /\b3495[0-5]\b/.test(addr) ||
+      /\b3498[0-9]\b/.test(addr) ||
+      (input.lng >= -80.65 &&
+        input.lng <= -80.2 &&
+        input.lat >= 27.25 &&
+        input.lat <= 27.55));
+  if (stLucieFlHint) {
+    return lookupStLucieFl(input.lat, input.lng, input.address);
   }
 
   const indianRiverFlHint =
@@ -33477,21 +33499,6 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 31.05));
   if (jacksonFlHint) {
     return lookupJacksonFl(input.lat, input.lng, input.address);
-  }
-
-  const putnamFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("PUTNAM") ||
-      addr.includes("PALATKA") ||
-      addr.includes("INTERLACHEN") ||
-      /\b3217[0-9]\b/.test(addr) ||
-      /\b3214[0-9]\b/.test(addr) ||
-      (input.lng >= -81.95 &&
-        input.lng <= -81.45 &&
-        input.lat >= 29.4 &&
-        input.lat <= 29.85));
-  if (putnamFlHint) {
-    return lookupPutnamFl(input.lat, input.lng, input.address);
   }
 
   const columbiaFlHint =
