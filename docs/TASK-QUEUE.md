@@ -182,3 +182,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Market-layers deepen: wired **DeKalb GA** IASWorld, **Durham NC** Parcels, **Greenville SC** Tax Parcel/37 (still live). Riverside CA Assessor 403-blocked.
 - **2026-12-11** — Wired **York SC**, **Cumberland NC**, **Forsyth GA** Tax_Parcel. NH NC / Sacramento thin; Spartanburg token; Forsyth NC DNS dead.
 - **2026-12-11** — Baker FL street geocode via Baker+Nassau FS; Contra Costa CA Parcels_LayFH wired. Seminole still FL_Parcels-only.
+- **2026-12-11** — Wired **Chester PA** Parcels_owners + **Montgomery PA** Parcels/6 (ASSESSMENT/CONSIDERAT). Dorchester SC Parcel_PUBLIC next candidate if values present.

@@ -3361,3 +3361,20 @@ No formula change.
 
 ### Still blocked
 - Seminole FL: no county-native street FS found beyond FL_Parcels.
+
+## 2026-12-11 — Chester PA + Montgomery PA assessors
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupChesterPa` (TOT_ASSESS + LAST_SALE_PRICE + OWN1); `lookupMontgomeryPa` (ASSESSMENT + CONSIDERAT + EST_CO_TAX); PA routing |
+
+### Data-sourcing methods
+- Chester PA: `https://services.arcgis.com/G4S1dGvn7PIgYd6Y/arcgis/rest/services/Parcels_owners/FeatureServer/0` — LOC_ADDRESS, OWN1/OWN2, TOT_ASSESS, LAST_SALE_PRICE, DEED_REC_DATE, BOOK/PAGE, LEGAL1/2.
+- Montgomery PA: `https://services1.arcgis.com/kOChldNuKsox8qZD/arcgis/rest/services/Montgomery_County_Parcels/FeatureServer/6` — LOC_NO/STR, OWN1, ASSESSMENT, CONSIDERAT, SALE_DATE, DEED_BOOK/PAGE, EST_CO_TAX.
+
+### Still blocked this pass
+- Seminole FL: Address_Parcel_QA is QA issues only (no CAMA).
+- Columbia SC Parcels_Address: owner/TMS only (no assessed/sale $) — insufficient for IMAPS deepen.
+- Spartanburg/Lexington SCDOT SC_Parcels: token required.
+- Riverside 403; Gwinnett 404; Hays already wired with stronger CAD.

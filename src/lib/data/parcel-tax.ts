@@ -23790,6 +23790,383 @@ async function lookupYorkPa(
   }
 }
 
+/** Chester County PA — Parcels_owners (OWN1 + TOT_ASSESS + LAST_SALE_PRICE). */
+const CHESTER_PA_PARCELS_URL =
+  "https://services.arcgis.com/G4S1dGvn7PIgYd6Y/arcgis/rest/services/Parcels_owners/FeatureServer/0/query";
+const CHESTER_PA_OUT_FIELDS =
+  "UPI,PIN_COMMON,OWN1,OWN2,LOC_ADDRESS,ST_NUM,ST_NAME,ST_TYPE,TOT_ASSESS,LOT_ASSESS,PROP_ASSESS,LAST_SALE_PRICE,DEED_REC_DATE,BOOK,PAGE,LEGAL1,LEGAL2,TAXYR,ACRE_PLAN_TOT";
+
+function chesterPaDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryChesterPaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(LOC_ADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(CHESTER_PA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CHESTER_PA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOT_ASSESS DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupChesterPa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Chester County PA Parcels_owners (ArcGIS Online)";
+  try {
+    const attrs =
+      (await queryChesterPaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CHESTER_PA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Chester County PA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "UPI") ?? readAttr(attrs, "PIN_COMMON");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const assessed = num(readAttr(attrs, "TOT_ASSESS"));
+    const land = num(readAttr(attrs, "LOT_ASSESS"));
+    const bldg = num(readAttr(attrs, "PROP_ASSESS"));
+    const owner1 = readAttr(attrs, "OWN1");
+    const owner2 = readAttr(attrs, "OWN2");
+    const owner =
+      pickOwnerName(attrs) ||
+      (owner1 != null
+        ? owner2 != null && String(owner2).trim()
+          ? `${String(owner1).trim()}; ${String(owner2).trim()}`
+          : String(owner1).trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      [readAttr(attrs, "LEGAL1"), readAttr(attrs, "LEGAL2")]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const situs = readAttr(attrs, "LOC_ADDRESS");
+    const sale = num(readAttr(attrs, "LAST_SALE_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = chesterPaDate(readAttr(attrs, "DEED_REC_DATE"));
+    const book = readAttr(attrs, "BOOK");
+    const page = readAttr(attrs, "PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const deedRef =
+      bookStr || pageStr
+        ? `${bookStr || "—"}/${pageStr || "—"}`
+        : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || deedRef) {
+      ownershipHistory.push({
+        id: "chester-pa-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef,
+        source: "Chester LAST_SALE_PRICE / DEED_REC_DATE / BOOK-PAGE",
+      });
+    }
+    const acres = num(readAttr(attrs, "ACRE_PLAN_TOT"));
+    const taxYear = num(readAttr(attrs, "TAXYR"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Chester",
+        regionCode: "PA",
+        parcelId,
+        situsAddress:
+          situs != null ? String(situs).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+        marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1900 && taxYear < 2100
+            ? Math.round(taxYear)
+            : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1900 && taxYear < 2100
+                ? Math.round(taxYear)
+                : null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+            marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} (Chester TOT_ASSESS).`
+                : "Chester TOT_ASSESS — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.chesco.org/133/Assessment",
+        imapLabel: parcelId
+          ? `Chester Assessment UPI ${parcelId}`
+          : "Chester County Assessment",
+        method:
+          "LOC_ADDRESS then point on Chester Parcels_owners — TOT_ASSESS + LAST_SALE_PRICE/OWN1/LEGAL.",
+        disclaimer:
+          "Chester assessed/sale fields are educational public records — not a listing price or appraisal quote. Confirm with Chester County Assessment.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Chester PA parcel request failed",
+    };
+  }
+}
+
+/** Montgomery County PA — Parcels layer 6 (ASSESSMENT + CONSIDERAT + OWN1). */
+const MONTGOMERY_PA_PARCELS_URL =
+  "https://services1.arcgis.com/kOChldNuKsox8qZD/arcgis/rest/services/Montgomery_County_Parcels/FeatureServer/6/query";
+const MONTGOMERY_PA_OUT_FIELDS =
+  "TAXPIN,OWN1,OWN2,ASSESSMENT,CONSIDERAT,SALE_DATE,SALE_DATE_,DEED_BOOK,DEED_PAGE,LOC_NO,LOC_DIR,LOC_STR,LOC_SUF,LOC_ADD,LEGAL1,LEGAL2,LEGAL3,EST_CO_TAX,LAND_ACRES";
+
+function montgomeryPaDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  if (!s) return null;
+  // MM/DD/YYYY common on this extract
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) {
+    return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  }
+  return s.slice(0, 10);
+}
+
+async function queryMontgomeryPaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `LOC_NO=${Number(parts.num)} AND UPPER(LOC_STR) LIKE '%${stem}%'`;
+  const url = new URL(MONTGOMERY_PA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MONTGOMERY_PA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ASSESSMENT DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMontgomeryPa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Montgomery County PA Parcels (ArcGIS Online layer 6)";
+  try {
+    const attrs =
+      (await queryMontgomeryPaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MONTGOMERY_PA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Montgomery County PA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "TAXPIN");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const assessed = num(readAttr(attrs, "ASSESSMENT"));
+    const taxAmt = num(readAttr(attrs, "EST_CO_TAX"));
+    const owner1 = readAttr(attrs, "OWN1");
+    const owner2 = readAttr(attrs, "OWN2");
+    const owner =
+      pickOwnerName(attrs) ||
+      (owner1 != null
+        ? owner2 != null && String(owner2).trim()
+          ? `${String(owner1).trim()}; ${String(owner2).trim()}`
+          : String(owner1).trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      [readAttr(attrs, "LEGAL1"), readAttr(attrs, "LEGAL2"), readAttr(attrs, "LEGAL3")]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const situs = [
+      readAttr(attrs, "LOC_NO"),
+      readAttr(attrs, "LOC_DIR"),
+      readAttr(attrs, "LOC_STR"),
+      readAttr(attrs, "LOC_SUF"),
+    ]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean)
+      .join(" ") || null;
+    const sale = num(readAttr(attrs, "CONSIDERAT"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate =
+      montgomeryPaDate(readAttr(attrs, "SALE_DATE")) ||
+      montgomeryPaDate(readAttr(attrs, "SALE_DATE_"));
+    const book = readAttr(attrs, "DEED_BOOK");
+    const page = readAttr(attrs, "DEED_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const deedRef =
+      bookStr || pageStr
+        ? `${bookStr || "—"}/${pageStr || "—"}`
+        : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || deedRef) {
+      ownershipHistory.push({
+        id: "montgomery-pa-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef,
+        source: "Montgomery CONSIDERAT / SALE_DATE / DEED_BOOK",
+      });
+    }
+    const acres = num(readAttr(attrs, "LAND_ACRES"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Montgomery",
+        regionCode: "PA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+        marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+        taxAmountEstimated: taxAmt != null && taxAmt > 0,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+            marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+            note:
+              taxAmt != null
+                ? `Montgomery ASSESSMENT $${assessed?.toLocaleString() ?? "—"} · estimated county tax $${taxAmt.toLocaleString()} (EST_CO_TAX).`
+                : "Montgomery ASSESSMENT — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.montcopa.org/143/Board-of-Assessment-Appeals",
+        imapLabel: parcelId
+          ? `Montgomery Assessment PIN ${parcelId}`
+          : "Montgomery County Assessment",
+        method:
+          "LOC_NO+LOC_STR then point on Montgomery Parcels/6 — ASSESSMENT + CONSIDERAT/SALE_DATE + EST_CO_TAX.",
+        disclaimer:
+          "Montgomery assessed/sale/tax estimate fields are educational public records — not a listing price, appraisal quote, or tax bill. Confirm with Montgomery County Assessment.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Montgomery PA parcel request failed",
+    };
+  }
+}
+
 /** Berks County PA Parcels V2 — VALUTOTAL + DEEDAMOUNT/DEED_DATE. */
 const BERKS_PA_PARCELS_URL =
   "https://services3.arcgis.com/dGYe1jDYrTw1wwpc/arcgis/rest/services/Berks_County_Parcels_V2/FeatureServer/2/query";
@@ -38525,6 +38902,64 @@ async function lookupParcelTaxAdapters(input: {
       if (byAddr.status === "ok") return byAddr;
       return lookupAllegheny(input.lat, input.lng);
     })();
+  }
+
+  const montgomeryPaHint =
+    input.regionCode === "PA" &&
+    (county.includes("MONTGOMERY") ||
+      addr.includes("NORRISTOWN") ||
+      addr.includes("KING OF PRUSSIA") ||
+      addr.includes("ABINGTON") ||
+      addr.includes("LANSDALE") ||
+      addr.includes("POTTSTOWN") ||
+      addr.includes("CONSHOHOCKEN") ||
+      addr.includes("PLYMOUTH MEETING") ||
+      addr.includes("HORSHAM") ||
+      addr.includes("WILLOW GROVE") ||
+      addr.includes("HATFIELD") ||
+      addr.includes("AMBLER") ||
+      /\b1940[1-9]\b/.test(addr) ||
+      /\b1942[26]\b/.test(addr) ||
+      /\b1944[6]\b/.test(addr) ||
+      /\b1945[4]\b/.test(addr) ||
+      /\b1946[2]\b/.test(addr) ||
+      /\b1900[12]\b/.test(addr) ||
+      /\b1903[48]\b/.test(addr) ||
+      /\b1904[0]\b/.test(addr) ||
+      (input.lng >= -75.7 &&
+        input.lng <= -75.05 &&
+        input.lat >= 40.05 &&
+        input.lat <= 40.45 &&
+        !county.includes("PHILADELPHIA") &&
+        !county.includes("BUCKS") &&
+        !county.includes("CHESTER") &&
+        !county.includes("BERKS")));
+  if (montgomeryPaHint) {
+    return lookupMontgomeryPa(input.lat, input.lng, input.address);
+  }
+
+  const chesterPaHint =
+    input.regionCode === "PA" &&
+    (county.includes("CHESTER") ||
+      addr.includes("WEST CHESTER") ||
+      addr.includes("COATESVILLE") ||
+      addr.includes("DOWNINGTOWN") ||
+      addr.includes("PHOENIXVILLE") ||
+      addr.includes("KENNETT SQUARE") ||
+      addr.includes("EXTON") ||
+      addr.includes("MALVERN") ||
+      addr.includes("DEVON") ||
+      addr.includes("PAOLI") ||
+      /\b193[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -76.15 &&
+        input.lng <= -75.35 &&
+        input.lat >= 39.7 &&
+        input.lat <= 40.2 &&
+        !county.includes("DELAWARE") &&
+        !county.includes("LANCASTER") &&
+        !county.includes("MONTGOMERY")));
+  if (chesterPaHint) {
+    return lookupChesterPa(input.lat, input.lng, input.address);
   }
 
   const lancasterPaHint =
