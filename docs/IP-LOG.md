@@ -3650,3 +3650,22 @@ Anderson SC PropertyViewer HTTP 500; Sacramento no assessed value; Riverside 403
 
 ### Still blocked
 Catawba public parcels acreage-only; Florence TOTBDGVAL building-only; Anderson 500; Sac/Riverside/Knox/Delco/Richland/Lexington/Shelby.
+
+## 2026-12-11 — Onslow / Pitt / Orange NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOnslowNc` on County_Map_Layers Parcels Full Data (TAXMARKETVALUE) |
+| `src/lib/data/parcel-tax.ts` | `lookupPittNc` on GUC/GUCFS PittParcel (CurTaxValue) |
+| `src/lib/data/parcel-tax.ts` | `lookupOrangeNc` on Chapel Hill OpenData OrangeCountyParcels (VALUATION) |
+
+### Data-sourcing methods
+- **Onslow:** ADRNO/ADRSTR or PHYSICALADDRESS; TAXMARKETVALUE + land/building; SALEPRICE/SALEDATE (dd-MON-yy).
+- **Pitt:** PhysicalAddress; CurTaxValue/Land/Build; SalesPrice/SalesMonthYear.
+- **Orange:** Point-first (prefer VALUATION-populated row); ADDRESS1 often mailing; sale inferred from TAXSTAMPS×1000 when present.
+
+### Samples
+- Onslow: `100 MAINSAIL DR` → TAXMARKETVALUE 624530 / sale 380500.
+- Pitt: Greenville point → CurTaxValue 211502 / sale 70000.
+- Orange: downtown CH point → VALUATION 57494500 (Granville Towers).

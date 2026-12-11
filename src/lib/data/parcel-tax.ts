@@ -5712,6 +5712,580 @@ async function lookupJohnstonNc(
   }
 }
 
+/** Onslow County NC — County_Map_Layers Parcels Full Data (TAXMARKETVALUE). */
+const ONSLOW_NC_PARCELS_URL =
+  "https://gismaps.onslowcountync.gov/server/rest/services/WEB_PUBLICATIONS/County_Map_Layers/MapServer/0/query";
+const ONSLOW_NC_OUT_FIELDS =
+  "PARID,PIN,PHYSICALADDRESS,OWNER1,OWNER2,TAXMARKETVALUE,FINALFULLLANDVALUE,FINALFULLBUILDINGVALUE,TOTALTAXABLEVALUE,SALEPRICE,SALEDATE,SALEBOOK,SALEPAGE,ACRES,VALUEYEAR,ADRNO,ADRSTR,PROPERTYTYPE";
+
+async function queryOnslowNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `ADRNO=${parts.num} AND UPPER(ADRSTR) LIKE '%${stem}%' OR UPPER(PHYSICALADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(ONSLOW_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ONSLOW_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TAXMARKETVALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function onslowNcDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  const m = s.match(/^(\d{1,2})-([A-Z]{3})-(\d{2})$/i);
+  if (m) {
+    const months: Record<string, string> = {
+      JAN: "01",
+      FEB: "02",
+      MAR: "03",
+      APR: "04",
+      MAY: "05",
+      JUN: "06",
+      JUL: "07",
+      AUG: "08",
+      SEP: "09",
+      OCT: "10",
+      NOV: "11",
+      DEC: "12",
+    };
+    const mon = months[m[2].toUpperCase()];
+    if (mon) {
+      const yy = Number(m[3]);
+      const year = yy >= 70 ? 1900 + yy : 2000 + yy;
+      return `${year}-${mon}-${m[1].padStart(2, "0")}`;
+    }
+  }
+  return tnCountyParcelMapDate(raw);
+}
+
+async function lookupOnslowNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Onslow County NC Parcels Full Data (WEB_PUBLICATIONS/County_Map_Layers/0)";
+  try {
+    const attrs =
+      (await queryOnslowNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ONSLOW_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Onslow County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PARID") ?? readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TAXMARKETVALUE"));
+    const land = num(readAttr(attrs, "FINALFULLLANDVALUE"));
+    const bldg = num(readAttr(attrs, "FINALFULLBUILDINGVALUE"));
+    const taxable = num(readAttr(attrs, "TOTALTAXABLEVALUE"));
+    const ownerRaw = readAttr(attrs, "OWNER1");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "PHYSICALADDRESS");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SALEPRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = onslowNcDate(readAttr(attrs, "SALEDATE"));
+    const book = readAttr(attrs, "SALEBOOK");
+    const page = readAttr(attrs, "SALEPAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const acres = num(readAttr(attrs, "ACRES"));
+    const valYear = num(readAttr(attrs, "VALUEYEAR"));
+    const landUse = readAttr(attrs, "PROPERTYTYPE");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "onslow-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Onslow SALEPRICE / SALEDATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Onslow",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          valYear != null && valYear > 1990 ? Math.round(valYear) : null,
+        history: [
+          {
+            year:
+              valYear != null && valYear > 1990 ? Math.round(valYear) : null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · TAXMARKETVALUE $${market?.toLocaleString() ?? "—"} (Onslow).`
+                : "Onslow TAXMARKETVALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.onslowcountync.gov/149/Tax-Administration",
+        imapLabel: parcelId
+          ? `Onslow Tax ${parcelId}`
+          : "Onslow County Tax",
+        method:
+          "ADDRESS then point on County_Map_Layers Parcels Full Data — TAXMARKETVALUE + owner/sale.",
+        disclaimer:
+          "Onslow tax market values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Onslow NC parcel request failed",
+    };
+  }
+}
+
+/** Pitt County NC — GUC/GUCFS PittParcel (CurTaxValue + owner/sale). */
+const PITT_NC_PARCELS_URL =
+  "https://gis.pittcountync.gov/gis/rest/services/GUC/GUCFS/FeatureServer/2/query";
+const PITT_NC_OUT_FIELDS =
+  "NCPIN,PIN,PARCELNUMBER,PhysicalAddress,LocationNumber,LocationDirection,LocationStreet,LocationType,OwnerName,Name1,CurTaxValue,CurLandValue,CurBuildValue,CurXFeatValue,SalesPrice,SalesMonthYear,DeedBook,DeedPage,Acres,HeatedSqFt,LegalDescription,StampSalePrice";
+
+async function queryPittNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PhysicalAddress) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(PITT_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", PITT_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "CurTaxValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPittNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Pitt County NC PittParcel (GUC/GUCFS/2)";
+  try {
+    const attrs =
+      (await queryPittNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PITT_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Pitt County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "NCPIN") ??
+      readAttr(attrs, "PIN") ??
+      readAttr(attrs, "PARCELNUMBER");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "CurTaxValue"));
+    const land = num(readAttr(attrs, "CurLandValue"));
+    const bldg = num(readAttr(attrs, "CurBuildValue"));
+    const ownerRaw =
+      readAttr(attrs, "OwnerName") ?? readAttr(attrs, "Name1");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "PhysicalAddress");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale =
+      num(readAttr(attrs, "SalesPrice")) ??
+      num(readAttr(attrs, "StampSalePrice"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleMonthYear = readAttr(attrs, "SalesMonthYear");
+    const saleDate =
+      saleMonthYear != null && String(saleMonthYear).trim()
+        ? String(saleMonthYear).trim()
+        : null;
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LegalDescription") != null
+        ? String(readAttr(attrs, "LegalDescription")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "Acres"));
+    const living = num(readAttr(attrs, "HeatedSqFt"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "pitt-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Pitt SalesPrice / SalesMonthYear",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Pitt",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · CurTaxValue $${market?.toLocaleString() ?? "—"} (Pitt).`
+                : "Pitt CurTaxValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.pittcountync.gov/288/Tax-Administration",
+        imapLabel: parcelId
+          ? `Pitt Tax ${parcelId}`
+          : "Pitt County Tax",
+        method:
+          "ADDRESS then point on GUC/GUCFS PittParcel — CurTaxValue + owner/sale.",
+        disclaimer:
+          "Pitt assessed values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Pitt NC parcel request failed",
+    };
+  }
+}
+
+/** Orange County NC — Chapel Hill OpenData OrangeCountyParcels (VALUATION). */
+const ORANGE_NC_PARCELS_URL =
+  "https://gis-portal.townofchapelhill.org/server/rest/services/OpenData/OrangeCountyParcels/FeatureServer/0/query";
+const ORANGE_NC_OUT_FIELDS =
+  "PIN,ADDRESS1,ADDRESS2,CITY,OWNER1_LAST,OWNER1_FIRST,LANDVALUE,BLDGVALUE,VALUATION,USEVALUE,DEEDREF,DATESOLD,TAXSTAMPS,LEGAL_DESC,CALC_ACRES,YearBlt,FinArea,TAXSTATUS";
+
+async function queryOrangeNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  // ADDRESS1 is often mailing; also match LEGAL_DESC for street tokens.
+  const where = `UPPER(ADDRESS1) LIKE '${parts.num} %${stem}%' OR UPPER(LEGAL_DESC) LIKE '%${stem}%'`;
+  const url = new URL(ORANGE_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ORANGE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "VALUATION DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupOrangeNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Orange County NC parcels (Chapel Hill OpenData/OrangeCountyParcels/0)";
+  try {
+    let attrs = await queryArcGisPoint<Record<string, unknown>>(
+      ORANGE_NC_PARCELS_URL,
+      lat,
+      lng,
+    );
+    if (!attrs || num(readAttr(attrs, "VALUATION")) == null) {
+      attrs = (await queryOrangeNcByAddress(address)) || attrs;
+    }
+    if (!attrs || num(readAttr(attrs, "VALUATION")) == null) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Orange County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "VALUATION"));
+    const land = num(readAttr(attrs, "LANDVALUE"));
+    const bldg = num(readAttr(attrs, "BLDGVALUE"));
+    const last = readAttr(attrs, "OWNER1_LAST");
+    const first = readAttr(attrs, "OWNER1_FIRST");
+    const owner =
+      pickOwnerName(attrs) ||
+      [first, last]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join(" ") ||
+      null;
+    const situsRaw =
+      readAttr(attrs, "ADDRESS1") ?? readAttr(attrs, "ADDRESS2");
+    const city = readAttr(attrs, "CITY");
+    const situs = [situsRaw, city]
+      .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean)
+      .join(", ");
+    const stamps = num(readAttr(attrs, "TAXSTAMPS"));
+    const saleUsd =
+      stamps != null && stamps > 0 ? Math.round(stamps * 1000) : null;
+    const saleDateRaw = readAttr(attrs, "DATESOLD");
+    let saleDate: string | null = null;
+    if (saleDateRaw != null) {
+      const s = String(saleDateRaw).trim();
+      const m = s.match(/^([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})/);
+      if (m) {
+        const months: Record<string, string> = {
+          Jan: "01",
+          Feb: "02",
+          Mar: "03",
+          Apr: "04",
+          May: "05",
+          Jun: "06",
+          Jul: "07",
+          Aug: "08",
+          Sep: "09",
+          Oct: "10",
+          Nov: "11",
+          Dec: "12",
+        };
+        const mon = months[m[1]];
+        if (mon) saleDate = `${m[3]}-${mon}-${m[2].padStart(2, "0")}`;
+      } else saleDate = tnCountyParcelMapDate(saleDateRaw);
+    }
+    const deedRef = readAttr(attrs, "DEEDREF");
+    const deedRefStr =
+      deedRef != null ? String(deedRef).replace(/\s+/g, "").trim() : "";
+    const [bookStr, pageStr] = deedRefStr.includes("/")
+      ? deedRefStr.split("/", 2)
+      : [deedRefStr || "", ""];
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LEGAL_DESC") != null
+        ? String(readAttr(attrs, "LEGAL_DESC")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "CALC_ACRES"));
+    const living = num(readAttr(attrs, "FinArea"));
+    const yearBuilt = num(readAttr(attrs, "YearBlt"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || deedRefStr) {
+      ownershipHistory.push({
+        id: "orange-nc-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: deedRefStr || null,
+        source: "Orange DATESOLD / TAXSTAMPS / DEEDREF",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Orange",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · VALUATION $${market?.toLocaleString() ?? "—"} (Orange).`
+                : "Orange VALUATION — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 && yearBuilt < 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.orangecountync.gov/267/Tax-Administration",
+        imapLabel: parcelId
+          ? `Orange Tax ${parcelId}`
+          : "Orange County Tax",
+        method:
+          "Point (then address) on Chapel Hill OpenData OrangeCountyParcels — VALUATION + owner/deed (ADDRESS1 often mailing).",
+        disclaimer:
+          "Orange valuation fields are educational public records — not a listing price or insurance quote. Sale $ inferred from TAXSTAMPS when present.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Orange NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -46493,6 +47067,69 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.75));
   if (johnstonNcHint) {
     return lookupJohnstonNc(input.lat, input.lng, input.address);
+  }
+
+  const onslowNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ONSLOW") ||
+      addr.includes("JACKSONVILLE") ||
+      addr.includes("SWANSBORO") ||
+      addr.includes("RICHLANDS") ||
+      addr.includes("HOLLY RIDGE") ||
+      addr.includes("SURF CITY") ||
+      addr.includes("SNEADS FERRY") ||
+      /\b2854[0-7]\b/.test(addr) ||
+      /\b2851[8]\b/.test(addr) ||
+      /\b2844[5]\b/.test(addr) ||
+      /\b2846[0]\b/.test(addr) ||
+      /\b2858[4]\b/.test(addr) ||
+      /\b2853[9]\b/.test(addr) ||
+      (input.lng >= -77.7 &&
+        input.lng <= -77.15 &&
+        input.lat >= 34.4 &&
+        input.lat <= 34.95));
+  if (onslowNcHint) {
+    return lookupOnslowNc(input.lat, input.lng, input.address);
+  }
+
+  const pittNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("PITT") ||
+      addr.includes("GREENVILLE") ||
+      addr.includes("WINTERVILLE") ||
+      addr.includes("AYDEN") ||
+      addr.includes("FARMVILLE") ||
+      addr.includes("GRIFTON") ||
+      /\b2783[4-5]\b/.test(addr) ||
+      /\b2859[0]\b/.test(addr) ||
+      /\b2851[3]\b/.test(addr) ||
+      /\b2782[8]\b/.test(addr) ||
+      /\b2785[8]\b/.test(addr) ||
+      /\b2853[0]\b/.test(addr) ||
+      (input.lng >= -77.65 &&
+        input.lng <= -77.2 &&
+        input.lat >= 35.4 &&
+        input.lat <= 35.8));
+  if (pittNcHint) {
+    return lookupPittNc(input.lat, input.lng, input.address);
+  }
+
+  const orangeNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ORANGE") ||
+      addr.includes("CHAPEL HILL") ||
+      addr.includes("CARRBORO") ||
+      addr.includes("HILLSBOROUGH") ||
+      /\b2751[4-7]\b/.test(addr) ||
+      /\b2751[0]\b/.test(addr) ||
+      /\b2727[8]\b/.test(addr) ||
+      /\b2751[6]\b/.test(addr) ||
+      (input.lng >= -79.3 &&
+        input.lng <= -78.95 &&
+        input.lat >= 35.85 &&
+        input.lat <= 36.25));
+  if (orangeNcHint) {
+    return lookupOrangeNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
