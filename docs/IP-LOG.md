@@ -3690,3 +3690,25 @@ Catawba public parcels acreage-only; Florence TOTBDGVAL building-only; Anderson 
 - Davidson NC LexingtonService FeatureServer — connection timed out from agent egress (retry later / alternate host).
 - Catawba NC iasWorld — Token Required on public CAMA FS.
 - Anderson SC PropertyViewer — still HTTP 500.
+
+## 2026-12-11 — Wake / Wilson / Harnett / Craven NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWakeNc` on Property/Parcels (TOTAL_VALUE_ASSD + OWNER/TOTSALPRICE) |
+| `src/lib/data/parcel-tax.ts` | `lookupWilsonNc` on Tax/Taxparcels (TotalFMVCurrent + SalesAmount; YYYYMMDD DateSold) |
+| `src/lib/data/parcel-tax.ts` | `lookupHarnettNc` on Tax/Parcels (TotalMarketValue + SalePrice/SaleYear) |
+| `src/lib/data/parcel-tax.ts` | `lookupCravenNc` on JustParcels (totval + SALE_PRICE epoch) |
+
+### Data-sourcing methods
+- **Wake:** Address on SITE_ADDRESS; TOTAL_VALUE_ASSD + LAND/BLDG; OWNER; TOTSALPRICE/SALE_DATE; deed acres/heated area.
+- **Wilson:** House# + street name; TotalFMVCurrent / TotalASVCurrent; Name1; SalesAmount; DateSold as YYYYMMDD (reject <1950 placeholders).
+- **Harnett:** PhysicalAddress; TotalMarketValue/Assessed; Owner1; SalePrice + SaleYear/Month.
+- **Craven:** FULLADD; totval/totlnd/totbld; PANAME; SALE_PRICE; SALE_DATE ms epoch; SELLER1/BUYER1.
+
+### Samples
+- Wake: `100 S MAIN ST` → TOTAL_VALUE_ASSD 44662157.
+- Wilson: downtown point → TotalFMVCurrent 45545 (city parcel).
+- Harnett: `100 S MAIN ST` Lillington → market 381642 / sale 600000 (2017).
+- Craven: `100 W MAIN ST` → totval 130470 / sale 60000.

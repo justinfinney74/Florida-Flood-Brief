@@ -6605,6 +6605,751 @@ async function lookupWayneNc(
   }
 }
 
+/** Wake County NC — Property/Parcels (TOTAL_VALUE_ASSD + owner/sale). */
+const WAKE_NC_PARCELS_URL =
+  "https://maps.wakegov.com/arcgis/rest/services/Property/Parcels/FeatureServer/0/query";
+const WAKE_NC_OUT_FIELDS =
+  "PIN_NUM,REID,SITE_ADDRESS,OWNER,TOTAL_VALUE_ASSD,LAND_VAL,BLDG_VAL,TOTSALPRICE,SALE_DATE,DEED_BOOK,DEED_PAGE,DEED_ACRES,PROPDESC,YEAR_BUILT,HEATEDAREA";
+
+async function queryWakeNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITE_ADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(WAKE_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", WAKE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VALUE_ASSD DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWakeNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Wake County NC Property Parcels (Property/Parcels/0)";
+  try {
+    const attrs =
+      (await queryWakeNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WAKE_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wake County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN_NUM") ?? readAttr(attrs, "REID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TOTAL_VALUE_ASSD"));
+    const land = num(readAttr(attrs, "LAND_VAL"));
+    const bldg = num(readAttr(attrs, "BLDG_VAL"));
+    const ownerRaw = readAttr(attrs, "OWNER");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "SITE_ADDRESS");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "TOTSALPRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "SALE_DATE");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      saleDate = String(saleDateRaw).trim().slice(0, 10);
+    }
+    const book = readAttr(attrs, "DEED_BOOK");
+    const page = readAttr(attrs, "DEED_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal = pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "DEED_ACRES"));
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "HEATEDAREA"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "wake-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Wake TOTSALPRICE / SALE_DATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Wake",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · TOTAL_VALUE_ASSD $${market?.toLocaleString() ?? "—"} (Wake).`
+                : "Wake TOTAL_VALUE_ASSD — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.wake.gov/departments-government/tax-administration",
+        imapLabel: parcelId
+          ? `Wake Tax ${parcelId}`
+          : "Wake County Tax",
+        method:
+          "ADDRESS then point on Property/Parcels — TOTAL_VALUE_ASSD + OWNER/TOTSALPRICE.",
+        disclaimer:
+          "Wake assessed values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Wake NC parcel request failed",
+    };
+  }
+}
+
+/** Wilson County NC — Tax/Taxparcels (TotalFMVCurrent + owner/sale). */
+const WILSON_NC_PARCELS_URL =
+  "https://gis.wilson-co.com/arcgis/rest/services/Tax/Taxparcels/FeatureServer/0/query";
+const WILSON_NC_OUT_FIELDS =
+  "PIN,ParcelNumber,Name1,Name2,PhysLcStreetNumber,PhysLcStreetName,PhysLcStrType,LandFMVCur,ImproveFMVCur,TotalFMVCurrent,TotalASVCurrent,SalesAmount,DateSold,DeedBook,DeedPage,DeedAcres,LegalDescription1,LegalDescription2,YearActuallyBuilt1Imp,FinishedArea1Imp";
+
+function wilsonNcYyyymmdd(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const s = String(Math.round(raw));
+    if (s.length === 8) {
+      const y = Number(s.slice(0, 4));
+      if (y >= 1950 && y <= 2100) {
+        return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+      }
+    }
+    if (raw > Date.UTC(1950, 0, 1)) {
+      return new Date(raw).toISOString().slice(0, 10);
+    }
+  }
+  const s = String(raw).trim();
+  if (/^\d{8}$/.test(s)) {
+    const y = Number(s.slice(0, 4));
+    if (y >= 1950 && y <= 2100) {
+      return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+    }
+  }
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryWilsonNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `PhysLcStreetNumber='${parts.num}' AND UPPER(PhysLcStreetName) LIKE '%${stem}%'`;
+  const url = new URL(WILSON_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", WILSON_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalFMVCurrent DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWilsonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Wilson County NC Taxparcels (Tax/Taxparcels/0)";
+  try {
+    const attrs =
+      (await queryWilsonNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WILSON_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wilson County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "ParcelNumber");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market =
+      num(readAttr(attrs, "TotalFMVCurrent")) ??
+      num(readAttr(attrs, "TotalASVCurrent"));
+    const land = num(readAttr(attrs, "LandFMVCur"));
+    const bldg = num(readAttr(attrs, "ImproveFMVCur"));
+    const assessed = num(readAttr(attrs, "TotalASVCurrent"));
+    const n1 = readAttr(attrs, "Name1");
+    const n2 = readAttr(attrs, "Name2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [n1, n2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const numPart = readAttr(attrs, "PhysLcStreetNumber");
+    const namePart = readAttr(attrs, "PhysLcStreetName");
+    const typePart = readAttr(attrs, "PhysLcStrType");
+    const situs = [numPart, namePart, typePart]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).trim())
+      .join(" ");
+    const sale = num(readAttr(attrs, "SalesAmount"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = wilsonNcYyyymmdd(readAttr(attrs, "DateSold"));
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      [readAttr(attrs, "LegalDescription1"), readAttr(attrs, "LegalDescription2")]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" ") ||
+      null;
+    const acres = num(readAttr(attrs, "DeedAcres"));
+    const yearBuilt = num(readAttr(attrs, "YearActuallyBuilt1Imp"));
+    const sqft = num(readAttr(attrs, "FinishedArea1Imp"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "wilson-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Wilson SalesAmount / DateSold",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Wilson",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd:
+          assessed != null && assessed > 0
+            ? assessed
+            : market != null && market > 0
+              ? market
+              : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land FMV $${land?.toLocaleString() ?? "—"} · improve FMV $${bldg?.toLocaleString() ?? "—"} · TotalFMV $${market?.toLocaleString() ?? "—"} (Wilson).`
+                : "Wilson TotalFMVCurrent — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.wilsoncountync.gov/departments/tax",
+        imapLabel: parcelId
+          ? `Wilson Tax ${parcelId}`
+          : "Wilson County Tax",
+        method:
+          "ADDRESS then point on Tax/Taxparcels — TotalFMVCurrent + Name1/SalesAmount.",
+        disclaimer:
+          "Wilson FMV/ASV values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Wilson NC parcel request failed",
+    };
+  }
+}
+
+/** Harnett County NC — Tax/Parcels (TotalMarketValue + owner/sale). */
+const HARNETT_NC_PARCELS_URL =
+  "https://gis.harnett.org/arcgis/rest/services/Tax/Parcels/MapServer/0/query";
+const HARNETT_NC_OUT_FIELDS =
+  "PIN,PID,PhysicalAddress,Owner1,Owner2,TotalMarketValue,TotalAssessedValue,ParcelLandValue,ParcelBuildingValue,SalePrice,SaleYear,SaleMonth,DeedBook,DeedPage,PropertyDescription,CalculatedLandArea";
+
+async function queryHarnettNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PhysicalAddress) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(HARNETT_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", HARNETT_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalMarketValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHarnettNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Harnett County NC Tax Parcels (Tax/Parcels/0)";
+  try {
+    const attrs =
+      (await queryHarnettNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HARNETT_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Harnett County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "PID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TotalMarketValue"));
+    const assessed = num(readAttr(attrs, "TotalAssessedValue"));
+    const land = num(readAttr(attrs, "ParcelLandValue"));
+    const bldg = num(readAttr(attrs, "ParcelBuildingValue"));
+    const o1 = readAttr(attrs, "Owner1");
+    const o2 = readAttr(attrs, "Owner2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "PhysicalAddress");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleYear = readAttr(attrs, "SaleYear");
+    const saleMonth = readAttr(attrs, "SaleMonth");
+    let saleDate: string | null = null;
+    if (saleYear != null && String(saleYear).trim()) {
+      const y = String(saleYear).trim();
+      const m =
+        saleMonth != null && Number(saleMonth) >= 1 && Number(saleMonth) <= 12
+          ? String(Math.round(Number(saleMonth))).padStart(2, "0")
+          : null;
+      saleDate = m ? `${y}-${m}` : y;
+    }
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "PropertyDescription") != null
+        ? String(readAttr(attrs, "PropertyDescription")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "CalculatedLandArea"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "harnett-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Harnett SalePrice / SaleYear",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Harnett",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd:
+          assessed != null && assessed > 0
+            ? assessed
+            : market != null && market > 0
+              ? market
+              : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · market $${market?.toLocaleString() ?? "—"} (Harnett).`
+                : "Harnett TotalMarketValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.harnett.org/tax/",
+        imapLabel: parcelId
+          ? `Harnett Tax ${parcelId}`
+          : "Harnett County Tax",
+        method:
+          "ADDRESS then point on Tax/Parcels — TotalMarketValue + Owner1/SalePrice.",
+        disclaimer:
+          "Harnett market/assessed values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Harnett NC parcel request failed",
+    };
+  }
+}
+
+/** Craven County NC — JustParcels (totval + owner/sale). */
+const CRAVEN_NC_PARCELS_URL =
+  "https://gis.cravencountync.gov/arcgis/rest/services/JustParcels/MapServer/0/query";
+const CRAVEN_NC_OUT_FIELDS =
+  "PID,FULLADD,PANAME,totval,totlnd,totbld,SALE_PRICE,SALE_DATE,PABOOK,PAPAGE,LEGDES,PACREA,SELLER1,BUYER1";
+
+async function queryCravenNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(FULLADD) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(CRAVEN_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CRAVEN_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "totval DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCravenNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Craven County NC JustParcels (JustParcels/0)";
+  try {
+    const attrs =
+      (await queryCravenNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CRAVEN_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Craven County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "totval"));
+    const land = num(readAttr(attrs, "totlnd"));
+    const bldg = num(readAttr(attrs, "totbld"));
+    const ownerRaw = readAttr(attrs, "PANAME");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "FULLADD");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "SALE_DATE");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      saleDate = String(saleDateRaw).trim().slice(0, 10);
+    }
+    const book = readAttr(attrs, "PABOOK");
+    const page = readAttr(attrs, "PAPAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LEGDES") != null
+        ? String(readAttr(attrs, "LEGDES")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "PACREA"));
+    const seller = readAttr(attrs, "SELLER1");
+    const buyer = readAttr(attrs, "BUYER1");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "craven-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor:
+          seller != null && String(seller).trim()
+            ? String(seller).trim()
+            : null,
+        grantee:
+          (buyer != null && String(buyer).trim()
+            ? String(buyer).trim()
+            : null) || owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Craven SALE_PRICE / SALE_DATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Craven",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · totval $${market?.toLocaleString() ?? "—"} (Craven).`
+                : "Craven totval — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.cravencountync.gov/209/Tax",
+        imapLabel: parcelId
+          ? `Craven Tax ${parcelId}`
+          : "Craven County Tax",
+        method:
+          "ADDRESS then point on JustParcels — totval + PANAME/SALE_PRICE.",
+        disclaimer:
+          "Craven values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Craven NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -47489,6 +48234,96 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.55));
   if (wayneNcHint) {
     return lookupWayneNc(input.lat, input.lng, input.address);
+  }
+
+  const wakeNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("WAKE") ||
+      addr.includes("RALEIGH") ||
+      addr.includes("CARY") ||
+      addr.includes("APEX") ||
+      addr.includes("GARNER") ||
+      addr.includes("WAKE FOREST") ||
+      addr.includes("HOLLY SPRINGS") ||
+      addr.includes("FUQUAY") ||
+      addr.includes("KNIGHTDALE") ||
+      addr.includes("MORRISVILLE") ||
+      /\b2751[1-3]\b/.test(addr) ||
+      /\b2751[8-9]\b/.test(addr) ||
+      /\b2752[0-9]\b/.test(addr) ||
+      /\b2753[9]\b/.test(addr) ||
+      /\b2754[5]\b/.test(addr) ||
+      /\b2756[0]\b/.test(addr) ||
+      /\b2758[7]\b/.test(addr) ||
+      /\b2760[0-9]\b/.test(addr) ||
+      /\b2761[0-7]\b/.test(addr) ||
+      (input.lng >= -78.95 &&
+        input.lng <= -78.35 &&
+        input.lat >= 35.55 &&
+        input.lat <= 36.05));
+  if (wakeNcHint) {
+    return lookupWakeNc(input.lat, input.lng, input.address);
+  }
+
+  const wilsonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("WILSON") ||
+      addr.includes("WILSON, NC") ||
+      addr.includes("WILSON NC") ||
+      addr.includes("ELM CITY") ||
+      addr.includes("LUCAMA") ||
+      addr.includes("SIMS") ||
+      /\b2789[3-6]\b/.test(addr) ||
+      /\b2782[2]\b/.test(addr) ||
+      /\b2785[1]\b/.test(addr) ||
+      (input.lng >= -78.05 &&
+        input.lng <= -77.7 &&
+        input.lat >= 35.55 &&
+        input.lat <= 35.85));
+  if (wilsonNcHint) {
+    return lookupWilsonNc(input.lat, input.lng, input.address);
+  }
+
+  const harnettNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("HARNETT") ||
+      addr.includes("LILLINGTON") ||
+      addr.includes("DUNN") ||
+      addr.includes("ERWIN") ||
+      addr.includes("ANGIER") ||
+      addr.includes("COATS") ||
+      /\b2750[1]\b/.test(addr) ||
+      /\b2752[1]\b/.test(addr) ||
+      /\b2752[6]\b/.test(addr) ||
+      /\b2754[6]\b/.test(addr) ||
+      /\b2833[4]\b/.test(addr) ||
+      /\b2833[9]\b/.test(addr) ||
+      (input.lng >= -79.05 &&
+        input.lng <= -78.55 &&
+        input.lat >= 35.2 &&
+        input.lat <= 35.55));
+  if (harnettNcHint) {
+    return lookupHarnettNc(input.lat, input.lng, input.address);
+  }
+
+  const cravenNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CRAVEN") ||
+      addr.includes("NEW BERN") ||
+      addr.includes("HAVELOCK") ||
+      addr.includes("TRENT WOODS") ||
+      addr.includes("RIVER BEND") ||
+      addr.includes("VANCEBORO") ||
+      /\b2856[0-3]\b/.test(addr) ||
+      /\b2853[2-3]\b/.test(addr) ||
+      /\b2858[6]\b/.test(addr) ||
+      /\b2856[2]\b/.test(addr) ||
+      (input.lng >= -77.3 &&
+        input.lng <= -76.75 &&
+        input.lat >= 34.85 &&
+        input.lat <= 35.35));
+  if (cravenNcHint) {
+    return lookupCravenNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
