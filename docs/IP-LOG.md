@@ -3423,3 +3423,21 @@ No formula change.
 ### Original design / UI decisions
 - Douglas Omaha NE re-smoked unchanged.
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Delaware OH adapter; DuPage IL address/envelope deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDelawareOh` MARKET_TOT+SALE_AMNT; DuPage PROPADDRL1+envelope+FCVLAND/FCVIMP; Cook/DuPage routing fix |
+
+### Data-sourcing methods
+- Delaware County OH Parcel FeatureServer (delcoa) — ADDR1; MARKET_TOT/LAN/IMP + SALE_AMNT/SALE_DATE + OWNER1.
+- DuPage AssessmentParcels2024 — PROPADDRL1 (was broken PROPSTNAME); envelope fallback; FCVTOTAL + land/imp.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

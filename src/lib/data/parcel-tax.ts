@@ -13594,6 +13594,205 @@ async function lookupSolanoCa(
   }
 }
 
+/** Delaware County OH Tax Parcels — MARKET_TOT + SALE_AMNT. */
+const DELAWARE_OH_PARCELS_URL =
+  "https://services2.arcgis.com/ziXVKVy3BiopMCCU/arcgis/rest/services/Parcel/FeatureServer/0/query";
+const DELAWARE_OH_OUT_FIELDS =
+  "MAPSHEET,SUBPARCEL,OWNER1,OWNER2,ADDR1,ADDR2,MARKET_TOT,MARKET_LAN,MARKET_IMP,TAXABLE_TO,ANNUALTAX,SALE_DATE,SALE_AMNT,LEGAL,ACRES,YRBUILT,SQFT,TWP_NAME,MUN_NAME,CLASS";
+
+async function queryDelawareOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(DELAWARE_OH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDR1) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", DELAWARE_OH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MARKET_TOT DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "MARKET_TOT"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupDelawareOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Delaware County OH Tax Parcels (MARKET_TOT)";
+  try {
+    const attrs =
+      (await queryDelawareOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DELAWARE_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: DELAWARE_OH_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "MARKET_TOT DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Delaware County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "MARKET_TOT"));
+    const land = num(readAttr(attrs, "MARKET_LAN"));
+    const bldg = num(readAttr(attrs, "MARKET_IMP"));
+    const taxable = num(readAttr(attrs, "TAXABLE_TO"));
+    const tax = num(readAttr(attrs, "ANNUALTAX"));
+    const sale = num(readAttr(attrs, "SALE_AMNT"));
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SALE_DATE"));
+    const ownerRaw = readAttr(attrs, "OWNER1");
+    const owner2 = readAttr(attrs, "OWNER2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? [
+            String(ownerRaw).replace(/\s+/g, " ").trim(),
+            owner2 != null &&
+            String(owner2).trim() &&
+            String(owner2).trim() !== "0"
+              ? String(owner2).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LEGAL");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").replace(/\^/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const yearBuilt = num(readAttr(attrs, "YRBUILT"));
+    const living = num(readAttr(attrs, "SQFT"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const mapSheet = readAttr(attrs, "MAPSHEET");
+    const sub = readAttr(attrs, "SUBPARCEL");
+    const idStr =
+      mapSheet != null
+        ? `${String(mapSheet).trim()}${sub != null && String(sub).trim() !== "0" ? `-${String(sub).trim()}` : ""}`
+        : null;
+    const site = readAttr(attrs, "ADDR1");
+    const cityLine = readAttr(attrs, "ADDR2");
+    const marketUsd = market != null && market > 0 ? market : null;
+    const lastSale =
+      sale != null && sale > 1 && sale < 50_000_000 ? Math.round(sale) : null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "delaware-oh-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Delaware SALE_AMNT / SALE_DATE",
+            },
+          ]
+        : [];
+    const situs =
+      site != null
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            cityLine != null ? String(cityLine).replace(/\s+/g, " ").trim() : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Delaware",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${bldg?.toLocaleString() ?? "—"} (Delaware MARKET_TOT).`
+                : "Delaware County market values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: (() => {
+          const cls = readAttr(attrs, "CLASS");
+          return cls != null && String(cls).trim()
+            ? `Class ${String(cls).trim()}`
+            : null;
+        })(),
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://auditor.co.delaware.oh.us/",
+        imapLabel: idStr ? `Delaware map ${idStr}` : "Delaware County Auditor",
+        method:
+          "ADDR1 then envelope on Delaware County Parcel FeatureServer (MARKET_TOT + SALE_AMNT).",
+        disclaimer:
+          "Delaware County market values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Delaware County Auditor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Delaware County parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -27791,39 +27990,45 @@ async function queryAdaIdValuedNearPoint(
 
 const DUPAGE_IL_PARCELS_URL =
   "https://services.arcgis.com/neJvtQ4PXvnQ86MJ/arcgis/rest/services/AssessmentParcels2024_RealEstateFile2024/FeatureServer/1/query";
+const DUPAGE_IL_OUT_FIELDS =
+  "PIN,PROPADDRL1,PROPADDRL2,MAJOR_PROPERTY_OWNER,FCVTOTAL,FCVLAND,FCVIMP,BILLVALUE,TAXAMOUNT,TAXCODE,TAXRATE,LEGALDES1,LEGALDES2";
 
 async function queryDuPageIlByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
-  const street = address
-    .split(",")[0]
-    ?.trim()
-    .toUpperCase()
-    .replace(/\./g, "")
-    .replace(/\s+/g, " ");
-  if (!street || street.length < 5) return null;
-  const safe = street.replace(/'/g, "''");
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
   const url = new URL(DUPAGE_IL_PARCELS_URL);
   url.searchParams.set(
     "where",
-    `UPPER(PROPSTNAME) LIKE '%${safe}%' OR UPPER(CONCAT(PROPSTNUM, ' ', PROPSTNAME)) LIKE '%${safe}%'`,
+    `UPPER(PROPADDRL1) LIKE '${parts.num} %${stem}%'`,
   );
-  url.searchParams.set("outFields", "*");
+  url.searchParams.set("outFields", DUPAGE_IL_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("resultRecordCount", "8");
   url.searchParams.set("orderByFields", "FCVTOTAL DESC");
   url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
   if (!res.ok) return null;
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
   };
-  const feats = json.features ?? [];
-  const valued = feats.find((f) => {
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
     const v = num(readAttr(f.attributes, "FCVTOTAL"));
     return v != null && v > 0;
   });
-  return valued?.attributes ?? feats[0]?.attributes ?? null;
+  return feats[0]?.attributes ?? null;
 }
 
 async function lookupDuPageIl(
@@ -27835,7 +28040,22 @@ async function lookupDuPageIl(
   try {
     const attrs =
       (await queryDuPageIlByAddress(address)) ||
-      (await queryArcGisPoint<Record<string, unknown>>(DUPAGE_IL_PARCELS_URL, lat, lng));
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DUPAGE_IL_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: DUPAGE_IL_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "FCVTOTAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DUPAGE_IL_PARCELS_URL,
+        lat,
+        lng,
+      ));
     if (!attrs) {
       return {
         status: "unavailable",
@@ -27844,23 +28064,49 @@ async function lookupDuPageIl(
       };
     }
     const tot = num(readAttr(attrs, "FCVTOTAL"));
+    const land = num(readAttr(attrs, "FCVLAND"));
+    const bldg = num(readAttr(attrs, "FCVIMP"));
     const market = tot != null && tot > 0 ? tot : null;
     const bill = num(readAttr(attrs, "BILLVALUE"));
     const taxAmt = num(readAttr(attrs, "TAXAMOUNT"));
     const pid = readAttr(attrs, "PIN");
-    const stnum = readAttr(attrs, "PROPSTNUM");
-    const stname = readAttr(attrs, "PROPSTNAME");
-    const city = readAttr(attrs, "PROPCITY") ?? readAttr(attrs, "MUNICIPALITY");
-    const acres = num(readAttr(attrs, "ACREAGE"));
+    const site = readAttr(attrs, "PROPADDRL1");
+    const cityLine = readAttr(attrs, "PROPADDRL2");
+    const ownerRaw = readAttr(attrs, "MAJOR_PROPERTY_OWNER");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw =
+      readAttr(attrs, "LEGALDES1") ?? readAttr(attrs, "LEGALDES2");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
     const idStr = pid != null ? String(pid).trim() : null;
-    const streetLine =
-      stname != null
-        ? `${stnum != null ? String(stnum).trim() + " " : ""}${String(stname).replace(/\s+/g, " ").trim()}`
-        : null;
     const situs =
-      streetLine != null
-        ? `${streetLine}${city != null ? `, ${String(city).trim()}, IL` : ", IL"}`
+      site != null
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            cityLine != null ? String(cityLine).replace(/\s+/g, " ").trim() : "IL",
+          ]
+            .filter(Boolean)
+            .join(", ")
         : null;
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "dupage-il-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "DuPage MAJOR_PROPERTY_OWNER",
+            },
+          ]
+        : [];
     return {
       status: "ok",
       source,
@@ -27882,32 +28128,31 @@ async function lookupDuPageIl(
             taxableUsd: bill != null && bill > 0 ? bill : null,
             marketOrJustUsd: market,
             taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
-            note: "DuPage FCVTOTAL fair cash value total — educational, not a listing price.",
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${bldg?.toLocaleString() ?? "—"} (DuPage FCVTOTAL).`
+                : "DuPage FCVTOTAL fair cash value total — educational, not a listing price.",
           },
         ],
-        acres: acres != null && acres > 0 ? acres : null,
-        landUse: (() => {
-          const propClass = readAttr(attrs, "PROPCLASS");
-          if (propClass == null || !String(propClass).trim()) return null;
-          const raw = String(propClass).trim();
-          return /^EX$/i.test(raw) || /^\d{3}$/.test(raw)
-            ? `Class ${raw}`
-            : raw;
-        })(),
+        acres: null,
+        landUse: null,
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
         lastSaleDate: null,
         deedBook: null,
         deedPage: null,
-        imapUrl: "https://www.dupagecounty.gov/government/departments/supervisor_of_assessments/",
+        imapUrl:
+          "https://www.dupagecounty.gov/government/departments/supervisor_of_assessments/",
         imapLabel: idStr ? `DuPage PIN ${idStr}` : "DuPage Assessment",
         method:
-          "PROPSTNAME address then point query on AssessmentParcels2024_RealEstateFile2024 (FCVTOTAL + PROPCLASS).",
+          "PROPADDRL1 then envelope on AssessmentParcels2024_RealEstateFile2024 (FCVTOTAL + FCVLAND/FCVIMP).",
         disclaimer:
           "DuPage FCVTOTAL is fair cash value for assessment — not a listing price or appraisal quote. Confirm with the Supervisor of Assessments. Cook County Assessor open-data (Socrata) covers City of Chicago when GIS times out.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
       },
     };
   } catch (e) {
@@ -34818,10 +35063,37 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "IL") {
+    // DuPage before Cook — Cook bbox previously swallowed Bloomingdale/Naperville.
+    const dupageHint =
+      county.includes("DUPAGE") ||
+      county.includes("DU PAGE") ||
+      addr.includes("BLOOMINGDALE") ||
+      addr.includes("NAPERVILLE") ||
+      addr.includes("WHEATON") ||
+      addr.includes("DOWNERS GROVE") ||
+      addr.includes("ELMHURST") ||
+      addr.includes("LOMBARD") ||
+      addr.includes("GLEN ELLYN") ||
+      addr.includes("CAROL STREAM") ||
+      addr.includes("WEST CHICAGO") ||
+      addr.includes("AURORA") ||
+      /\b6010[0-9]\b/.test(addr) ||
+      /\b6054[0-9]\b/.test(addr) ||
+      /\b6051[5]\b/.test(addr) ||
+      /\b6013[7]\b/.test(addr) ||
+      /\b6018[78]\b/.test(addr) ||
+      (input.lng >= -88.35 &&
+        input.lng <= -87.85 &&
+        input.lat >= 41.7 &&
+        input.lat <= 42.05);
+    if (dupageHint) {
+      return lookupDuPageIl(input.lat, input.lng, input.address);
+    }
     const cookHint =
-      input.address.toUpperCase().includes("CHICAGO") ||
-      /\b606\d{2}\b/.test(input.address) ||
-      (input.lng >= -88.3 &&
+      addr.includes("CHICAGO") ||
+      /\b606\d{2}\b/.test(addr) ||
+      county.includes("COOK") ||
+      (input.lng >= -88.0 &&
         input.lng <= -87.3 &&
         input.lat >= 41.4 &&
         input.lat <= 42.2);
@@ -38736,6 +39008,28 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   // Columbus / Franklin before Cuyahoga — both OH
+  // Delaware (Powell / Lewis Center / Ostrander) — north of Franklin/Columbus.
+  const delawareOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("DELAWARE") ||
+      addr.includes("POWELL") ||
+      addr.includes("LEWIS CENTER") ||
+      addr.includes("OSTRANDER") ||
+      addr.includes("SUNBURY") ||
+      addr.includes("ASHLEY") ||
+      (addr.includes("DELAWARE") && addr.includes("OH")) ||
+      /\b4306[5]\b/.test(addr) ||
+      /\b4303[5]\b/.test(addr) ||
+      /\b4301[5]\b/.test(addr) ||
+      /\b4302[1]\b/.test(addr) ||
+      (input.lng >= -83.25 &&
+        input.lng <= -82.75 &&
+        input.lat >= 40.2 &&
+        input.lat <= 40.5));
+  if (delawareOhHint) {
+    return lookupDelawareOh(input.lat, input.lng, input.address);
+  }
+
   const franklinHint =
     input.regionCode === "OH" &&
     (county.includes("FRANKLIN") ||
