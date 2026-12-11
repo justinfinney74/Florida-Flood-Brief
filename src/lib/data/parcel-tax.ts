@@ -11095,6 +11095,216 @@ async function lookupVanderburghIn(
   }
 }
 
+/** Monroe County IN (Bloomington) parcels — tot_assessed_value + latest_sale_price. */
+const MONROE_IN_PARCELS_URL =
+  "https://services9.arcgis.com/47GwVXZ9a8thrviM/arcgis/rest/services/Monroe_County_Parcels/FeatureServer/1/query";
+const MONROE_IN_OUT_FIELDS =
+  "pin_18,tax_10,owner,property_street,property_city_st_zip,legal_desc,prop_class_code,prop_class_desc,land_value,improv_value,tot_assessed_value,legal_acreage,latest_sale_price,latest_sale_date,deedbook,deedpage,plat_map,calc_sq_ft";
+
+async function queryMonroeInByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(MONROE_IN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(property_street) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", MONROE_IN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "tot_assessed_value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "tot_assessed_value"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMonroeIn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Monroe County IN Parcels (tot_assessed_value)";
+  try {
+    const attrs =
+      (await queryMonroeInByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MONROE_IN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MONROE_IN_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "tot_assessed_value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MONROE_IN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Monroe County IN parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "pin_18") ?? readAttr(attrs, "tax_10");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const street = readAttr(attrs, "property_street");
+    const cityLine = readAttr(attrs, "property_city_st_zip");
+    const situs = [street, cityLine]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "tot_assessed_value"));
+    const land = num(readAttr(attrs, "land_value"));
+    const impr = num(readAttr(attrs, "improv_value"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const sale = num(readAttr(attrs, "latest_sale_price"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (assessedUsd == null || sale < assessedUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "latest_sale_date"));
+    const ownerRaw = readAttr(attrs, "owner");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "legal_desc");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    // calc_sq_ft on this layer is parcel footprint, not living area — skip.
+    const acres = num(readAttr(attrs, "legal_acreage"));
+    const classDesc = readAttr(attrs, "prop_class_desc");
+    const deedBook = readAttr(attrs, "deedbook");
+    const deedPage = readAttr(attrs, "deedpage");
+    const plat = readAttr(attrs, "plat_map");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "monroe-in-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef:
+                deedBook != null &&
+                String(deedBook).trim() &&
+                deedPage != null &&
+                String(deedPage).trim()
+                  ? `Book ${String(deedBook).trim()} / Page ${String(deedPage).trim()}`
+                  : null,
+              source: "Monroe latest_sale_price / latest_sale_date",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Monroe",
+        regionCode: "IN",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (Monroe tot_assessed_value).`
+                : "Monroe tot_assessed_value — educational Assessed Just Value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          classDesc != null && String(classDesc).trim()
+            ? String(classDesc).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook:
+          deedBook != null && String(deedBook).trim()
+            ? String(deedBook).trim()
+            : null,
+        deedPage:
+          deedPage != null && String(deedPage).trim()
+            ? String(deedPage).trim()
+            : null,
+        imapUrl:
+          plat != null && String(plat).trim().startsWith("http")
+            ? String(plat).trim()
+            : "https://www.co.monroe.in.us/department/?structureid=13",
+        imapLabel: idStr
+          ? `Monroe County Assessor ${idStr}`
+          : "Monroe County Assessor",
+        method:
+          "property_street then envelope/point on Monroe_County_Parcels (tot_assessed_value + latest_sale_price).",
+        disclaimer:
+          "Monroe County assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Monroe County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Monroe County IN parcel request failed",
+    };
+  }
+}
+
 const MARION_INDY_PARCELS_URL =
   "https://gis.indy.gov/server/rest/services/Common/CommonlyUsedLayers/MapServer/0/query";
 
@@ -40033,6 +40243,20 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 43.2));
   if (milwaukeeHint) {
     return lookupMilwaukee(input.lat, input.lng, input.address);
+  }
+
+  // Monroe (Bloomington) before Marion IN — south-central Indiana.
+  const monroeInHint =
+    input.regionCode === "IN" &&
+    (county.includes("MONROE") ||
+      addr.includes("BLOOMINGTON") ||
+      addr.includes("ELLETTSVILLE") ||
+      (input.lng >= -86.7 &&
+        input.lng <= -86.35 &&
+        input.lat >= 39.0 &&
+        input.lat <= 39.35));
+  if (monroeInHint) {
+    return lookupMonroeIn(input.lat, input.lng, input.address);
   }
 
   // Vanderburgh (Evansville) before Marion IN — distinct SW Indiana metro.

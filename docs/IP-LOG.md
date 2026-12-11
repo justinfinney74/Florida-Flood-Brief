@@ -3493,3 +3493,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Monroe County IN (Bloomington) assessor adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMonroeIn` tot_assessed_value + latest_sale_price; Monroe-before-Marion IN routing |
+
+### Data-sourcing methods
+- City of Bloomington / Monroe AGO `Monroe_County_Parcels` FeatureServer/1 — property_street then envelope/point; tot_assessed_value (land/improv) + owner + legal_desc + latest_sale_price/date + deedbook/page + plat_map.
+- Smoke: 812 W 4th St → assessed $233,400, owner Hawks Abigail & Asa, sale $236,861 / 2026-12-01. Douglas + Vanderburgh re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
