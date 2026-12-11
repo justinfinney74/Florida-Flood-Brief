@@ -3489,3 +3489,16 @@ All expose APPRAISAL/OWNER/PRICE/SALEDATE via public TN_County_Parcel_Map Featur
 
 ### Blocked this pass
 Delaware PA AssessmentViewers/Parcels still PIN-only; El Paso EPParcels owner/legal but no assessed value; Anderson SC 500; Knox KGIS 403.
+
+## 2026-12-11 — TN near-complete TN_County_Parcel_Map sweep
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Batch-wired 33 additional TN counties via `lookupTnCountyParcelMap`; helper now falls back to LANDMKTVAL when APPRAISAL absent (Haywood) |
+
+### Counties added
+Gibson, Lincoln, Warren, Franklin, Claiborne, Giles, Henry, Obion, Dyer, Carroll, Weakley, Marion, Sequatchie, Rhea, Grainger, Union, Unicoi, White, DeKalb, Cannon, Macon, Smith, Trousdale, Stewart, Humphreys, Henderson, Hardin, McNairy, Lauderdale, Crockett, Benton, Decatur, Haywood
+
+### Still absent from TN_County_Parcel_Map
+Davidson, Shelby, Knox, Hamilton, Williamson (major metros — need separate CAMA)
