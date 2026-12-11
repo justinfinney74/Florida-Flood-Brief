@@ -9760,6 +9760,7 @@ const METC_MN_OUT_FIELDS =
   "COUNTY_PIN,PIN,ANUMBER,ST_PRE_DIR,ST_NAME,ST_POS_TYP,CTU_NAME,ZIP,OWNER_NAME,EMV_LAND,EMV_BLDG,EMV_TOTAL,TOTAL_TAX,TAX_YEAR,SALE_DATE,SALE_VALUE,YEAR_BUILT,FIN_SQ_FT,ACRES_DEED,ACRES_POLY,ABB_LEGAL,USECLASS1";
 
 const ANOKA_MN_PARCELS_URL = `${METC_MN_PARCELS_BASE}/0/query`;
+const CARVER_MN_PARCELS_URL = `${METC_MN_PARCELS_BASE}/1/query`;
 const SCOTT_MN_PARCELS_URL = `${METC_MN_PARCELS_BASE}/5/query`;
 const WASHINGTON_MN_PARCELS_URL = `${METC_MN_PARCELS_BASE}/6/query`;
 
@@ -9973,6 +9974,19 @@ async function lookupAnokaMn(
     layerUrl: ANOKA_MN_PARCELS_URL,
     imapUrl: "https://www.anokacountymn.gov/297/Property-Records-Taxation",
     saleId: "anoka-mn-sale",
+  });
+}
+
+async function lookupCarverMn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMetcMnCounty(lat, lng, address, {
+    county: "Carver",
+    layerUrl: CARVER_MN_PARCELS_URL,
+    imapUrl: "https://www.co.carver.mn.us/departments/property-tax-and-elections",
+    saleId: "carver-mn-sale",
   });
 }
 
@@ -12341,6 +12355,384 @@ async function lookupLucasOh(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Lucas County parcel request failed",
+    };
+  }
+}
+
+/** Greene County OH OpenData Parcels — Appraised_Total + Sale_Price. */
+const GREENE_OH_PARCELS_URL =
+  "https://gis.greenecountyohio.gov/webgis2/rest/services/OpenData/OpenData/MapServer/1/query";
+const GREENE_OH_OUT_FIELDS =
+  "Parcel_Id,Parcel_Number,Owner_Name,Property_Address,Address_Number,Address_PreDirection,Address_Street,Address_StreetSuffix,Address_PostDirection,Address_City,Address_ZipCode,Appraised_Total,Appraised_Land,Appraised_Buildings,Assessed_Total,Assessed_Land,Assessed_Buildings,Sale_Price,Sale_Date,Valid_Sale,Total_Taxes,Legal_Description,Living_Area,Acres,Land_Use,Tax_Year";
+
+async function queryGreeneOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(GREENE_OH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `Address_Number='${parts.num}' AND UPPER(Address_Street) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", GREENE_OH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Appraised_Total DESC");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    next: { revalidate: 86400 },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const feats = (json.features ?? []).filter((f) => {
+    const v = num(readAttr(f.attributes, "Appraised_Total"));
+    return v != null && v > 0;
+  });
+  return feats[0]?.attributes ?? null;
+}
+
+async function lookupGreeneOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Greene County OH OpenData Parcels (Appraised_Total)";
+  try {
+    const attrs =
+      (await queryGreeneOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        GREENE_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: GREENE_OH_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "Appraised_Total DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Greene County parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "Appraised_Total"));
+    const assessed = num(readAttr(attrs, "Assessed_Total"));
+    const land = num(readAttr(attrs, "Appraised_Land"));
+    const bldg = num(readAttr(attrs, "Appraised_Buildings"));
+    const tax = num(readAttr(attrs, "Total_Taxes"));
+    const sale = num(readAttr(attrs, "Sale_Price"));
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "Sale_Date"));
+    const ownerRaw = readAttr(attrs, "Owner_Name");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "Legal_Description");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const living = num(readAttr(attrs, "Living_Area"));
+    const acres = num(readAttr(attrs, "Acres"));
+    const use = readAttr(attrs, "Land_Use");
+    const taxYear = num(readAttr(attrs, "Tax_Year"));
+    const pin =
+      readAttr(attrs, "Parcel_Id") ?? readAttr(attrs, "Parcel_Number");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "Property_Address");
+    const city = readAttr(attrs, "Address_City");
+    const zip = readAttr(attrs, "Address_ZipCode");
+    const marketUsd = market != null && market > 0 ? market : null;
+    const lastSale =
+      sale != null && sale > 1 && sale < 50_000_000
+        ? Math.round(sale)
+        : null;
+    // Epoch far in the past (pre-1950) means no recorded sale on this extract.
+    const saleDateClean =
+      saleDate != null && saleDate >= "1950-01-01" ? saleDate : null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDateClean != null || owner != null
+        ? [
+            {
+              id: "greene-oh-sale",
+              dateLabel: saleDateClean,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Greene Sale_Price / Sale_Date",
+            },
+          ]
+        : [];
+    const situs =
+      site != null
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            city != null ? String(city).trim() : null,
+            "OH",
+            zip != null ? String(zip).trim() : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Greene",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : marketUsd,
+        taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+        taxAmountEstimated: false,
+        valuationYear: taxYear != null && taxYear > 1990 ? taxYear : null,
+        history: [
+          {
+            year: taxYear != null && taxYear > 1990 ? taxYear : null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : marketUsd,
+            taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Greene Appraised_Total).`
+                : "Greene County appraised values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDateClean,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.greenecountyohio.gov/233/Auditor",
+        imapLabel: idStr ? `Greene parcel ${idStr}` : "Greene County Auditor",
+        method:
+          "Address_Number+Address_Street then envelope on Greene OpenData Parcels (Appraised_Total + Sale_Price).",
+        disclaimer:
+          "Greene County appraised values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Greene County Auditor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory:
+          lastSale != null || saleDateClean != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Greene County parcel request failed",
+    };
+  }
+}
+
+/** Dane County WI TaxParcels — Sum_LandValue + Sum_ImprovementValue + Owner. */
+const DANE_WI_PARCELS_URL =
+  "https://dcimapapps.danecounty.gov/arcgissrv/rest/services/TaxParcels/MapServer/0/query";
+const DANE_WI_OUT_FIELDS =
+  "PARCELNO,Owner,CoOwner,PropertyAddress,PrimaryAddress,PropertyStreetNum,PropertyStreetNm,PropertyStreetTyp,PropertyPreDir,PropertySuffixDir,PropertyZipCode,PropertyZipMuni,Sum_LandValue,Sum_ImprovementValue,LegalDescription,Assessed_Acres";
+
+async function queryDaneWiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const tryWhere = async (where: string) => {
+    const url = new URL(DANE_WI_PARCELS_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", DANE_WI_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "8");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const land = num(readAttr(f.attributes, "Sum_LandValue"));
+      const bldg = num(readAttr(f.attributes, "Sum_ImprovementValue"));
+      return (land != null && land > 0) || (bldg != null && bldg > 0);
+    });
+    return feats[0]?.attributes ?? null;
+  };
+  return (
+    (await tryWhere(
+      `UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%'`,
+    )) ||
+    (await tryWhere(
+      `PropertyStreetNum='${parts.num}' AND UPPER(PropertyStreetNm) LIKE '%${stem}%'`,
+    ))
+  );
+}
+
+async function lookupDaneWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Dane County WI TaxParcels (land+improvement)";
+  try {
+    const attrs =
+      (await queryDaneWiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DANE_WI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: DANE_WI_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Dane County parcel matched this address/point.",
+      };
+    }
+    const land = num(readAttr(attrs, "Sum_LandValue"));
+    const bldg = num(readAttr(attrs, "Sum_ImprovementValue"));
+    const market =
+      land != null || bldg != null
+        ? Math.round((land ?? 0) + (bldg ?? 0))
+        : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    const pin = readAttr(attrs, "PARCELNO");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const ownerRaw = readAttr(attrs, "Owner");
+    const coOwner = readAttr(attrs, "CoOwner");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? [
+            String(ownerRaw).replace(/\s+/g, " ").trim(),
+            coOwner != null && String(coOwner).trim()
+              ? String(coOwner).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LegalDescription");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "Assessed_Acres"));
+    const site = readAttr(attrs, "PropertyAddress");
+    const city = readAttr(attrs, "PropertyZipMuni");
+    const zip = readAttr(attrs, "PropertyZipCode");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "dane-wi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Dane Owner",
+            },
+          ]
+        : [];
+    const situs =
+      site != null
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            city != null ? String(city).trim() : null,
+            "WI",
+            zip != null ? String(zip).trim() : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Dane",
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${bldg?.toLocaleString() ?? "—"} (Dane TaxParcels).`
+                : "Dane County assessed land/improvement — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://accessdane.countyofdane.com/",
+        imapLabel: idStr ? `Dane parcel ${idStr}` : "Dane County AccessDane",
+        method:
+          "PropertyAddress then envelope on Dane TaxParcels MapServer/0 (Sum_LandValue + Sum_ImprovementValue + Owner). Sale dollars not on this extract.",
+        disclaimer:
+          "Dane County land/improvement values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale consideration is not published on this TaxParcels extract; confirm via AccessDane.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Dane County parcel request failed",
     };
   }
 }
@@ -37389,7 +37781,8 @@ async function lookupParcelTaxAdapters(input: {
     (county.includes("SUMMIT") ||
       addr.includes("AKRON") ||
       addr.includes("CUYAHOGA FALLS") ||
-      addr.includes("STOW") ||
+      // Word-boundary: bare includes("STOW") also matched "JAMESTOWN".
+      /\bSTOW\b/.test(addr) ||
       addr.includes("BARBERTON") ||
       addr.includes("HUDSON") ||
       addr.includes("TWINSBURG") ||
@@ -37450,6 +37843,29 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.75));
   if (lucasOhHint) {
     return lookupLucasOh(input.lat, input.lng, input.address);
+  }
+
+  // Greene (Xenia / Beavercreek / Fairborn / Jamestown) — SW Ohio.
+  const greeneOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("GREENE") ||
+      addr.includes("XENIA") ||
+      addr.includes("BEAVERCREEK") ||
+      addr.includes("FAIRBORN") ||
+      addr.includes("BELLBROOK") ||
+      addr.includes("JAMESTOWN") ||
+      addr.includes("YELLOW SPRINGS") ||
+      /\b4538[5]\b/.test(addr) ||
+      /\b4543[1-4]\b/.test(addr) ||
+      /\b4532[4]\b/.test(addr) ||
+      /\b4533[5]\b/.test(addr) ||
+      /\b4538[7]\b/.test(addr) ||
+      (input.lng >= -84.15 &&
+        input.lng <= -83.7 &&
+        input.lat >= 39.55 &&
+        input.lat <= 39.9));
+  if (greeneOhHint) {
+    return lookupGreeneOh(input.lat, input.lng, input.address);
   }
 
   // Wave A Midwest flagship — Cuyahoga (Cleveland) public Fiscal Officer fabric
@@ -37523,6 +37939,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 44.92));
   if (dakotaMnHint) {
     return lookupDakotaMn(input.lat, input.lng, input.address);
+  }
+
+  const carverMnHint =
+    input.regionCode === "MN" &&
+    (county.includes("CARVER") ||
+      addr.includes("CHASKA") ||
+      addr.includes("WACONIA") ||
+      addr.includes("VICTORIA") ||
+      addr.includes("CHANHASSEN") ||
+      addr.includes("CARVER") ||
+      addr.includes("COLOGNE") ||
+      addr.includes("NORWOOD") ||
+      /\b5531[78]\b/.test(addr) ||
+      /\b5538[67]\b/.test(addr) ||
+      /\b5532[28]\b/.test(addr) ||
+      (input.lng >= -94.05 &&
+        input.lng <= -93.55 &&
+        input.lat >= 44.7 &&
+        input.lat <= 44.95));
+  if (carverMnHint) {
+    return lookupCarverMn(input.lat, input.lng, input.address);
   }
 
   const scottMnHint =
@@ -37623,6 +38060,28 @@ async function lookupParcelTaxAdapters(input: {
       input.address,
       county,
     );
+  }
+
+  const daneWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("DANE") ||
+      addr.includes("MADISON") ||
+      addr.includes("SUN PRAIRIE") ||
+      addr.includes("FITCHBURG") ||
+      addr.includes("MIDDLETON") ||
+      addr.includes("VERONA") ||
+      addr.includes("STOUGHTON") ||
+      addr.includes("WAUNAKEE") ||
+      /\b5370[0-9]\b/.test(addr) ||
+      /\b5359[0]\b/.test(addr) ||
+      /\b5357[5]\b/.test(addr) ||
+      /\b5359[3]\b/.test(addr) ||
+      (input.lng >= -89.65 &&
+        input.lng <= -89.2 &&
+        input.lat >= 42.95 &&
+        input.lat <= 43.25));
+  if (daneWiHint) {
+    return lookupDaneWi(input.lat, input.lng, input.address);
   }
 
   const milwaukeeHint =

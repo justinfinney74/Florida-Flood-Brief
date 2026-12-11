@@ -3366,3 +3366,22 @@ No formula change.
 ### Original design / UI decisions
 - Douglas Omaha NE re-smoked unchanged.
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Carver MN + Dane WI + Greene OH adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCarverMn` Met Council layer 1; `lookupDaneWi` TaxParcels land+improvement; `lookupGreeneOh` Appraised_Total+Sale_Price; Summit `\bSTOW\b` routing fix (was stealing Jamestown) |
+
+### Data-sourcing methods
+- Met Council Parcels/1 Carver — EMV_TOTAL + SALE_VALUE (shared MetC helper).
+- Dane County TaxParcels MapServer/0 — PropertyAddress + Sum_LandValue/Sum_ImprovementValue + Owner/LegalDescription (no sale $ on extract).
+- Greene County OH OpenData MapServer/1 — Address_Number+Address_Street then envelope; Appraised_Total + Sale_Price/Sale_Date + Owner_Name.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
