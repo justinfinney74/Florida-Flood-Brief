@@ -4423,6 +4423,7 @@ async function lookupCabarrusNc(
   lng: number,
   _address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
+  void _address;
   const source =
     "Cabarrus County NC MapCabarrusPropertyData12_NEW";
   try {
