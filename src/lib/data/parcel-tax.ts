@@ -40547,7 +40547,7 @@ async function lookupLaneOr(
   try {
     const byAddr = await queryLaneOrByAddress(address);
     let attrs = byAddr?.attrs ?? null;
-    let situs = byAddr?.situs ?? null;
+    const situs = byAddr?.situs ?? null;
     if (!attrs) {
       attrs =
         (await queryArcGisEnvelope<Record<string, unknown>>(
