@@ -3559,3 +3559,18 @@ Shelby scgis CERT parcels (legacy SSL works but no assessed value fields); Knox 
 
 ### Still blocked
 Shelby no assessed value; Knox 403; Anderson SC 500; Charleston already wired but host often times out; Sacramento/Riverside/El Paso unresolved.
+
+## 2026-12-11 — New Hanover NC IASTAX (Wilmington)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupNewHanoverNc` on `gis.nhcgov.com/.../Layers/IASTAX` table 1 + parcel polygon 0 for point→MAPID join |
+
+### Data-sourcing methods
+- Address: `CUR='Y' AND ADRNO=… AND ADRSTR LIKE …` on IASTAX.
+- Point: parcel polygon MAPID/PIN → IASTAX join.
+- Fields: APRTOT/APRLAND/APRBLDG, OWN1, SALE_PRICE/DATE/BOOK/PAGE, LEGAL1, SFLA.
+
+### Still blocked
+Sacramento public parcels lack assessed value; Riverside 403; Shelby no value; Knox/Anderson; Delco PIN-only; Utah Assr_Parcels geometry-only (LIR path may already cover).

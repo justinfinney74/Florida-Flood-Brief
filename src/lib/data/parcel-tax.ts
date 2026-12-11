@@ -4188,6 +4188,230 @@ async function lookupWilliamsonTn(
   }
 }
 
+/** New Hanover County NC (Wilmington) — Layers/IASTAX table (APRTOT + owner + sale). */
+const NEW_HANOVER_NC_IASTAX_URL =
+  "https://gis.nhcgov.com/server/rest/services/Layers/IASTAX/FeatureServer/1/query";
+const NEW_HANOVER_NC_PARCELS_URL =
+  "https://gis.nhcgov.com/server/rest/services/Layers/IASTAX/FeatureServer/0/query";
+const NEW_HANOVER_NC_OUT_FIELDS =
+  "MAPID,PARID,OWN1,ADRNO,ADRSTR,ADRSUF,ADRDIR,CITYNAME,APRTOT,APRLAND,APRBLDG,OBYVAL,SALE_PRICE,SALE_DATE,SALE_BOOK,SALE_PAGE,LEGAL1,ACRES,SFLA,APRVAL_TAXYR,LUC,CLASS,CUR";
+
+async function queryNewHanoverNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `CUR='Y' AND ADRNO=${parts.num} AND UPPER(ADRSTR) LIKE '%${stem}%'`;
+  const url = new URL(NEW_HANOVER_NC_IASTAX_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", NEW_HANOVER_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "APRTOT DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryNewHanoverNcByPoint(
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  const poly = await queryArcGisPoint<Record<string, unknown>>(
+    NEW_HANOVER_NC_PARCELS_URL,
+    lat,
+    lng,
+  );
+  if (!poly) return null;
+  const mapId =
+    readAttr(poly, "MAPID") ??
+    readAttr(poly, "PIN") ??
+    readAttr(poly, "MAPIDKEY");
+  if (mapId == null) return null;
+  const mapIdStr = String(mapId).replace(/'/g, "''").trim();
+  const url = new URL(NEW_HANOVER_NC_IASTAX_URL);
+  url.searchParams.set(
+    "where",
+    `CUR='Y' AND (MAPID='${mapIdStr}' OR MAPIDKEY='${mapIdStr.replace(/\.000$/, "")}')`,
+  );
+  url.searchParams.set("outFields", NEW_HANOVER_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function newHanoverNcDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  return tnCountyParcelMapDate(raw);
+}
+
+async function lookupNewHanoverNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "New Hanover County NC IASTAX (Layers/IASTAX)";
+  try {
+    const attrs =
+      (await queryNewHanoverNcByAddress(address)) ||
+      (await queryNewHanoverNcByPoint(lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No New Hanover County parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PARID") ?? readAttr(attrs, "MAPID");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "APRTOT"));
+    const land = num(readAttr(attrs, "APRLAND"));
+    const bldg = num(readAttr(attrs, "APRBLDG"));
+    const ownerRaw = readAttr(attrs, "OWN1");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const numPart = readAttr(attrs, "ADRNO");
+    const street = readAttr(attrs, "ADRSTR");
+    const suf = readAttr(attrs, "ADRSUF");
+    const dir = readAttr(attrs, "ADRDIR");
+    const city = readAttr(attrs, "CITYNAME");
+    const situs = [numPart, dir, street, suf, city]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean)
+      .join(" ");
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = newHanoverNcDate(readAttr(attrs, "SALE_DATE"));
+    const book = readAttr(attrs, "SALE_BOOK");
+    const page = readAttr(attrs, "SALE_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LEGAL1") != null
+        ? String(readAttr(attrs, "LEGAL1")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "ACRES"));
+    const living = num(readAttr(attrs, "SFLA"));
+    const valYear = num(readAttr(attrs, "APRVAL_TAXYR"));
+    const landUse = readAttr(attrs, "CLASS") ?? readAttr(attrs, "LUC");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "new-hanover-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "New Hanover SALE_PRICE / SALE_DATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "New Hanover",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          valYear != null && valYear > 1990 ? Math.round(valYear) : null,
+        history: [
+          {
+            year:
+              valYear != null && valYear > 1990 ? Math.round(valYear) : null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · APRTOT $${market?.toLocaleString() ?? "—"} (New Hanover).`
+                : "New Hanover APRTOT — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://tax.nhcgov.com/",
+        imapLabel: parcelId
+          ? `New Hanover ${parcelId}`
+          : "New Hanover County Tax",
+        method:
+          "ADDRESS on IASTAX table then MAPID join from parcel polygon — APRTOT + SALE_PRICE/OWN1.",
+        disclaimer:
+          "New Hanover appraisal/sale fields are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "New Hanover NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -44359,7 +44583,29 @@ async function lookupParcelTaxAdapters(input: {
     return lookupForsythNc(input.lat, input.lng, input.address);
   }
 
-    // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
+  const newHanoverNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("NEW HANOVER") ||
+      county.includes("NEWHANOVER") ||
+      addr.includes("WILMINGTON") ||
+      addr.includes("CAROLINA BEACH") ||
+      addr.includes("WRIGHTSVILLE") ||
+      addr.includes("CASTLE HAYNE") ||
+      addr.includes("KURE BEACH") ||
+      /\b2840[1-9]\b/.test(addr) ||
+      /\b2841[12]\b/.test(addr) ||
+      /\b2842[89]\b/.test(addr) ||
+      /\b2844[9]\b/.test(addr) ||
+      /\b2848[0]\b/.test(addr) ||
+      (input.lng >= -78.05 &&
+        input.lng <= -77.75 &&
+        input.lat >= 33.95 &&
+        input.lat <= 34.35));
+  if (newHanoverNcHint) {
+    return lookupNewHanoverNc(input.lat, input.lng, input.address);
+  }
+
+  // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
   if (input.regionCode === "AS") {
     return {
       status: "unavailable",
