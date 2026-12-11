@@ -4750,6 +4750,538 @@ async function lookupCumberlandTn(
   });
 }
 
+async function lookupLoudonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Loudon",
+    layerId: 38,
+    prefix: "Assessment_Data_53_",
+    imapUrl: "https://www.loudoncounty.org/assessor",
+  });
+}
+
+async function lookupMcminnTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "McMinn",
+    layerId: 32,
+    prefix: "Assessment_Data_54_",
+    imapUrl: "https://www.mcminncountytn.gov/assessor",
+  });
+}
+
+async function lookupJeffersonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Jefferson",
+    layerId: 44,
+    prefix: "Assessment_Data_45_",
+    imapUrl: "https://www.jeffersoncountytn.gov/assessor",
+  });
+}
+
+async function lookupRoaneTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Roane",
+    layerId: 19,
+    prefix: "Assessment_Data_73_",
+    imapUrl: "https://www.roanegov.org/assessor",
+  });
+}
+
+async function lookupCheathamTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Cheatham",
+    layerId: 73,
+    prefix: "Assessment_Data_11_",
+    imapUrl: "https://www.cheathamcountytn.gov/assessor",
+  });
+}
+
+async function lookupDicksonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Dickson",
+    layerId: 64,
+    prefix: "Assessment_Data_22_",
+    imapUrl: "https://www.dicksoncountytn.gov/assessor",
+  });
+}
+
+async function lookupTiptonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Tipton",
+    layerId: 10,
+    prefix: "Assessment_Data_84_",
+    imapUrl: "https://www.tiptonco.com/assessor",
+  });
+}
+
+async function lookupFayetteTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Fayette",
+    layerId: 62,
+    prefix: "Assessment_Data_24_",
+    imapUrl: "https://www.fayettetn.us/assessor",
+  });
+}
+
+async function lookupCarterTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Carter",
+    layerId: 74,
+    prefix: "Assessment_Data_10_",
+    imapUrl: "https://www.cartercountytn.gov/assessor",
+  });
+}
+
+async function lookupHawkinsTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Hawkins",
+    layerId: 51,
+    prefix: "Assessment_Data_37_",
+    imapUrl: "https://www.hawkinscountytn.gov/assessor",
+  });
+}
+
+async function lookupCockeTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Cocke",
+    layerId: 70,
+    prefix: "Assessment_Data_15_",
+    imapUrl: "https://www.cockecountytn.gov/assessor",
+  });
+}
+
+async function lookupMonroeTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Monroe",
+    layerId: 29,
+    prefix: "Assessment_Data_62_",
+    imapUrl: "https://www.monroetn.com/assessor",
+  });
+}
+
+async function lookupMarshallTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Marshall",
+    layerId: 34,
+    prefix: "Assessment_Data_59_",
+    imapUrl: "https://www.marshallcountytn.com/assessor",
+  });
+}
+
+async function lookupBedfordTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Bedford",
+    layerId: 82,
+    prefix: "Assessment_Data_02_",
+    imapUrl: "https://www.bedfordcountytn.gov/assessor",
+  });
+}
+
+async function lookupCampbellTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnCountyParcelMap(lat, lng, address, {
+    county: "Campbell",
+    layerId: 77,
+    prefix: "Assessment_Data_07_",
+    imapUrl: "https://www.campbellcountytn.gov/assessor",
+  });
+}
+
+/** Montgomery County TN — TN_County_Parcel_Map/28 (non-prefixed schema). */
+const MONTGOMERY_TN_PARCELS_URL =
+  "https://services.arcgis.com/rD2ylXRs80UroD90/arcgis/rest/services/TN_County_Parcel_Map/FeatureServer/28/query";
+const MONTGOMERY_TN_OUT_FIELDS =
+  "ParcelNo,GISLINK,PropertyAd,PropertyCi,AppraisedV,MktLandVal,SalesDate,SalesPrice,DeedBook,DeedPage,CalcAcreag,YearBuilt,LivingArea,PropType";
+
+async function queryMontgomeryTnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PropertyAd) LIKE '%${stem}%' AND UPPER(PropertyAd) LIKE '%${parts.num}%'`;
+  const url = new URL(MONTGOMERY_TN_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MONTGOMERY_TN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMontgomeryTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Montgomery County TN parcels (TN_County_Parcel_Map/28)";
+  try {
+    const attrs =
+      (await queryMontgomeryTnByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MONTGOMERY_TN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Montgomery County TN parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "ParcelNo") ?? readAttr(attrs, "GISLINK");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "AppraisedV"));
+    const land = num(readAttr(attrs, "MktLandVal"));
+    const sale = num(readAttr(attrs, "SalesPrice"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = tnCountyParcelMapDate(readAttr(attrs, "SalesDate"));
+    const city = readAttr(attrs, "PropertyCi");
+    const street = readAttr(attrs, "PropertyAd");
+    const situs = [street, city]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean)
+      .join(", ");
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const acres = num(readAttr(attrs, "CalcAcreag"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const living = num(readAttr(attrs, "LivingArea"));
+    const landUse = readAttr(attrs, "PropType");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "montgomery-tn-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: null,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Montgomery SalesPrice / SalesDate",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Montgomery",
+        regionCode: "TN",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land market $${land.toLocaleString()} · appraisal $${market?.toLocaleString() ?? "—"} (Montgomery). Owner name not published on this layer.`
+                : "Montgomery AppraisedV — educational; owner name not on this layer.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.mcgtn.org/assessor",
+        imapLabel: parcelId
+          ? `Montgomery Assessor ${parcelId}`
+          : "Montgomery County Assessor",
+        method:
+          "ADDRESS then point on TN_County_Parcel_Map/28 — AppraisedV + SalesPrice (owner absent).",
+        disclaimer:
+          "Montgomery appraisal/sale fields are educational public records — not a listing price. Owner name is not published on this layer.",
+        ownerName: null,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Montgomery TN parcel request failed",
+    };
+  }
+}
+
+/** Spartanburg County SC — GIS/CAMA_Parcels FeatureServer (appraised + owner + sale). */
+const SPARTANBURG_SC_PARCELS_URL =
+  "https://maps.spartanburgcounty.org/server/rest/services/GIS/CAMA_Parcels/FeatureServer/0/query";
+const SPARTANBURG_SC_OUT_FIELDS =
+  "MAPNUMBER,PARCELNUMBER,AccountNumber,OwnerName,PreviousOwnerName,StreetAddress,PropertyLocation,LegalDescription,SaleAmount,SaleDate,DeedBook,DeedPage,CurrentAppraisedLandValue,CurrentAppraisedBuildingValue,CurrentTaxableLandValue,CurrentTaxableBuildingValue,Acreage,YearBuilt,LivingArea,LandUse,GISParcelNumber";
+
+function spartanburgScDate(raw: unknown): string | null {
+  return tnCountyParcelMapDate(raw);
+}
+
+async function querySpartanburgScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(StreetAddress) LIKE '${parts.num} %${stem}%' OR UPPER(PropertyLocation) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(SPARTANBURG_SC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", SPARTANBURG_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSpartanburgSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Spartanburg County SC CAMA Parcels (GIS/CAMA_Parcels/0)";
+  try {
+    const attrs =
+      (await querySpartanburgScByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SPARTANBURG_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Spartanburg County parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "MAPNUMBER") ??
+      readAttr(attrs, "GISParcelNumber") ??
+      readAttr(attrs, "AccountNumber");
+    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const landApp = num(readAttr(attrs, "CurrentAppraisedLandValue")) ?? 0;
+    const bldgApp = num(readAttr(attrs, "CurrentAppraisedBuildingValue")) ?? 0;
+    const market = landApp + bldgApp > 0 ? landApp + bldgApp : null;
+    const landTax = num(readAttr(attrs, "CurrentTaxableLandValue")) ?? 0;
+    const bldgTax = num(readAttr(attrs, "CurrentTaxableBuildingValue")) ?? 0;
+    const taxable = landTax + bldgTax > 0 ? landTax + bldgTax : null;
+    const ownerRaw = readAttr(attrs, "OwnerName");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const priorOwner = readAttr(attrs, "PreviousOwnerName");
+    const situsRaw =
+      readAttr(attrs, "StreetAddress") ?? readAttr(attrs, "PropertyLocation");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SaleAmount"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = spartanburgScDate(readAttr(attrs, "SaleDate"));
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const deedRef =
+      bookStr || pageStr ? `${bookStr || "—"}/${pageStr || "—"}` : null;
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LegalDescription") != null
+        ? String(readAttr(attrs, "LegalDescription")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "Acreage"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const living = num(readAttr(attrs, "LivingArea"));
+    const landUse = readAttr(attrs, "LandUse");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate || deedRef) {
+      ownershipHistory.push({
+        id: "spartanburg-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor:
+          priorOwner != null && String(priorOwner).trim()
+            ? String(priorOwner).trim()
+            : null,
+        grantee: owner,
+        deedRef,
+        source: "Spartanburg SaleAmount / SaleDate / PreviousOwnerName",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Spartanburg",
+        regionCode: "SC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: taxable ?? market,
+        taxableUsd: taxable,
+        marketOrJustUsd: market ?? taxable,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: taxable ?? market,
+            taxableUsd: taxable,
+            marketOrJustUsd: market ?? taxable,
+            taxAmountUsd: null,
+            note: "Spartanburg CurrentAppraised + CurrentTaxable land/building — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? String(landUse).trim() : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.spartanburgcounty.org/assessor",
+        imapLabel: parcelId
+          ? `Spartanburg CAMA ${parcelId}`
+          : "Spartanburg County Assessor",
+        method:
+          "ADDRESS then point on GIS/CAMA_Parcels — appraised/taxable + owner/sale.",
+        disclaimer:
+          "Spartanburg CAMA values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Spartanburg SC parcel request failed",
+    };
+  }
+}
+
 /** Sumner County TN — TN_County_Parcel_Map layer 11 (APPRAISAL + PRICE). */
 const SUMNER_TN_PARCELS_URL =
   "https://services.arcgis.com/rD2ylXRs80UroD90/arcgis/rest/services/TN_County_Parcel_Map/FeatureServer/11/query";
@@ -36430,6 +36962,33 @@ async function lookupParcelTaxAdapters(input: {
     if (dorchesterScHint) {
       return lookupDorchesterSc(input.lat, input.lng, input.address);
     }
+    const spartanburgScHint =
+      county.includes("SPARTANBURG") ||
+      addr.includes("SPARTANBURG") ||
+      addr.includes("BOILING SPRINGS") ||
+      addr.includes("INMAN") ||
+      addr.includes("LANDRUM") ||
+      addr.includes("LYMAN") ||
+      addr.includes("DUNCAN") ||
+      addr.includes("WELLFORD") ||
+      addr.includes("PACOLET") ||
+      addr.includes("WOODRUFF") ||
+      /\b2930[1-7]\b/.test(addr) ||
+      /\b2931[6]\b/.test(addr) ||
+      /\b2932[2-3]\b/.test(addr) ||
+      /\b2933[0]\b/.test(addr) ||
+      /\b2934[69]\b/.test(addr) ||
+      /\b2936[5]\b/.test(addr) ||
+      /\b2936[9]\b/.test(addr) ||
+      /\b2937[6]\b/.test(addr) ||
+      /\b2938[5]\b/.test(addr) ||
+      (input.lng >= -82.2 &&
+        input.lng <= -81.7 &&
+        input.lat >= 34.7 &&
+        input.lat <= 35.2);
+    if (spartanburgScHint) {
+      return lookupSpartanburgSc(input.lat, input.lng, input.address);
+    }
     const charlestonScHint =
       county.includes("CHARLESTON") ||
       addr.includes("CHARLESTON") ||
@@ -39845,6 +40404,234 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.1));
   if (cumberlandTnHint) {
     return lookupCumberlandTn(input.lat, input.lng, input.address);
+  }
+
+  const loudonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("LOUDON") ||
+      addr.includes("LENOIR CITY") ||
+      (addr.includes("LOUDON") && !addr.includes("LOUISIANA")) ||
+      /\b3777[1-4]\b/.test(addr) ||
+      (input.lng >= -84.45 &&
+        input.lng <= -84.15 &&
+        input.lat >= 35.65 &&
+        input.lat <= 35.85));
+  if (loudonTnHint) {
+    return lookupLoudonTn(input.lat, input.lng, input.address);
+  }
+
+  const mcminnTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("MCMINN") ||
+      (addr.includes("ATHENS") && /\b3730[3]\b/.test(addr)) ||
+      addr.includes("ETOWAH") ||
+      /\b3730[3]\b/.test(addr) ||
+      (input.lng >= -84.75 &&
+        input.lng <= -84.45 &&
+        input.lat >= 35.35 &&
+        input.lat <= 35.55));
+  if (mcminnTnHint) {
+    return lookupMcminnTn(input.lat, input.lng, input.address);
+  }
+
+  const jeffersonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("JEFFERSON") ||
+      addr.includes("DANDRIDGE") ||
+      addr.includes("JEFFERSON CITY") ||
+      /\b3772[5]\b/.test(addr) ||
+      /\b3776[0]\b/.test(addr) ||
+      (input.lng >= -83.6 &&
+        input.lng <= -83.3 &&
+        input.lat >= 35.95 &&
+        input.lat <= 36.2));
+  if (jeffersonTnHint) {
+    return lookupJeffersonTn(input.lat, input.lng, input.address);
+  }
+
+  const roaneTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("ROANE") ||
+      (addr.includes("KINGSTON") && /\b3776[3]\b/.test(addr)) ||
+      addr.includes("HARRIMAN") ||
+      /\b3774[8]\b/.test(addr) ||
+      /\b3776[3]\b/.test(addr) ||
+      (input.lng >= -84.7 &&
+        input.lng <= -84.4 &&
+        input.lat >= 35.75 &&
+        input.lat <= 36.0));
+  if (roaneTnHint) {
+    return lookupRoaneTn(input.lat, input.lng, input.address);
+  }
+
+  const cheathamTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("CHEATHAM") ||
+      addr.includes("ASHLAND CITY") ||
+      addr.includes("KINGSTON SPRINGS") ||
+      /\b3701[5]\b/.test(addr) ||
+      (input.lng >= -87.2 &&
+        input.lng <= -86.9 &&
+        input.lat >= 36.1 &&
+        input.lat <= 36.35));
+  if (cheathamTnHint) {
+    return lookupCheathamTn(input.lat, input.lng, input.address);
+  }
+
+  const dicksonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("DICKSON") ||
+      (addr.includes("DICKSON") && /\b3705[5]\b/.test(addr)) ||
+      addr.includes("WHITE BLUFF") ||
+      /\b3705[5]\b/.test(addr) ||
+      (input.lng >= -87.55 &&
+        input.lng <= -87.2 &&
+        input.lat >= 35.95 &&
+        input.lat <= 36.25));
+  if (dicksonTnHint) {
+    return lookupDicksonTn(input.lat, input.lng, input.address);
+  }
+
+  const tiptonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("TIPTON") ||
+      (addr.includes("COVINGTON") && /\b3801[9]\b/.test(addr)) ||
+      addr.includes("MUNFORD") ||
+      addr.includes("ATOBA") ||
+      /\b3801[9]\b/.test(addr) ||
+      (input.lng >= -89.85 &&
+        input.lng <= -89.55 &&
+        input.lat >= 35.45 &&
+        input.lat <= 35.7));
+  if (tiptonTnHint) {
+    return lookupTiptonTn(input.lat, input.lng, input.address);
+  }
+
+  const fayetteTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("FAYETTE") ||
+      (addr.includes("SOMERVILLE") && /\b3806[8]\b/.test(addr)) ||
+      (addr.includes("OAKLAND") && /\b3806[0]\b/.test(addr)) ||
+      /\b3806[8]\b/.test(addr) ||
+      (input.lng >= -89.55 &&
+        input.lng <= -89.2 &&
+        input.lat >= 35.05 &&
+        input.lat <= 35.35));
+  if (fayetteTnHint) {
+    return lookupFayetteTn(input.lat, input.lng, input.address);
+  }
+
+  const carterTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("CARTER") ||
+      addr.includes("ELIZABETHTON") ||
+      addr.includes("ROAN MOUNTAIN") ||
+      /\b3764[3]\b/.test(addr) ||
+      (input.lng >= -82.35 &&
+        input.lng <= -81.95 &&
+        input.lat >= 36.2 &&
+        input.lat <= 36.45));
+  if (carterTnHint) {
+    return lookupCarterTn(input.lat, input.lng, input.address);
+  }
+
+  const hawkinsTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("HAWKINS") ||
+      addr.includes("ROGERSVILLE") ||
+      addr.includes("CHURCH HILL") ||
+      /\b3785[7]\b/.test(addr) ||
+      (input.lng >= -83.15 &&
+        input.lng <= -82.7 &&
+        input.lat >= 36.35 &&
+        input.lat <= 36.6));
+  if (hawkinsTnHint) {
+    return lookupHawkinsTn(input.lat, input.lng, input.address);
+  }
+
+  const cockeTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("COCKE") ||
+      (addr.includes("NEWPORT") && /\b3782[1]\b/.test(addr)) ||
+      /\b3782[1]\b/.test(addr) ||
+      (input.lng >= -83.3 &&
+        input.lng <= -82.9 &&
+        input.lat >= 35.85 &&
+        input.lat <= 36.1));
+  if (cockeTnHint) {
+    return lookupCockeTn(input.lat, input.lng, input.address);
+  }
+
+  const monroeTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("MONROE") ||
+      addr.includes("MADISONVILLE") ||
+      (addr.includes("SWEETWATER") && /\b3787[4]\b/.test(addr)) ||
+      addr.includes("TELLICO PLAINS") ||
+      /\b3735[4]\b/.test(addr) ||
+      (input.lng >= -84.45 &&
+        input.lng <= -84.1 &&
+        input.lat >= 35.35 &&
+        input.lat <= 35.65));
+  if (monroeTnHint) {
+    return lookupMonroeTn(input.lat, input.lng, input.address);
+  }
+
+  const marshallTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("MARSHALL") ||
+      (addr.includes("LEWISBURG") && /\b3709[1]\b/.test(addr)) ||
+      /\b3709[1]\b/.test(addr) ||
+      (input.lng >= -86.9 &&
+        input.lng <= -86.6 &&
+        input.lat >= 35.35 &&
+        input.lat <= 35.55));
+  if (marshallTnHint) {
+    return lookupMarshallTn(input.lat, input.lng, input.address);
+  }
+
+  const bedfordTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("BEDFORD") ||
+      (addr.includes("SHELBYVILLE") && /\b3716[0]\b/.test(addr)) ||
+      /\b3716[0]\b/.test(addr) ||
+      (input.lng >= -86.55 &&
+        input.lng <= -86.25 &&
+        input.lat >= 35.4 &&
+        input.lat <= 35.6));
+  if (bedfordTnHint) {
+    return lookupBedfordTn(input.lat, input.lng, input.address);
+  }
+
+  const campbellTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("CAMPBELL") ||
+      addr.includes("JACKSBORO") ||
+      addr.includes("LAFOLLETTE") ||
+      addr.includes("CARYVILLE") ||
+      /\b3775[7]\b/.test(addr) ||
+      /\b3776[6]\b/.test(addr) ||
+      (input.lng >= -84.3 &&
+        input.lng <= -83.95 &&
+        input.lat >= 36.25 &&
+        input.lat <= 36.55));
+  if (campbellTnHint) {
+    return lookupCampbellTn(input.lat, input.lng, input.address);
+  }
+
+  const montgomeryTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("MONTGOMERY") ||
+      addr.includes("CLARKSVILLE") ||
+      addr.includes("FORT CAMPBELL") ||
+      addr.includes("FT CAMPBELL") ||
+      /\b3704[0-3]\b/.test(addr) ||
+      (input.lng >= -87.6 &&
+        input.lng <= -87.15 &&
+        input.lat >= 36.4 &&
+        input.lat <= 36.65));
+  if (montgomeryTnHint) {
+    return lookupMontgomeryTn(input.lat, input.lng, input.address);
   }
 
   const blountTnHint =

@@ -189,3 +189,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Rutherford / Sumner / Sullivan TN. Knox still gap; Anderson SC 500.
 - **2026-12-11** — Wired Sevier / Washington / Bradley TN via shared TN_County_Parcel_Map helper. Knox still gap.
 - **2026-12-11** — Batch-wired 10 more TN counties via TN_County_Parcel_Map helper (Wilson/Maury/Hamblen/Putnam/Madison/Anderson/Robertson/Greene/Coffee/Cumberland). Knox still gap.
+- **2026-12-11** — Wired 15 more TN counties + Montgomery TN custom schema + Spartanburg SC CAMA. Delco/El Paso still insufficient for IMAPS value fields.

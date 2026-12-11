@@ -3474,3 +3474,18 @@ No formula change.
 | Cumberland | 67 | Assessment_Data_18_ |
 
 All expose APPRAISAL/OWNER/PRICE/SALEDATE via public TN_County_Parcel_Map FeatureServer.
+
+## 2026-12-11 — TN mid-tier batch + Spartanburg SC CAMA + Montgomery TN
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Wired Loudon/McMinn/Jefferson/Roane/Cheatham/Dickson/Tipton/Fayette/Carter/Hawkins/Cocke/Monroe/Marshall/Bedford/Campbell via helper; custom `lookupMontgomeryTn` (AppraisedV currency strings); `lookupSpartanburgSc` on GIS/CAMA_Parcels |
+
+### Data-sourcing methods
+- TN_County_Parcel_Map FeatureServer layers as above (APPRAISAL/OWNER/PRICE).
+- Montgomery L28 non-prefixed: PropertyAd, AppraisedV, SalesPrice (owner absent).
+- Spartanburg: `https://maps.spartanburgcounty.org/server/rest/services/GIS/CAMA_Parcels/FeatureServer/0` — OwnerName, PreviousOwnerName, CurrentAppraised*, SaleAmount.
+
+### Blocked this pass
+Delaware PA AssessmentViewers/Parcels still PIN-only; El Paso EPParcels owner/legal but no assessed value; Anderson SC 500; Knox KGIS 403.
