@@ -3802,3 +3802,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Waukesha County WI Tax Parcel adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWaukeshaWi` ESTFMKVALUE + CNTASSDVALUE + NETPRPTA; Web then Historic 2024 year-end; SE WI grid house-number parse (N51W…) |
+
+### Data-sourcing methods
+- Waukesha `gis.waukeshacounty.gov` Web_Tax_Parcel MapServer/2 then Historic_Parcels FeatureServer/3 (TaxParcel 2024 year-end) — SITEADRESS / ADDNUM+STREETNAME then envelope/point; ESTFMKVALUE + CNTASSDVALUE + NETPRPTA + TAXROLLYEAR. Live Web often null market — Historic disclosed by tax-roll year. Sale $ not on extract.
+- Smoke: 1708 Dixie Dr, Waukesha → TAXKEY WAKC1357198, FMV $341,900 / assessed $314,800, tax $4,527.78 (2024), owner SKORE trust. Grid: N51W17364 Maple Crest Ln → MNFV0132208, FMV $460,300. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
