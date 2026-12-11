@@ -19297,6 +19297,437 @@ async function lookupFondDuLacWi(
 
 
 
+/** Wisconsin Statewide Parcels DB (V1200 2026) — CONAME-filtered ESTFMKVALUE + CNTASSDVALUE + OWNERNME1. */
+const WI_STATEWIDE_PARCELS_URL =
+  "https://services3.arcgis.com/n6uYoouQZW75n5WI/arcgis/rest/services/Wisconsin_Statewide_Parcels_DB/FeatureServer/0/query";
+const WI_STATEWIDE_OUT_FIELDS =
+  "PARCELID,TAXPARCELID,SITEADRESS,OWNERNME1,OWNERNME2,CNTASSDVALUE,ESTFMKVALUE,LNDVALUE,IMPVALUE,NETPRPTA,GRSPRPTA,CONAME,PLACENAME,ZIPCODE,PROPCLASS,ADDNUM,STREETNAME,TAXROLLYEAR,ASSDACRES";
+
+function normalizeWiCountyName(raw: string): string {
+  return raw
+    .toUpperCase()
+    .replace(/ COUNTY$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function queryWisconsinStatewideByAddress(
+  countyName: string,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const co = normalizeWiCountyName(countyName).replace(/'/g, "''");
+  const url = new URL(WI_STATEWIDE_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(CONAME)='${co}' AND ADDNUM='${parts.num}' AND UPPER(STREETNAME) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", WI_STATEWIDE_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ESTFMKVALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) {
+      const loc = new URL(WI_STATEWIDE_PARCELS_URL);
+      loc.searchParams.set(
+        "where",
+        `UPPER(CONAME)='${co}' AND UPPER(SITEADRESS) LIKE '${parts.num} %${stem}%'`,
+      );
+      loc.searchParams.set("outFields", WI_STATEWIDE_OUT_FIELDS);
+      loc.searchParams.set("returnGeometry", "false");
+      loc.searchParams.set("resultRecordCount", "8");
+      loc.searchParams.set("orderByFields", "ESTFMKVALUE DESC");
+      loc.searchParams.set("f", "json");
+      const res2 = await fetch(loc.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!res2.ok) return null;
+      const json2 = (await res2.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+        error?: unknown;
+      };
+      if (json2.error) return null;
+      const feats2 = (json2.features ?? []).filter((f) => {
+        const v =
+          num(readAttr(f.attributes, "ESTFMKVALUE")) ??
+          num(readAttr(f.attributes, "CNTASSDVALUE"));
+        return v != null && v > 0;
+      });
+      return (feats2[0] ?? json2.features?.[0])?.attributes ?? null;
+    }
+    const feats = (json.features ?? []).filter((f) => {
+      const v =
+        num(readAttr(f.attributes, "ESTFMKVALUE")) ??
+        num(readAttr(f.attributes, "CNTASSDVALUE"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWisconsinStatewide(
+  lat: number,
+  lng: number,
+  address: string,
+  countyHint: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const co = normalizeWiCountyName(countyHint || "Wisconsin");
+  const prettyCounty = co
+    .toLowerCase()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  const source = `Wisconsin Statewide Parcels (${prettyCounty} CONAME)`;
+  try {
+    const coSafe = co.replace(/'/g, "''");
+    const attrs =
+      (await queryWisconsinStatewideByAddress(co, address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WI_STATEWIDE_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WI_STATEWIDE_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "ESTFMKVALUE DESC",
+          timeoutMs: 20000,
+          where: `UPPER(CONAME)='${coSafe}'`,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WI_STATEWIDE_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: `No Wisconsin statewide parcel matched in ${prettyCounty}.`,
+      };
+    }
+    const hitCounty = normalizeWiCountyName(
+      String(readAttr(attrs, "CONAME") ?? co),
+    );
+    const countyLabel = hitCounty
+      .toLowerCase()
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+    const pin =
+      readAttr(attrs, "PARCELID") ?? readAttr(attrs, "TAXPARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADRESS");
+    const place = readAttr(attrs, "PLACENAME");
+    const zip = readAttr(attrs, "ZIPCODE");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      place != null ? String(place).replace(/\s+/g, " ").trim() : null,
+      "WI",
+      zip != null ? String(zip).replace(/\s+/g, " ").trim() : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const fair = num(readAttr(attrs, "ESTFMKVALUE"));
+    const assessed = num(readAttr(attrs, "CNTASSDVALUE"));
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    const impr = num(readAttr(attrs, "IMPVALUE"));
+    const tax = num(readAttr(attrs, "NETPRPTA"));
+    const year = num(readAttr(attrs, "TAXROLLYEAR"));
+    const marketUsd = fair != null && fair > 0 ? Math.round(fair) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0
+        ? Math.round(assessed)
+        : marketUsd;
+    const ownerRaw =
+      readAttr(attrs, "OWNERNME1") ?? readAttr(attrs, "OWNERNME2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const acres = num(readAttr(attrs, "ASSDACRES"));
+    const use = readAttr(attrs, "PROPCLASS");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "wi-statewide-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "WI Statewide OWNERNME1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: countyLabel,
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd ?? assessedUsd,
+        taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd ?? assessedUsd,
+            taxAmountUsd: tax != null && tax > 0 ? Math.round(tax) : null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (WI statewide ESTFMKVALUE/CNTASSDVALUE). Sale $ not on extract.`
+                : "Wisconsin statewide parcel values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Class ${String(use).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.revenue.wi.gov/Pages/SLF/assessor-map.aspx",
+        imapLabel: idStr
+          ? `${countyLabel} parcel ${idStr}`
+          : `${countyLabel} County (WI statewide)`,
+        method:
+          "ADDNUM+STREETNAME filtered by CONAME on Wisconsin_Statewide_Parcels_DB V1200 (ESTFMKVALUE + CNTASSDVALUE + OWNERNME1). Prefer envelope over point.",
+        disclaimer:
+          "Wisconsin statewide parcel assessed/fair-market values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Wisconsin statewide parcel request failed",
+    };
+  }
+}
+
+/** Riley County KS Parcels — TotalVal18 + Party_Name + Legal_Desc (Manhattan metro). */
+const RILEY_KS_PARCELS_URL =
+  "https://services.arcgis.com/6WmEmDp2YlKJjhJt/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const RILEY_KS_OUT_FIELDS =
+  "PID,PARCELNUM,Party_Name,Property_A,City,ZIP,TotalVal18,LandVal18,BldgVal18,TotalVal17,Legal_Desc,Class,ACRES,PropCard";
+
+async function queryRileyKsByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(RILEY_KS_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Property_A) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", RILEY_KS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalVal18 DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TotalVal18"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRileyKs(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Riley County KS Parcels (TotalVal18)";
+  try {
+    const attrs =
+      (await queryRileyKsByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        RILEY_KS_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: RILEY_KS_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TotalVal18 DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        RILEY_KS_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Riley County KS parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PID") ?? readAttr(attrs, "PARCELNUM");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "Property_A");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const market = num(readAttr(attrs, "TotalVal18"));
+    const land = num(readAttr(attrs, "LandVal18"));
+    const bldg = num(readAttr(attrs, "BldgVal18"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const ownerRaw = readAttr(attrs, "Party_Name");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "Legal_Desc");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "ACRES"));
+    const use = readAttr(attrs, "Class");
+    const link = readAttr(attrs, "PropCard");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "riley-ks-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Riley Party_Name",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Riley",
+        regionCode: "KS",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: 2018,
+        history: [
+          {
+            year: 2018,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Riley TotalVal18). Sale $ not on extract.`
+                : "Riley County TotalVal18 — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Class ${String(use).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          link != null && String(link).trim().toLowerCase().startsWith("http")
+            ? String(link).trim()
+            : "https://www.rileycountyks.gov/148/Appraiser",
+        imapLabel: idStr
+          ? `Riley parcel ${idStr}`
+          : "Riley County Appraiser",
+        method:
+          "Property_A then envelope/point on Riley Parcels FeatureServer (TotalVal18). Sale $ not on extract; values are 2018 roll fields.",
+        disclaimer:
+          "Riley County TotalVal18 values are educational public records (2018 roll fields on this extract) — not a listing price, appraisal quote, or insurance quote. Confirm with the Riley County Appraiser.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Riley County KS parcel request failed",
+    };
+  }
+}
+
+
+
 /** Whatcom County WA Public Tax Parcels — market + appraised_val_total. */
 const WHATCOM_WA_PARCELS_URL =
   "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
@@ -40971,6 +41402,20 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "KS") {
+    const rileyKsHint =
+      county.includes("RILEY") ||
+      addr.includes("MANHATTAN") ||
+      addr.includes("OGDEN") ||
+      addr.includes("RILEY") ||
+      /\b6650[2-6]\b/.test(addr) ||
+      /\b6650[3]\b/.test(addr) ||
+      (input.lng >= -96.85 &&
+        input.lng <= -96.4 &&
+        input.lat >= 39.05 &&
+        input.lat <= 39.35);
+    if (rileyKsHint) {
+      return lookupRileyKs(input.lat, input.lng, input.address);
+    }
     const sedgwickKsHint =
       county.includes("SEDGWICK") ||
       addr.includes("WICHITA") ||
@@ -45536,6 +45981,158 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   // Rock (Janesville / Beloit) before Dane — south of Madison bbox.
+  // WI statewide CONAME metros (before dedicated Milwaukee-metro adapters).
+  const brownWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("BROWN") ||
+      addr.includes("GREEN BAY") ||
+      addr.includes("DE PERE") ||
+      addr.includes("ASHWAUBENON") ||
+      (addr.includes("HOWARD") && addr.includes("WI")) ||
+      /\b5430[0-9]\b/.test(addr) ||
+      /\b5411[5]\b/.test(addr) ||
+      (input.lng >= -88.2 &&
+        input.lng <= -87.85 &&
+        input.lat >= 44.35 &&
+        input.lat <= 44.65));
+  if (brownWiHint) {
+    return lookupWisconsinStatewide(
+      input.lat,
+      input.lng,
+      input.address,
+      "BROWN",
+    );
+  }
+
+  const outagamieWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("OUTAGAMIE") ||
+      addr.includes("APPLETON") ||
+      addr.includes("KAUKAUNA") ||
+      addr.includes("LITTLE CHUTE") ||
+      addr.includes("KIMBERLY") ||
+      /\b5491[1-5]\b/.test(addr) ||
+      /\b5413[0]\b/.test(addr) ||
+      /\b5414[0]\b/.test(addr) ||
+      (input.lng >= -88.55 &&
+        input.lng <= -88.25 &&
+        input.lat >= 44.2 &&
+        input.lat <= 44.45));
+  if (outagamieWiHint) {
+    return lookupWisconsinStatewide(
+      input.lat,
+      input.lng,
+      input.address,
+      "OUTAGAMIE",
+    );
+  }
+
+  const winnebagoWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("WINNEBAGO") ||
+      addr.includes("OSHKOSH") ||
+      addr.includes("NEENAH") ||
+      addr.includes("MENASHA") ||
+      /\b5490[1-4]\b/.test(addr) ||
+      /\b5495[6]\b/.test(addr) ||
+      /\b5495[2]\b/.test(addr) ||
+      (input.lng >= -88.7 &&
+        input.lng <= -88.4 &&
+        input.lat >= 43.95 &&
+        input.lat <= 44.25));
+  if (winnebagoWiHint) {
+    return lookupWisconsinStatewide(
+      input.lat,
+      input.lng,
+      input.address,
+      "WINNEBAGO",
+    );
+  }
+
+  const eauClaireWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("EAU CLAIRE") ||
+      addr.includes("EAU CLAIRE") ||
+      addr.includes("ALTOONA") ||
+      /\b5470[1-3]\b/.test(addr) ||
+      /\b5472[0]\b/.test(addr) ||
+      (input.lng >= -91.65 &&
+        input.lng <= -91.35 &&
+        input.lat >= 44.7 &&
+        input.lat <= 44.9));
+  if (eauClaireWiHint) {
+    return lookupWisconsinStatewide(
+      input.lat,
+      input.lng,
+      input.address,
+      "EAU CLAIRE",
+    );
+  }
+
+  const laCrosseWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("LA CROSSE") ||
+      county.includes("LACROSSE") ||
+      addr.includes("LA CROSSE") ||
+      addr.includes("ONALASKA") ||
+      addr.includes("HOLMEN") ||
+      /\b5460[1-3]\b/.test(addr) ||
+      /\b5465[0]\b/.test(addr) ||
+      (input.lng >= -91.35 &&
+        input.lng <= -91.05 &&
+        input.lat >= 43.75 &&
+        input.lat <= 44.05));
+  if (laCrosseWiHint) {
+    return lookupWisconsinStatewide(
+      input.lat,
+      input.lng,
+      input.address,
+      "LA CROSSE",
+    );
+  }
+
+  const portageWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("PORTAGE") ||
+      addr.includes("STEVENS POINT") ||
+      addr.includes("PLOVER") ||
+      /\b5448[1]\b/.test(addr) ||
+      /\b5446[7]\b/.test(addr) ||
+      (input.lng >= -89.7 &&
+        input.lng <= -89.4 &&
+        input.lat >= 44.4 &&
+        input.lat <= 44.6));
+  if (portageWiHint) {
+    return lookupWisconsinStatewide(
+      input.lat,
+      input.lng,
+      input.address,
+      "PORTAGE",
+    );
+  }
+
+  const marathonWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("MARATHON") ||
+      addr.includes("WAUSAU") ||
+      addr.includes("WESTON") ||
+      addr.includes("SCHOFIELD") ||
+      addr.includes("ROTHSCHILD") ||
+      /\b5440[1-3]\b/.test(addr) ||
+      /\b5447[6]\b/.test(addr) ||
+      (input.lng >= -89.8 &&
+        input.lng <= -89.45 &&
+        input.lat >= 44.85 &&
+        input.lat <= 45.05));
+  if (marathonWiHint) {
+    return lookupWisconsinStatewide(
+      input.lat,
+      input.lng,
+      input.address,
+      "MARATHON",
+    );
+  }
+
   const fondDuLacWiHint =
     input.regionCode === "WI" &&
     (county.includes("FOND DU LAC") ||
@@ -45676,6 +46273,19 @@ async function lookupParcelTaxAdapters(input: {
 
   if (milwaukeeHint) {
     return lookupMilwaukee(input.lat, input.lng, input.address);
+  }
+
+  // Remaining WI counties via statewide CONAME extract (skip if no county hint).
+  if (input.regionCode === "WI" && county.trim()) {
+    const wiCo = county.replace(/ COUNTY$/i, "").trim();
+    if (wiCo) {
+      return lookupWisconsinStatewide(
+        input.lat,
+        input.lng,
+        input.address,
+        wiCo,
+      );
+    }
   }
 
   // Allen (Fort Wayne) before Marion IN — NE Indiana metro.

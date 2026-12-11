@@ -3659,3 +3659,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer envelope + attribute; Scott IA is a sale-history deepen for Quad Cities.
+
+## 2026-12-11 — WI statewide parcels deepen + Riley KS
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWisconsinStatewide` CONAME-filtered V1200 statewide extract; metro routing for Brown/Outagamie/Winnebago/Eau Claire/La Crosse/Portage/Marathon + remaining-WI fallback; `lookupRileyKs` TotalVal18 |
+
+### Data-sourcing methods
+- Wisconsin_Statewide_Parcels_DB FeatureServer/0 (V1200_WisconsinParcels_2026) — ADDNUM+STREETNAME with `UPPER(CONAME)=…` then envelope; ESTFMKVALUE + CNTASSDVALUE + LNDVALUE/IMPVALUE + NETPRPTA + OWNERNME1. Sale $ not on extract. Dedicated Milwaukee/Waukesha/Dane/Rock/Sheboygan/Racine/Fond du Lac adapters remain preferred when routed first.
+- Riley County KS Parcels FeatureServer — Property_A then envelope; TotalVal18/LandVal18/BldgVal18 + Party_Name + Legal_Desc (2018 roll fields on this public extract; sale $ not published).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + CONAME attribute filter on the large statewide WI layer.
