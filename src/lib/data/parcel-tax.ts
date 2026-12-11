@@ -12967,6 +12967,233 @@ async function lookupIredellNc(
   }
 }
 
+/** Craven County NC JustParcels — totval + SALE_PRICE. */
+const CRAVEN_NC_PARCELS_URL =
+  "https://gis.cravencountync.gov/arcgis/rest/services/JustParcels/MapServer/0/query";
+const CRAVEN_NC_OUT_FIELDS =
+  "PID,FULLADD,TMADDR,PANAME,totval,totlnd,totbld,SALE_PRICE,SALE_DATE,SELLER1,SELLER2,BUYER1,BUYER2,PABOOK,PAPAGE,PACREA,LUDESC,CITYNM,ZIP,PASTNU,PASTNA,PASTAB,LEGDES";
+
+async function queryCravenNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CRAVEN_NC_PARCELS_URL);
+  // PASTNU is text; FULLADD fallback.
+  url.searchParams.set(
+    "where",
+    `(PASTNU='${parts.num}' AND UPPER(PASTNA) LIKE '${stem}%') OR UPPER(FULLADD) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", CRAVEN_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "totval DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter(
+      (f) => (num(readAttr(f.attributes, "totval")) ?? 0) > 0,
+    );
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCravenNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Craven County NC JustParcels (totval + SALE_PRICE)";
+  try {
+    const attrs =
+      (await queryCravenNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CRAVEN_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CRAVEN_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "totval DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CRAVEN_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "totval")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Craven County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PID");
+    const idStr =
+      pin != null ? String(pin).replace(/\s+/g, " ").trim() : null;
+    const street = readAttr(attrs, "FULLADD") ?? readAttr(attrs, "TMADDR");
+    const city = readAttr(attrs, "CITYNM");
+    const zip = readAttr(attrs, "ZIP");
+    const situs = [
+      street != null ? String(street).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      zip != null ? `NC ${String(zip).trim()}` : "NC",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "totval"));
+    const land = num(readAttr(attrs, "totlnd"));
+    const bldg = num(readAttr(attrs, "totbld"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SALE_DATE"));
+    const ownerRaw =
+      readAttr(attrs, "PANAME") ?? readAttr(attrs, "BUYER1");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const seller1 = readAttr(attrs, "SELLER1");
+    const seller2 = readAttr(attrs, "SELLER2");
+    const grantor =
+      [seller1, seller2]
+        .filter((x) => x != null && String(x).trim().length >= 2)
+        .map((x) => String(x).replace(/\s+/g, " ").trim())
+        .join(" / ") || null;
+    const deedBook = readAttr(attrs, "PABOOK");
+    const deedPage = readAttr(attrs, "PAPAGE");
+    const deedRef =
+      deedBook != null &&
+      String(deedBook).trim() &&
+      deedPage != null &&
+      String(deedPage).trim()
+        ? `Book ${String(deedBook).trim()} / Page ${String(deedPage).trim()}`
+        : null;
+    const landUseRaw = readAttr(attrs, "LUDESC");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const acres = num(readAttr(attrs, "PACREA"));
+    const legalRaw = readAttr(attrs, "LEGDES");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "craven-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor,
+              grantee: owner,
+              deedRef,
+              source: "Craven SALE_PRICE / SALE_DATE",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Craven",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Craven totval${land != null ? ` (land $${Math.round(land).toLocaleString()})` : ""}${bldg != null ? ` · bldg $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Craven parcel matched; market unavailable on public extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook:
+          deedBook != null && String(deedBook).trim()
+            ? String(deedBook).trim()
+            : null,
+        deedPage:
+          deedPage != null && String(deedPage).trim()
+            ? String(deedPage).trim()
+            : null,
+        imapUrl: "https://www.cravencountync.gov/243/Tax",
+        imapLabel: idStr
+          ? `Craven Tax ${idStr}`
+          : "Craven County Tax Office",
+        method:
+          "PASTNU+PASTNA / FULLADD then envelope/point on JustParcels MapServer/0; totval + SALE_PRICE/SALE_DATE.",
+        disclaimer:
+          "Craven County assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Craven County Tax Office.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Craven County NC parcel request failed",
+    };
+  }
+}
+
 async function lookupDurhamNc(
   lat: number,
   lng: number,
@@ -43589,6 +43816,27 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("CORNELIUS")));
   if (iredellNcHint) {
     return lookupIredellNc(input.lat, input.lng, input.address);
+  }
+
+  // Craven (New Bern / Havelock) — coastal plain, before Wake catch-all.
+  const cravenNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CRAVEN") ||
+      addr.includes("NEW BERN") ||
+      addr.includes("HAVELOCK") ||
+      addr.includes("BRIDGETON") ||
+      addr.includes("ORIENTAL") ||
+      addr.includes("VANCEBORO") ||
+      /\b2856[0-3]\b/.test(addr) ||
+      /\b2853[2]\b/.test(addr) ||
+      /\b2851[9]\b/.test(addr) ||
+      /\b2857[1]\b/.test(addr) ||
+      (input.lng >= -77.35 &&
+        input.lng <= -76.7 &&
+        input.lat >= 34.85 &&
+        input.lat <= 35.35));
+  if (cravenNcHint) {
+    return lookupCravenNc(input.lat, input.lng, input.address);
   }
 
   // Charlotte / Mecklenburg before Wake — both NC

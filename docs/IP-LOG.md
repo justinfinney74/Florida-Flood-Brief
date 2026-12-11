@@ -3717,3 +3717,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Craven County NC JustParcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCravenNc` totval + SALE_PRICE; PASTNU+PASTNA / FULLADD; Craven-before-Wake coastal routing |
+
+### Data-sourcing methods
+- Craven `gis.cravencountync.gov` JustParcels MapServer/0 — PASTNU+PASTNA or FULLADD then envelope/point; totval/totlnd/totbld + SALE_PRICE/SALE_DATE + SELLER/BUYER + deed book/page + LEGDES.
+- Smoke: 2707 Alabama Ave, New Bern → PID 8-018 -016, market $93,260, sale $175,000, owner ALLEN / grantor GRIFFIN. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
