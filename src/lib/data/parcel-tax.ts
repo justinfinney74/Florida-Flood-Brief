@@ -30547,6 +30547,329 @@ async function lookupCharlestonSc(
   }
 }
 
+/**
+ * Horry County SC (Myrtle Beach) — ParcelLandRecords public GIS.
+ * No situs street field; point-first like Charleston. Sale consideration not published.
+ */
+const HORRY_SC_PARCELS_URL =
+  "https://gisportal.horrycounty.org/server/rest/services/ClosedData/ParcelLandRecords/FeatureServer/0/query";
+const HORRY_SC_OUT_FIELDS =
+  "OwnerName,LegalDescr,SaleDate,DeedBook,DeedPage,AssessedLand,MarketLand,AssessedImprv,MarketImprv,AssessedProp,MarketProp,TaxableProp,PINtext,TMS,LandUseCode,Acreage";
+
+function horryScSaleDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > Date.UTC(1950, 0, 1)) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function lookupHorrySc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Horry County SC ParcelLandRecords (gisportal)";
+  try {
+    void address; // situs street not published — point-in-parcel
+    const attrs = await queryArcGisPoint<Record<string, unknown>>(
+      HORRY_SC_PARCELS_URL,
+      lat,
+      lng,
+    );
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Horry County parcel matched this point.",
+      };
+    }
+    const market = num(readAttr(attrs, "MarketProp"));
+    const assessed = num(readAttr(attrs, "AssessedProp"));
+    const taxable = num(readAttr(attrs, "TaxableProp"));
+    const land = num(readAttr(attrs, "MarketLand"));
+    const impr = num(readAttr(attrs, "MarketImprv"));
+    const pin = readAttr(attrs, "PINtext") ?? readAttr(attrs, "TMS");
+    const parcelId = pin != null ? String(pin).trim() : null;
+    const owner = pickOwnerName(attrs) ||
+      (readAttr(attrs, "OwnerName") != null
+        ? String(readAttr(attrs, "OwnerName")).trim()
+        : null);
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LegalDescr") != null
+        ? String(readAttr(attrs, "LegalDescr")).trim()
+        : null);
+    const saleDate = horryScSaleDate(readAttr(attrs, "SaleDate"));
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const deedRef =
+      bookStr || pageStr
+        ? `${bookStr || "—"}/${pageStr || "—"}`
+        : null;
+    const ownershipHistory: ParcelTransferRow[] =
+      owner || saleDate || deedRef
+        ? [
+            {
+              id: "horry-deed",
+              dateLabel: saleDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source:
+                "Horry SaleDate / DeedBook/Page (sale $ not on public GIS)",
+            },
+          ]
+        : [];
+    const acres = num(readAttr(attrs, "Acreage"));
+    const landUse = readAttr(attrs, "LandUseCode");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Horry",
+        regionCode: "SC",
+        parcelId,
+        situsAddress: null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Horry MarketProp).`
+                : "Horry MarketProp / AssessedProp — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUse != null ? `Land use ${String(landUse).trim()}` : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.horrycountysc.gov/departments/assessor/",
+        imapLabel: parcelId
+          ? `Horry Assessor PIN ${parcelId}`
+          : "Horry County Assessor",
+        method:
+          "Point query on Horry ClosedData/ParcelLandRecords (MarketProp + OwnerName + LegalDescr + SaleDate/Deed). No situs street on layer.",
+        disclaimer:
+          "Horry market/assessed values are educational public records — not a listing price or appraisal quote. Sale consideration is not published on this GIS layer; confirm with the Horry County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Horry County parcel request failed",
+    };
+  }
+}
+
+/** Buncombe County NC (Asheville) — Property_2025 TotalMarketValue + SalePrice. */
+const BUNCOMBE_NC_PARCELS_URL =
+  "https://gis.buncombenc.gov/arcgis/rest/services/opendata_2/MapServer/17/query";
+const BUNCOMBE_NC_OUT_FIELDS =
+  "PIN,Owner,Address,HouseNumber,StreetName,StreetType,CityName,TotalMarketValue,AppraisedValue,TaxValue,LandValue,BuildingValue,SalePrice,DeedDate,DeedBook,DeedPage,LandUse";
+
+function buncombeNcDeedDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  if (/^\d{8}$/.test(s)) {
+    return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  }
+  return s.slice(0, 10) || null;
+}
+
+async function queryBuncombeNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `HouseNumber='${parts.num}' AND UPPER(StreetName) LIKE '%${stem}%'`;
+  const url = new URL(BUNCOMBE_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BUNCOMBE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupBuncombeNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Buncombe County NC Property_2025 (opendata_2)";
+  try {
+    const attrs =
+      (await queryBuncombeNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BUNCOMBE_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Buncombe County parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const parcelId = pin != null ? String(pin).trim() : null;
+    const market = num(readAttr(attrs, "TotalMarketValue"));
+    const appraised = num(readAttr(attrs, "AppraisedValue"));
+    const taxValue = num(readAttr(attrs, "TaxValue"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const bldg = num(readAttr(attrs, "BuildingValue"));
+    const owner = pickOwnerName(attrs);
+    const site = readAttr(attrs, "Address");
+    const city = readAttr(attrs, "CityName");
+    const situs =
+      site != null
+        ? [String(site).trim(), city != null ? String(city).trim() : ""]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDate = buncombeNcDeedDate(readAttr(attrs, "DeedDate"));
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const deedRef =
+      bookStr || pageStr
+        ? `${bookStr || "—"}/${pageStr || "—"}`
+        : null;
+    const ownershipHistory: ParcelTransferRow[] =
+      owner || saleUsd != null || saleDate || deedRef
+        ? [
+            {
+              id: "buncombe-sale",
+              dateLabel: saleDate,
+              amountUsd: saleUsd,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Buncombe SalePrice / DeedDate / DeedBook/Page",
+            },
+          ]
+        : [];
+    const landUse = readAttr(attrs, "LandUse");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Buncombe",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          taxValue != null && taxValue > 0
+            ? taxValue
+            : appraised != null && appraised > 0
+              ? appraised
+              : market,
+        taxableUsd: taxValue != null && taxValue > 0 ? taxValue : null,
+        marketOrJustUsd: market != null && market > 0 ? market : appraised,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              taxValue != null && taxValue > 0
+                ? taxValue
+                : appraised != null && appraised > 0
+                  ? appraised
+                  : market,
+            taxableUsd: taxValue != null && taxValue > 0 ? taxValue : null,
+            marketOrJustUsd: market != null && market > 0 ? market : appraised,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Buncombe TotalMarketValue).`
+                : "Buncombe TotalMarketValue — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: landUse != null && String(landUse).trim()
+          ? String(landUse).trim()
+          : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.buncombecounty.org/governing/depts/tax/",
+        imapLabel: parcelId
+          ? `Buncombe PIN ${parcelId}`
+          : "Buncombe County Tax",
+        method:
+          "HouseNumber+StreetName then point on Buncombe Property_2025 — TotalMarketValue + SalePrice/DeedDate.",
+        disclaimer:
+          "Buncombe market/appraised/tax values and sale fields are educational public records — not a listing price or appraisal quote. Confirm with Buncombe County Tax.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Buncombe parcel request failed",
+    };
+  }
+}
+
 const EBR_TAX_PARCELS_URL =
   "https://services.arcgis.com/KYvXadMcgf0K1EzK/arcgis/rest/services/Tax_Parcels_2026/FeatureServer/0/query";
 const EBR_OUT_FIELDS =
@@ -32679,6 +33002,50 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "SC") {
+    const horryScHint =
+      county.includes("HORRY") ||
+      addr.includes("MYRTLE BEACH") ||
+      addr.includes("CONWAY") ||
+      addr.includes("NORTH MYRTLE") ||
+      addr.includes("SURFSIDE") ||
+      addr.includes("GARDEN CITY") ||
+      addr.includes("LORIS") ||
+      addr.includes("AYNOR") ||
+      /\b2957[2-9]\b/.test(addr) ||
+      /\b2958[268]\b/.test(addr) ||
+      /\b2952[6]\b/.test(addr) ||
+      /\b2956[69]\b/.test(addr) ||
+      (input.lng >= -79.35 &&
+        input.lng <= -78.5 &&
+        input.lat >= 33.5 &&
+        input.lat <= 34.3);
+    if (horryScHint) {
+      return lookupHorrySc(input.lat, input.lng, input.address);
+    }
+    const charlestonScHint =
+      county.includes("CHARLESTON") ||
+      addr.includes("CHARLESTON") ||
+      addr.includes("MOUNT PLEASANT") ||
+      addr.includes("MT PLEASANT") ||
+      addr.includes("NORTH CHARLESTON") ||
+      addr.includes("JOHNS ISLAND") ||
+      addr.includes("JAMES ISLAND") ||
+      addr.includes("ISLE OF PALMS") ||
+      addr.includes("SULLIVANS ISLAND") ||
+      /\b2940[1-9]\b/.test(addr) ||
+      /\b2941[2-8]\b/.test(addr) ||
+      /\b2942[4-5]\b/.test(addr) ||
+      /\b2945[5]\b/.test(addr) ||
+      /\b2946[4-6]\b/.test(addr) ||
+      /\b2948[2]\b/.test(addr) ||
+      (input.lng >= -80.3 &&
+        input.lng <= -79.55 &&
+        input.lat >= 32.55 &&
+        input.lat <= 33.1);
+    if (charlestonScHint) {
+      return lookupCharlestonSc(input.lat, input.lng, input.address);
+    }
+    // Default coastal SC flagship until more county adapters land.
     return lookupCharlestonSc(input.lat, input.lng, input.address);
   }
 
@@ -36956,6 +37323,29 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.25));
   if (guilfordNcHint) {
     return lookupGuilfordNc(input.lat, input.lng, input.address);
+  }
+
+  const buncombeNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("BUNCOMBE") ||
+      addr.includes("ASHEVILLE") ||
+      addr.includes("WEAVERVILLE") ||
+      addr.includes("BLACK MOUNTAIN") ||
+      addr.includes("CANDLER") ||
+      addr.includes("FAIRVIEW") ||
+      addr.includes("SWANNANOA") ||
+      /\b2880[1-6]\b/.test(addr) ||
+      /\b2870[4]\b/.test(addr) ||
+      /\b2871[1]\b/.test(addr) ||
+      /\b2871[5]\b/.test(addr) ||
+      /\b2873[0]\b/.test(addr) ||
+      /\b2878[7]\b/.test(addr) ||
+      (input.lng >= -82.85 &&
+        input.lng <= -82.25 &&
+        input.lat >= 35.4 &&
+        input.lat <= 35.8));
+  if (buncombeNcHint) {
+    return lookupBuncombeNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

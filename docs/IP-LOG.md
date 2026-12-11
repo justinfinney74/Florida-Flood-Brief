@@ -3299,3 +3299,18 @@ No formula change.
 ### Data-sourcing methods
 - Guilford: `https://gcgis.guilfordcountync.gov/arcgis/rest/services/GISDV/Parcels/FeatureServer/0` — LOCATION_ADDR, Owner, PROPERTY_DESCR, Total_Assessed/Land/Building, DEED_DATE/Deed (sale $ not published; Owner_History is attachment URL).
 - San Diego: `https://gis-public.sandiegocounty.gov/arcgis/rest/services/PDS/PDS_Layers/MapServer/0` — SITUS_ADDRESS+STREET, ASR_LAND/IMPR/TOTAL, OWN_NAME1–3, LEGLDESC, DOCDATE/DOCNMBR (sale consideration not published).
+
+## 2026-12-11 — Horry SC + Buncombe NC assessor adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHorrySc` point-first ParcelLandRecords (MarketProp/OwnerName/LegalDescr/SaleDate); `lookupBuncombeNc` Property_2025 (TotalMarketValue + SalePrice/Deed); SC routing split so Horry is not swallowed by Charleston catch-all |
+
+### Data-sourcing methods
+- Horry: `https://gisportal.horrycounty.org/server/rest/services/ClosedData/ParcelLandRecords/FeatureServer/0` — publicly queryable despite ClosedData path; no situs street (point-only); sale $ not published.
+- Buncombe: `https://gis.buncombenc.gov/arcgis/rest/services/opendata_2/MapServer/17` — HouseNumber+StreetName / Address; string TotalMarketValue/SalePrice/DeedDate.
+
+### Blocked this pass
+- Gwinnett GA GC_Parcel MapServer → HTTP 403 from agent egress.
+- Orange CA OCGIS Parcels → APN/SITE_ADDRESS only (no owner/values on public layer).
