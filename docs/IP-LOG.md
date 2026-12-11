@@ -3348,6 +3348,18 @@ No formula change.
 - No new source — Escambia remains Florida Health EHWATER MapServer/15.
 - Smoke `scripts/smoke-pr2-gaps.ts` now 10/10 soft-bar (Escambia Pensacola commercial was stolen by Santa Rosa bbox).
 
+## 2026-12-11 — PR#2 gap smoke routing regressions
+
+### Original code
+| Path | Role |
+|------|------|
+| `scripts/smoke-pr2-gaps.ts` | Added Osceola/Clay/Martin/Citrus-Apopka-street/Santa Rosa/Putnam routing regression cases |
+| `package.json` | `smoke:pr2-gaps` → `npx tsx scripts/smoke-pr2-gaps.ts` |
+| `src/lib/data/parcel-tax.ts` | Clay / ORANGE PARK before Orange; Orange `county.includes("ORANGE")` excludes ORANGE PARK / ORANGE BEACH |
+
+### Design note
+- Geocode `countyHint` is often the city string; `"ORANGE PARK".includes("ORANGE")` previously stole Clay addresses into Orange OCPA.
+
 ## 2026-12-11 — Douglas Underwood Parcels_public deepen (PR #2)
 
 ### Original code

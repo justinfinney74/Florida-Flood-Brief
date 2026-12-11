@@ -57,6 +57,37 @@ const CASES = [
     address: "228 S Massachusetts Ave, Lakeland, FL 33801",
     expectCounty: /polk/i,
   },
+  // Routing regressions from neighbor-bbox / street-name collisions
+  {
+    label: "Osceola Kissimmee (not Lake 347xx)",
+    address: "101 Church St, Kissimmee, FL 34741",
+    expectCounty: /osceola/i,
+  },
+  {
+    label: "Clay Orange Park (not Duval)",
+    address: "1555 Kingsley Ave, Orange Park, FL 32073",
+    expectCounty: /clay/i,
+  },
+  {
+    label: "Martin Stuart (not St Lucie)",
+    address: "100 E Ocean Blvd, Stuart, FL 34994",
+    expectCounty: /martin/i,
+  },
+  {
+    label: "Citrus Apopka Ave street (not Orange city)",
+    address: "110 N Apopka Ave, Inverness, FL 34450",
+    expectCounty: /citrus/i,
+  },
+  {
+    label: "Santa Rosa Milton (not Escambia)",
+    address: "6495 Caroline St, Milton, FL 32570",
+    expectCounty: /santa rosa/i,
+  },
+  {
+    label: "Putnam Palatka (not St Johns)",
+    address: "515 Reid St, Palatka, FL 32177",
+    expectCounty: /putnam/i,
+  },
 ] as const;
 
 async function main() {

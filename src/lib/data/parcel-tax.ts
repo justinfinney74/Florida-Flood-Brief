@@ -33122,9 +33122,32 @@ async function lookupParcelTaxAdapters(input: {
     return lookupSeminoleFl(input.lat, input.lng, input.address);
   }
 
+  // Clay before Orange + Duval — geocode city "ORANGE PARK" used to match Orange County
+  // via county.includes("ORANGE"), and Orange Park also sits in the Jacksonville bbox.
+  const clayBeforeOrangeHint =
+    input.regionCode === "FL" &&
+    (county.includes("CLAY") ||
+      county.includes("ORANGE PARK") ||
+      addr.includes("ORANGE PARK") ||
+      addr.includes("GREEN COVE SPRINGS") ||
+      addr.includes("MIDDLEBURG") ||
+      /\b3200[0-9]\b/.test(addr) ||
+      /\b3206[58]\b/.test(addr) ||
+      /\b32073\b/.test(addr) ||
+      (input.lng >= -82.05 &&
+        input.lng <= -81.6 &&
+        input.lat >= 29.85 &&
+        input.lat <= 30.25));
+  if (clayBeforeOrangeHint) {
+    return lookupClayFl(input.lat, input.lng, input.address);
+  }
+
   const orangeFlHint =
     input.regionCode === "FL" &&
-    (county.includes("ORANGE") ||
+    // Exclude Clay "ORANGE PARK" and AL "ORANGE BEACH" city/county hints.
+    ((county.includes("ORANGE") &&
+      !county.includes("ORANGE PARK") &&
+      !county.includes("ORANGE BEACH")) ||
       addr.includes("ORLANDO") ||
       addr.includes("WINTER PARK") ||
       // City tokens only — street names like "N Apopka Ave" (Citrus) must not match.
@@ -33144,24 +33167,6 @@ async function lookupParcelTaxAdapters(input: {
         input.lat < 28.6));
   if (orangeFlHint) {
     return lookupOrangeFl(input.lat, input.lng, input.address);
-  }
-
-  // Clay before Duval — Orange Park / Middleburg sit inside the Jacksonville metro bbox.
-  const clayBeforeDuvalHint =
-    input.regionCode === "FL" &&
-    (county.includes("CLAY") ||
-      addr.includes("ORANGE PARK") ||
-      addr.includes("GREEN COVE SPRINGS") ||
-      addr.includes("MIDDLEBURG") ||
-      /\b3200[0-9]\b/.test(addr) ||
-      /\b3206[58]\b/.test(addr) ||
-      /\b32073\b/.test(addr) ||
-      (input.lng >= -82.05 &&
-        input.lng <= -81.6 &&
-        input.lat >= 29.85 &&
-        input.lat <= 30.25));
-  if (clayBeforeDuvalHint) {
-    return lookupClayFl(input.lat, input.lng, input.address);
   }
 
   // Putnam before St. Johns — Palatka sits inside a naive St. Johns west/south bbox.
