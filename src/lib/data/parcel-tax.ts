@@ -13163,6 +13163,225 @@ async function lookupGreeneOh(
   }
 }
 
+/** Rock County WI Tax Parcel Layer — TOTAL_VALUE + owner/legal. */
+const ROCK_WI_PARCELS_URL =
+  "https://rockgis.co.rock.wi.us/rockpub/rest/services/TaxParcels/Tax_Parcel_Layer/FeatureServer/26/query";
+const ROCK_WI_OUT_FIELDS =
+  "PARCEL_NUMBER,FIRST_NAME,LAST_NAME,FIRST_NAME_2,LAST_NAME_2,TOTAL_VALUE,TOTAL_LAND,TOTAL_IMP,LAND_VALUE,IMPT_VALUE,LP_ADDNUM,LP_PREFIX,LP_STREETNAME,LP_STREETTYPE,LP_CITY,LP_STATE,LP_ZIP,LEGALDESC01,ASSESSMENT_YEAR,URL,ACRES";
+
+async function queryRockWiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  // Rock stores street name separately from type (e.g. COURT + ST). Do not use
+  // parseStreetParts here — it maps COURT→CT then strips the trailing type, leaving "".
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street) return null;
+  const m = street.match(
+    /^(\d+)\s+(?:([NSEW]|NE|NW|SE|SW)\s+)?(.+?)(?:\s+(STREET|ST|AVENUE|AVE|BOULEVARD|BLVD|DRIVE|DR|LANE|LN|ROAD|RD|COURT|CT|PLACE|PL|WAY|CIRCLE|CIR|PARKWAY|PKWY|HIGHWAY|HWY))?$/i,
+  );
+  if (!m || !/^\d+$/.test(m[1])) return null;
+  let name = (m[3] ?? "").trim();
+  name = name.replace(/^(N|S|E|W|NE|NW|SE|SW)\s+/, "").trim();
+  const stem = (name.split(/\s+/)[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ROCK_WI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `LP_ADDNUM='${m[1]}' AND UPPER(LP_STREETNAME) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", ROCK_WI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TOTAL_VALUE"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRockWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Rock County WI Tax Parcel Layer (TOTAL_VALUE)";
+  try {
+    const raw =
+      (await queryRockWiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ROCK_WI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ROCK_WI_OUT_FIELDS,
+          resultRecordCount: 8,
+          orderByFields: "TOTAL_VALUE DESC",
+          timeoutMs: 15000,
+          // Prefer true tax parcels over large COJ/city polygons on this layer.
+          where: "TOTAL_VALUE > 0 AND LP_ADDNUM IS NOT NULL",
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ROCK_WI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const rawVal = raw ? num(readAttr(raw, "TOTAL_VALUE")) : null;
+    const attrs = raw && rawVal != null && rawVal > 0 ? raw : null;
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Rock County WI parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCEL_NUMBER");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const numPart = readAttr(attrs, "LP_ADDNUM");
+    const prefix = readAttr(attrs, "LP_PREFIX");
+    const street = readAttr(attrs, "LP_STREETNAME");
+    const stType = readAttr(attrs, "LP_STREETTYPE");
+    const city = readAttr(attrs, "LP_CITY");
+    const state = readAttr(attrs, "LP_STATE");
+    const zip = readAttr(attrs, "LP_ZIP");
+    const streetLine = [numPart, prefix, street, stType]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const situs = [streetLine || null, city, state, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TOTAL_VALUE"));
+    const land =
+      num(readAttr(attrs, "TOTAL_LAND")) ?? num(readAttr(attrs, "LAND_VALUE"));
+    const impr =
+      num(readAttr(attrs, "TOTAL_IMP")) ?? num(readAttr(attrs, "IMPT_VALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const year = num(readAttr(attrs, "ASSESSMENT_YEAR"));
+    const first = readAttr(attrs, "FIRST_NAME");
+    const last = readAttr(attrs, "LAST_NAME");
+    const first2 = readAttr(attrs, "FIRST_NAME_2");
+    const last2 = readAttr(attrs, "LAST_NAME_2");
+    const ownerPrimary = [first, last]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const ownerSecondary = [first2, last2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const owner =
+      ownerPrimary.length >= 2
+        ? [ownerPrimary, ownerSecondary.length >= 2 ? ownerSecondary : null]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LEGALDESC01");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "ACRES"));
+    const url = readAttr(attrs, "URL");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "rock-wi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Rock County owner names",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Rock",
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (Rock TOTAL_VALUE).`
+                : "Rock County TOTAL_VALUE — educational Assessed Just Value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          url != null && String(url).trim().startsWith("http")
+            ? String(url).trim()
+            : "https://taxsearch.co.rock.wi.us/",
+        imapLabel: idStr
+          ? `Rock County tax search ${idStr}`
+          : "Rock County tax search",
+        method:
+          "LP_ADDNUM+LP_STREETNAME then envelope/point on Rock Tax_Parcel_Layer (TOTAL_VALUE). Sale $ not on this extract.",
+        disclaimer:
+          "Rock County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale consideration is not published on this extract; confirm with the Rock County Treasurer/Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Rock County WI parcel request failed",
+    };
+  }
+}
+
 /** Dane County WI TaxParcels — Sum_LandValue + Sum_ImprovementValue + Owner. */
 const DANE_WI_PARCELS_URL =
   "https://dcimapapps.danecounty.gov/arcgissrv/rest/services/TaxParcels/MapServer/0/query";
@@ -40437,6 +40656,27 @@ async function lookupParcelTaxAdapters(input: {
       input.address,
       county,
     );
+  }
+
+  // Rock (Janesville / Beloit) before Dane — south of Madison bbox.
+  const rockWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("ROCK") ||
+      addr.includes("JANESVILLE") ||
+      addr.includes("BELOIT") ||
+      addr.includes("EDGERTON") ||
+      addr.includes("EVANSVILLE") ||
+      addr.includes("MILTON") ||
+      /\b5354[5-8]\b/.test(addr) ||
+      /\b5351[1]\b/.test(addr) ||
+      /\b5353[4]\b/.test(addr) ||
+      /\b5356[3]\b/.test(addr) ||
+      (input.lng >= -89.25 &&
+        input.lng <= -88.7 &&
+        input.lat >= 42.45 &&
+        input.lat <= 42.85));
+  if (rockWiHint) {
+    return lookupRockWi(input.lat, input.lng, input.address);
   }
 
   const daneWiHint =

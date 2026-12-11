@@ -3527,3 +3527,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Rock County WI Tax Parcel Layer adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRockWi` TOTAL_VALUE + owner/legal; Rock-before-Dane routing; Court-street address parse (avoid COURT→CT strip) |
+
+### Data-sourcing methods
+- Rock `Tax_Parcel_Layer` FeatureServer/26 — LP_ADDNUM+LP_STREETNAME then envelope (TOTAL_VALUE>0 + LP_ADDNUM filter); TOTAL_LAND/TOTAL_IMP + FIRST/LAST_NAME + LEGALDESC01 + URL taxsearch.
+- Sale $ not on extract. Smoke: 3012 W Court St Janesville → $294,700, owner RYAN P MULLEN, year 2026. Douglas re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
