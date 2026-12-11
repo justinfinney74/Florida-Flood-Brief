@@ -12738,6 +12738,235 @@ async function lookupForsythNc(
   }
 }
 
+/** Iredell County NC TaxSQL_Parcels (Mooresville GIS) — Total_Value + Sales_Price. */
+const IREDELL_NC_PARCELS_URL =
+  "https://gis.mooresvillenc.gov/gisadmin/rest/services/IredellCounty/TaxSQL_Parcels/FeatureServer/0/query";
+const IREDELL_NC_OUT_FIELDS =
+  "PIN,FullAddress,Name,Jan1Own1,Jan1Own2,Total_Value,Land_Value,Bldg_Value,Sales_Price,Sale_Date,DeedDate,DWBook,DWPage,TaxAcres,AYB,Actual_Heated_Area,Building_Use,Land_Use_Code,CITY,ZIP,HouseNumber,STREET,STYPE,Description,Tax_Year";
+
+async function queryIredellNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(IREDELL_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(FullAddress) LIKE '${parts.num} %${stem}%' AND Total_Value>0`,
+  );
+  url.searchParams.set("outFields", IREDELL_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Total_Value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupIredellNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Iredell County NC TaxSQL_Parcels (Total_Value + Sales_Price)";
+  try {
+    const attrs =
+      (await queryIredellNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        IREDELL_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: IREDELL_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "Total_Value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        IREDELL_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "Total_Value")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Iredell County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const street = readAttr(attrs, "FullAddress");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIP");
+    const situs = [
+      street != null ? String(street).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      zip != null ? `NC ${String(zip).trim()}` : "NC",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "Total_Value"));
+    const land = num(readAttr(attrs, "Land_Value"));
+    const bldg = num(readAttr(attrs, "Bldg_Value"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "Sales_Price"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "Sale_Date")) ??
+      formatEpochSaleDate(readAttr(attrs, "DeedDate"));
+    const ownerRaw =
+      readAttr(attrs, "Name") ??
+      readAttr(attrs, "Jan1Own1") ??
+      readAttr(attrs, "Jan1Own2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const deedBook = readAttr(attrs, "DWBook");
+    const deedPage = readAttr(attrs, "DWPage");
+    const deedRef =
+      deedBook != null &&
+      String(deedBook).trim() &&
+      deedPage != null &&
+      String(deedPage).trim()
+        ? `Book ${String(deedBook).trim()} / Page ${String(deedPage).trim()}`
+        : null;
+    const landUseRaw =
+      readAttr(attrs, "Building_Use") ?? readAttr(attrs, "Land_Use_Code");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const acres = num(readAttr(attrs, "TaxAcres"));
+    const yearBuilt = num(readAttr(attrs, "AYB"));
+    const sqft = num(readAttr(attrs, "Actual_Heated_Area"));
+    const taxYear = num(readAttr(attrs, "Tax_Year"));
+    const legalRaw = readAttr(attrs, "Description");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "iredell-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Iredell Sales_Price / Sale_Date",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Iredell",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Iredell Total_Value${land != null ? ` (land $${Math.round(land).toLocaleString()})` : ""}${bldg != null ? ` · bldg $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Iredell parcel matched; market unavailable on public extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft:
+          sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook:
+          deedBook != null && String(deedBook).trim()
+            ? String(deedBook).trim()
+            : null,
+        deedPage:
+          deedPage != null && String(deedPage).trim()
+            ? String(deedPage).trim()
+            : null,
+        imapUrl: "https://www.co.iredell.nc.us/158/Tax-Administration",
+        imapLabel: idStr
+          ? `Iredell Tax Admin ${idStr}`
+          : "Iredell County Tax Administration",
+        method:
+          "FullAddress then envelope/point on Mooresville IredellCounty/TaxSQL_Parcels; Total_Value + Sales_Price/Sale_Date.",
+        disclaimer:
+          "Iredell County assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Iredell County Tax Administration.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Iredell County NC parcel request failed",
+    };
+  }
+}
+
 async function lookupDurhamNc(
   lat: number,
   lng: number,
@@ -43338,6 +43567,30 @@ async function lookupParcelTaxAdapters(input: {
     return lookupDurhamNc(input.lat, input.lng, input.address);
   }
 
+  // Iredell (Mooresville / Statesville) BEFORE Meck — Mooresville sits in Meck bbox.
+  const iredellNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("IREDELL") ||
+      addr.includes("MOORESVILLE") ||
+      addr.includes("STATESVILLE") ||
+      addr.includes("TROUTMAN") ||
+      addr.includes("HARMONY") ||
+      /\b2811[57]\b/.test(addr) ||
+      /\b2862[5]\b/.test(addr) ||
+      /\b2867[7]\b/.test(addr) ||
+      (input.lng >= -81.1 &&
+        input.lng <= -80.7 &&
+        input.lat >= 35.5 &&
+        input.lat <= 36.05 &&
+        !county.includes("MECKLENBURG") &&
+        !county.includes("FORSYTH") &&
+        !addr.includes("CHARLOTTE") &&
+        !addr.includes("HUNTERSVILLE") &&
+        !addr.includes("CORNELIUS")));
+  if (iredellNcHint) {
+    return lookupIredellNc(input.lat, input.lng, input.address);
+  }
+
   // Charlotte / Mecklenburg before Wake — both NC
   const meckHint =
     input.regionCode === "NC" &&
@@ -43352,7 +43605,10 @@ async function lookupParcelTaxAdapters(input: {
       (input.lng >= -81.1 &&
         input.lng <= -80.55 &&
         input.lat >= 35.0 &&
-        input.lat <= 35.5));
+        input.lat <= 35.5 &&
+        !county.includes("IREDELL") &&
+        !addr.includes("MOORESVILLE") &&
+        !addr.includes("STATESVILLE")));
   if (meckHint) {
     return lookupMeckNc(input.lat, input.lng, input.address);
   }

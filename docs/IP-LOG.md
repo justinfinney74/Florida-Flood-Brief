@@ -3700,3 +3700,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Iredell County NC TaxSQL_Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupIredellNc` Total_Value + Sales_Price; Iredell-before-Meck routing (Mooresville bbox collision) |
+
+### Data-sourcing methods
+- Mooresville `gis.mooresvillenc.gov` IredellCounty/TaxSQL_Parcels FeatureServer/0 — FullAddress then envelope/point; Total_Value + Land/Bldg + Sales_Price/Sale_Date + deed + AYB/Actual_Heated_Area + owner.
+- Smoke: 279 Chandeleur Dr, Mooresville → PIN 4646690597.000, market $432,720, sale $545,000, owner A STIKELEATHER LLC. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
