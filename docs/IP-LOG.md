@@ -3269,3 +3269,26 @@ No formula change.
 
 ### Data-sourcing methods
 - Orleans NOLA LandBaseServices TaxParcel — SITEADDRESS + OWNERNME1 + LNDVALUE/CNTASSDVAL (outFields `*`; sale amounts not published).
+
+## 2026-12-11 — Florida routing harden + Lancaster NE and statewide parcel fallbacks
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Pinellas before Hillsborough; Monroe before Broward; Seminole before Volusia; Lake city match no longer treats LAKELAND as Lake; Orange 327xx limited so Seminole ZIPs stay in Seminole |
+| `src/lib/data/parcel-tax.ts` | `queryFlParcelsPoint` explicit fields plus nearby-point sample for street geocodes |
+| `src/lib/data/parcel-tax.ts` | `lookupLancasterNe` TaxParcels + PropertySales; `lookupNebraskaStatewide`; `lookupColoradoPublicParcels` |
+| `src/lib/data/parcel-tax.ts` | MD iMAP requests LEGAL1-3, TRADATE, CONSIDR1 and maps transfer into prior-sale history |
+| `src/lib/data/parcel-public-fields.ts` | legal keys `legalDesc`, `Legal_Description`, `PRPRTYDSCRP` |
+
+### Data-sourcing methods
+- Lancaster County NE: `gis.lincoln.ne.gov` Assessor/TaxParcels (OWNERNME1/2, PRPRTYDSCRP, CNTASSDVAL, SITEADDRESS) and Assessor/PropertySales layer 1 by PID, with site-address fallback kept only when PID or grantee matches the parcel.
+- Nebraska StatewideParcelsExternal: point query for Legal_Description, Total_Assessed_Value, Sales_Date/Sales_Value. Owner name is not published on that layer.
+- Colorado Public Parcels composite: point query for owner, legalDesc, saleDate, salePrice, apprValTot/asedValTot when no county adapter matches.
+- MD iMAP Property Data: LEGAL1-3 concatenated by existing legal picker; TRADATE YYYYMMDD + CONSIDR1 as the latest transfer.
+- FL_Parcels: point query with explicit outFields; nearby point samples accepted only when PHY_ADDR1 starts with the searched house number.
+
+### Original design / UI decisions
+- Lincoln / Lancaster searches no longer go to the Douglas County Omaha adapter.
+- Douglas remains the Omaha path.
+- Prior-sale rows keep grantor, grantee, price, date, and instrument number when Lancaster publishes them.

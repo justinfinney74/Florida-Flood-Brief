@@ -1205,7 +1205,7 @@ async function lookupDetroit(
 const MD_IMAP_PROPERTY_URL =
   "https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_PropertyData/MapServer/0/query";
 const MD_IMAP_OUT_FIELDS =
-  "ACCTID,ADDRESS,CITY,ZIPCODE,NFMTTLVL,NFMLNDVL,NFMIMPVL,JURSCODE,SDATWEBADR,YEARBLT,SQFTSTRC,DESCLU,LASTASSD,DR1LIBER,DR1FOLIO";
+  "ACCTID,ADDRESS,CITY,ZIPCODE,NFMTTLVL,NFMLNDVL,NFMIMPVL,JURSCODE,SDATWEBADR,YEARBLT,SQFTSTRC,DESCLU,LASTASSD,DR1LIBER,DR1FOLIO,LEGAL1,LEGAL2,LEGAL3,TRADATE,CONSIDR1,CONVEY1,OWNADD1,ACRES,ZONING,DESCSUBD,LOT,BLOCK";
 
 /**
  * MD iMAP MapServer returns empty features for outFields=* on buffered point
@@ -2945,6 +2945,35 @@ async function lookupMarylandImap(
     const sqft = num(readAttr(attrs, "SQFTSTRC"));
     const landUse = readAttr(attrs, "DESCLU");
     const lastAssd = readAttr(attrs, "LASTASSD");
+    const acres = num(readAttr(attrs, "ACRES"));
+    const salePrice = num(readAttr(attrs, "CONSIDR1"));
+    const tradate = readAttr(attrs, "TRADATE");
+    const saleDate = (() => {
+      const s = tradate != null ? String(tradate).trim() : "";
+      if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+      return s ? s.slice(0, 10) : null;
+    })();
+    const deedBook =
+      readAttr(attrs, "DR1LIBER") != null ? String(readAttr(attrs, "DR1LIBER")) : null;
+    const deedPage =
+      readAttr(attrs, "DR1FOLIO") != null ? String(readAttr(attrs, "DR1FOLIO")) : null;
+    const saleRow =
+      saleDate || (salePrice != null && salePrice > 0) || deedBook || deedPage
+        ? [
+            {
+              id: "md-imap-transfer",
+              dateLabel: saleDate,
+              amountUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+              grantor: null,
+              grantee: pickOwnerName(attrs),
+              deedRef:
+                deedBook || deedPage
+                  ? `Liber ${deedBook ?? "—"}/${deedPage ?? "—"}`
+                  : null,
+              source: "MD iMAP TRADATE / CONSIDR1 / DR1LIBER-FOLIO",
+            },
+          ]
+        : [];
 
     return {
       status: "ok",
@@ -2979,22 +3008,26 @@ async function lookupMarylandImap(
                 : "MD iMAP total value (NFMTTLVL).",
           },
         ],
-        acres: null,
+        acres: acres != null && acres > 0 ? acres : null,
         landUse: landUse != null ? String(landUse) : null,
         yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
         livingAreaSqft: sqft && sqft > 0 ? sqft : null,
-        lastSalePriceUsd: null,
-        lastSaleDate: null,
-        deedBook: readAttr(attrs, "DR1LIBER") != null ? String(readAttr(attrs, "DR1LIBER")) : null,
-        deedPage: readAttr(attrs, "DR1FOLIO") != null ? String(readAttr(attrs, "DR1FOLIO")) : null,
+        lastSalePriceUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
         imapUrl: sdat != null ? String(sdat) : null,
         imapLabel: "Maryland SDAT real property view",
         method:
-          "Address then buffered point query on MD iMAP MD_PropertyData (explicit outFields — MapServer rejects outFields=* on distance queries; NFMTTLVL / NFMLNDVL / NFMIMPVL).",
+          "Address then buffered point query on MD iMAP MD_PropertyData (explicit outFields — MapServer rejects outFields=* on distance queries; NFMTTLVL / NFMLNDVL / NFMIMPVL plus LEGAL1-3, TRADATE, CONSIDR1).",
         disclaimer:
           "Public SDAT-linked assessment sketch — not a tax bill. Maryland transfer/recordation taxes are separate. Confirm on SDAT for billing.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: saleRow,
+        priorSaleHistory: saleRow.filter(
+          (row) => row.amountUsd != null || row.dateLabel != null,
+        ),
       },
     };
   } catch (e) {
@@ -12206,6 +12239,92 @@ function fdorOutFieldsForUrl(queryUrl: string): string {
     : FDOR_CADASTRAL_OUT_FIELDS;
 }
 
+/** FL_Parcels point query with explicit fields. outFields=* times out or 400s. */
+async function queryFlParcelsPoint(
+  lat: number,
+  lng: number,
+  address?: string,
+): Promise<Record<string, unknown> | null> {
+  const attempts: Array<Record<string, string>> = [
+    {},
+    { distance: "250", units: "esriSRUnit_Meter" },
+    { distance: "2000", units: "esriSRUnit_Meter" },
+  ];
+  for (const extra of attempts) {
+    const endpoint = new URL(FL_PARCELS_URL);
+    endpoint.searchParams.set("geometry", `${lng},${lat}`);
+    endpoint.searchParams.set("geometryType", "esriGeometryPoint");
+    endpoint.searchParams.set("inSR", "4326");
+    endpoint.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+    endpoint.searchParams.set("outFields", FL_PARCELS_OUT_FIELDS);
+    endpoint.searchParams.set("returnGeometry", "false");
+    endpoint.searchParams.set("resultRecordCount", "1");
+    endpoint.searchParams.set("f", "json");
+    for (const [k, v] of Object.entries(extra)) endpoint.searchParams.set(k, v);
+    try {
+      const res = await fetch(endpoint.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        error?: { message?: string };
+        features?: Array<{ attributes: Record<string, unknown> }>;
+      };
+      if (json.error) continue;
+      const attrs = json.features?.[0]?.attributes;
+      if (attrs) return attrs;
+    } catch {
+      continue;
+    }
+  }
+  // Street geocodes often land on the roadway, outside the parcel polygon.
+  // Distance buffers 400 on this layer, so sample nearby points.
+  const offsets: Array<[number, number]> = [
+    [0, 0.00022],
+    [0, -0.00022],
+    [0.00022, 0],
+    [-0.00022, 0],
+    [0.0004, 0.0004],
+    [-0.0004, -0.0004],
+    [0.0004, -0.0004],
+    [-0.0004, 0.0004],
+  ];
+  const house = address?.trim().split(/\s+/)[0] ?? "";
+  let fallback: Record<string, unknown> | null = null;
+  for (const [dLat, dLng] of offsets) {
+    const endpoint = new URL(FL_PARCELS_URL);
+    endpoint.searchParams.set("geometry", `${lng + dLng},${lat + dLat}`);
+    endpoint.searchParams.set("geometryType", "esriGeometryPoint");
+    endpoint.searchParams.set("inSR", "4326");
+    endpoint.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+    endpoint.searchParams.set("outFields", FL_PARCELS_OUT_FIELDS);
+    endpoint.searchParams.set("returnGeometry", "false");
+    endpoint.searchParams.set("resultRecordCount", "1");
+    endpoint.searchParams.set("f", "json");
+    try {
+      const res = await fetch(endpoint.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        error?: { message?: string };
+        features?: Array<{ attributes: Record<string, unknown> }>;
+      };
+      if (json.error) continue;
+      const attrs = json.features?.[0]?.attributes;
+      if (!attrs) continue;
+      const situs = String(attrs.PHY_ADDR1 ?? "").toUpperCase();
+      if (house && situs.startsWith(house.toUpperCase())) return attrs;
+      if (!fallback) fallback = attrs;
+    } catch {
+      continue;
+    }
+  }
+  return house ? null : fallback;
+}
+
 function fdorSaleDate(year: unknown, month: unknown): string | null {
   const y = num(year);
   if (y == null || y < 1950 || y > 2100) return null;
@@ -12326,11 +12445,14 @@ async function lookupFdorCadastralCounty(input: {
         timeoutMs: input.addressTimeoutMs,
       }).catch(() => null);
     const byPoint = () =>
-      queryArcGisPoint<Record<string, unknown>>(
-        input.queryUrl,
-        input.lat,
-        input.lng,
-      );
+      (input.queryUrl.includes("/FL_Parcels/")
+        ? queryFlParcelsPoint(input.lat, input.lng, input.address)
+        : queryArcGisPoint<Record<string, unknown>>(
+            input.queryUrl,
+            input.lat,
+            input.lng,
+          )
+      ).catch(() => null);
     const attrs = input.preferPoint
       ? (await byPoint()) || (await byAddress())
       : (await byAddress()) || (await byPoint());
@@ -13077,11 +13199,7 @@ async function queryFlParcelsSalesByCounty(
   // Prefer spatial hit — attribute filters on this statewide layer often 400/timeout.
   if (lat != null && lng != null) {
     try {
-      const pt = await queryArcGisPoint<Record<string, unknown>>(
-        FL_PARCELS_URL,
-        lat,
-        lng,
-      );
+      const pt = await queryFlParcelsPoint(lat, lng, address);
       const name = readAttr(pt, "CountyName");
       if (
         name != null &&
@@ -26515,6 +26633,534 @@ async function lookupShawneeKs(
   }
 }
 
+const COLORADO_PUBLIC_PARCELS_URL =
+  "https://gis.colorado.gov/public/rest/services/Address_and_Parcel/Colorado_Public_Parcels/FeatureServer/0/query";
+
+async function lookupColoradoPublicParcels(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Colorado Public Parcels composite (owner / legal / sale)";
+  try {
+    const attrs = await queryArcGisPoint<Record<string, unknown>>(
+      COLORADO_PUBLIC_PARCELS_URL,
+      lat,
+      lng,
+    );
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Colorado public parcel matched this address/point.",
+      };
+    }
+    const owner = [readAttr(attrs, "owner"), readAttr(attrs, "owner2")]
+      .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean)
+      .join("; ");
+    const assessed = num(readAttr(attrs, "asedValTot"));
+    const appraised = num(readAttr(attrs, "apprValTot"));
+    const salePrice = num(readAttr(attrs, "salePrice"));
+    const saleRaw = readAttr(attrs, "saleDate");
+    const saleDate = saleRaw != null ? String(saleRaw).trim() || null : null;
+    const saleRow =
+      saleDate || (salePrice != null && salePrice > 0)
+        ? [
+            {
+              id: "co-public-sale",
+              dateLabel: saleDate,
+              amountUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+              grantor: null,
+              grantee: owner || null,
+              deedRef: null,
+              source: "Colorado Public Parcels saleDate / salePrice",
+            },
+          ]
+        : [];
+    const parcelId =
+      readAttr(attrs, "parcel_id") != null
+        ? String(readAttr(attrs, "parcel_id")).trim()
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: String(readAttr(attrs, "countyName") ?? "Colorado"),
+        regionCode: "CO",
+        parcelId,
+        situsAddress:
+          readAttr(attrs, "situsAdd") != null
+            ? String(readAttr(attrs, "situsAdd")).trim()
+            : address,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : appraised,
+        taxableUsd: null,
+        marketOrJustUsd: appraised != null && appraised > 0 ? appraised : assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: null,
+            marketOrJustUsd: appraised ?? assessed,
+            taxAmountUsd: null,
+            note: "Colorado public parcel appraised/assessed value — educational, not a listing price.",
+          },
+        ],
+        acres: num(readAttr(attrs, "landAcres")),
+        landUse:
+          readAttr(attrs, "landUseDsc") != null
+            ? String(readAttr(attrs, "landUseDsc")).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          readAttr(attrs, "URL") != null
+            ? String(readAttr(attrs, "URL"))
+            : "https://gis.colorado.gov/",
+        imapLabel: parcelId ? `Colorado parcel ${parcelId}` : "Colorado public parcels",
+        method:
+          "Point query on Colorado_Public_Parcels for owner, legal description, sale date/price, and appraised value.",
+        disclaimer:
+          "Colorado public parcel values and sales are educational public records — not a listing price, appraisal, or insurance quote.",
+        ownerName: owner || null,
+        legalDescription:
+          readAttr(attrs, "legalDesc") != null
+            ? String(readAttr(attrs, "legalDesc")).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: saleRow.length
+          ? saleRow
+          : owner
+            ? [
+                {
+                  id: "co-public-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Colorado Public Parcels owner",
+                },
+              ]
+            : [],
+        priorSaleHistory: saleRow,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Colorado public parcel request failed",
+    };
+  }
+}
+
+const LANCASTER_NE_PARCELS_URL =
+  "https://gis.lincoln.ne.gov/public/rest/services/Assessor/TaxParcels/FeatureServer/0/query";
+const LANCASTER_NE_SALES_URL =
+  "https://gis.lincoln.ne.gov/public/rest/services/Assessor/PropertySales/FeatureServer/1/query";
+const LANCASTER_NE_OUT_FIELDS =
+  "PARCELID,SITEADDRESS,OWNERNME1,OWNERNME2,PRPRTYDSCRP,LNDVALUE,CNTASSDVAL,CNTTXBLVAL,CLASSDSCRP,USEDSCRP,RESFLRAREA";
+
+function lancasterNeDate(raw: unknown): string | null {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return new Date(raw).toISOString().slice(0, 10);
+  }
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+async function queryLancasterNeByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 4) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(LANCASTER_NE_PARCELS_URL);
+  url.searchParams.set("where", `UPPER(SITEADDRESS) LIKE '${safe}%'`);
+  url.searchParams.set("outFields", LANCASTER_NE_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function queryLancasterNeSales(
+  parcelId: string,
+): Promise<
+  Array<{
+    id: string;
+    dateLabel: string | null;
+    amountUsd: number | null;
+    grantor: string | null;
+    grantee: string | null;
+    deedRef: string | null;
+    source: string;
+  }>
+> {
+  const safe = parcelId.replace(/'/g, "''");
+  const url = new URL(LANCASTER_NE_SALES_URL);
+  url.searchParams.set("where", `PID='${safe}'`);
+  url.searchParams.set(
+    "outFields",
+    "PID,SiteAddress,SalePrice,SaleDate,Grantor,Grantee,InstNum,AssdValue",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("orderByFields", "SaleDate DESC");
+  url.searchParams.set("resultRecordCount", "12");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return [];
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  return (json.features ?? []).map((f, i) => {
+    const a = f.attributes ?? {};
+    const price = num(readAttr(a, "SalePrice"));
+    const inst = readAttr(a, "InstNum");
+    return {
+      id: `lancaster-ne-sale-${inst ?? i}`,
+      dateLabel: lancasterNeDate(readAttr(a, "SaleDate")),
+      amountUsd: price != null && price > 0 ? Math.round(price) : null,
+      grantor:
+        readAttr(a, "Grantor") != null ? String(readAttr(a, "Grantor")).trim() : null,
+      grantee:
+        readAttr(a, "Grantee") != null ? String(readAttr(a, "Grantee")).trim() : null,
+      deedRef: inst != null ? `Inst ${String(inst).trim()}` : null,
+      source: "Lancaster County NE PropertySales (Grantor/Grantee)",
+    };
+  });
+}
+
+async function queryLancasterNeSalesByAddress(
+  site: string,
+  parcelId: string | null,
+  owner: string,
+): Promise<
+  Array<{
+    id: string;
+    dateLabel: string | null;
+    amountUsd: number | null;
+    grantor: string | null;
+    grantee: string | null;
+    deedRef: string | null;
+    source: string;
+  }>
+> {
+  const safe = site.replace(/'/g, "''");
+  const url = new URL(LANCASTER_NE_SALES_URL);
+  url.searchParams.set("where", `UPPER(SiteAddress) LIKE '${safe}%'`);
+  url.searchParams.set(
+    "outFields",
+    "PID,SiteAddress,SalePrice,SaleDate,Grantor,Grantee,InstNum,AssdValue",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("orderByFields", "SaleDate DESC");
+  url.searchParams.set("resultRecordCount", "12");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return [];
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+  };
+  const ownerKey = owner.replace(/\s+/g, " ").trim().toUpperCase();
+  return (json.features ?? [])
+    .filter((f) => {
+      const a = f.attributes ?? {};
+      const pid = readAttr(a, "PID");
+      if (parcelId && pid != null && String(pid).trim() === parcelId) return true;
+      const grantee = String(readAttr(a, "Grantee") ?? "").replace(/\s+/g, " ").trim().toUpperCase();
+      return Boolean(ownerKey && grantee && (grantee === ownerKey || grantee.includes(ownerKey) || ownerKey.includes(grantee)));
+    })
+    .map((f, i) => {
+    const a = f.attributes ?? {};
+    const price = num(readAttr(a, "SalePrice"));
+    const inst = readAttr(a, "InstNum");
+    return {
+      id: `lancaster-ne-sale-addr-${inst ?? i}`,
+      dateLabel: lancasterNeDate(readAttr(a, "SaleDate")),
+      amountUsd: price != null && price > 0 ? Math.round(price) : null,
+      grantor:
+        readAttr(a, "Grantor") != null ? String(readAttr(a, "Grantor")).trim() : null,
+      grantee:
+        readAttr(a, "Grantee") != null ? String(readAttr(a, "Grantee")).trim() : null,
+      deedRef: inst != null ? `Inst ${String(inst).trim()}` : null,
+      source: "Lancaster County NE PropertySales by site address",
+    };
+  });
+}
+
+async function lookupLancasterNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lancaster County NE TaxParcels + PropertySales (Lincoln GIS)";
+  try {
+    const attrs =
+      (await queryLancasterNeByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LANCASTER_NE_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lancaster County NE parcel matched this address/point.",
+      };
+    }
+    const parcelId =
+      readAttr(attrs, "PARCELID") != null
+        ? String(readAttr(attrs, "PARCELID")).trim()
+        : null;
+    const owner = [readAttr(attrs, "OWNERNME1"), readAttr(attrs, "OWNERNME2")]
+      .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean)
+      .join("; ");
+    const assessed = num(readAttr(attrs, "CNTASSDVAL"));
+    const taxable = num(readAttr(attrs, "CNTTXBLVAL"));
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    let sales = parcelId ? await queryLancasterNeSales(parcelId) : [];
+    if (!sales.length) {
+      const site =
+        readAttr(attrs, "SITEADDRESS") != null
+          ? String(readAttr(attrs, "SITEADDRESS")).split(",")[0]?.trim().toUpperCase()
+          : "";
+      if (site.length >= 4) {
+        sales = await queryLancasterNeSalesByAddress(site, parcelId, owner);
+      }
+    }
+    const latest = sales.find((s) => s.amountUsd != null || s.dateLabel != null) ?? null;
+    const landUse =
+      readAttr(attrs, "CLASSDSCRP") != null
+        ? String(readAttr(attrs, "CLASSDSCRP")).trim()
+        : readAttr(attrs, "USEDSCRP") != null
+          ? String(readAttr(attrs, "USEDSCRP")).trim()
+          : null;
+    const sqft = num(readAttr(attrs, "RESFLRAREA"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lancaster",
+        regionCode: "NE",
+        parcelId,
+        situsAddress:
+          readAttr(attrs, "SITEADDRESS") != null
+            ? String(readAttr(attrs, "SITEADDRESS")).trim()
+            : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land $${land.toLocaleString()} · assessed $${assessed?.toLocaleString() ?? "—"} (Lancaster CNTASSDVAL).`
+                : "Lancaster County assessed value — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: latest?.amountUsd ?? null,
+        lastSaleDate: latest?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.lancaster.ne.gov/1485/GIS",
+        imapLabel: parcelId ? `Lancaster parcel ${parcelId}` : "Lancaster County GIS",
+        method:
+          "Address then point on Lincoln Assessor TaxParcels; PropertySales by PID for grantor/grantee sale history.",
+        disclaimer:
+          "Lancaster County assessed values and recorded sales are public-record education — not a listing price, appraisal, or insurance quote. Confirm with the Lancaster County Assessor.",
+        ownerName: owner || pickOwnerName(attrs),
+        legalDescription:
+          readAttr(attrs, "PRPRTYDSCRP") != null
+            ? String(readAttr(attrs, "PRPRTYDSCRP")).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales.length
+          ? sales
+          : owner
+            ? [
+                {
+                  id: "lancaster-ne-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: "Lancaster OWNERNME1/2",
+                },
+              ]
+            : [],
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Lancaster County NE parcel request failed",
+    };
+  }
+}
+
+const NE_STATEWIDE_PARCELS_URL =
+  "https://gis.ne.gov/Enterprise/rest/services/StatewideParcelsExternal/FeatureServer/0/query";
+
+async function lookupNebraskaStatewide(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Nebraska Statewide Parcels (OCIO / county CAMA)";
+  try {
+    const attrs = await queryArcGisPoint<Record<string, unknown>>(
+      NE_STATEWIDE_PARCELS_URL,
+      lat,
+      lng,
+    );
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Nebraska statewide parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "Total_Assessed_Value"));
+    const salePrice = num(readAttr(attrs, "Sales_Value"));
+    const saleDate = lancasterNeDate(readAttr(attrs, "Sales_Date"));
+    const parcelId =
+      readAttr(attrs, "Parcel_ID") != null
+        ? String(readAttr(attrs, "Parcel_ID")).trim()
+        : readAttr(attrs, "State_PID") != null
+          ? String(readAttr(attrs, "State_PID")).trim()
+          : null;
+    const saleRow =
+      saleDate || (salePrice != null && salePrice > 0)
+        ? [
+            {
+              id: "ne-statewide-sale",
+              dateLabel: saleDate,
+              amountUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+              grantor: null,
+              grantee: null,
+              deedRef:
+                readAttr(attrs, "Source_Document") != null
+                  ? String(readAttr(attrs, "Source_Document")).trim()
+                  : null,
+              source: "Nebraska StatewideParcels Sales_Date / Sales_Value",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: String(readAttr(attrs, "County_ID") ?? "Nebraska"),
+        regionCode: "NE",
+        parcelId,
+        situsAddress:
+          readAttr(attrs, "Situs_Address") != null
+            ? String(readAttr(attrs, "Situs_Address")).replace(/\s+/g, " ").trim()
+            : address,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: null,
+        marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: null,
+            marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxAmountUsd: null,
+            note: "Nebraska statewide total assessed value — educational, not a listing price. Owner name is not published on this layer.",
+          },
+        ],
+        acres: num(readAttr(attrs, "Acres_Deeded")),
+        landUse:
+          readAttr(attrs, "Classification_Code") != null
+            ? String(readAttr(attrs, "Classification_Code")).trim()
+            : null,
+        yearBuilt: num(readAttr(attrs, "BuildingYear")),
+        livingAreaSqft: num(readAttr(attrs, "ImpSF")),
+        lastSalePriceUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          readAttr(attrs, "Parcel_URL") != null
+            ? String(readAttr(attrs, "Parcel_URL"))
+            : "https://gis.ne.gov/",
+        imapLabel: parcelId ? `Nebraska parcel ${parcelId}` : "Nebraska statewide parcels",
+        method:
+          "Point query on Nebraska StatewideParcelsExternal for assessed value, legal description, and last sale where published.",
+        disclaimer:
+          "Nebraska statewide parcel values and sales are educational public records — not a listing price or quote. Owner of record is not published on this statewide layer.",
+        ownerName: null,
+        legalDescription:
+          readAttr(attrs, "Legal_Description") != null
+            ? String(readAttr(attrs, "Legal_Description")).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: saleRow,
+        priorSaleHistory: saleRow,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Nebraska statewide parcel request failed",
+    };
+  }
+}
+
 const DOUGLAS_NE_PARCELS_URL =
   "https://dcgis.org/server/rest/services/vector/SmartGov_Parcels/MapServer/0/query";
 
@@ -31086,8 +31732,30 @@ async function lookupParcelTaxAdapters(input: {
     return lookupManatee(input.lat, input.lng, input.address);
   }
 
+  const pinellasHint =
+    input.regionCode === "FL" &&
+    (county.includes("PINELLAS") ||
+      county.includes("CLEARWATER") ||
+      county.includes("LARGO") ||
+      addr.includes("ST PETERSBURG") ||
+      addr.includes("SAINT PETERSBURG") ||
+      addr.includes("CLEARWATER") ||
+      addr.includes("LARGO") ||
+      addr.includes("PINELLAS") ||
+      addr.includes("PALM HARBOR") ||
+      /\b337[0-9]{2}\b/.test(addr) ||
+      // Pinellas peninsula approx
+      (input.lng >= -82.85 &&
+        input.lng <= -82.55 &&
+        input.lat >= 27.6 &&
+        input.lat <= 28.2));
+  if (pinellasHint) {
+    return lookupPinellas(input.lat, input.lng, input.address);
+  }
+
   const hillsboroughHint =
     input.regionCode === "FL" &&
+    !/\b337[0-9]{2}\b/.test(addr) &&
     (county.includes("HILLSBOROUGH") ||
       county.includes("TAMPA") ||
       addr.includes("HILLSBOROUGH") ||
@@ -31095,8 +31763,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("TEMPLE TERRACE") ||
       addr.includes("PLANT CITY") ||
       /\b336[0-9]{2}\b/.test(addr) ||
-      // Hillsborough / Tampa Bay metro approx
-      (input.lng >= -82.9 &&
+      // Hillsborough / Tampa Bay metro approx; west edge stays east of Pinellas
+      (input.lng >= -82.65 &&
         input.lng <= -82.05 &&
         input.lat >= 27.7 &&
         input.lat <= 28.2));
@@ -31124,6 +31792,27 @@ async function lookupParcelTaxAdapters(input: {
     return lookupPalmBeach(input.lat, input.lng, input.address);
   }
 
+  const monroeFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("MONROE") ||
+      county.includes("KEY WEST") ||
+      addr.includes("KEY WEST") ||
+      addr.includes("MARATHON") ||
+      addr.includes("KEY LARGO") ||
+      addr.includes("ISLAMORADA") ||
+      addr.includes("BIG PINE") ||
+      /\b3304[0-9]\b/.test(addr) ||
+      /\b3303[67]\b/.test(addr) ||
+      /\b3305[0-2]\b/.test(addr) ||
+      /\b33070\b/.test(addr) ||
+      (input.lng >= -82.0 &&
+        input.lng <= -80.2 &&
+        input.lat >= 24.4 &&
+        input.lat <= 25.4));
+  if (monroeFlHint) {
+    return lookupMonroeFl(input.lat, input.lng, input.address);
+  }
+
   const browardHint =
     input.regionCode === "FL" &&
     (county.includes("BROWARD") ||
@@ -31136,7 +31825,7 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("DAVIE") ||
       addr.includes("PLANTATION") ||
       /\b333[0-9]{2}\b/.test(addr) ||
-      /\b330[0-9]{2}\b/.test(addr) ||
+      /\b330(04|09|19|2[0-9]|6[0-9]|7[0-7])\b/.test(addr) ||
       // Broward County approx bbox
       (input.lng >= -80.45 &&
         input.lng <= -80.05 &&
@@ -31144,25 +31833,6 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 26.35));
   if (browardHint) {
     return lookupBroward(input.lat, input.lng, input.address);
-  }
-
-  const pinellasHint =
-    input.regionCode === "FL" &&
-    (county.includes("PINELLAS") ||
-      addr.includes("ST PETERSBURG") ||
-      addr.includes("SAINT PETERSBURG") ||
-      addr.includes("CLEARWATER") ||
-      addr.includes("LARGO") ||
-      addr.includes("PINELLAS") ||
-      addr.includes("PALM HARBOR") ||
-      /\b337[0-9]{2}\b/.test(addr) ||
-      // Pinellas peninsula approx
-      (input.lng >= -82.85 &&
-        input.lng <= -82.55 &&
-        input.lat >= 27.6 &&
-        input.lat <= 28.2));
-  if (pinellasHint) {
-    return lookupPinellas(input.lat, input.lng, input.address);
   }
 
   const sarasotaHint =
@@ -31737,7 +32407,36 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "NE") {
-    return lookupDouglasNe(input.lat, input.lng, input.address);
+    const lancasterNeHint =
+      county.includes("LANCASTER") ||
+      county.includes("LINCOLN") ||
+      addr.includes("LINCOLN") ||
+      addr.includes("LANCASTER") ||
+      addr.includes("WAVERLY") ||
+      addr.includes("HICKMAN") ||
+      /\b685[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -97.05 &&
+        input.lng <= -96.4 &&
+        input.lat >= 40.5 &&
+        input.lat <= 41.05);
+    if (lancasterNeHint) {
+      const lancaster = await lookupLancasterNe(input.lat, input.lng, input.address);
+      if (lancaster.status === "ok") return lancaster;
+      return lookupNebraskaStatewide(input.lat, input.lng, input.address);
+    }
+    const douglasNeHint =
+      county.includes("DOUGLAS") ||
+      county.includes("OMAHA") ||
+      addr.includes("OMAHA") ||
+      /\b681[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -96.35 &&
+        input.lng <= -95.85 &&
+        input.lat >= 41.15 &&
+        input.lat <= 41.4);
+    if (douglasNeHint) {
+      return lookupDouglasNe(input.lat, input.lng, input.address);
+    }
+    return lookupNebraskaStatewide(input.lat, input.lng, input.address);
   }
 
   if (input.regionCode === "SD") {
@@ -31833,7 +32532,7 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("OCOEE") ||
       addr.includes("WINTER GARDEN") ||
       /\b328[0-9]{2}\b/.test(addr) ||
-      /\b327[0-9]{2}\b/.test(addr) ||
+      /\b327(03|12|51|57|68|89|9[0-8])\b/.test(addr) ||
       // Orange County FL / Orlando metro approx
       (input.lng >= -81.65 &&
         input.lng <= -81.15 &&
@@ -31896,6 +32595,20 @@ async function lookupParcelTaxAdapters(input: {
     return lookupCollierFl(input.lat, input.lng, input.address);
   }
 
+  const seminoleBeforeVolusia =
+    input.regionCode === "FL" &&
+    (county.includes("SEMINOLE") ||
+      addr.includes("SANFORD") ||
+      addr.includes("LAKE MARY") ||
+      addr.includes("ALTAMONTE SPRINGS") ||
+      addr.includes("CASSELBERRY") ||
+      addr.includes("WINTER SPRINGS") ||
+      addr.includes("OVIEDO") ||
+      /\b327(01|07|08|14|30|32|46|50|65|71|73|79)\b/.test(addr));
+  if (seminoleBeforeVolusia) {
+    return lookupSeminoleFl(input.lat, input.lng, input.address);
+  }
+
   const volusiaHint =
     input.regionCode === "FL" &&
     (county.includes("VOLUSIA") ||
@@ -31955,7 +32668,14 @@ async function lookupParcelTaxAdapters(input: {
 
   const lakeFlHint =
     input.regionCode === "FL" &&
-    (county.includes("LAKE") ||
+    (county === "LAKE" ||
+      county.includes("LAKE COUNTY") ||
+      county === "LEESBURG" ||
+      county === "CLERMONT" ||
+      county === "EUSTIS" ||
+      county === "TAVARES" ||
+      county === "MOUNT DORA" ||
+      county === "GROVELAND" ||
       addr.includes("LEESBURG") ||
       addr.includes("CLERMONT") ||
       addr.includes("EUSTIS") ||
@@ -32691,25 +33411,6 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 30.7));
   if (madisonFlHint) {
     return lookupMadisonFl(input.lat, input.lng, input.address);
-  }
-
-  const monroeFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("MONROE") ||
-      addr.includes("KEY WEST") ||
-      addr.includes("MARATHON") ||
-      addr.includes("ISLAMORADA") ||
-      addr.includes("KEY LARGO") ||
-      addr.includes("BIG PINE KEY") ||
-      /\b3304[0-9]\b/.test(addr) ||
-      /\b3303[67]\b/.test(addr) ||
-      /\b3307[0]\b/.test(addr) ||
-      (input.lng >= -81.85 &&
-        input.lng <= -80.3 &&
-        input.lat >= 24.5 &&
-        input.lat <= 25.55));
-  if (monroeFlHint) {
-    return lookupMonroeFl(input.lat, input.lng, input.address);
   }
 
   const okeechobeeFlHint =
@@ -35094,6 +35795,10 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.85));
   if (routtCoHint) {
     return lookupRouttCo(input.lat, input.lng, input.address);
+  }
+
+  if (input.regionCode === "CO") {
+    return lookupColoradoPublicParcels(input.lat, input.lng, input.address);
   }
 
   const kingHint =
