@@ -138,6 +138,21 @@ const CASES = [
     address: "2744 Bay Grove Rd, Freeport, FL 32439",
     expectCounty: /walton/i,
   },
+  {
+    label: "Gadsden Quincy (not Leon bbox)",
+    address: "22 E Jefferson St, Quincy, FL 32351",
+    expectCounty: /gadsden/i,
+  },
+  {
+    label: "Gulf Port St Joe (not Walton 3245x)",
+    address: "100 Reid Ave, Port St Joe, FL 32456",
+    expectCounty: /gulf/i,
+  },
+  {
+    label: "Bradford Starke (not St Johns 3209x)",
+    address: "214 N Walnut St, Starke, FL 32091",
+    expectCounty: /bradford/i,
+  },
 ] as const;
 
 async function main() {

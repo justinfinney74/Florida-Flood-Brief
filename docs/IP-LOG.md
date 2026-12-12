@@ -3407,6 +3407,14 @@ No formula change.
 ### Design note
 - Broad `329xx`/`338xx`/`346xx` and Okaloosa east bbox + `SANTA ROSA BEACH`⊂`SANTA ROSA` stole neighbor counties.
 
+## 2026-12-11 — Gadsden/Gulf/Bradford before Leon/Walton/St Johns
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Gadsden before Leon bbox; Gulf Port St Joe before Walton; Bradford Starke before St Johns 3209x; Walton ZIP band narrowed |
+| `scripts/smoke-pr2-gaps.ts` | Quincy / Port St Joe / Starke soft-bar cases |
+
 ## 2026-12-11 — Douglas Underwood Parcels_public deepen (PR #2)
 
 ### Original code

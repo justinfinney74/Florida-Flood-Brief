@@ -33286,6 +33286,22 @@ async function lookupParcelTaxAdapters(input: {
     return lookupOrangeFl(input.lat, input.lng, input.address);
   }
 
+  // Bradford before St. Johns — Starke 32091 was stolen by broad St. Johns 3209x.
+  const bradfordBeforeStJohnsHint =
+    input.regionCode === "FL" &&
+    (county.includes("BRADFORD") ||
+      addr.includes("STARKE") ||
+      addr.includes("LAWTEY") ||
+      /\b32091\b/.test(addr) ||
+      /\b32058\b/.test(addr) ||
+      (input.lng >= -82.3 &&
+        input.lng <= -82.0 &&
+        input.lat >= 29.8 &&
+        input.lat <= 30.1));
+  if (bradfordBeforeStJohnsHint) {
+    return lookupBradfordFl(input.lat, input.lng, input.address);
+  }
+
   // St. Johns before Duval — Ponte Vedra / north St. Johns touch Jacksonville bbox.
   const stJohnsBeforeDuvalHint =
     input.regionCode === "FL" &&
@@ -33296,7 +33312,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("SAINT AUGUSTINE") ||
       addr.includes("PONTE VEDRA") ||
       /\b3208[0-9]\b/.test(addr) ||
-      /\b3209[0-9]\b/.test(addr) ||
+      // St. Johns 3209x only — exclude Bradford Starke 32091 handled above
+      /\b3209([02-9]|0)\b/.test(addr) ||
       (input.lng >= -81.55 &&
         input.lng <= -81.2 &&
         input.lat >= 29.7 &&
@@ -33619,6 +33636,24 @@ async function lookupParcelTaxAdapters(input: {
     return lookupAlachuaFl(input.lat, input.lng, input.address);
   }
 
+  // Gadsden before Leon — Quincy sits inside a naive Leon west bbox.
+  const gadsdenBeforeLeonHint =
+    input.regionCode === "FL" &&
+    (county.includes("GADSDEN") ||
+      addr.includes("QUINCY") ||
+      addr.includes("HAVANA") ||
+      addr.includes("CHATTAHOOCHEE") ||
+      /\b32351\b/.test(addr) ||
+      /\b32333\b/.test(addr) ||
+      /\b32324\b/.test(addr) ||
+      (input.lng >= -84.85 &&
+        input.lng <= -84.35 &&
+        input.lat >= 30.4 &&
+        input.lat <= 30.7));
+  if (gadsdenBeforeLeonHint) {
+    return lookupGadsdenFl(input.lat, input.lng, input.address);
+  }
+
   const leonFlHint =
     input.regionCode === "FL" &&
     (county.includes("LEON") ||
@@ -33626,8 +33661,8 @@ async function lookupParcelTaxAdapters(input: {
       /\b3230[0-9]\b/.test(addr) ||
       /\b3231[0-9]\b/.test(addr) ||
       /\b3239[0-9]\b/.test(addr) ||
-      // Leon County approx bbox
-      (input.lng >= -84.7 &&
+      // Leon County approx bbox (west edge stops short of Quincy / Gadsden)
+      (input.lng >= -84.35 &&
         input.lng <= -83.95 &&
         input.lat >= 30.25 &&
         input.lat <= 30.7));
@@ -33709,6 +33744,23 @@ async function lookupParcelTaxAdapters(input: {
   // West edge stays east of downtown Pensacola (~-87.20).
   // Walton coastal cities before Santa Rosa County — geocode city "SANTA ROSA BEACH"
   // (Walton) used to match county.includes("SANTA ROSA").
+  // Gulf before Walton — Port St Joe 32456 was stolen by a broad Walton 3245x band.
+  const gulfBeforeWaltonHint =
+    input.regionCode === "FL" &&
+    (county.includes("GULF") ||
+      addr.includes("PORT ST JOE") ||
+      addr.includes("PORT SAINT JOE") ||
+      addr.includes("WEWAHITCHKA") ||
+      /\b32456\b/.test(addr) ||
+      /\b32465\b/.test(addr) ||
+      (input.lng >= -85.55 &&
+        input.lng <= -85.0 &&
+        input.lat >= 29.65 &&
+        input.lat <= 30.2));
+  if (gulfBeforeWaltonHint) {
+    return lookupGulfFl(input.lat, input.lng, input.address);
+  }
+
   const waltonCoastalBeforeSantaRosaHint =
     input.regionCode === "FL" &&
     (county.includes("SANTA ROSA BEACH") ||
@@ -33717,8 +33769,10 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("SANTA ROSA BEACH") ||
       addr.includes("MIRAMAR BEACH") ||
       addr.includes("DEFUNIAK") ||
-      /\b3243[0-9]\b/.test(addr) ||
-      /\b3245[0-9]\b/.test(addr) ||
+      addr.includes("FREEPORT") ||
+      // Walton ZIPs only — do not use broad 3245x (Gulf Port St Joe is 32456)
+      /\b3243[359]\b/.test(addr) ||
+      /\b32459\b/.test(addr) ||
       /\b3255[0-9]\b/.test(addr));
   if (waltonCoastalBeforeSantaRosaHint) {
     return lookupWaltonFl(input.lat, input.lng, input.address);
