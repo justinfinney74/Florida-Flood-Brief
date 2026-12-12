@@ -4572,3 +4572,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Appraised; disclose fractional Assessed + city-only coverage.
+
+## 2026-12-11 — Greenwood County SC CAMA Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGreenwoodSc` MarketValue_Total + AssessedValue; Greenwood/Ware Shoals routing before Sumter/Berkeley |
+
+### Data-sourcing methods
+- City of Greenwood `greenwoodsc.gov` CAMA FeatureServer/9 Parcels (~40k) — SiteAddress then envelope/point; MarketValue_Total + AssessedValue/TaxValue_Total + PurchaseDate + Deed (book-page). Sale $ N/A. Laurens TaxParcel sale/owner only (no market) — skipped. Pendleton town MRKT_VALUE noted as future town deepen.
+- Smoke: 1007 Main St S, Greenwood SC → PIN 6855-032-692, MarketValue_Total $240,000, AssessedValue $9,600, PurchaseDate 2024-07-31, deed 1651/222, owner TANNER. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline MarketValue_Total; disclose fractional AssessedValue + sale $ N/A.
