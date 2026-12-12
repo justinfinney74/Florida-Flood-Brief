@@ -3987,3 +3987,22 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Johnson IA before Polk fallback; Beaverhead/Powell before Missoula/statewide MT.
+
+## 2026-12-12 — Plains/metro deepen XX: Marshall / Mills / Dallas IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMarshallIa` WebParcels assessed_value; `lookupMillsIa` Value_/DeedHold; `lookupDallasIa` AppraisedValue envelope + Sales Sale1; IA routing before Polk |
+
+### Data-sourcing methods
+- Marshall County IA WebParcels MapServer — property_address then envelope; assessed_value / taxable_value + title_owner + legal.
+- Mills County IA Parcels FeatureServer — Location then envelope; Value_ + DeedHold + LegalDesc (Malvern / Glenwood / Tabor).
+- Dallas County IA Assessor AppraisedValue MapServer/3 — envelope/point only (no public situs/owner); Appr_Total/Land/Dwelling; optional Sales MapServer Sale1 by ParcelPin (Waukee / Adel / Perry metro).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Disclose Dallas situs/owner unavailable on public GIS extract.

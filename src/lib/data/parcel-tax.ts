@@ -26355,6 +26355,515 @@ async function lookupJohnsonIa(
   }
 }
 
+/** Marshall County IA WebParcels — assessed_value + taxable + owner/situs. */
+const MARSHALL_IA_PARCELS_URL =
+  "https://gis.marshallcountyia.gov/arcgis/rest/services/WebParcels/MapServer/0/query";
+const MARSHALL_IA_OUT_FIELDS =
+  "parcel_number,formatted_parcel_number,property_address,property_csz,title_owner,owner_name1,assessed_value,taxable_value,asr_assessed_value,gross_acres,net_acres,property_class,property_description,instrument_number";
+
+async function queryMarshallIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(MARSHALL_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(property_address) LIKE '${parts.num} %${stem}%' AND assessed_value>0`,
+  );
+  url.searchParams.set("outFields", MARSHALL_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "assessed_value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMarshallIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Marshall County IA WebParcels (assessed_value)";
+  try {
+    const attrs =
+      (await queryMarshallIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MARSHALL_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MARSHALL_IA_OUT_FIELDS,
+          where: "assessed_value>0",
+          resultRecordCount: 5,
+          orderByFields: "assessed_value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MARSHALL_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Marshall County IA parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "formatted_parcel_number") ??
+      readAttr(attrs, "parcel_number");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "property_address");
+    const csz = readAttr(attrs, "property_csz");
+    const situs = [site, csz]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "assessed_value"));
+    const taxable = num(readAttr(attrs, "taxable_value"));
+    const marketUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const acres =
+      num(readAttr(attrs, "net_acres")) ?? num(readAttr(attrs, "gross_acres"));
+    const use = readAttr(attrs, "property_class");
+    const legalRaw = readAttr(attrs, "property_description");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const ownerRaw =
+      readAttr(attrs, "title_owner") ?? readAttr(attrs, "owner_name1");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").replace(/\r/g, "").trim()
+        : pickOwnerName(attrs);
+    const instr = readAttr(attrs, "instrument_number");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "marshall-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: instr != null ? String(instr).trim() : null,
+              source: "Marshall IA title_owner",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Marshall",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Marshall County IA assessed_value — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://gis.marshallcountyia.gov/",
+        imapLabel: idStr
+          ? `Marshall parcel ${idStr}`
+          : "Marshall County Assessor",
+        method:
+          "property_address then envelope on WebParcels MapServer (assessed_value / taxable_value + title_owner).",
+        disclaimer:
+          "Marshall County IA assessed/taxable values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Marshall County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Marshall County IA parcel request failed",
+    };
+  }
+}
+
+/** Mills County IA Parcels FeatureServer — Value_ + Location + DeedHold. */
+const MILLS_IA_PARCELS_URL =
+  "https://services1.arcgis.com/20XE3PmEegLQbaze/ArcGIS/rest/services/Parcels/FeatureServer/0/query";
+const MILLS_IA_OUT_FIELDS =
+  "PIN,Streetnum,Streetname,Location,City,DeedHold,Value_,NetAcres,Class,LegalDesc,RecBook,RecPage";
+
+async function queryMillsIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(MILLS_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Location) LIKE '${parts.num} %${stem}%' AND Value_>0`,
+  );
+  url.searchParams.set("outFields", MILLS_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Value_ DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMillsIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Mills County IA Parcels (Value_)";
+  try {
+    const attrs =
+      (await queryMillsIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MILLS_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MILLS_IA_OUT_FIELDS,
+          where: "Value_>0",
+          resultRecordCount: 5,
+          orderByFields: "Value_ DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MILLS_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Mills County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "Location");
+    const city = readAttr(attrs, "City");
+    const situs = [site, city]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "Value_"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const acres = num(readAttr(attrs, "NetAcres"));
+    const use = readAttr(attrs, "Class");
+    const legalRaw = readAttr(attrs, "LegalDesc");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const ownerRaw = readAttr(attrs, "DeedHold");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const book = readAttr(attrs, "RecBook");
+    const page = readAttr(attrs, "RecPage");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Bk ${String(book).trim()}${page != null && String(page).trim() ? ` Pg ${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "mills-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Mills IA DeedHold",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Mills",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Mills County IA Value_ — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: book != null ? String(book).trim() || null : null,
+        deedPage: page != null ? String(page).trim() || null : null,
+        imapUrl: "https://www.millscoia.us/assessor",
+        imapLabel: idStr ? `Mills parcel ${idStr}` : "Mills County Assessor",
+        method:
+          "Location then envelope on Mills Parcels FeatureServer (Value_ + DeedHold).",
+        disclaimer:
+          "Mills County IA parcel values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Mills County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Mills County IA parcel request failed",
+    };
+  }
+}
+
+/** Dallas County IA Assessor AppraisedValue — Appr_Total (geometry-primary; no public situs). */
+const DALLAS_IA_APPRAISED_URL =
+  "https://gis.dallascountyiowa.gov/arcgis/rest/services/Assessor/AppraisedValue/MapServer/3/query";
+const DALLAS_IA_SALES_URL =
+  "https://gis.dallascountyiowa.gov/arcgis/rest/services/Assessor/Sales/MapServer/83/query";
+const DALLAS_IA_OUT_FIELDS =
+  "PARCELID,Appr_Land,Appr_Dwelling,Appr_Improvements,Appr_Total";
+
+async function queryDallasIaSales(
+  parcelId: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = parcelId.replace(/'/g, "''");
+  const url = new URL(DALLAS_IA_SALES_URL);
+  url.searchParams.set("where", `ParcelPin='${safe}'`);
+  url.searchParams.set("outFields", "ParcelPin,SaleYear,Sale1,Sale2,Sale3,Sale4");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "4");
+  url.searchParams.set("orderByFields", "SaleYear DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDallasIa(
+  lat: number,
+  lng: number,
+  _address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Dallas County IA Assessor AppraisedValue (Appr_Total)";
+  try {
+    // No public situs on AppraisedValue — envelope/point only (State Plane 3418).
+    const attrs =
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DALLAS_IA_APPRAISED_URL,
+        lat,
+        lng,
+        {
+          outFields: DALLAS_IA_OUT_FIELDS,
+          where: "Appr_Total>0",
+          resultRecordCount: 5,
+          orderByFields: "Appr_Total DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DALLAS_IA_APPRAISED_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Dallas County IA appraised parcel matched this point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const total = num(readAttr(attrs, "Appr_Total"));
+    const land = num(readAttr(attrs, "Appr_Land"));
+    const dwell = num(readAttr(attrs, "Appr_Dwelling"));
+    const impr = num(readAttr(attrs, "Appr_Improvements"));
+    const marketUsd = total != null && total > 0 ? Math.round(total) : null;
+    const saleRow = idStr ? await queryDallasIaSales(idStr) : null;
+    const saleAmt = saleRow
+      ? num(readAttr(saleRow, "Sale1")) ??
+        num(readAttr(saleRow, "Sale2")) ??
+        num(readAttr(saleRow, "Sale3"))
+      : null;
+    const saleYear = saleRow ? num(readAttr(saleRow, "SaleYear")) : null;
+    const transfers: ParcelTransferRow[] =
+      saleAmt != null && saleAmt > 0
+        ? [
+            {
+              id: "dallas-ia-sale",
+              dateLabel: saleYear != null ? String(Math.trunc(saleYear)) : null,
+              amountUsd: Math.round(saleAmt),
+              grantor: null,
+              grantee: null,
+              deedRef: idStr,
+              source: "Dallas Assessor Sales Sale1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Dallas",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Dallas Appr_*). Situs not on public extract.`
+                : "Dallas Appr_Total — educational, not a listing price. Situs not on public extract.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd:
+          saleAmt != null && saleAmt > 0 ? Math.round(saleAmt) : null,
+        lastSaleDate: saleYear != null ? String(Math.trunc(saleYear)) : null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.dallascountyiowa.gov/209/Interactive-Mapping",
+        imapLabel: idStr
+          ? `Dallas parcel ${idStr}`
+          : "Dallas County Assessor",
+        method:
+          "Envelope/point on Assessor/AppraisedValue MapServer/3 (Appr_Total); optional Sales MapServer by ParcelPin (Sale1). No public situs/owner on this extract.",
+        disclaimer:
+          "Dallas County IA appraised values and sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Situs/owner not published on this GIS extract; confirm with the Dallas County Assessor.",
+        ownerName: null,
+        legalDescription: null,
+        ownershipHistory: transfers,
+        priorSaleHistory: transfers,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Dallas County IA parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -48095,6 +48604,58 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.85);
     if (johnsonIaHint) {
       return lookupJohnsonIa(input.lat, input.lng, input.address);
+    }
+    const marshallIaHint =
+      county.includes("MARSHALL") ||
+      addr.includes("MARSHALLTOWN") ||
+      addr.includes("STATE CENTER") ||
+      addr.includes("MELBOURNE") ||
+      addr.includes("ALBION") ||
+      /\b5015[8]\b/.test(addr) ||
+      /\b5024[7]\b/.test(addr) ||
+      /\b5016[2]\b/.test(addr) ||
+      (input.lng >= -93.05 &&
+        input.lng <= -92.85 &&
+        input.lat >= 42.0 &&
+        input.lat <= 42.1);
+    if (marshallIaHint) {
+      return lookupMarshallIa(input.lat, input.lng, input.address);
+    }
+    const millsIaHint =
+      county.includes("MILLS") ||
+      addr.includes("GLENWOOD") ||
+      addr.includes("MALVERN") ||
+      addr.includes("PACIFIC JUNCTION") ||
+      addr.includes("TABOR") ||
+      /\b5153[4]\b/.test(addr) ||
+      /\b5155[1]\b/.test(addr) ||
+      /\b5155[5]\b/.test(addr) ||
+      /\b5165[3]\b/.test(addr) ||
+      (input.lng >= -95.85 &&
+        input.lng <= -95.55 &&
+        input.lat >= 40.95 &&
+        input.lat <= 41.15);
+    if (millsIaHint) {
+      return lookupMillsIa(input.lat, input.lng, input.address);
+    }
+    const dallasIaHint =
+      county.includes("DALLAS") ||
+      addr.includes("WAUKEE") ||
+      addr.includes("ADEL") ||
+      addr.includes("PERRY") ||
+      addr.includes("GRANGER") ||
+      addr.includes("CLIVE") ||
+      addr.includes("URBANDALE") ||
+      /\b5026[3]\b/.test(addr) ||
+      /\b5000[3]\b/.test(addr) ||
+      /\b5022[0]\b/.test(addr) ||
+      /\b5010[9]\b/.test(addr) ||
+      (input.lng >= -94.05 &&
+        input.lng <= -93.7 &&
+        input.lat >= 41.55 &&
+        input.lat <= 41.75);
+    if (dallasIaHint) {
+      return lookupDallasIa(input.lat, input.lng, input.address);
     }
     return lookupPolkIa(input.lat, input.lng, input.address);
   }
