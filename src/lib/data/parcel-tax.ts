@@ -48925,6 +48925,958 @@ async function lookupRockIslandIl(
  * After a county assessor adapter returns, auto-discover an official tax bill
  * when the GIS layer did not publish one. Fresh on every lookup.
  */
+
+/** ---- Wave19: Platte·Wentzville MO / Prairie Village KS / Racine·Walworth WI ---- */
+
+/** Platte County MO Tax_Parcels_2023 — MO_Curr_To market + assessed + deedholder. */
+const PLATTE_MO_PARCELS_URL =
+  "https://services.arcgis.com/KP64F8Xif9MkUwD4/arcgis/rest/services/Tax_Parcels_2023/FeatureServer/0/query";
+const PLATTE_MO_OUT_FIELDS =
+  "Parcel_PIN,PARCELNUM,HOUSENUM,ADDRESS,DEEDHOLDER,DEEDHOLD_1,Legal,LEGALDSCR,MO_Curr_To,MO_Curr_As,MO_Curr_11,MO_Curr_Re,MO_Curr__1,MO_Curr_La,MO_Curr_Bu,Deeded_Acr,Parcel_Loc,Parcel_Cla";
+
+async function queryPlatteMoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  // HOUSENUM is left-padded with spaces in this extract.
+  const url = new URL(PLATTE_MO_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `HOUSENUM LIKE '%${parts.num}%' AND UPPER(ADDRESS) LIKE '%${stem}%' AND MO_Curr_To > 0`,
+  );
+  url.searchParams.set("outFields", PLATTE_MO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MO_Curr_To DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    const exact = feats.find((f) => {
+      const hn = readAttr(f.attributes ?? {}, "HOUSENUM");
+      return hn != null && String(hn).trim() === parts.num;
+    });
+    return (exact ?? feats[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPlatteMo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Platte County MO Tax_Parcels_2023 (MO_Curr_To)";
+  try {
+    const attrs =
+      (await queryPlatteMoByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        PLATTE_MO_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: PLATTE_MO_OUT_FIELDS,
+          where: "MO_Curr_To > 0",
+          resultRecordCount: 5,
+          orderByFields: "MO_Curr_To DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PLATTE_MO_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Platte County MO parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "MO_Curr_To"));
+    const assessed =
+      num(readAttr(attrs, "MO_Curr_11")) ?? num(readAttr(attrs, "MO_Curr_As"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const ownerRaw =
+      readAttr(attrs, "DEEDHOLDER") ??
+      readAttr(attrs, "DEEDHOLD_1") ??
+      pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legal =
+      [
+        readAttr(attrs, "Legal"),
+        readAttr(attrs, "LEGALDSCR"),
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).replace(/\s+/g, " ").trim())
+        .join(" ")
+        .trim() || pickLegalDescription(attrs);
+    const pid = readAttr(attrs, "Parcel_PIN") ?? readAttr(attrs, "PARCELNUM");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const hn = readAttr(attrs, "HOUSENUM");
+    const street = readAttr(attrs, "ADDRESS");
+    const site =
+      hn != null || street != null
+        ? `${hn != null ? String(hn).trim() : ""} ${street != null ? String(street).trim() : ""}`
+            .replace(/\s+/g, " ")
+            .trim()
+        : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "platte-mo-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Platte MO DEEDHOLDER",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Platte",
+        regionCode: "MO",
+        parcelId: idStr,
+        situsAddress: site ? `${site}, MO` : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Market $${marketUsd.toLocaleString()} · assessed $${assessedUsd?.toLocaleString() ?? "—"} (Platte MO_Curr_To).`
+                : "Platte MO_Curr_To unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "Deeded_Acr")),
+        landUse:
+          readAttr(attrs, "Parcel_Cla") != null &&
+          String(readAttr(attrs, "Parcel_Cla")).trim()
+            ? String(readAttr(attrs, "Parcel_Cla")).trim()
+            : readAttr(attrs, "Parcel_Loc") != null
+              ? String(readAttr(attrs, "Parcel_Loc")).trim()
+              : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.plattecountymo.gov/assessor",
+        imapLabel: idStr ? `Platte ${idStr}` : "Platte County Assessor",
+        method:
+          "HOUSENUM+ADDRESS then envelope/point on Platte Tax_Parcels_2023 (MO_Curr_To market + assessed).",
+        disclaimer:
+          "Platte County MO market/assessed totals are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Platte County Assessor.",
+        ownerName: owner,
+        legalDescription: legal || null,
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Platte County MO parcel request failed",
+    };
+  }
+}
+
+/** Wentzville MO (St. Charles County city extract) — TotalMarketValue + sale stack. */
+const WENTZVILLE_MO_PARCELS_URL =
+  "https://services2.arcgis.com/PhrOBa64VhLxWQwF/arcgis/rest/services/Wentzville_Parcels/FeatureServer/1/query";
+const WENTZVILLE_MO_OUT_FIELDS =
+  "SiteAddress,Owner,Legal,TotalMarketValue,ResidentialAssessedValue,ResidentialLandValue,ResidentialImprovementValue,CommercialAssessedValue,SalePrice1,SaleDate1,PrevOwner1,SalePrice2,SaleDate2,PrevOwner2,SalePrice3,SaleDate3,PrevOwner3,TotalArea";
+
+function epochMsToDateLabel(raw: unknown): string | null {
+  const n = num(raw);
+  if (n == null || n <= 0) return null;
+  // Guard epoch placeholders (year ~1900 and earlier).
+  if (n < 0 || n < 315532800000) return null;
+  try {
+    return new Date(n).toISOString().slice(0, 10);
+  } catch {
+    return null;
+  }
+}
+
+async function queryWentzvilleMoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WENTZVILLE_MO_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SiteAddress) LIKE '${parts.num} %${stem}%' AND TotalMarketValue > 0`,
+  );
+  url.searchParams.set("outFields", WENTZVILLE_MO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalMarketValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWentzvilleMo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Wentzville MO Parcels (TotalMarketValue)";
+  try {
+    const attrs =
+      (await queryWentzvilleMoByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WENTZVILLE_MO_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WENTZVILLE_MO_OUT_FIELDS,
+          where: "TotalMarketValue > 0",
+          resultRecordCount: 5,
+          orderByFields: "TotalMarketValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WENTZVILLE_MO_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wentzville MO parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TotalMarketValue"));
+    const assessed =
+      num(readAttr(attrs, "ResidentialAssessedValue")) ??
+      num(readAttr(attrs, "CommercialAssessedValue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const ownerRaw = readAttr(attrs, "Owner") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\*/g, " & ").replace(/\s+/g, " ").trim()
+        : null;
+    const legal =
+      readAttr(attrs, "Legal") != null &&
+      String(readAttr(attrs, "Legal")).trim()
+        ? String(readAttr(attrs, "Legal")).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const site = readAttr(attrs, "SiteAddress");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "wentzville-mo-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Wentzville Owner",
+      });
+    }
+    for (const i of [1, 2, 3] as const) {
+      const price = num(readAttr(attrs, `SalePrice${i}`));
+      const dateLabel = epochMsToDateLabel(readAttr(attrs, `SaleDate${i}`));
+      const prev = readAttr(attrs, `PrevOwner${i}`);
+      if ((price == null || price <= 0) && !dateLabel && (prev == null || !String(prev).trim())) {
+        continue;
+      }
+      const grantor =
+        prev != null && String(prev).trim()
+          ? String(prev).replace(/\*/g, " & ").replace(/\s+/g, " ").trim()
+          : null;
+      priorSaleHistory.push({
+        id: `wentzville-mo-sale${i}`,
+        dateLabel,
+        amountUsd: price != null && price > 0 ? Math.round(price) : null,
+        grantor,
+        grantee: owner,
+        deedRef: null,
+        source: `Wentzville SalePrice${i}`,
+      });
+    }
+    const lastSale = priorSaleHistory.find((s) => s.amountUsd != null) ?? priorSaleHistory[0];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "St. Charles",
+        regionCode: "MO",
+        parcelId: null,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, Wentzville, MO`
+            : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Market $${marketUsd.toLocaleString()} · assessed $${assessedUsd?.toLocaleString() ?? "—"} (Wentzville TotalMarketValue).`
+                : "Wentzville TotalMarketValue unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: num(readAttr(attrs, "TotalArea")),
+        lastSalePriceUsd: lastSale?.amountUsd ?? null,
+        lastSaleDate: lastSale?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.wentzvillemo.gov/",
+        imapLabel: "Wentzville / St. Charles Assessor",
+        method:
+          "SiteAddress LIKE then envelope/point on Wentzville_Parcels (TotalMarketValue + SalePrice stack).",
+        disclaimer:
+          "Wentzville MO city parcel market/sale fields are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with St. Charles County Assessor.",
+        ownerName: owner,
+        legalDescription: legal || null,
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Wentzville MO parcel request failed",
+    };
+  }
+}
+
+/** Prairie Village KS (Johnson County city extract) — TotalValue / AssTotVal. */
+const PRAIRIE_VILLAGE_KS_PARCELS_URL =
+  "https://maps.jocogov.org/arcgis/rest/services/PrairieVillage/Parcels/MapServer/0/query";
+const PRAIRIE_VILLAGE_KS_OUT_FIELDS =
+  "TaxPropID,TaxKUPN,SALine1,SANum,SAPreDir,SAStrName,SAStrType,SASufDir,SACityTwp3,SAZip,Own1Name,Own2Name,LandValue,ImprValue,TotalValue,AssLandVal,AssImprVal,AssTotVal,LegalDesc,YearBuilt,PropType,AreaCAcre";
+
+async function queryPrairieVillageKsByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(PRAIRIE_VILLAGE_KS_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(SALine1) LIKE '${parts.num} %${stem}%' OR (SANum='${parts.num}' AND UPPER(SAStrName) LIKE '%${stem}%')) AND TotalValue > 0`,
+  );
+  url.searchParams.set("outFields", PRAIRIE_VILLAGE_KS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPrairieVillageKs(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Prairie Village KS Parcels (TotalValue)";
+  try {
+    const attrs =
+      (await queryPrairieVillageKsByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        PRAIRIE_VILLAGE_KS_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: PRAIRIE_VILLAGE_KS_OUT_FIELDS,
+          where: "TotalValue > 0",
+          resultRecordCount: 5,
+          orderByFields: "TotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PRAIRIE_VILLAGE_KS_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Prairie Village KS parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TotalValue"));
+    const assessed = num(readAttr(attrs, "AssTotVal"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const ownerRaw =
+      [readAttr(attrs, "Own1Name"), readAttr(attrs, "Own2Name")]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") || pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legal =
+      readAttr(attrs, "LegalDesc") != null &&
+      String(readAttr(attrs, "LegalDesc")).trim()
+        ? String(readAttr(attrs, "LegalDesc")).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const pid = readAttr(attrs, "TaxKUPN") ?? readAttr(attrs, "TaxPropID");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const siteLine =
+      readAttr(attrs, "SALine1") != null &&
+      String(readAttr(attrs, "SALine1")).trim()
+        ? String(readAttr(attrs, "SALine1")).replace(/\s+/g, " ").trim()
+        : [
+            readAttr(attrs, "SANum"),
+            readAttr(attrs, "SAPreDir"),
+            readAttr(attrs, "SAStrName"),
+            readAttr(attrs, "SAStrType"),
+            readAttr(attrs, "SASufDir"),
+          ]
+            .filter((x) => x != null && String(x).trim())
+            .map((x) => String(x).trim())
+            .join(" ");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "prairie-village-ks-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Prairie Village Own1Name",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Johnson",
+        regionCode: "KS",
+        parcelId: idStr,
+        situsAddress: siteLine
+          ? `${siteLine}, Prairie Village, KS`
+          : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Appraised $${marketUsd.toLocaleString()} · assessed $${assessedUsd?.toLocaleString() ?? "—"} (Prairie Village TotalValue/AssTotVal).`
+                : "Prairie Village TotalValue unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "AreaCAcre")),
+        landUse:
+          readAttr(attrs, "PropType") != null
+            ? String(readAttr(attrs, "PropType")).trim()
+            : null,
+        yearBuilt: num(readAttr(attrs, "YearBuilt")),
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.jocogov.org/department/appraiser",
+        imapLabel: idStr ? `Prairie Village ${idStr}` : "Johnson County Appraiser",
+        method:
+          "SANum+SAStrName then envelope/point on PrairieVillage/Parcels (TotalValue + AssTotVal).",
+        disclaimer:
+          "Prairie Village / Johnson County KS appraised values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county appraiser.",
+        ownerName: owner,
+        legalDescription: legal || null,
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Prairie Village KS parcel request failed",
+    };
+  }
+}
+
+/** Racine County WI DataPortal parcels — CNTASSDVAL / FAIRMKTVAL + tax billed. */
+const RACINE_WI_PARCELS_URL =
+  "https://arcgis.racinecounty.com/arcgis/rest/services/DataPortal/Parcels_NAD83_2011_STATEPLANE/FeatureServer/0/query";
+const RACINE_WI_OUT_FIELDS =
+  "PARCELID,SITEADDRESS,OWNERNME1,OWNERNME2,LNDVALUE,IMPR_VAL,CNTASSDVAL,CNTTXBLVAL,FAIRMKTVAL,TOTCNTTXOD,PRPRTYDSCRP,RESYRBLT,RESFLRAREA,PSTLCITY,PSTLZIP5";
+
+async function queryRacineWiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(RACINE_WI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADDRESS) LIKE '${parts.num} %${stem}%' AND CNTASSDVAL > 0`,
+  );
+  url.searchParams.set("outFields", RACINE_WI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "CNTASSDVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRacineWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Racine County WI Parcels (CNTASSDVAL)";
+  try {
+    const attrs =
+      (await queryRacineWiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        RACINE_WI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: RACINE_WI_OUT_FIELDS,
+          where: "CNTASSDVAL > 0",
+          resultRecordCount: 5,
+          orderByFields: "CNTASSDVAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        RACINE_WI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Racine County WI parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "CNTASSDVAL"));
+    const taxable = num(readAttr(attrs, "CNTTXBLVAL"));
+    const market = num(readAttr(attrs, "FAIRMKTVAL"));
+    const taxAmt = num(readAttr(attrs, "TOTCNTTXOD"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd =
+      market != null && market > 0 ? Math.round(market) : assessedUsd;
+    const taxableUsd =
+      taxable != null && taxable > 0 ? Math.round(taxable) : assessedUsd;
+    const taxAmountUsd =
+      taxAmt != null && taxAmt > 0 ? Math.round(taxAmt * 100) / 100 : null;
+    const ownerRaw =
+      [readAttr(attrs, "OWNERNME1"), readAttr(attrs, "OWNERNME2")]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") || pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legal =
+      readAttr(attrs, "PRPRTYDSCRP") != null &&
+      String(readAttr(attrs, "PRPRTYDSCRP")).trim()
+        ? String(readAttr(attrs, "PRPRTYDSCRP")).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const pid = readAttr(attrs, "PARCELID");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "SITEADDRESS");
+    const city = readAttr(attrs, "PSTLCITY");
+    const zip = readAttr(attrs, "PSTLZIP5");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "racine-wi-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Racine OWNERNME1",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Racine",
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: site
+          ? [
+              String(site).replace(/\s+/g, " ").trim(),
+              city != null ? String(city).trim() : null,
+              "WI",
+              zip != null ? String(zip).trim() : null,
+            ]
+              .filter(Boolean)
+              .join(", ")
+          : null,
+        assessedUsd,
+        taxableUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd,
+            note:
+              assessedUsd != null
+                ? `Assessed $${assessedUsd.toLocaleString()} · FMV $${marketUsd?.toLocaleString() ?? "—"} · tax $${taxAmountUsd?.toLocaleString() ?? "—"} (Racine CNTASSDVAL/FAIRMKTVAL).`
+                : "Racine CNTASSDVAL unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: num(readAttr(attrs, "RESYRBLT")),
+        livingAreaSqft: num(readAttr(attrs, "RESFLRAREA")),
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://ascent.racinecounty.gov/",
+        imapLabel: idStr ? `Racine ${idStr}` : "Racine County",
+        method:
+          "SITEADDRESS LIKE then envelope/point on Racine DataPortal parcels (CNTASSDVAL + FAIRMKTVAL + TOTCNTTXOD).",
+        disclaimer:
+          "Racine County assessed / fair-market values and tax totals are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Racine County.",
+        ownerName: owner,
+        legalDescription: legal || null,
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Racine County WI parcel request failed",
+    };
+  }
+}
+
+/** Walworth County WI ParcelInfo2023 — CNTASSDVALUE / ESTFMKVALUE. */
+const WALWORTH_WI_PARCELS_URL =
+  "https://services2.arcgis.com/1BOMy3PNdECswnJ5/arcgis/rest/services/ParcelInfo2023/FeatureServer/2/query";
+const WALWORTH_WI_OUT_FIELDS =
+  "TAXPARCELID,PARCELID,OWNERNME1,OWNERNME2,SITEADRESS,ADDNUM,STREETNAME,STREETTYPE,PREFIX,SUFFIX,CNTASSDVALUE,LNDVALUE,IMPVALUE,ESTFMKVALUE,ZIPCODE,PLACENAME,PROPCLASS,ASSDACRES";
+
+async function queryWalworthWiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WALWORTH_WI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(SITEADRESS) LIKE '${parts.num} %${stem}%' OR (ADDNUM='${parts.num}' AND UPPER(STREETNAME) LIKE '%${stem}%')) AND CNTASSDVALUE > 0`,
+  );
+  url.searchParams.set("outFields", WALWORTH_WI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "CNTASSDVALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWalworthWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Walworth County WI ParcelInfo2023 (CNTASSDVALUE)";
+  try {
+    const attrs =
+      (await queryWalworthWiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WALWORTH_WI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WALWORTH_WI_OUT_FIELDS,
+          where: "CNTASSDVALUE > 0",
+          resultRecordCount: 5,
+          orderByFields: "CNTASSDVALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WALWORTH_WI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Walworth County WI parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "CNTASSDVALUE"));
+    const market = num(readAttr(attrs, "ESTFMKVALUE"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd =
+      market != null && market > 0 ? Math.round(market) : assessedUsd;
+    const ownerRaw =
+      [readAttr(attrs, "OWNERNME1"), readAttr(attrs, "OWNERNME2")]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") || pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid = readAttr(attrs, "TAXPARCELID") ?? readAttr(attrs, "PARCELID");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "SITEADRESS");
+    const place = readAttr(attrs, "PLACENAME");
+    const zip = readAttr(attrs, "ZIPCODE");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "walworth-wi-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Walworth OWNERNME1",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Walworth",
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: site
+          ? [
+              String(site).replace(/\s+/g, " ").trim(),
+              place != null ? String(place).trim() : null,
+              "WI",
+              zip != null ? String(zip).trim() : null,
+            ]
+              .filter(Boolean)
+              .join(", ")
+          : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Assessed $${assessedUsd.toLocaleString()} · FMV $${marketUsd?.toLocaleString() ?? "—"} (Walworth CNTASSDVALUE/ESTFMKVALUE).`
+                : "Walworth CNTASSDVALUE unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "ASSDACRES")),
+        landUse:
+          readAttr(attrs, "PROPCLASS") != null
+            ? String(readAttr(attrs, "PROPCLASS")).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.walworth.wi.us/",
+        imapLabel: idStr ? `Walworth ${idStr}` : "Walworth County",
+        method:
+          "ADDNUM+STREETNAME then envelope/point on ParcelInfo2023 Walworth layer (CNTASSDVALUE + ESTFMKVALUE).",
+        disclaimer:
+          "Walworth County assessed / estimated fair-market values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Walworth County.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Walworth County WI parcel request failed",
+    };
+  }
+}
+
+
 async function enrichParcelTaxWithDiscoveredBill(
   result: SourceResult<ParcelTaxRecord>,
   input: {
@@ -50289,6 +51241,39 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "MO") {
+    // Platte (Parkville / Platte City / Weston) before Jackson — north KC metro.
+    const platteMoHint =
+      county.includes("PLATTE") ||
+      addr.includes("PARKVILLE") ||
+      addr.includes("PLATTE CITY") ||
+      addr.includes("WESTON") ||
+      addr.includes("RIVERSIDE") ||
+      addr.includes("SMITHVILLE") ||
+      /\b6415[0-5]\b/.test(addr) ||
+      /\b6407[9]\b/.test(addr) ||
+      /\b6408[9]\b/.test(addr) ||
+      /\b6409[28]\b/.test(addr) ||
+      (input.lng >= -94.95 &&
+        input.lng <= -94.55 &&
+        input.lat >= 39.12 &&
+        input.lat <= 39.45 &&
+        !county.includes("JACKSON") &&
+        !county.includes("CLAY"));
+    if (platteMoHint) {
+      return lookupPlatteMo(input.lat, input.lng, input.address);
+    }
+    // Wentzville (St. Charles County city extract) before Jackson fallback.
+    const wentzvilleMoHint =
+      addr.includes("WENTZVILLE") ||
+      /\b63385\b/.test(addr) ||
+      ((county.includes("ST. CHARLES") || county.includes("ST CHARLES")) &&
+        input.lng >= -90.95 &&
+        input.lng <= -90.75 &&
+        input.lat >= 38.75 &&
+        input.lat <= 38.92);
+    if (wentzvilleMoHint) {
+      return lookupWentzvilleMo(input.lat, input.lng, input.address);
+    }
     const beltonMoHint =
       county.includes("CASS") ||
       addr.includes("BELTON") ||
@@ -50329,6 +51314,18 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "KS") {
+    // Prairie Village (Johnson County city extract) before Sedgwick/Shawnee County.
+    const prairieVillageKsHint =
+      addr.includes("PRAIRIE VILLAGE") ||
+      /\b66208\b/.test(addr) ||
+      ((county.includes("JOHNSON") || /\b6620[678]\b/.test(addr)) &&
+        input.lng >= -94.68 &&
+        input.lng <= -94.6 &&
+        input.lat >= 38.97 &&
+        input.lat <= 39.03);
+    if (prairieVillageKsHint) {
+      return lookupPrairieVillageKs(input.lat, input.lng, input.address);
+    }
     const sedgwickKsHint =
       county.includes("SEDGWICK") ||
       addr.includes("WICHITA") ||
@@ -55271,6 +56268,33 @@ async function lookupParcelTaxAdapters(input: {
     return lookupWoodWi(input.lat, input.lng, input.address);
   }
 
+  // Walworth (Lake Geneva / Elkhorn / Delavan / Whitewater) before Rock/Racine.
+  const walworthWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("WALWORTH") ||
+      addr.includes("LAKE GENEVA") ||
+      addr.includes("ELKHORN") ||
+      addr.includes("DELAVAN") ||
+      addr.includes("WHITEWATER") ||
+      addr.includes("WILLIAMS BAY") ||
+      addr.includes("GENOA CITY") ||
+      /\b53115\b/.test(addr) ||
+      /\b53121\b/.test(addr) ||
+      /\b53147\b/.test(addr) ||
+      /\b5318[4]\b/.test(addr) ||
+      /\b5319[01]\b/.test(addr) ||
+      /\b53114\b/.test(addr) ||
+      /\b53128\b/.test(addr) ||
+      (input.lng >= -88.8 &&
+        input.lng <= -88.2 &&
+        input.lat >= 42.5 &&
+        input.lat <= 42.85 &&
+        !county.includes("RACINE") &&
+        !county.includes("ROCK")));
+  if (walworthWiHint) {
+    return lookupWalworthWi(input.lat, input.lng, input.address);
+  }
+
   // Rock (Janesville / Beloit) before Dane — south of Madison bbox.
   const rockWiHint =
     input.regionCode === "WI" &&
@@ -55312,6 +56336,32 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 43.25));
   if (daneWiHint) {
     return lookupDaneWi(input.lat, input.lng, input.address);
+  }
+
+  // Racine (Racine / Mount Pleasant / Burlington) before Waukesha/Milwaukee — SE lakeshore.
+  const racineWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("RACINE") ||
+      addr.includes("RACINE") ||
+      addr.includes("MOUNT PLEASANT") ||
+      addr.includes("STURTEVANT") ||
+      addr.includes("UNION GROVE") ||
+      addr.includes("WATERFORD") ||
+      (addr.includes("BURLINGTON") && !county.includes("WALWORTH")) ||
+      /\b5340[0-9]\b/.test(addr) ||
+      /\b5310[58]\b/.test(addr) ||
+      /\b5312[6]\b/.test(addr) ||
+      /\b5313[9]\b/.test(addr) ||
+      /\b5317[7]\b/.test(addr) ||
+      /\b5318[2]\b/.test(addr) ||
+      (input.lng >= -88.15 &&
+        input.lng <= -87.7 &&
+        input.lat >= 42.55 &&
+        input.lat <= 42.85 &&
+        !county.includes("MILWAUKEE") &&
+        !county.includes("KENOSHA")));
+  if (racineWiHint) {
+    return lookupRacineWi(input.lat, input.lng, input.address);
   }
 
   // Waukesha before Milwaukee — west-metro WI.
