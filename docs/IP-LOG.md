@@ -3810,3 +3810,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave9: Johnston/Pitt/Lincoln/Randolph NC + Tulsa OK
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Four NEW NC OneMap county adapters + Tulsa INCOG adapter + neighbor-safe ZIP/bbox routing (Randolph→Guilford; Lincoln→Gaston; Johnston+Pitt→Wake; Tulsa→Oklahoma County) |
+
+### Data-sourcing methods
+- **Johnston / Pitt / Lincoln / Randolph NC** — shared `lookupNcOneMapCounty` on `NC1Map_Parcels`/1 (`cntyname` + siteadd LIKE → parval/ownname/legdecfull).
+- **Tulsa OK** `map11.incog.org` Parcels_TulsaCo/0 — PropertyAddress LIKE → TotalAcctValue/TaxableValue + Owner/Legal + SalePrice/SaleDate + YearBuilt.
+- Smokes: Smithfield Market → $413k; Greenville Evans Chick-fil-A → $1.17M; Lincolnton Main → $2.15M; Asheboro Ashworth → $249k; Tulsa Main → $224k SRL Property.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
