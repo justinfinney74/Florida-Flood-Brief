@@ -12250,8 +12250,6 @@ async function lookupOrangeFl(
 const FDOR_CADASTRAL_OUT_FIELDS =
   "PARCELNO,PARCEL_ID,CO_NO,OWN_NAME,PHY_ADDR1,PHY_CITY,PHY_ZIPCD,S_LEGAL,LND_VAL,JV,AV_SD,TV_SD,SALE_PRC1,SALE_YR1,SALE_MO1,OR_BOOK1,OR_PAGE1,SALE_PRC2,SALE_YR2,SALE_MO2,OR_BOOK2,OR_PAGE2,ACT_YR_BLT,TOT_LVG_AR,DOR_UC";
 
-const DUVAL_PARCELS_URL =
-  "https://services1.arcgis.com/NbEF7l0gBsrypoec/arcgis/rest/services/Parcels/FeatureServer/0/query";
 const FDOR_SOUTH_PARCELS_URL =
   "https://services1.arcgis.com/nRHtyn3uE1kyzoYc/arcgis/rest/services/FDORCadastral_SouthDistrict/FeatureServer/0/query";
 /** Statewide FL parcel extract — point queries are fast; attribute filters often time out. */
