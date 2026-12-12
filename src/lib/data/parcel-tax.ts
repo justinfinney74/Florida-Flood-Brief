@@ -17942,6 +17942,224 @@ async function lookupRandolphNc(
   }
 }
 
+/**
+ * Richmond County NC (Rockingham / Hamlet / Ellerbe) — ParcelViewer Parcels
+ * (TaxValue + SaleDate; mailing address used when situs absent).
+ */
+const RICHMOND_NC_PARCELS_URL =
+  "https://gis.richmondnc.com/server/rest/services/GISWebsite/ParcelViewer/MapServer/12/query";
+const RICHMOND_NC_OUT_FIELDS =
+  "PIN,Name,MailingAddress,City,State,ZipCode,TaxValue,LandValue,BuildingValue,SaleDate,DeedBook,DeedPage,CalculatedAcres,AssessedAcreage,Township,FireDistrict,PlatReference";
+
+async function queryRichmondNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(RICHMOND_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(MailingAddress) LIKE '${parts.num} %${stem}%' AND TaxValue>0`,
+  );
+  url.searchParams.set("outFields", RICHMOND_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TaxValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.MailingAddress ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        const tot = num(f.attributes.TaxValue) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRichmondNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Richmond County NC ParcelViewer (TaxValue + SaleDate; sale $ N/A)";
+  try {
+    const attrs =
+      (await queryRichmondNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        RICHMOND_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: RICHMOND_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TaxValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        RICHMOND_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TaxValue")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Richmond County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "MailingAddress");
+    const city = readAttr(attrs, "City");
+    const st = readAttr(attrs, "State");
+    const zip = readAttr(attrs, "ZipCode");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "TaxValue"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const bldg = num(readAttr(attrs, "BuildingValue"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SaleDate"));
+    const acres = num(readAttr(attrs, "CalculatedAcres"));
+    const ownerRaw = readAttr(attrs, "Name");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DeedBook");
+    const deedPageRaw = readAttr(attrs, "DeedPage");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const sales: ParcelTransferRow[] =
+      saleDate != null || owner != null || deedRef != null
+        ? [
+            {
+              id: "richmond-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source:
+                "Richmond SaleDate / Name (sale $ not on extract; mailing addr)",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Richmond",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Richmond TaxValue${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · building $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price. Sale $ not on extract; address field is mailing.`
+                : "Richmond parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.richmondnc.com/156/Tax-Administration",
+        imapLabel: idStr
+          ? `Richmond County parcel ${idStr}`
+          : "Richmond County Tax",
+        method:
+          "MailingAddress then envelope/point on GISWebsite/ParcelViewer MapServer/12 Parcels; TaxValue + Land/Building + SaleDate + Name + DeedBook/Page. Sale dollar amount not on extract; situs address not published (mailing used).",
+        disclaimer:
+          "Richmond County tax values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale price is not on this GIS extract (date only). Parcel address field is mailing, not guaranteed situs. Confirm with Richmond County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Richmond County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -50279,6 +50497,34 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.9));
   if (onslowNcHint) {
     return lookupOnslowNc(input.lat, input.lng, input.address);
+  }
+
+  // Richmond NC (Rockingham city / Hamlet / Ellerbe) — not VA Richmond; not Rockingham County NC.
+  const richmondNcHint =
+    input.regionCode === "NC" &&
+    ((county.includes("RICHMOND") && !county.includes("ROCKINGHAM")) ||
+      addr.includes("HAMLET, NC") ||
+      addr.includes("HAMLET NC") ||
+      (addr.includes("HAMLET") && /\b2834[5]\b/.test(addr)) ||
+      addr.includes("ELLERBE") ||
+      (addr.includes("ROCKINGHAM") &&
+        (/\b2837[9]\b/.test(addr) ||
+          county.includes("RICHMOND") ||
+          addr.includes("ROCKINGHAM, NC"))) ||
+      /\b2837[9]\b/.test(addr) ||
+      /\b2834[5]\b/.test(addr) ||
+      /\b2833[8]\b/.test(addr) ||
+      (input.lng >= -79.9 &&
+        input.lng <= -79.55 &&
+        input.lat >= 34.85 &&
+        input.lat <= 35.15 &&
+        !county.includes("SCOTLAND") &&
+        !county.includes("MOORE") &&
+        !county.includes("ANSON") &&
+        !addr.includes("LAURINBURG") &&
+        !addr.includes("SOUTHERN PINES")));
+  if (richmondNcHint) {
+    return lookupRichmondNc(input.lat, input.lng, input.address);
   }
 
   // Randolph (Asheboro / Archdale / Randleman) — piedmont S of Guilford.

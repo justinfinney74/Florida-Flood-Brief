@@ -4160,3 +4160,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Richmond County NC ParcelViewer adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRichmondNc` TaxValue + SaleDate; Rockingham/Hamlet routing (not VA Richmond; not Rockingham County NC); mailing address disclosed |
+
+### Data-sourcing methods
+- Richmond `gis.richmondnc.com` GISWebsite/ParcelViewer MapServer/12 Parcels — MailingAddress then envelope/point; TaxValue + Land/Building + SaleDate + Name + DeedBook/Page. Sale $ not on extract; address field is mailing (disclosed).
+- Smoke: 114 Country Club Drive, Rockingham → PIN 749404524817, TaxValue $349,170, sale date 2022-11-30, owner GARNER. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
