@@ -49664,6 +49664,244 @@ async function lookupGreenwoodSc(
   }
 }
 
+/**
+ * City of Anderson SC — City_Parcels (MRKT_VALUE + SALE_PRICE).
+ * City footprint only (not county-wide Anderson).
+ */
+const ANDERSON_SC_CITY_PARCELS_URL =
+  "https://gis.cityofandersonsc.com/arcgis/rest/services/Local_Government/City_Parcels/FeatureServer/0/query";
+const ANDERSON_SC_CITY_OUT_FIELDS =
+  "TMS,PHYS_ADDR,MRKT_VALUE,SALE_PRICE,SALE_YEAR,DBOOK,DPAGE,DESCRIPTIO,TAXOWNSTR,ACPASS_LOOKUP";
+
+async function queryAndersonScCityByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(ANDERSON_SC_CITY_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PHYS_ADDR) LIKE '${parts.num} %${stem}%' AND MRKT_VALUE>0`,
+  );
+  url.searchParams.set("outFields", ANDERSON_SC_CITY_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MRKT_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.PHYS_ADDR ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        if (dir) {
+          if (
+            site.startsWith(`${parts.num} ${dir} `) ||
+            site.includes(` ${dir} `)
+          ) {
+            score += 5;
+          }
+        }
+        const tot = num(f.attributes.MRKT_VALUE) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupAndersonScCity(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Anderson SC Parcels (MRKT_VALUE + SALE_PRICE)";
+  try {
+    const attrs =
+      (await queryAndersonScCityByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ANDERSON_SC_CITY_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ANDERSON_SC_CITY_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "MRKT_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ANDERSON_SC_CITY_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "MRKT_VALUE")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No City of Anderson SC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "TMS");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PHYS_ADDR");
+    const siteStr =
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null;
+    const situs = siteStr ? `${siteStr}, Anderson, SC` : null;
+    const market = num(readAttr(attrs, "MRKT_VALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd = marketUsd;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const saleYear = num(readAttr(attrs, "SALE_YEAR"));
+    const lastSale =
+      sale != null &&
+      sale > 100 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate =
+      saleYear != null &&
+      saleYear >= 1950 &&
+      saleYear <= 2100 &&
+      lastSale != null
+        ? `${Math.round(saleYear)}-01-01`
+        : saleYear != null && saleYear >= 1950 && saleYear <= 2100
+          ? `${Math.round(saleYear)}-01-01`
+          : null;
+    const deedBookRaw = readAttr(attrs, "DBOOK");
+    const deedPageRaw = readAttr(attrs, "DPAGE");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const desc = readAttr(attrs, "DESCRIPTIO");
+    // TAXOWNSTR is a code on this extract — not a person name.
+    const owner = null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || deedRef != null
+        ? [
+            {
+              id: "anderson-sc-city-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: null,
+              deedRef,
+              source: "Anderson SALE_PRICE / SALE_YEAR / DBOOK",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Anderson",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress: situs || siteStr,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Anderson city MRKT_VALUE $${marketUsd.toLocaleString()}${lastSale != null ? ` · SALE_PRICE $${lastSale.toLocaleString()}` : ""} — educational, not a listing price. City footprint only; owner name not on public extract.`
+                : "Anderson city parcel matched; market value unavailable.",
+          },
+        ],
+        acres: null,
+        landUse:
+          desc != null && String(desc).trim()
+            ? String(desc).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.cityofandersonsc.com/",
+        imapLabel: idStr
+          ? `City of Anderson parcel ${idStr}`
+          : "City of Anderson GIS",
+        method:
+          "PHYS_ADDR then envelope/point on City_Parcels FeatureServer/0; MRKT_VALUE + SALE_PRICE/SALE_YEAR + DBOOK/DPAGE. Owner name not published (TAXOWNSTR is a code). City footprint only.",
+        disclaimer:
+          "City of Anderson market values and sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Layer covers city parcels only. Owner names not on this public extract. Confirm with Anderson County Assessor / ROD.",
+        ownerName: owner,
+        legalDescription:
+          desc != null && String(desc).trim()
+            ? String(desc).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "City of Anderson SC parcel request failed",
+    };
+  }
+}
+
 const EBR_TAX_PARCELS_URL =
   "https://services.arcgis.com/KYvXadMcgf0K1EzK/arcgis/rest/services/Tax_Parcels_2026/FeatureServer/0/query";
 const EBR_OUT_FIELDS =
@@ -52099,6 +52337,32 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("LAURENS"));
     if (greenwoodScHint) {
       return lookupGreenwoodSc(input.lat, input.lng, input.address);
+    }
+
+    // City of Anderson only (not county-wide / Pendleton town) before Sumter/Berkeley.
+    const andersonScCityHint =
+      (addr.includes("ANDERSON, SC") ||
+        addr.includes("ANDERSON SC") ||
+        (addr.includes("ANDERSON") &&
+          (/\b2962[1-5]\b/.test(addr) || county.includes("ANDERSON")))) ||
+      (county.includes("ANDERSON") &&
+        !addr.includes("PENDLETON") &&
+        !addr.includes("BELTON") &&
+        !addr.includes("WILLIAMSTON") &&
+        (/\b2962[1-5]\b/.test(addr) ||
+          (input.lng >= -82.72 &&
+            input.lng <= -82.58 &&
+            input.lat >= 34.46 &&
+            input.lat <= 34.56))) ||
+      /\b2962[14]\b/.test(addr) ||
+      (input.lng >= -82.7 &&
+        input.lng <= -82.6 &&
+        input.lat >= 34.48 &&
+        input.lat <= 34.54 &&
+        !addr.includes("PENDLETON") &&
+        !addr.includes("CLEMSON"));
+    if (andersonScCityHint) {
+      return lookupAndersonScCity(input.lat, input.lng, input.address);
     }
 
     // Sumter (Sumter / Rembert / Pinewood / Dalzell) before Berkeley/Charleston.
