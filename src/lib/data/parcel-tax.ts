@@ -7890,6 +7890,528 @@ async function lookupYadkinNc(
   }
 }
 
+
+/** Moore County NC — Tax/Tax_Layers (TOTAL_VAL + owner/sale). */
+const MOORE_NC_PARCELS_URL =
+  "https://gis.moorecountync.gov/server/rest/services/Tax/Tax_Layers/FeatureServer/0/query";
+const MOORE_NC_OUT_FIELDS =
+  "PIN,PARID,ADDRESS,NAME,NAME2,TOTAL_VAL,LANDVALUE,BUILD_VAL,RECENT_SALE_PRICE,TRANSDATE,VALID_SALESDT,DEED_BOOK,DEED_PAGE,PROP_DESC,TAX_ACRES,YEARBUILT";
+
+async function queryMooreNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(ADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(MOORE_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MOORE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMooreNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Moore County NC Tax Layers (Tax/Tax_Layers/0)";
+  try {
+    const attrs =
+      (await queryMooreNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MOORE_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Moore County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "PARID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TOTAL_VAL"));
+    const land = num(readAttr(attrs, "LANDVALUE"));
+    const bldg = num(readAttr(attrs, "BUILD_VAL"));
+    const n1 = readAttr(attrs, "NAME");
+    const n2 = readAttr(attrs, "NAME2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [n1, n2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "ADDRESS");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "RECENT_SALE_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw =
+      readAttr(attrs, "VALID_SALESDT") ?? readAttr(attrs, "TRANSDATE");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      saleDate = String(saleDateRaw).trim().slice(0, 10);
+    }
+    const book = readAttr(attrs, "DEED_BOOK");
+    const page = readAttr(attrs, "DEED_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "PROP_DESC") != null
+        ? String(readAttr(attrs, "PROP_DESC")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "TAX_ACRES"));
+    const yearBuilt = num(readAttr(attrs, "YEARBUILT"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "moore-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Moore RECENT_SALE_PRICE / TRANSDATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Moore",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · TOTAL_VAL $${market?.toLocaleString() ?? "—"} (Moore).`
+                : "Moore TOTAL_VAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.moorecountync.gov/tax",
+        imapLabel: parcelId
+          ? `Moore Tax ${parcelId}`
+          : "Moore County Tax",
+        method:
+          "ADDRESS then point on Tax/Tax_Layers — TOTAL_VAL + NAME/RECENT_SALE_PRICE.",
+        disclaimer:
+          "Moore values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Moore NC parcel request failed",
+    };
+  }
+}
+
+/** Sumter County SC — Sumter_City_County Parcel (market_value_total + assessed + owner). */
+const SUMTER_SC_PARCELS_URL =
+  "https://gis.sumter-sc.com/server/rest/services/BaseMaps/Sumter_City_County/FeatureServer/7/query";
+const SUMTER_SC_OUT_FIELDS =
+  "parcel_number,parcel_address_one,owner_name,market_value_total,market_value_land,market_value_building,assessed_value_land,assessed_value_building,deed_book,deed_page,legal_description,deedacre,Calculated_ACREAGE,WebURL";
+
+async function querySumterScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(parcel_address_one) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(SUMTER_SC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", SUMTER_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "market_value_total DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSumterSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Sumter County SC Parcel Information (Sumter_City_County/7)";
+  try {
+    const attrs =
+      (await querySumterScByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SUMTER_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Sumter County SC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "parcel_number");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "market_value_total"));
+    const landM = num(readAttr(attrs, "market_value_land"));
+    const bldgM = num(readAttr(attrs, "market_value_building"));
+    const landA = num(readAttr(attrs, "assessed_value_land"));
+    const bldgA = num(readAttr(attrs, "assessed_value_building"));
+    const assessed =
+      landA != null || bldgA != null
+        ? (landA ?? 0) + (bldgA ?? 0)
+        : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? assessed : null;
+    const ownerRaw = readAttr(attrs, "owner_name");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "parcel_address_one");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const book = readAttr(attrs, "deed_book");
+    const page = readAttr(attrs, "deed_page");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "legal_description") != null
+        ? String(readAttr(attrs, "legal_description")).trim()
+        : null);
+    const acres =
+      num(readAttr(attrs, "deedacre")) ??
+      num(readAttr(attrs, "Calculated_ACREAGE"));
+    const web = readAttr(attrs, "WebURL");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "sumter-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Sumter owner_name / deed_book",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Sumter",
+        regionCode: "SC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              landM != null || bldgM != null
+                ? `Market land $${landM?.toLocaleString() ?? "—"} · building $${bldgM?.toLocaleString() ?? "—"} · total $${market?.toLocaleString() ?? "—"} (Sumter; assessed is typically ratio-reduced).`
+                : "Sumter market_value_total — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl:
+          web != null && String(web).startsWith("http")
+            ? String(web)
+            : "https://www.sumtercountysc.org/departments/tax_assessor/index.php",
+        imapLabel: parcelId
+          ? `Sumter Assessor ${parcelId}`
+          : "Sumter County Assessor",
+        method:
+          "ADDRESS then point on Sumter_City_County Parcel — market_value_total + assessed land/building (sale $ not on layer).",
+        disclaimer:
+          "Sumter market/assessed values are educational public records — not a listing price or insurance quote. SC assessed ratios differ from market totals. Sale consideration is not published on this layer.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Sumter SC parcel request failed",
+    };
+  }
+}
+
+/** Watauga County NC — AGOL Watauga_County_Parcels (PARVAL + owner). */
+const WATAUGA_NC_PARCELS_URL =
+  "https://services2.arcgis.com/wdQEqhSQSuYA89VW/arcgis/rest/services/Watauga_County_Parcels/FeatureServer/0/query";
+const WATAUGA_NC_OUT_FIELDS =
+  "PARNO,SITEADD,OWNNAME,OWNNAME2,PARVAL,LANDVAL,IMPROVVAL,SALEDATE,SALEDATETX,LEGDECFULL,GISACRES,STRUCTYEAR";
+
+async function queryWataugaNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const whereNum = `UPPER(SITEADD) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(WATAUGA_NC_PARCELS_URL);
+  url.searchParams.set("where", whereNum);
+  url.searchParams.set("outFields", WATAUGA_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "PARVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWataugaNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Watauga County NC Parcels (AGOL Watauga_County_Parcels/0)";
+  try {
+    const attrs =
+      (await queryWataugaNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WATAUGA_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Watauga County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PARNO");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "PARVAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const bldg = num(readAttr(attrs, "IMPROVVAL"));
+    const o1 = readAttr(attrs, "OWNNAME");
+    const o2 = readAttr(attrs, "OWNNAME2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "SITEADD");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const saleDateRaw = readAttr(attrs, "SALEDATE");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else {
+      const tx = readAttr(attrs, "SALEDATETX");
+      if (tx != null && String(tx).trim()) saleDate = String(tx).trim().slice(0, 10);
+    }
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LEGDECFULL") != null &&
+      String(readAttr(attrs, "LEGDECFULL")).trim() &&
+      String(readAttr(attrs, "LEGDECFULL")).trim() !== "0"
+        ? String(readAttr(attrs, "LEGDECFULL")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "GISACRES"));
+    const yearBuilt = num(readAttr(attrs, "STRUCTYEAR"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleDate) {
+      ownershipHistory.push({
+        id: "watauga-sale",
+        dateLabel: saleDate,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Watauga OWNNAME / SALEDATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Watauga",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} · PARVAL $${market?.toLocaleString() ?? "—"} (Watauga).`
+                : "Watauga PARVAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.wataugacounty.org/App_Pages/Dept/Tax/home.aspx",
+        imapLabel: parcelId
+          ? `Watauga Tax ${parcelId}`
+          : "Watauga County Tax",
+        method:
+          "Point (then address) on AGOL Watauga_County_Parcels — PARVAL + OWNNAME (sale $ not published).",
+        disclaimer:
+          "Watauga values are educational public records — not a listing price or insurance quote. Sale consideration is not published on this layer.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Watauga NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -42666,6 +43188,24 @@ async function lookupParcelTaxAdapters(input: {
     if (aikenScHint) {
       return lookupAikenSc(input.lat, input.lng, input.address);
     }
+    const sumterScHint =
+      county.includes("SUMTER") ||
+      addr.includes("SUMTER") ||
+      addr.includes("DALZELL") ||
+      addr.includes("PINEWOOD") ||
+      addr.includes("MAYSVILLE") ||
+      addr.includes("WEDGEFIELD") ||
+      /\b2915[0-4]\b/.test(addr) ||
+      /\b2912[8]\b/.test(addr) ||
+      /\b2916[8]\b/.test(addr) ||
+      /\b2904[0]\b/.test(addr) ||
+      (input.lng >= -80.55 &&
+        input.lng <= -80.05 &&
+        input.lat >= 33.75 &&
+        input.lat <= 34.1);
+    if (sumterScHint) {
+      return lookupSumterSc(input.lat, input.lng, input.address);
+    }
     const charlestonScHint =
       county.includes("CHARLESTON") ||
       addr.includes("CHARLESTON") ||
@@ -48927,6 +49467,44 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.3));
   if (yadkinNcHint) {
     return lookupYadkinNc(input.lat, input.lng, input.address);
+  }
+
+  const mooreNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("MOORE") ||
+      addr.includes("SOUTHERN PINES") ||
+      addr.includes("PINEHURST") ||
+      addr.includes("ABERDEEN") ||
+      addr.includes("CARTHAGE") ||
+      addr.includes("VASS") ||
+      addr.includes("WHISPERING PINES") ||
+      /\b2837[4]\b/.test(addr) ||
+      /\b2838[7]\b/.test(addr) ||
+      /\b2831[5]\b/.test(addr) ||
+      /\b2832[6-7]\b/.test(addr) ||
+      /\b2732[5]\b/.test(addr) ||
+      (input.lng >= -79.7 &&
+        input.lng <= -79.15 &&
+        input.lat >= 35.05 &&
+        input.lat <= 35.45));
+  if (mooreNcHint) {
+    return lookupMooreNc(input.lat, input.lng, input.address);
+  }
+
+  const wataugaNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("WATAUGA") ||
+      addr.includes("BOONE") ||
+      addr.includes("BLOWING ROCK") ||
+      addr.includes("SUGAR GROVE") ||
+      /\b2860[7]\b/.test(addr) ||
+      /\b2860[5]\b/.test(addr) ||
+      (input.lng >= -81.9 &&
+        input.lng <= -81.45 &&
+        input.lat >= 36.1 &&
+        input.lat <= 36.35));
+  if (wataugaNcHint) {
+    return lookupWataugaNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

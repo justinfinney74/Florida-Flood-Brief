@@ -3735,3 +3735,25 @@ Catawba public parcels acreage-only; Florence TOTBDGVAL building-only; Anderson 
 ### Still blocked / skipped
 - Burke NC Parcels_VIEWER — TOTAL_PROP_VALUE null on public layer (owner/deed only).
 - Davidson NC hosts unresolved/timeout; Catawba iasWorld token; Anderson/Pickens/Richland/Lexington SC hosts unresolved or 404 this pass.
+
+## 2026-12-11 — Moore NC + Sumter SC + Watauga NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMooreNc` on Tax/Tax_Layers (TOTAL_VAL + RECENT_SALE_PRICE) |
+| `src/lib/data/parcel-tax.ts` | `lookupSumterSc` on Sumter_City_County/7 (market_value_total + assessed; sale $ absent) |
+| `src/lib/data/parcel-tax.ts` | `lookupWataugaNc` on AGOL Watauga_County_Parcels (PARVAL + OWNNAME; sale $ absent) |
+
+### Data-sourcing methods
+- **Moore:** Address on ADDRESS; TOTAL_VAL/LANDVALUE/BUILD_VAL; NAME; RECENT_SALE_PRICE + TRANSDATE/VALID_SALESDT.
+- **Sumter:** Address on parcel_address_one; market_value_* + assessed_value_*; owner_name; deed (SC assessed ratio-reduced).
+- **Watauga:** Point-first (SITEADD often incomplete); PARVAL/LANDVAL/IMPROVVAL; OWNNAME; SALEDATE without amount.
+
+### Samples
+- Moore: `100 NORTH POND` → TOTAL_VAL 25547730.
+- Sumter: `100 N MAIN ST` → market_value_total 699898 / assessed ~41840.
+- Watauga: Boone point → PARVAL 26800 / owner D & R PROPERTIES.
+
+### Still blocked this pass
+Davidson/Nash/Brunswick/Robeson hosts unresolved; Anderson SC timeout; Laurens SC sale-only (no assessed/market); Catawba token.
