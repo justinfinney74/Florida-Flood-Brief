@@ -41148,6 +41148,504 @@ async function lookupContraCostaCa(
   }
 }
 
+/** Riverside County CA — AGOL parcels (LAND + STRUCTURES assessed). Owner name not on extract. */
+const RIVERSIDE_CA_PARCELS_URL =
+  "https://services1.arcgis.com/RCT9RCgW4FY2e7Dk/arcgis/rest/services/Riverside_County_for_ArcGIS_Online/FeatureServer/0/query";
+const RIVERSIDE_CA_OUT_FIELDS =
+  "APN,STREET_NUM,STREET_PRE,STREET_NAM,STREET_TYP,CITY,ZIP_CODE,SITUS_STRE,LAND,STRUCTURES,Land_Value,Structure_,Property_D,BOOK,PAGE,ACREAGE,CLASS_CODE,MAIL_STREE,MAIL_CITY";
+
+async function queryRiversideCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const numN = Number(parts.num);
+  if (!Number.isFinite(numN) || numN <= 0) return null;
+  const where = `STREET_NUM=${numN} AND UPPER(STREET_NAM) LIKE '%${stem}%'`;
+  const url = new URL(RIVERSIDE_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", RIVERSIDE_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "LAND DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (!feats.length) return null;
+    let best = feats[0]?.attributes ?? null;
+    let bestVal =
+      (num(readAttr(best ?? {}, "LAND")) ?? 0) +
+      (num(readAttr(best ?? {}, "STRUCTURES")) ?? 0);
+    for (const f of feats.slice(1)) {
+      const attrs = f.attributes;
+      if (!attrs) continue;
+      const v =
+        (num(readAttr(attrs, "LAND")) ?? 0) +
+        (num(readAttr(attrs, "STRUCTURES")) ?? 0);
+      if (v > bestVal) {
+        best = attrs;
+        bestVal = v;
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRiversideCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Riverside County CA Parcels (AGOL Riverside_County_for_ArcGIS_Online)";
+  try {
+    const attrs =
+      (await queryRiversideCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        RIVERSIDE_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Riverside County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND"));
+    const bldg = num(readAttr(attrs, "STRUCTURES"));
+    const market =
+      land != null || bldg != null ? (land ?? 0) + (bldg ?? 0) : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    const situsRaw = readAttr(attrs, "SITUS_STRE");
+    const numPart = readAttr(attrs, "STREET_NUM");
+    const street = [
+      readAttr(attrs, "STREET_PRE"),
+      readAttr(attrs, "STREET_NAM"),
+      readAttr(attrs, "STREET_TYP"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).trim())
+      .join(" ");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIP_CODE");
+    const situs =
+      [
+        situsRaw != null && String(situsRaw).trim()
+          ? String(situsRaw).trim()
+          : [numPart, street]
+              .filter((x) => x != null && String(x).trim())
+              .map((x) => String(x).trim())
+              .join(" ") || null,
+        city != null && String(city).trim() ? String(city).trim() : null,
+        zip != null && String(zip).trim() ? String(zip).trim() : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const legalRaw = readAttr(attrs, "Property_D");
+    const legal =
+      pickLegalDescription(attrs) ||
+      (legalRaw != null && String(legalRaw).trim()
+        ? String(legalRaw).trim()
+        : null);
+    const book = readAttr(attrs, "BOOK");
+    const page = readAttr(attrs, "PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const landUseRaw = readAttr(attrs, "CLASS_CODE");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Riverside",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structures $${bldg?.toLocaleString() ?? "—"} · sum $${marketUsd?.toLocaleString() ?? "—"} (Riverside assessed).`
+                : "Riverside LAND+STRUCTURES — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.rivco.org/",
+        imapLabel: parcelId
+          ? `Riverside APN ${parcelId}`
+          : "Riverside County Assessor",
+        method:
+          "STREET_NUM+NAM then point on Riverside_County_for_ArcGIS_Online — LAND+STRUCTURES (owner/sale $ not on this extract).",
+        disclaimer:
+          "Riverside assessed land/structure values are educational public records — not a listing price or insurance quote. Owner name and sale consideration are not published on this extract.",
+        ownerName: null,
+        legalDescription: legal,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Riverside County CA parcel request failed",
+    };
+  }
+}
+
+/** San Bernardino County CA — AGOL parcels (LandValue + ImprovementValue; owner redacted). Point-only. */
+const SAN_BERNARDINO_CA_PARCELS_URL =
+  "https://services.arcgis.com/aA3snZwJfFkVyDuP/arcgis/rest/services/Parcels_for_San_Bernardino_County/FeatureServer/0/query";
+
+async function lookupSanBernardinoCa(
+  lat: number,
+  lng: number,
+  _address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "San Bernardino County CA Parcels (AGOL Parcels_for_San_Bernardino_County)";
+  try {
+    const attrs = await queryArcGisPoint<Record<string, unknown>>(
+      SAN_BERNARDINO_CA_PARCELS_URL,
+      lat,
+      lng,
+    );
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No San Bernardino County CA parcel matched this point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "ParcelNumber");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LandValue"));
+    const impr = num(readAttr(attrs, "ImprovementValue"));
+    const market =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    const acres = num(readAttr(attrs, "Acreage"));
+    const landUseRaw = readAttr(attrs, "AssessClass");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    const baseYear = num(readAttr(attrs, "BaseYear"));
+    const juris = readAttr(attrs, "Jurisdiction");
+    const assessDesc = readAttr(attrs, "AssessDescription");
+    const ownerRaw = readAttr(attrs, "OwnerName");
+    const ownerStr =
+      ownerRaw != null ? String(ownerRaw).replace(/\s+/g, " ").trim() : "";
+    const ownerName =
+      ownerStr && !/protected per ca/i.test(ownerStr) ? ownerStr : null;
+    const pageMap = readAttr(attrs, "PageMap");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "San Bernardino",
+        regionCode: "CA",
+        parcelId,
+        situsAddress:
+          juris != null && String(juris).trim()
+            ? `${String(juris).trim()} (San Bernardino County)`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          baseYear != null && baseYear > 1900 ? Math.round(baseYear) : null,
+        history: [
+          {
+            year:
+              baseYear != null && baseYear > 1900
+                ? Math.round(baseYear)
+                : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · sum $${marketUsd?.toLocaleString() ?? "—"} (${assessDesc != null ? String(assessDesc).trim() : "SB assessed"}; owner redacted on public extract).`
+                : "San Bernardino LandValue+ImprovementValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: pageMap != null ? String(pageMap).trim() || null : null,
+        deedPage: null,
+        imapUrl: "https://www.sbcounty.gov/assessor/",
+        imapLabel: parcelId
+          ? `San Bernardino APN ${parcelId}`
+          : "San Bernardino County Assessor",
+        method:
+          "Point on Parcels_for_San_Bernardino_County — LandValue+ImprovementValue (comma strings). No public situs street; owner often CA privacy-redacted. Sale $ not on extract.",
+        disclaimer:
+          "San Bernardino assessed land/improvement values are educational public records — not a listing price or insurance quote. Owner names are often redacted under CA Gov Code.",
+        ownerName,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "San Bernardino County CA parcel request failed",
+    };
+  }
+}
+
+/** Solano County CA — AGOL parcels (VAL_ASSD + owner + situs). */
+const SOLANO_CA_PARCELS_URL =
+  "https://services6.arcgis.com/0f1lEgyGhvhdHiGE/arcgis/rest/services/Solano_County_Parcels/FeatureServer/0/query";
+const SOLANO_CA_OUT_FIELDS =
+  "PARCEL_APN,TAXAPN,SITE_ADDR,SITE_CITY,SITE_ZIP,SITE_HOUSE_NUMBER,SITE_STREET_NAME,SITE_MODE,VAL_ASSD_LAND,VAL_ASSD_IMPRV,VAL_ASSD,YR_BLT,OWNER_NAME_1,OWNER_NAME_2,SiteAddress";
+
+async function querySolanoCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const numN = Number(parts.num);
+  if (!Number.isFinite(numN) || numN <= 0 || !stem) return null;
+  const where = `SITE_HOUSE_NUMBER='${String(parts.num).replace(/'/g, "''")}' AND UPPER(SITE_STREET_NAME) LIKE '%${stem}%'`;
+  const url = new URL(SOLANO_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", SOLANO_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "VAL_ASSD DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (!feats.length) return null;
+    let best = feats[0]?.attributes ?? null;
+    let bestVal = num(readAttr(best ?? {}, "VAL_ASSD")) ?? 0;
+    for (const f of feats.slice(1)) {
+      const attrs = f.attributes;
+      if (!attrs) continue;
+      const v = num(readAttr(attrs, "VAL_ASSD")) ?? 0;
+      if (v > bestVal) {
+        best = attrs;
+        bestVal = v;
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSolanoCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Solano County CA Parcels (AGOL Solano_County_Parcels)";
+  try {
+    const attrs =
+      (await querySolanoCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SOLANO_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Solano County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "TAXAPN") ?? readAttr(attrs, "PARCEL_APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "VAL_ASSD_LAND"));
+    const impr = num(readAttr(attrs, "VAL_ASSD_IMPRV"));
+    const total = num(readAttr(attrs, "VAL_ASSD"));
+    const marketUsd =
+      total != null && total > 0
+        ? total
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const assessed =
+      marketUsd != null && marketUsd > 0 ? marketUsd : null;
+    const siteAddr = readAttr(attrs, "SITE_ADDR") ?? readAttr(attrs, "SiteAddress");
+    const city = readAttr(attrs, "SITE_CITY");
+    const zip = readAttr(attrs, "SITE_ZIP");
+    const situs =
+      [
+        siteAddr != null && String(siteAddr).trim()
+          ? String(siteAddr).trim()
+          : null,
+        city != null && String(city).trim() ? String(city).trim() : null,
+        zip != null && String(zip).trim() ? String(zip).trim() : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "OWNER_NAME_1") != null
+        ? String(readAttr(attrs, "OWNER_NAME_1")).trim() || null
+        : null);
+    const yearBuilt = num(readAttr(attrs, "YR_BLT"));
+    const ownershipHistory: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "solano-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef: null,
+            source:
+              "Solano OWNER_NAME_1 (sale consideration not on this extract)",
+          },
+        ]
+      : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Solano",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed,
+        taxableUsd: assessed,
+        marketOrJustUsd: assessed,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed,
+            taxableUsd: assessed,
+            marketOrJustUsd: assessed,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · total $${assessed?.toLocaleString() ?? "—"} (Solano VAL_ASSD / Prop 13 assessed).`
+                : "Solano VAL_ASSD — Prop 13 assessed; educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.solanocounty.com/depts/assessor/",
+        imapLabel: parcelId
+          ? `Solano APN ${parcelId}`
+          : "Solano County Assessor",
+        method:
+          "SITE_HOUSE_NUMBER+STREET_NAME then point on Solano_County_Parcels — VAL_ASSD + OWNER_NAME_1. Sale $ not on extract.",
+        disclaimer:
+          "Solano VAL_ASSD fields are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Solano County CA parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -50501,6 +50999,76 @@ async function lookupParcelTaxAdapters(input: {
     return lookupSfAssessor(input.lat, input.lng, input.address);
   }
 
+  // San Bernardino before Riverside/LA: Inland Empire cities + 923/924 must not hit LA bbox.
+  const sanBernardinoCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("SAN BERNARDINO") ||
+      addr.includes("SAN BERNARDINO") ||
+      addr.includes("FONTANA") ||
+      addr.includes("RANCHO CUCAMONGA") ||
+      addr.includes("ONTARIO") ||
+      addr.includes("RIALTO") ||
+      addr.includes("REDLANDS") ||
+      addr.includes("VICTORVILLE") ||
+      addr.includes("HESPERIA") ||
+      addr.includes("APPLE VALLEY") ||
+      addr.includes("CHINO HILLS") ||
+      addr.includes("CHINO") ||
+      addr.includes("UPLAND") ||
+      addr.includes("COLTON") ||
+      addr.includes("LOMA LINDA") ||
+      addr.includes("HIGHLAND") ||
+      addr.includes("YUCAIPA") ||
+      addr.includes("ADELANTO") ||
+      addr.includes("BARSTOW") ||
+      addr.includes("TWENTYNINE PALMS") ||
+      addr.includes("YUCCA VALLEY") ||
+      /\b923[0-9]{2}\b/.test(addr) ||
+      /\b924[0-9]{2}\b/.test(addr) ||
+      /\b9170[89]\b/.test(addr) ||
+      /\b9171[0]\b/.test(addr) ||
+      /\b9173[09]\b/.test(addr) ||
+      /\b9176[1-4]\b/.test(addr) ||
+      /\b9178[46]\b/.test(addr) ||
+      (input.lng >= -117.7 &&
+        input.lng <= -114.2 &&
+        input.lat >= 34.05 &&
+        input.lat <= 35.8));
+  if (sanBernardinoCaHint) {
+    return lookupSanBernardinoCa(input.lat, input.lng, input.address);
+  }
+
+  // Riverside before LA: shared -117.65 edge / Corona 928xx must not fall into LA bbox.
+  const riversideCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("RIVERSIDE") ||
+      addr.includes("RIVERSIDE") ||
+      addr.includes("CORONA") ||
+      addr.includes("MORENO VALLEY") ||
+      addr.includes("MURRIETA") ||
+      addr.includes("TEMECULA") ||
+      addr.includes("HEMET") ||
+      addr.includes("PERRIS") ||
+      addr.includes("INDIO") ||
+      addr.includes("PALM SPRINGS") ||
+      addr.includes("PALM DESERT") ||
+      addr.includes("CATHEDRAL CITY") ||
+      addr.includes("JURUPA") ||
+      addr.includes("EASTVALE") ||
+      addr.includes("MENIFEE") ||
+      addr.includes("LAKE ELSINORE") ||
+      /\b925[0-9]{2}\b/.test(addr) ||
+      /\b922[0-9]{2}\b/.test(addr) ||
+      /\b91752\b/.test(addr) ||
+      /\b928[67][0-9]\b/.test(addr) ||
+      (input.lng >= -117.7 &&
+        input.lng <= -114.5 &&
+        input.lat >= 33.4 &&
+        input.lat <= 34.05));
+  if (riversideCaHint) {
+    return lookupRiversideCa(input.lat, input.lng, input.address);
+  }
+
   const laCountyHint =
     input.regionCode === "CA" &&
     (county.includes("LOS ANGELES") ||
@@ -50539,9 +51107,9 @@ async function lookupParcelTaxAdapters(input: {
       /\b916[0-9]{2}\b/.test(addr) ||
       /\b917[0-9]{2}\b/.test(addr) ||
       /\b918[0-9]{2}\b/.test(addr) ||
-      // LA County metro approx (excludes SF bay)
+      // LA County metro approx (excludes SF bay / Riverside)
       (input.lng >= -118.95 &&
-        input.lng <= -117.65 &&
+        input.lng <= -117.7 &&
         input.lat >= 33.7 &&
         input.lat <= 34.85));
   if (laCountyHint) {
@@ -50571,6 +51139,31 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 33.5));
   if (sanDiegoCaHint) {
     return lookupSanDiegoCa(input.lat, input.lng, input.address);
+  }
+
+  // Solano before Contra Costa: Vallejo/Fairfield bbox overlaps CC bay edge.
+  const solanoCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("SOLANO") ||
+      addr.includes("VALLEJO") ||
+      addr.includes("FAIRFIELD") ||
+      addr.includes("VACAVILLE") ||
+      addr.includes("BENICIA") ||
+      addr.includes("SUISUN") ||
+      addr.includes("DIXON") ||
+      addr.includes("RIO VISTA") ||
+      /\b9451[0]\b/.test(addr) ||
+      /\b9453[345]\b/.test(addr) ||
+      /\b9458[59]\b/.test(addr) ||
+      /\b9459[0-2]\b/.test(addr) ||
+      /\b9562[05]\b/.test(addr) ||
+      /\b9568[78]\b/.test(addr) ||
+      (input.lng >= -122.25 &&
+        input.lng <= -121.6 &&
+        input.lat >= 38.05 &&
+        input.lat <= 38.55));
+  if (solanoCaHint) {
+    return lookupSolanoCa(input.lat, input.lng, input.address);
   }
 
   const contraCostaCaHint =
@@ -50607,7 +51200,7 @@ async function lookupParcelTaxAdapters(input: {
       (input.lng >= -122.45 &&
         input.lng <= -121.55 &&
         input.lat >= 37.7 &&
-        input.lat <= 38.15));
+        input.lat <= 38.05));
   if (contraCostaCaHint) {
     return lookupContraCostaCa(input.lat, input.lng, input.address);
   }

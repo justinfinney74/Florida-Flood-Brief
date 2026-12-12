@@ -4131,3 +4131,27 @@ Duplin/Camden/Alleghany (no countywide valued FS); Knox/Spartanburg 403; Riversi
 
 ### Still blocked
 Camden/Alleghany OneMap empty; Knox 403; Riverside/Sac unresolved.
+
+## 2026-12-11 — Riverside + San Bernardino + Solano CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRiversideCa` AGOL Riverside_County_for_ArcGIS_Online LAND+STRUCTURES |
+| `src/lib/data/parcel-tax.ts` | `lookupSanBernardinoCa` AGOL Parcels_for_San_Bernardino_County LandValue+ImprovementValue (point-only; owner often CA-redacted) |
+| `src/lib/data/parcel-tax.ts` | `lookupSolanoCa` AGOL Solano_County_Parcels VAL_ASSD + OWNER_NAME_1 + situs |
+| `src/lib/data/parcel-tax.ts` | Routing: SB before Riverside/LA; Riverside before LA (bbox edge); Solano before Contra Costa |
+
+### Data-sourcing methods
+- **Riverside:** STREET_NUM+NAM then point; ~625k parcels; LAND+STRUCTURES assessed sum; BOOK/PAGE deed map refs; owner/sale $ absent on extract.
+- **San Bernardino:** Point-only (no situs street fields); LandValue/ImprovementValue published as comma-formatted strings (`num()` strips); ~840k; OwnerName often “Protected Per CA Gov Code…”.
+- **Solano:** SITE_HOUSE_NUMBER+SITE_STREET_NAME then point; VAL_ASSD (~143k valued); owner + year built.
+- Unblocks prior Riverside 403 / “no usable assessed REST” notes. Sacramento assessor viewer still WAF-blocked; Camden/Alleghany OneMap empty; Knox KGIS 403.
+
+### Samples
+- Riverside Corona `4718 GREEN RIVER RD` → LAND 188664 + STRUCTURES 1554839.
+- San Bernardino Fontana point → LandValue 1,042,529 + ImprovementValue 4,044,508 (commercial sample).
+- Solano `3386 SACKETT LN` → VAL_ASSD 401025.
+
+### Still blocked
+Camden/Alleghany NC; Knox TN 403; Sacramento assessed REST (viewer WAF / open parcels value-less); Laurens SC sale-only; Florence SC building-only.
