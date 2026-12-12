@@ -21451,6 +21451,57 @@ async function lookupColfaxNe(
   );
 }
 
+async function lookupButlerNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Butler",
+      countyId: "023",
+      imapUrl: "https://www.butlercountyne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupNemahaNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Nemaha",
+      countyId: "127",
+      imapUrl: "https://www.nemahacounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupThayerNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Thayer",
+      countyId: "169",
+      imapUrl: "https://www.thayercounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -53690,6 +53741,51 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.57);
     if (colfaxNeHint) {
       return lookupColfaxNe(input.lat, input.lng, input.address);
+    }
+    const butlerNeHint =
+      county.includes("BUTLER") ||
+      addr.includes("DAVID CITY") ||
+      addr.includes("RISING CITY") ||
+      addr.includes("BELLWOOD") ||
+      /\b6863[2]\b/.test(addr) ||
+      /\b6865[8]\b/.test(addr) ||
+      /\b6862[4]\b/.test(addr) ||
+      (input.lng >= -97.17 &&
+        input.lng <= -97.15 &&
+        input.lat >= 41.17 &&
+        input.lat <= 41.18);
+    if (butlerNeHint) {
+      return lookupButlerNe(input.lat, input.lng, input.address);
+    }
+    const nemahaNeHint =
+      county.includes("NEMAHA") ||
+      addr.includes("AUBURN") ||
+      addr.includes("PERU") ||
+      addr.includes("BROCK") ||
+      /\b6830[5]\b/.test(addr) ||
+      /\b6842[1]\b/.test(addr) ||
+      /\b6832[0]\b/.test(addr) ||
+      (input.lng >= -95.85 &&
+        input.lng <= -95.84 &&
+        input.lat >= 40.38 &&
+        input.lat <= 40.39);
+    if (nemahaNeHint) {
+      return lookupNemahaNe(input.lat, input.lng, input.address);
+    }
+    const thayerNeHint =
+      county.includes("THAYER") ||
+      addr.includes("HEBRON") ||
+      addr.includes("DESHLER") ||
+      addr.includes("BRUNING") ||
+      /\b6837[0]\b/.test(addr) ||
+      /\b6834[0]\b/.test(addr) ||
+      /\b6832[2]\b/.test(addr) ||
+      (input.lng >= -97.42 &&
+        input.lng <= -97.37 &&
+        input.lat >= 40.13 &&
+        input.lat <= 40.15);
+    if (thayerNeHint) {
+      return lookupThayerNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }

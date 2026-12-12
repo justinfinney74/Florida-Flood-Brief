@@ -4284,3 +4284,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXVI: Butler / Nemaha / Thayer NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupButlerNe` 023; `lookupNemahaNe` 127; `lookupThayerNe` 169 via shared statewide helper |
+
+### Data-sourcing methods
+- Butler County NE (David City) — StatewideParcelsExternal County_ID=023.
+- Nemaha County NE (Auburn) — StatewideParcelsExternal County_ID=127.
+- Thayer County NE (Hebron) — StatewideParcelsExternal County_ID=169.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
