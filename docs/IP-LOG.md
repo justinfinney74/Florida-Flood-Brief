@@ -4513,3 +4513,23 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLVIII: Loup / Thomas / Hooker NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLoupNe` 115; `lookupThomasNe` 171; `lookupHookerNe` 091; tighten Valley `ORD` city match so Thedford is not stolen |
+
+### Data-sourcing methods
+- Loup County NE (Taylor) — StatewideParcelsExternal County_ID=115.
+- Thomas County NE (Thedford) — StatewideParcelsExternal County_ID=171.
+- Hooker County NE (Mullen) — StatewideParcelsExternal County_ID=091.
+- Valley Ord city hint now requires word-boundary `ORD, NE` (avoid Thedford substring).
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

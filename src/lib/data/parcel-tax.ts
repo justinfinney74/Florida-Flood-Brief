@@ -22065,6 +22065,57 @@ async function lookupBlaineNe(
   );
 }
 
+async function lookupLoupNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Loup",
+      countyId: "115",
+      imapUrl: "https://www.loupcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupThomasNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Thomas",
+      countyId: "171",
+      imapUrl: "https://www.thomascounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupHookerNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Hooker",
+      countyId: "091",
+      imapUrl: "https://www.hookercounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -54711,7 +54762,7 @@ async function lookupParcelTaxAdapters(input: {
     }
     const valleyNeHint =
       county.includes("VALLEY") ||
-      (addr.includes("ORD") && addr.includes(", NE")) ||
+      /\bORD,\s*NE\b/.test(addr) ||
       addr.includes("ARCADIA") ||
       addr.includes("NORTH LOUP") ||
       /\b6886[2]\b/.test(addr) ||
@@ -54830,6 +54881,41 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.98);
     if (blaineNeHint) {
       return lookupBlaineNe(input.lat, input.lng, input.address);
+    }
+    const loupNeHint =
+      county.includes("LOUP") ||
+      (addr.includes("TAYLOR") && addr.includes(", NE")) ||
+      /\b6887[9]\b/.test(addr) ||
+      (input.lng >= -99.53 &&
+        input.lng <= -99.52 &&
+        input.lat >= 41.82 &&
+        input.lat <= 41.83);
+    if (loupNeHint) {
+      return lookupLoupNe(input.lat, input.lng, input.address);
+    }
+    const thomasNeHint =
+      county.includes("THOMAS") ||
+      addr.includes("THEDFORD") ||
+      addr.includes("HALSEY") ||
+      /\b6916[6]\b/.test(addr) ||
+      /\b6914[2]\b/.test(addr) ||
+      (input.lng >= -100.58 &&
+        input.lng <= -100.56 &&
+        input.lat >= 41.97 &&
+        input.lat <= 41.98);
+    if (thomasNeHint) {
+      return lookupThomasNe(input.lat, input.lng, input.address);
+    }
+    const hookerNeHint =
+      county.includes("HOOKER") ||
+      addr.includes("MULLEN") ||
+      /\b6915[2]\b/.test(addr) ||
+      (input.lng >= -101.05 &&
+        input.lng <= -101.04 &&
+        input.lat >= 42.04 &&
+        input.lat <= 42.05);
+    if (hookerNeHint) {
+      return lookupHookerNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
