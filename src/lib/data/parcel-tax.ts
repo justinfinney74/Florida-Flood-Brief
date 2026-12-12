@@ -33401,6 +33401,22 @@ async function lookupParcelTaxAdapters(input: {
     return lookupVolusia(input.lat, input.lng, input.address);
   }
 
+  // Hernando before Pasco — Spring Hill 3460x/3461x was swallowed by broad Pasco 346xx.
+  const hernandoBeforePascoHint =
+    input.regionCode === "FL" &&
+    (county.includes("HERNANDO") ||
+      addr.includes("BROOKSVILLE") ||
+      addr.includes("SPRING HILL") ||
+      /\b3460[0-9]\b/.test(addr) ||
+      /\b3461[0-9]\b/.test(addr) ||
+      (input.lng >= -82.7 &&
+        input.lng <= -82.15 &&
+        input.lat >= 28.4 &&
+        input.lat <= 28.7));
+  if (hernandoBeforePascoHint) {
+    return lookupHernandoFl(input.lat, input.lng, input.address);
+  }
+
   const pascoHint =
     input.regionCode === "FL" &&
     (county.includes("PASCO") ||
@@ -33410,7 +33426,10 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("DADE CITY") ||
       addr.includes("LAND O LAKES") ||
       addr.includes("HOLIDAY") ||
-      /\b346[0-9]{2}\b/.test(addr) ||
+      // Pasco 346xx only — exclude Hernando Spring Hill 3460x/3461x above
+      /\b346(2[0-9]|3[0-9]|4[0-9]|5[0-9]|6[0-9]|7[0-9]|8[0-9]|9[0-9])\b/.test(
+        addr,
+      ) ||
       // Pasco County approx bbox
       (input.lng >= -82.85 &&
         input.lng <= -82.05 &&
@@ -33418,6 +33437,23 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 28.5));
   if (pascoHint) {
     return lookupPasco(input.lat, input.lng, input.address);
+  }
+
+  // Indian River before Brevard — Vero Beach 3296x was stolen by broad Brevard 329xx.
+  const indianRiverBeforeBrevardHint =
+    input.regionCode === "FL" &&
+    (county.includes("INDIAN RIVER") ||
+      addr.includes("VERO BEACH") ||
+      addr.includes("SEBASTIAN") ||
+      addr.includes("FELLSMERE") ||
+      /\b3296[0-9]\b/.test(addr) ||
+      /\b3296[78]\b/.test(addr) ||
+      (input.lng >= -80.7 &&
+        input.lng <= -80.3 &&
+        input.lat >= 27.55 &&
+        input.lat <= 27.85));
+  if (indianRiverBeforeBrevardHint) {
+    return lookupIndianRiverFl(input.lat, input.lng, input.address);
   }
 
   const brevardHint =
@@ -33429,8 +33465,11 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("COCOA") ||
       addr.includes("MERRITT ISLAND") ||
       addr.includes("CAPE CANAVERAL") ||
-      /\b329[0-9]{2}\b/.test(addr) ||
-      // Brevard County approx bbox
+      // Brevard 329xx only — exclude Indian River 3296x handled above
+      /\b329(0[0-9]|1[0-9]|2[0-9]|3[0-9]|4[0-9]|5[0-9]|7[0-9]|8[0-9]|9[0-9])\b/.test(
+        addr,
+      ) ||
+      // Brevard County approx bbox (north of Indian River)
       (input.lng >= -80.9 &&
         input.lng <= -80.4 &&
         input.lat >= 27.8 &&
@@ -33485,6 +33524,23 @@ async function lookupParcelTaxAdapters(input: {
     return lookupLakeFl(input.lat, input.lng, input.address);
   }
 
+  // Highlands before Polk — Sebring / Avon Park 3385x/3387x were stolen by broad Polk 338xx.
+  const highlandsBeforePolkHint =
+    input.regionCode === "FL" &&
+    (county.includes("HIGHLANDS") ||
+      addr.includes("SEBRING") ||
+      addr.includes("AVON PARK") ||
+      addr.includes("LAKE PLACID") ||
+      /\b3385[0-9]\b/.test(addr) ||
+      /\b3387[0-9]\b/.test(addr) ||
+      (input.lng >= -81.6 &&
+        input.lng <= -81.1 &&
+        input.lat >= 27.1 &&
+        input.lat <= 27.55));
+  if (highlandsBeforePolkHint) {
+    return lookupHighlandsFl(input.lat, input.lng, input.address);
+  }
+
   const polkFlHint =
     input.regionCode === "FL" &&
     (county.includes("POLK") ||
@@ -33494,7 +33550,10 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("BARTOW") ||
       addr.includes("AUBURNDALE") ||
       addr.includes("LAKE WALES") ||
-      /\b338[0-9]{2}\b/.test(addr) ||
+      // Polk 338xx only — exclude Highlands 3385x/3387x handled above
+      /\b338(0[0-9]|1[0-9]|2[0-9]|3[0-9]|4[0-9]|6[0-9]|8[0-9]|9[0-9])\b/.test(
+        addr,
+      ) ||
       // Polk County approx bbox
       (input.lng >= -82.15 &&
         input.lng <= -81.35 &&
@@ -33648,9 +33707,27 @@ async function lookupParcelTaxAdapters(input: {
   // Santa Rosa before Escambia spatial fallback — Milton / Gulf Breeze / Navarre.
   // Keep 3257x narrow (Milton 32570/71); 32578/79 are Okaloosa Niceville/Shalimar.
   // West edge stays east of downtown Pensacola (~-87.20).
+  // Walton coastal cities before Santa Rosa County — geocode city "SANTA ROSA BEACH"
+  // (Walton) used to match county.includes("SANTA ROSA").
+  const waltonCoastalBeforeSantaRosaHint =
+    input.regionCode === "FL" &&
+    (county.includes("SANTA ROSA BEACH") ||
+      county.includes("MIRAMAR BEACH") ||
+      county.includes("WALTON") ||
+      addr.includes("SANTA ROSA BEACH") ||
+      addr.includes("MIRAMAR BEACH") ||
+      addr.includes("DEFUNIAK") ||
+      /\b3243[0-9]\b/.test(addr) ||
+      /\b3245[0-9]\b/.test(addr) ||
+      /\b3255[0-9]\b/.test(addr));
+  if (waltonCoastalBeforeSantaRosaHint) {
+    return lookupWaltonFl(input.lat, input.lng, input.address);
+  }
+
   const santaRosaBeforeEscambiaHint =
     input.regionCode === "FL" &&
-    (county.includes("SANTA ROSA") ||
+    // Exclude Walton "SANTA ROSA BEACH" city/countyHint collision.
+    ((county.includes("SANTA ROSA") && !county.includes("SANTA ROSA BEACH")) ||
       addr.includes("MILTON") ||
       addr.includes("GULF BREEZE") ||
       addr.includes("NAVARRE") ||
@@ -33728,25 +33805,8 @@ async function lookupParcelTaxAdapters(input: {
     return lookupIndianRiverFl(input.lat, input.lng, input.address);
   }
 
-  const okaloosaFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("OKALOOSA") ||
-      addr.includes("FORT WALTON") ||
-      addr.includes("DESTIN") ||
-      addr.includes("CRESTVIEW") ||
-      addr.includes("NICEVILLE") ||
-      /\b3254[0-9]\b/.test(addr) ||
-      /\b3257[89]\b/.test(addr) ||
-      /\b3254[1-8]\b/.test(addr) ||
-      (input.lng >= -86.8 &&
-        input.lng <= -86.35 &&
-        input.lat >= 30.35 &&
-        input.lat <= 30.9));
-  if (okaloosaFlHint) {
-    return lookupOkaloosaFl(input.lat, input.lng, input.address);
-  }
-
-  const waltonFlHint =
+  // Walton before Okaloosa — Miramar Beach (~-86.38) sat inside Okaloosa's east bbox.
+  const waltonBeforeOkaloosaHint =
     input.regionCode === "FL" &&
     (county.includes("WALTON") ||
       addr.includes("DEFUNIAK") ||
@@ -33758,8 +33818,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lng <= -85.85 &&
         input.lat >= 30.3 &&
         input.lat <= 30.95));
-  if (waltonFlHint) {
+  if (waltonBeforeOkaloosaHint) {
     return lookupWaltonFl(input.lat, input.lng, input.address);
+  }
+
+  const okaloosaFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("OKALOOSA") ||
+      addr.includes("FORT WALTON") ||
+      addr.includes("DESTIN") ||
+      addr.includes("CRESTVIEW") ||
+      addr.includes("NICEVILLE") ||
+      /\b3254[0-9]\b/.test(addr) ||
+      /\b3257[89]\b/.test(addr) ||
+      /\b3254[1-8]\b/.test(addr) ||
+      // East edge stops west of Miramar Beach / Walton (~-86.40)
+      (input.lng >= -86.8 &&
+        input.lng < -86.4 &&
+        input.lat >= 30.35 &&
+        input.lat <= 30.9));
+  if (okaloosaFlHint) {
+    return lookupOkaloosaFl(input.lat, input.lng, input.address);
   }
 
   const citrusFlHint =

@@ -3396,6 +3396,17 @@ No formula change.
 ### Design note
 - Lee `/\b339[0-9]{2}\b/` stole Charlotte Port Charlotte / Punta Gorda ZIPs before the later Charlotte hint ran.
 
+## 2026-12-11 — Neighbor ZIP/bbox steals: IR/Highlands/Hernando/Walton
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Indian River before Brevard; Highlands before Polk; Hernando before Pasco; Walton coastal before Santa Rosa + Okaloosa; narrowed ZIP bands |
+| `scripts/smoke-pr2-gaps.ts` | Vero / Sebring / Spring Hill / Freeport soft-bar cases |
+
+### Design note
+- Broad `329xx`/`338xx`/`346xx` and Okaloosa east bbox + `SANTA ROSA BEACH`⊂`SANTA ROSA` stole neighbor counties.
+
 ## 2026-12-11 — Douglas Underwood Parcels_public deepen (PR #2)
 
 ### Original code

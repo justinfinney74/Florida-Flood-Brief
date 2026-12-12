@@ -118,6 +118,26 @@ const CASES = [
     address: "100 E Adams St, Jacksonville, FL 32202",
     expectCounty: /duval/i,
   },
+  {
+    label: "Indian River Vero (not Brevard 329xx)",
+    address: "1840 14th Ave, Vero Beach, FL 32960",
+    expectCounty: /indian river/i,
+  },
+  {
+    label: "Highlands Sebring (not Polk 338xx)",
+    address: "315 S Commerce Ave, Sebring, FL 33870",
+    expectCounty: /highlands/i,
+  },
+  {
+    label: "Hernando Spring Hill (not Pasco 346xx)",
+    address: "4405 Commercial Way, Spring Hill, FL 34606",
+    expectCounty: /hernando/i,
+  },
+  {
+    label: "Walton Freeport (not Okaloosa/Santa Rosa)",
+    address: "2744 Bay Grove Rd, Freeport, FL 32439",
+    expectCounty: /walton/i,
+  },
 ] as const;
 
 async function main() {
