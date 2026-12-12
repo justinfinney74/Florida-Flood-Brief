@@ -21190,6 +21190,301 @@ async function lookupPolkNc(
   }
 }
 
+/**
+ * Avery County NC (Newland / Banner Elk / Elk Park) — BannerElk_BaseData
+ * Avery Parcels (TOTAL_VALU + SALEPRICE).
+ */
+const AVERY_NC_PARCELS_URL =
+  "https://services9.arcgis.com/vrsPhFAvFWp0RLWw/arcgis/rest/services/BannerElk_BaseData/FeatureServer/1/query";
+const AVERY_NC_OUT_FIELDS =
+  "PIN,PARNUM,OWNER_NAME,ADDRESS,HOUSE_NUMB,STREET_NM,STREET_TYP,DIRECTION,CITY,ZIP,STATE,TOTAL_VALU,LAND_VALU,BUILD_VALU,SALEPRICE,DEED_DATE,DEEDBOOK,DEEDPAGE,TAX_YEAR,AYB,ACREAGE,BOOK_PAGE";
+
+async function queryAveryNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY|MTN|MOUNTAIN)$/.test(
+          t,
+        ),
+    );
+  let stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) {
+    const raw = parts.name
+      .split(" ")
+      .map((t) => t.trim())
+      .filter(
+        (t) =>
+          t &&
+          !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+            t,
+          ),
+      );
+    stem = (raw[0] || "").replace(/'/g, "''");
+  }
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(AVERY_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `HOUSE_NUMB=${parts.num} AND UPPER(STREET_NM) LIKE '%${stem}%' AND TOTAL_VALU>0`,
+  );
+  url.searchParams.set("outFields", AVERY_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VALU DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) {
+      const url2 = new URL(AVERY_NC_PARCELS_URL);
+      url2.searchParams.set(
+        "where",
+        `UPPER(ADDRESS) LIKE '${parts.num} %${stem}%' AND TOTAL_VALU>0`,
+      );
+      url2.searchParams.set("outFields", AVERY_NC_OUT_FIELDS);
+      url2.searchParams.set("returnGeometry", "false");
+      url2.searchParams.set("resultRecordCount", "8");
+      url2.searchParams.set("orderByFields", "TOTAL_VALU DESC");
+      url2.searchParams.set("f", "json");
+      const res2 = await fetch(url2.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res2.ok) return null;
+      const json2 = (await res2.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+        error?: unknown;
+      };
+      if (json2.error) return null;
+      const feats2 = json2.features ?? [];
+      if (feats2.length === 0) return null;
+      return feats2[0]?.attributes ?? null;
+    }
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.ADDRESS ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        const street = String(f.attributes.STREET_NM ?? "")
+          .toUpperCase()
+          .trim();
+        let score = 0;
+        if (String(f.attributes.HOUSE_NUMB ?? "") === parts.num) score += 3;
+        if (street.includes(stemU) || site.includes(stemU)) score += 4;
+        const tot = num(f.attributes.TOTAL_VALU) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupAveryNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Avery County NC Parcels (TOTAL_VALU + SALEPRICE)";
+  try {
+    const attrs =
+      (await queryAveryNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        AVERY_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: AVERY_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_VALU DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        AVERY_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TOTAL_VALU")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Avery County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "PARNUM");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "ADDRESS");
+    const cityRaw = readAttr(attrs, "CITY");
+    const zipRaw = readAttr(attrs, "ZIP");
+    const zip =
+      zipRaw != null
+        ? String(zipRaw).replace(/\D/g, "").slice(0, 5) || null
+        : null;
+    // CITY/ZIP are often mailing; only surface city when ZIP looks local (286xx).
+    const city =
+      cityRaw != null &&
+      String(cityRaw).trim() &&
+      zip != null &&
+      zip.startsWith("286")
+        ? String(cityRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city,
+      "NC",
+      zip != null && zip.startsWith("286") ? zip : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "TOTAL_VALU"));
+    const land = num(readAttr(attrs, "LAND_VALU"));
+    const bldg = num(readAttr(attrs, "BUILD_VALU"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const sale = num(readAttr(attrs, "SALEPRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 100 &&
+      sale < 50_000_000 &&
+      (assessedUsd == null || sale < assessedUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DEED_DATE"));
+    const taxYear = num(readAttr(attrs, "TAX_YEAR"));
+    const yearBuilt = num(readAttr(attrs, "AYB"));
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const ownerRaw = readAttr(attrs, "OWNER_NAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw)
+            .replace(/\s+&\s*$/, "")
+            .replace(/\s+/g, " ")
+            .trim()
+        : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DEEDBOOK");
+    const deedPageRaw = readAttr(attrs, "DEEDPAGE");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage
+        ? `Book ${deedBook} / Page ${deedPage}`
+        : (() => {
+            const bp = readAttr(attrs, "BOOK_PAGE");
+            return bp != null && String(bp).trim()
+              ? String(bp).replace(/\s+/g, " ").trim()
+              : null;
+          })();
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "avery-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Avery SALEPRICE / OWNER_NAME",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Avery",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Avery TOTAL_VALU${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · building $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Avery parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt >= 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.averycountync.gov/departments/tax.php",
+        imapLabel: idStr
+          ? `Avery County parcel ${idStr}`
+          : "Avery County Tax",
+        method:
+          "HOUSE_NUMB+STREET_NM then envelope/point on BannerElk_BaseData Avery Parcels; TOTAL_VALU + SALEPRICE + DEED_DATE + OWNER_NAME. CITY/ZIP often mailing — only shown when ZIP is 286xx.",
+        disclaimer:
+          "Avery County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. CITY may be mailing; out-of-area mailing city omitted from situs. Confirm with Avery County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Avery County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -53701,6 +53996,38 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.4));
   if (wilkesNcHint) {
     return lookupWilkesNc(input.lat, input.lng, input.address);
+  }
+
+  // Avery (Newland / Banner Elk / Elk Park) — High Country; before Ashe/Watauga.
+  const averyNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("AVERY") ||
+      addr.includes("NEWLAND") ||
+      addr.includes("BANNER ELK") ||
+      addr.includes("ELK PARK") ||
+      addr.includes("LINVILLE") ||
+      addr.includes("CROSSNORE") ||
+      addr.includes("MINNEAPOLIS, NC") ||
+      addr.includes("MINNEAPOLIS NC") ||
+      /\b28657\b/.test(addr) ||
+      /\b28604\b/.test(addr) ||
+      /\b28622\b/.test(addr) ||
+      /\b28646\b/.test(addr) ||
+      /\b28616\b/.test(addr) ||
+      (input.lng >= -82.15 &&
+        input.lng <= -81.8 &&
+        input.lat >= 35.95 &&
+        input.lat <= 36.22 &&
+        !county.includes("WATAUGA") &&
+        !county.includes("ASHE") &&
+        !county.includes("MITCHELL") &&
+        !county.includes("CALDWELL") &&
+        !addr.includes("BOONE") &&
+        !addr.includes("BLOWING ROCK") &&
+        !addr.includes("JEFFERSON") &&
+        !addr.includes("SPRUCE PINE")));
+  if (averyNcHint) {
+    return lookupAveryNc(input.lat, input.lng, input.address);
   }
 
   // Ashe (Jefferson / West Jefferson / Fleetwood) — High Country, N of Wilkes.

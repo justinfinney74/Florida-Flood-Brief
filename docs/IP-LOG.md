@@ -4367,3 +4367,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Disclose sale $ N/A; deed-year-only date when sale date absent.
+
+## 2026-12-11 — Avery County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAveryNc` TOTAL_VALU + SALEPRICE; BannerElk_BaseData Avery Parcels; Newland/Banner Elk/Elk Park routing before Ashe; mailing-city ZIP gate (286xx) |
+
+### Data-sourcing methods
+- AGOL `services9.arcgis.com/.../BannerElk_BaseData` FeatureServer/1 — HOUSE_NUMB+STREET_NM then envelope/point; TOTAL_VALU/LAND/BUILD + SALEPRICE + DEED_DATE (YYYYMMDD) + OWNER_NAME + AYB. Sale outlier cap vs TOTAL_VALU×40. CITY/ZIP mailing — only shown when ZIP is 286xx.
+- Smoke: 349 Little Elk Rd, Elk Park → PIN 181808898966, TOTAL_VALU $308,500, SALEPRICE $375,000 / 2023-09-29, owner BARTLETT, built 2010. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Disclose mailing-city omission for non-286 ZIPs.
