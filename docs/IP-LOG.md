@@ -4049,3 +4049,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave21: Kenosha·Sheboygan·Brown·Winnebago·Outagamie WI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Extended shared WI V1200 helper for statewide CONAME filter + CNTASSDVALUE fields; five Fox Valley / lakeshore county wrappers; Kenosha before Racine; Brown/Outagamie/Winnebago before Fond; Sheboygan before Ozaukee |
+
+### Data-sourcing methods
+- **Kenosha / Sheboygan / Brown / Winnebago / Outagamie WI** — statewide `Wisconsin_Statewide_Parcels_DB` V1200 layer with `CONAME='…'` + SITEADRESS/ADDNUM → CNTASSDVALUE + ESTFMKVALUE + OWNERNME1 (rejects zero-value matches; SHP vs statewide outFields split).
+- Smokes: Kenosha 60th → $424k / $499k FMV; Plymouth Hwy 67 → $224k / $299k; Green Bay Van Buren → $193k / $276k; Oshkosh Valerie → $209k / $233k; Appleton Bluemound → $379k / $380k. Ozaukee regression still $293k.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

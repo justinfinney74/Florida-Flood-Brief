@@ -49885,14 +49885,36 @@ type WiV1200CountyConfig = {
   url: string;
   source: string;
   imapUrl: string;
+  /** When set, AND CONAME='…' (statewide V1200 layer). */
+  coname?: string;
+  /** Assessed field — truncated SHP uses CNTASSDVAL; statewide uses CNTASSDVALUE. */
+  assessedField?: "CNTASSDVAL" | "CNTASSDVALUE";
+  marketField?: "ESTFMKVALU" | "ESTFMKVALUE";
 };
 
-const WI_V1200_OUT_FIELDS =
-  "PARCELID,TAXPARCELI,OWNERNME1,OWNERNME2,SITEADRESS,ADDNUM,STREETNAME,STREETTYPE,PREFIX,SUFFIX,CNTASSDVAL,LNDVALUE,IMPVALUE,ESTFMKVALU,ZIPCODE,PLACENAME,PROPCLASS,ASSDACRES,TAXROLLYEA";
+const WI_V1200_STATEWIDE_URL =
+  "https://services3.arcgis.com/n6uYoouQZW75n5WI/arcgis/rest/services/Wisconsin_Statewide_Parcels_DB/FeatureServer/0/query";
+
+function wiV1200OutFields(cfg: WiV1200CountyConfig): string {
+  const assessed = cfg.assessedField ?? "CNTASSDVAL";
+  const market = cfg.marketField ?? "ESTFMKVALU";
+  // Statewide layer uses full field names; county SHP extracts truncate (TAXPARCELI/TAXROLLYEA/CNTASSDVAL).
+  if (cfg.coname || assessed === "CNTASSDVALUE") {
+    return `PARCELID,TAXPARCELID,OWNERNME1,OWNERNME2,SITEADRESS,ADDNUM,STREETNAME,STREETTYPE,PREFIX,SUFFIX,CNTASSDVALUE,ESTFMKVALUE,LNDVALUE,IMPVALUE,ZIPCODE,PLACENAME,PROPCLASS,ASSDACRES,TAXROLLYEAR,CONAME`;
+  }
+  return `PARCELID,TAXPARCELI,OWNERNME1,OWNERNME2,SITEADRESS,ADDNUM,STREETNAME,STREETTYPE,PREFIX,SUFFIX,CNTASSDVAL,ESTFMKVALU,LNDVALUE,IMPVALUE,ZIPCODE,PLACENAME,PROPCLASS,ASSDACRES,TAXROLLYEA`;
+}
+
+function wiV1200ValueWhere(cfg: WiV1200CountyConfig): string {
+  const assessed = cfg.assessedField ?? "CNTASSDVAL";
+  const parts = [`${assessed} > 0`];
+  if (cfg.coname) parts.unshift(`CONAME='${cfg.coname.replace(/'/g, "''")}'`);
+  return parts.join(" AND ");
+}
 
 async function queryWiV1200ByAddress(
-  url: string,
   address: string,
+  cfg: WiV1200CountyConfig,
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts || !/^\d+$/.test(parts.num)) return null;
@@ -49902,15 +49924,17 @@ async function queryWiV1200ByAddress(
     .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
   const stem = (tokens[0] || "").replace(/'/g, "''");
   if (!stem || stem.length < 2) return null;
-  const q = new URL(url);
+  const assessed = cfg.assessedField ?? "CNTASSDVAL";
+  const addrWhere = `(UPPER(SITEADRESS) LIKE '${parts.num} %${stem}%' OR (ADDNUM='${parts.num}' AND UPPER(STREETNAME) LIKE '%${stem}%'))`;
+  const q = new URL(cfg.url);
   q.searchParams.set(
     "where",
-    `(UPPER(SITEADRESS) LIKE '${parts.num} %${stem}%' OR (ADDNUM='${parts.num}' AND UPPER(STREETNAME) LIKE '%${stem}%')) AND CNTASSDVAL > 0`,
+    `${addrWhere} AND ${wiV1200ValueWhere(cfg)}`,
   );
-  q.searchParams.set("outFields", WI_V1200_OUT_FIELDS);
+  q.searchParams.set("outFields", wiV1200OutFields(cfg));
   q.searchParams.set("returnGeometry", "false");
   q.searchParams.set("resultRecordCount", "8");
-  q.searchParams.set("orderByFields", "CNTASSDVAL DESC");
+  q.searchParams.set("orderByFields", `${assessed} DESC`);
   q.searchParams.set("f", "json");
   try {
     const res = await fetch(q.toString(), {
@@ -49934,14 +49958,16 @@ async function lookupWiV1200County(
   address: string,
   cfg: WiV1200CountyConfig,
 ): Promise<SourceResult<ParcelTaxRecord>> {
+  const assessedField = cfg.assessedField ?? "CNTASSDVAL";
+  const marketField = cfg.marketField ?? "ESTFMKVALU";
   try {
     const attrs =
-      (await queryWiV1200ByAddress(cfg.url, address)) ||
+      (await queryWiV1200ByAddress(address, cfg)) ||
       (await queryArcGisEnvelope<Record<string, unknown>>(cfg.url, lat, lng, {
-        outFields: WI_V1200_OUT_FIELDS,
-        where: "CNTASSDVAL > 0",
+        outFields: wiV1200OutFields(cfg),
+        where: wiV1200ValueWhere(cfg),
         resultRecordCount: 5,
-        orderByFields: "CNTASSDVAL DESC",
+        orderByFields: `${assessedField} DESC`,
         timeoutMs: 15000,
       })) ||
       (await queryArcGisPoint<Record<string, unknown>>(cfg.url, lat, lng));
@@ -49952,12 +49978,37 @@ async function lookupWiV1200County(
         note: `No ${cfg.county} County WI parcel matched this address/point.`,
       };
     }
-    const assessed = num(readAttr(attrs, "CNTASSDVAL"));
-    const market = num(readAttr(attrs, "ESTFMKVALU"));
+    if (
+      cfg.coname &&
+      readAttr(attrs, "CONAME") != null &&
+      String(readAttr(attrs, "CONAME")).toUpperCase() !==
+        cfg.coname.toUpperCase()
+    ) {
+      return {
+        status: "unavailable",
+        source: cfg.source,
+        note: `Nearest parcel is outside ${cfg.county} County WI.`,
+      };
+    }
+    const assessed =
+      num(readAttr(attrs, assessedField)) ??
+      num(readAttr(attrs, "CNTASSDVALUE")) ??
+      num(readAttr(attrs, "CNTASSDVAL"));
+    const market =
+      num(readAttr(attrs, marketField)) ??
+      num(readAttr(attrs, "ESTFMKVALUE")) ??
+      num(readAttr(attrs, "ESTFMKVALU"));
     const assessedUsd =
       assessed != null && assessed > 0 ? Math.round(assessed) : null;
     const marketUsd =
       market != null && market > 0 ? Math.round(market) : assessedUsd;
+    if (assessedUsd == null && marketUsd == null) {
+      return {
+        status: "unavailable",
+        source: cfg.source,
+        note: `${cfg.county} County WI parcel matched but assessed/FMV values are missing.`,
+      };
+    }
     const ownerRaw =
       [readAttr(attrs, "OWNERNME1"), readAttr(attrs, "OWNERNME2")]
         .filter((x) => x != null && String(x).trim())
@@ -49968,7 +50019,9 @@ async function lookupWiV1200County(
         ? String(ownerRaw).replace(/\s+/g, " ").trim()
         : null;
     const pid =
-      readAttr(attrs, "TAXPARCELI") ?? readAttr(attrs, "PARCELID");
+      readAttr(attrs, "TAXPARCELID") ??
+      readAttr(attrs, "TAXPARCELI") ??
+      readAttr(attrs, "PARCELID");
     const idStr =
       pid != null && String(pid).trim() && String(pid).trim() !== ""
         ? String(pid).trim()
@@ -49976,11 +50029,12 @@ async function lookupWiV1200County(
     const site = readAttr(attrs, "SITEADRESS");
     const place = readAttr(attrs, "PLACENAME");
     const zip = readAttr(attrs, "ZIPCODE");
-    const year = num(readAttr(attrs, "TAXROLLYEA"));
+    const year =
+      num(readAttr(attrs, "TAXROLLYEAR")) ?? num(readAttr(attrs, "TAXROLLYEA"));
     const ownershipHistory: ParcelTransferRow[] = [];
     if (owner != null) {
       ownershipHistory.push({
-        id: `wi-v1200-${cfg.county.toLowerCase()}-owner`,
+        id: `wi-v1200-${cfg.county.toLowerCase().replace(/\s+/g, "-")}-owner`,
         dateLabel: null,
         amountUsd: null,
         grantor: null,
@@ -50021,8 +50075,8 @@ async function lookupWiV1200County(
             taxAmountUsd: null,
             note:
               assessedUsd != null
-                ? `Assessed $${assessedUsd.toLocaleString()} · FMV $${marketUsd?.toLocaleString() ?? "—"} (${cfg.county} CNTASSDVAL/ESTFMKVALU).`
-                : `${cfg.county} CNTASSDVAL unavailable on this feature.`,
+                ? `Assessed $${assessedUsd.toLocaleString()} · FMV $${marketUsd?.toLocaleString() ?? "—"} (${cfg.county} ${assessedField}).`
+                : `${cfg.county} ${assessedField} unavailable on this feature.`,
           },
         ],
         acres: num(readAttr(attrs, "ASSDACRES")),
@@ -50038,8 +50092,9 @@ async function lookupWiV1200County(
         deedPage: null,
         imapUrl: cfg.imapUrl,
         imapLabel: idStr ? `${cfg.county} ${idStr}` : `${cfg.county} County WI`,
-        method:
-          "SITEADRESS/ADDNUM+STREETNAME then envelope/point on Wisconsin V1200 parcel extract (CNTASSDVAL + ESTFMKVALU).",
+        method: cfg.coname
+          ? `SITEADRESS/ADDNUM+STREETNAME on statewide V1200 with CONAME='${cfg.coname}' (${assessedField} + ${marketField}).`
+          : "SITEADRESS/ADDNUM+STREETNAME then envelope/point on Wisconsin V1200 parcel extract (CNTASSDVAL + ESTFMKVALU).",
         disclaimer: `${cfg.county} County assessed / estimated fair-market values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county.`,
         ownerName: owner,
         legalDescription: null,
@@ -50095,6 +50150,88 @@ async function lookupDodgeWi(
     url: "https://services6.arcgis.com/ARHrXlhb71APEIlG/arcgis/rest/services/V1200_Wisconsin_Parcels_DODGE_SHP/FeatureServer/0/query",
     source: "Dodge County WI V1200 Parcels (CNTASSDVAL)",
     imapUrl: "https://www.co.dodge.wi.us/",
+  });
+}
+
+/** ---- Wave21: Kenosha·Sheboygan·Brown·Winnebago·Outagamie WI (statewide V1200) ---- */
+
+async function lookupKenoshaWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Kenosha",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Kenosha County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.kenoshacounty.org/",
+    coname: "KENOSHA",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupSheboyganWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Sheboygan",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Sheboygan County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.sheboygancounty.com/",
+    coname: "SHEBOYGAN",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupBrownWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Brown",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Brown County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.browncountywi.gov/",
+    coname: "BROWN",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupWinnebagoWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Winnebago",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Winnebago County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.winnebago.wi.us/",
+    coname: "WINNEBAGO",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupOutagamieWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Outagamie",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Outagamie County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.outagamie.org/",
+    coname: "OUTAGAMIE",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
   });
 }
 
@@ -57053,6 +57190,98 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 43.25));
   if (daneWiHint) {
     return lookupDaneWi(input.lat, input.lng, input.address);
+  }
+
+  // Brown (Green Bay / De Pere) before Fond/Wood — Fox/Bay.
+  const brownWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("BROWN") ||
+      addr.includes("GREEN BAY") ||
+      addr.includes("DE PERE") ||
+      addr.includes("ASHWAUBENON") ||
+      (addr.includes("HOWARD") && /\b543\d{2}\b/.test(addr)) ||
+      /\b5430[0-9]\b/.test(addr) ||
+      /\b54115\b/.test(addr) ||
+      (input.lng >= -88.2 &&
+        input.lng <= -87.85 &&
+        input.lat >= 44.35 &&
+        input.lat <= 44.6));
+  if (brownWiHint) {
+    return lookupBrownWi(input.lat, input.lng, input.address);
+  }
+
+  // Outagamie (Appleton / Kaukauna / Little Chute) before Fond du Lac.
+  const outagamieWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("OUTAGAMIE") ||
+      addr.includes("APPLETON") ||
+      addr.includes("KAUKAUNA") ||
+      addr.includes("LITTLE CHUTE") ||
+      addr.includes("KIMBERLY") ||
+      /\b5491[14]\b/.test(addr) ||
+      /\b54130\b/.test(addr) ||
+      /\b54140\b/.test(addr) ||
+      (input.lng >= -88.55 &&
+        input.lng <= -88.25 &&
+        input.lat >= 44.2 &&
+        input.lat <= 44.4 &&
+        !county.includes("WINNEBAGO") &&
+        !county.includes("CALUMET")));
+  if (outagamieWiHint) {
+    return lookupOutagamieWi(input.lat, input.lng, input.address);
+  }
+
+  // Winnebago (Oshkosh / Neenah / Menasha) before Fond du Lac.
+  const winnebagoWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("WINNEBAGO") ||
+      addr.includes("OSHKOSH") ||
+      addr.includes("NEENAH") ||
+      addr.includes("MENASHA") ||
+      /\b5490[12]\b/.test(addr) ||
+      /\b54956\b/.test(addr) ||
+      /\b54952\b/.test(addr) ||
+      (input.lng >= -88.7 &&
+        input.lng <= -88.4 &&
+        input.lat >= 43.95 &&
+        input.lat <= 44.25));
+  if (winnebagoWiHint) {
+    return lookupWinnebagoWi(input.lat, input.lng, input.address);
+  }
+
+  // Sheboygan before Ozaukee — lakeshore north of Port Washington.
+  const sheboyganWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("SHEBOYGAN") ||
+      addr.includes("SHEBOYGAN") ||
+      addr.includes("KOHLER") ||
+      (addr.includes("PLYMOUTH") && /\b53073\b/.test(addr)) ||
+      /\b53081\b/.test(addr) ||
+      /\b53083\b/.test(addr) ||
+      /\b53085\b/.test(addr) ||
+      (input.lng >= -87.95 &&
+        input.lng <= -87.6 &&
+        input.lat >= 43.6 &&
+        input.lat <= 43.85));
+  if (sheboyganWiHint) {
+    return lookupSheboyganWi(input.lat, input.lng, input.address);
+  }
+
+  // Kenosha before Racine — WI/IL line lakeshore.
+  const kenoshaWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("KENOSHA") ||
+      addr.includes("KENOSHA") ||
+      addr.includes("PLEASANT PRAIRIE") ||
+      /\b5314[0-4]\b/.test(addr) ||
+      /\b53158\b/.test(addr) ||
+      /\b53170\b/.test(addr) ||
+      (input.lng >= -88.05 &&
+        input.lng <= -87.75 &&
+        input.lat >= 42.45 &&
+        input.lat <= 42.65));
+  if (kenoshaWiHint) {
+    return lookupKenoshaWi(input.lat, input.lng, input.address);
   }
 
   // Ozaukee (Mequon / Cedarburg / Port Washington) before Milwaukee — north lakeshore.
