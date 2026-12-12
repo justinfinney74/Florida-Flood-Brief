@@ -13963,6 +13963,334 @@ async function lookupBurkeNc(
   });
 }
 
+
+/** Person County NC — Tax/BitekParcelInfo Tax Parcels (Current_Assessed_Value + sale). */
+const PERSON_NC_PARCELS_URL =
+  "https://gis.personcountync.gov/arcgis/rest/services/Tax/BitekParcelInfo/MapServer/1/query";
+const PERSON_NC_OUT_FIELDS =
+  "PIN,Site_Address,Primary_Owner,Secondary_Owner,Current_Assessed_Value,Land_Value,Current_Structure_Value,Sale_Price,Sale_Date,DeedBook,DeedPage";
+
+async function queryPersonNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(Site_Address) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(PERSON_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", PERSON_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Current_Assessed_Value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPersonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Person County NC Tax Parcels (Tax/BitekParcelInfo/1)";
+  try {
+    const attrs =
+      (await queryPersonNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PERSON_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Person County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "Current_Assessed_Value"));
+    const land = num(readAttr(attrs, "Land_Value"));
+    const bldg = num(readAttr(attrs, "Current_Structure_Value"));
+    const o1 = readAttr(attrs, "Primary_Owner");
+    const o2 = readAttr(attrs, "Secondary_Owner");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "Site_Address");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "Sale_Price"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "Sale_Date");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      const s = String(saleDateRaw).trim();
+      const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+      if (m) {
+        saleDate = `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+      } else {
+        saleDate = s.slice(0, 10);
+      }
+    }
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "person-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Person Sale_Price / Sale_Date",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Person",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${bldg?.toLocaleString() ?? "—"} · Current_Assessed_Value $${market?.toLocaleString() ?? "—"} (Person).`
+                : "Person Current_Assessed_Value — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://gis.personcountync.gov/TaxParcelViewer/",
+        imapLabel: parcelId ? `Person Tax ${parcelId}` : "Person County Tax",
+        method:
+          "ADDRESS then point on Tax/BitekParcelInfo — Current_Assessed_Value + Primary_Owner/Sale_Price.",
+        disclaimer:
+          "Person assessed/sale values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Person NC parcel request failed",
+    };
+  }
+}
+
+/** Davie County NC — Parcels BITEK_VIEW (TotalMarketValue + owner). */
+const DAVIE_NC_PARCELS_URL =
+  "https://gis.daviecountync.gov/server/rest/services/Parcels/FeatureServer/7/query";
+const DAVIE_NC_OUT_FIELDS =
+  "NCPIN,Name1,Name2,StreetName,StreetType,TotalMarketValue,TotalAssessedValue,ParcelLandValue,ParcelBuildingValue,TOTAL_ACRES";
+
+async function queryDavieNcByStreet(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  // House number not published on this extract — street-name match then point.
+  const where = `UPPER(StreetName) LIKE '%${stem}%'`;
+  const url = new URL(DAVIE_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", DAVIE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalMarketValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDavieNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Davie County NC Parcels (Parcels/7 BITEK_VIEW)";
+  try {
+    const attrs =
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DAVIE_NC_PARCELS_URL,
+        lat,
+        lng,
+      )) || (await queryDavieNcByStreet(address));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Davie County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "NCPIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market =
+      num(readAttr(attrs, "TotalMarketValue")) ??
+      num(readAttr(attrs, "TotalAssessedValue"));
+    const land = num(readAttr(attrs, "ParcelLandValue"));
+    const bldg = num(readAttr(attrs, "ParcelBuildingValue"));
+    const n1 = readAttr(attrs, "Name1");
+    const n2 = readAttr(attrs, "Name2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [n1, n2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const sn = readAttr(attrs, "StreetName");
+    const st = readAttr(attrs, "StreetType");
+    const situs =
+      [sn, st]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" ") || null;
+    const acres = num(readAttr(attrs, "TOTAL_ACRES"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner) {
+      ownershipHistory.push({
+        id: "davie-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Davie Name1",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Davie",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · TotalMarketValue $${market?.toLocaleString() ?? "—"} (Davie).`
+                : "Davie TotalMarketValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.daviecountync.gov/tax",
+        imapLabel: parcelId ? `Davie Tax ${parcelId}` : "Davie County Tax",
+        method:
+          "Point (then street name) on Parcels/7 — TotalMarketValue + Name1 (house # / sale $ not on this extract).",
+        disclaimer:
+          "Davie values are educational public records — not a listing price or insurance quote. Sale consideration is not published on this extract.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Davie NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -55706,6 +56034,42 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.9));
   if (burkeNcHint) {
     return lookupBurkeNc(input.lat, input.lng, input.address);
+  }
+
+  const personNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("PERSON") ||
+      addr.includes("ROXBORO") ||
+      addr.includes("TIMBERLAKE") ||
+      addr.includes("HURDLE MILLS") ||
+      /\b2757[3-4]\b/.test(addr) ||
+      /\b2758[3]\b/.test(addr) ||
+      /\b2754[1]\b/.test(addr) ||
+      (input.lng >= -79.2 &&
+        input.lng <= -78.85 &&
+        input.lat >= 36.25 &&
+        input.lat <= 36.55));
+  if (personNcHint) {
+    return lookupPersonNc(input.lat, input.lng, input.address);
+  }
+
+  const davieNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("DAVIE") ||
+      addr.includes("MOCKSVILLE") ||
+      addr.includes("BERMUDA RUN") ||
+      addr.includes("COOLEEMEE") ||
+      addr.includes("ADVANCE") ||
+      /\b2702[8]\b/.test(addr) ||
+      /\b2700[6]\b/.test(addr) ||
+      /\b2701[4]\b/.test(addr) ||
+      /\b2700[1]\b/.test(addr) ||
+      (input.lng >= -80.7 &&
+        input.lng <= -80.35 &&
+        input.lat >= 35.75 &&
+        input.lat <= 36.05));
+  if (davieNcHint) {
+    return lookupDavieNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

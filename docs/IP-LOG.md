@@ -3990,3 +3990,22 @@ Madison AGO_Parcels is Ohio Madison (not NC); Bladen/Columbus/Camden/Duplin host
 
 ### Still blocked
 Madison VacantProperties PARVAL max 0; Mitchell/Yancey/Camden/Bladen/Columbus/Duplin unresolved; Berkeley SC energov 403; Anderson SC down.
+
+## 2026-12-11 — Person + Davie NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPersonNc` BitekParcelInfo Current_Assessed_Value + Sale_Price |
+| `src/lib/data/parcel-tax.ts` | `lookupDavieNc` Parcels/7 TotalMarketValue (point-first) |
+
+### Data-sourcing methods
+- **Person:** Site_Address then point; Current_Assessed_Value + land/structure; Primary_Owner; Sale_Price/Date; deed.
+- **Davie:** Point then StreetName; TotalMarketValue/TotalAssessedValue + Name1 (house # / sale $ not on BITEK_VIEW extract).
+
+### Samples
+- Person: `3100 JIM THORPE HWY` → Current_Assessed_Value 32684588 / Sale_Price 18540000; `100 S MAIN ST` → 806401.
+- Davie: Ashley Furniture → TotalMarketValue 93600000.
+
+### Still blocked
+Mitchell/Yancey/Camden/Bladen/Columbus/Duplin hosts unresolved; Greer parcels owner-only; Anderson SC down.
