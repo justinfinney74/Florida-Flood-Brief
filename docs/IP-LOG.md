@@ -4316,3 +4316,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Alamance County NC Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAlamanceNc` XXTCAS + AMSLAM; CAKPSAD lookup; Burlington/Graham/Mebane routing before Person |
+
+### Data-sourcing methods
+- Alamance `apps.alamance-nc.com` Tax/AlamanceParcels FeatureServer/0 — CAKPSAD then envelope/point; XXTCAS/JMTCTM + AMSLAM/AMDTSL + OWNAM + AMDBOK/AMDPGE + AHACYR. Referer preferred.
+- Smoke: 512 N Gurney St, Burlington → GPIN 8855917114, XXTCAS $398,777, sale $255,000 / 2018-09-05, owners INGRAM, built 1986. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

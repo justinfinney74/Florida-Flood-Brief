@@ -20376,6 +20376,268 @@ async function lookupSurryNc(
   }
 }
 
+/**
+ * Alamance County NC (Burlington / Graham / Mebane) — Tax/AlamanceParcels
+ * (XXTCAS + AMSLAM).
+ */
+const ALAMANCE_NC_PARCELS_URL =
+  "https://apps.alamance-nc.com/arcgis/rest/services/Tax/AlamanceParcels/FeatureServer/0/query";
+const ALAMANCE_NC_REFERER = "https://apps.alamance-nc.com/";
+const ALAMANCE_NC_OUT_FIELDS =
+  "GPIN,PIN,AKPAR_,CAKPSAD,AKPST_,AKPSTN,AKPDIR,AKPSTP,AKPDSX,XXTCAS,JMTCTM,AKLCAS,AKICAS,OWNAM1,OWNAM2,AMSLAM,AMDTSL,DateSold,AMDBOK,AMDPGE,AKYRDE,AKACRD,AHACYR,AKYEAR";
+
+async function fetchAlamanceNcJson(
+  url: string,
+): Promise<{
+  features?: Array<{ attributes: Record<string, unknown> }>;
+  error?: unknown;
+} | null> {
+  try {
+    const res = await fetch(url, {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        Accept: "application/json",
+        Referer: ALAMANCE_NC_REFERER,
+      },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function queryAlamanceNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(ALAMANCE_NC_PARCELS_URL);
+  // Prefer CAKPSAD; house# field AKPST_ is numeric (no quotes).
+  url.searchParams.set(
+    "where",
+    `UPPER(CAKPSAD) LIKE '${parts.num} %${stem}%' AND XXTCAS>0`,
+  );
+  url.searchParams.set("outFields", ALAMANCE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const json = await fetchAlamanceNcJson(url.toString());
+  if (!json || json.error) return null;
+  const feats = json.features ?? [];
+  if (feats.length === 0) return null;
+  const stemU = stem.toUpperCase();
+  const scored = feats
+    .map((f) => {
+      const site = String(f.attributes.CAKPSAD ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      let score = 0;
+      if (site.startsWith(`${parts.num} `)) score += 3;
+      if (site.includes(stemU)) score += 4;
+      if (dir) {
+        if (
+          site.includes(` ${dir} `) ||
+          site.startsWith(`${parts.num} ${dir} `)
+        ) {
+          score += 5;
+        }
+      }
+      const tot = num(f.attributes.XXTCAS) ?? 0;
+      return { f, score: score * 1_000_000 + tot };
+    })
+    .sort((a, b) => b.score - a.score);
+  return (scored[0] ?? { f: feats[0] }).f.attributes;
+}
+
+async function lookupAlamanceNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Alamance County NC Tax Parcels (XXTCAS + AMSLAM)";
+  try {
+    const attrs =
+      (await queryAlamanceNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ALAMANCE_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ALAMANCE_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ALAMANCE_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "XXTCAS")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Alamance County NC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "GPIN") ??
+      readAttr(attrs, "PIN") ??
+      readAttr(attrs, "AKPAR_");
+    const idStr =
+      pin != null ? String(pin).trim().replace(/\s+/g, "") : null;
+    const site = readAttr(attrs, "CAKPSAD");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const assessed = num(readAttr(attrs, "XXTCAS"));
+    const market = num(readAttr(attrs, "JMTCTM"));
+    const land = num(readAttr(attrs, "AKLCAS"));
+    const bldg = num(readAttr(attrs, "AKICAS"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd =
+      market != null && market > 0 ? Math.round(market) : assessedUsd;
+    const saleRaw = num(readAttr(attrs, "AMSLAM"));
+    const lastSale =
+      saleRaw != null &&
+      saleRaw > 1 &&
+      saleRaw < 50_000_000 &&
+      (marketUsd == null || saleRaw < marketUsd * 40)
+        ? Math.round(saleRaw)
+        : null;
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "AMDTSL")) ||
+      formatEpochSaleDate(readAttr(attrs, "DateSold"));
+    const acres = num(readAttr(attrs, "AKACRD"));
+    const yearBuilt = num(readAttr(attrs, "AHACYR"));
+    const taxYear = num(readAttr(attrs, "AKYEAR"));
+    const o1 = readAttr(attrs, "OWNAM1");
+    const o2 = readAttr(attrs, "OWNAM2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .filter((x) => x.length >= 2)
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "AMDBOK");
+    const deedPageRaw = readAttr(attrs, "AMDPGE");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "alamance-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Alamance AMSLAM/AMDTSL / OWNAM",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Alamance",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Alamance XXTCAS${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · improve $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Alamance parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt >= 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.alamance-nc.com/tax/",
+        imapLabel: idStr
+          ? `Alamance County parcel ${idStr}`
+          : "Alamance County Tax",
+        method:
+          "CAKPSAD then envelope/point on Tax/AlamanceParcels FeatureServer/0; XXTCAS/JMTCTM + AMSLAM/AMDTSL + OWNAM + AMDBOK/AMDPGE. Referer preferred.",
+        disclaimer:
+          "Alamance County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Alamance County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Alamance County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -53113,6 +53375,40 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("MORGANTON")));
   if (caldwellNcHint) {
     return lookupCaldwellNc(input.lat, input.lng, input.address);
+  }
+
+  // Alamance (Burlington / Graham / Mebane) — before Person/Orange/Durham.
+  const alamanceNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ALAMANCE") ||
+      addr.includes("BURLINGTON") ||
+      addr.includes("GRAHAM, NC") ||
+      addr.includes("GRAHAM NC") ||
+      (addr.includes("GRAHAM") && /\b2725[3]\b/.test(addr)) ||
+      addr.includes("MEBANE") ||
+      addr.includes("ELON, NC") ||
+      addr.includes("ELON NC") ||
+      addr.includes("GIBSONVILLE") ||
+      addr.includes("HAW RIVER") ||
+      addr.includes("SAXAPAHAW") ||
+      /\b2721[5-7]\b/.test(addr) ||
+      /\b2725[3]\b/.test(addr) ||
+      /\b2730[2]\b/.test(addr) ||
+      /\b2724[4]\b/.test(addr) ||
+      /\b2724[9]\b/.test(addr) ||
+      /\b2725[8]\b/.test(addr) ||
+      (input.lng >= -79.55 &&
+        input.lng <= -79.2 &&
+        input.lat >= 35.9 &&
+        input.lat <= 36.25 &&
+        !county.includes("GUILFORD") &&
+        !county.includes("ORANGE") &&
+        !county.includes("CASWELL") &&
+        !addr.includes("GREENSBORO") &&
+        !addr.includes("CHAPEL HILL") &&
+        !addr.includes("HILLSBOROUGH")));
+  if (alamanceNcHint) {
+    return lookupAlamanceNc(input.lat, input.lng, input.address);
   }
 
   // Person (Roxboro) — N of Durham, before Durham/Wake catch-alls.
