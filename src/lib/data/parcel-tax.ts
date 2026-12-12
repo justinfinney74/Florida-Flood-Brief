@@ -14478,6 +14478,744 @@ async function lookupAlexanderNc(
   }
 }
 
+/** Caswell County NC — webgis.net Parcels (AV_FMV_LAN + AV_FMV_IMP). */
+const CASWELL_NC_PARCELS_URL =
+  "https://www.webgis.net/arcgis/rest/services/NC/Caswell/MapServer/9/query";
+const CASWELL_NC_OUT_FIELDS =
+  "PIN,N_NAME,N_NAME2,N_HOUSE_NR,N_STREET,AA_HOUSE_N,AA_STREET,P_STREET_T,AA_CITY,AV_FMV_LAN,AV_FMV_IMP,AV_ACRES,P_BOOK,P_PAGE,P_YEAR";
+
+async function queryCaswellNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const numStr = parts.num.replace(/'/g, "''");
+  const where = `(AA_HOUSE_N=${Number(parts.num) || -1} AND UPPER(AA_STREET) LIKE '%${stem}%') OR (N_HOUSE_NR='${numStr}' AND UPPER(N_STREET) LIKE '%${stem}%')`;
+  const url = new URL(CASWELL_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CASWELL_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (!feats.length) return null;
+    let best = feats[0]?.attributes ?? null;
+    let bestVal =
+      (num(readAttr(best ?? {}, "AV_FMV_LAN")) ?? 0) +
+      (num(readAttr(best ?? {}, "AV_FMV_IMP")) ?? 0);
+    for (const f of feats.slice(1)) {
+      const attrs = f.attributes;
+      if (!attrs) continue;
+      const v =
+        (num(readAttr(attrs, "AV_FMV_LAN")) ?? 0) +
+        (num(readAttr(attrs, "AV_FMV_IMP")) ?? 0);
+      if (v > bestVal) {
+        best = attrs;
+        bestVal = v;
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCaswellNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Caswell County NC Parcels (webgis Caswell/9)";
+  try {
+    const attrs =
+      (await queryCaswellNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CASWELL_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Caswell County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "AV_FMV_LAN"));
+    const bldg = num(readAttr(attrs, "AV_FMV_IMP"));
+    const market =
+      land != null || bldg != null
+        ? (land ?? 0) + (bldg ?? 0)
+        : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    const o1 = readAttr(attrs, "N_NAME");
+    const o2 = readAttr(attrs, "N_NAME2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const house =
+      readAttr(attrs, "N_HOUSE_NR") ?? readAttr(attrs, "AA_HOUSE_N");
+    const street =
+      readAttr(attrs, "N_STREET") ??
+      [
+        readAttr(attrs, "AA_STREET"),
+        readAttr(attrs, "P_STREET_T"),
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" ");
+    const city = readAttr(attrs, "AA_CITY");
+    const situsParts = [
+      house != null && String(house).trim() ? String(house).trim() : null,
+      street != null && String(street).trim() ? String(street).trim() : null,
+      city != null && String(city).trim() ? String(city).trim() : null,
+    ].filter(Boolean);
+    const situs = situsParts.length
+      ? situsParts.join(" ").replace(/\s+/g, " ").trim()
+      : null;
+    const book = readAttr(attrs, "P_BOOK");
+    const page = readAttr(attrs, "P_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const year = num(readAttr(attrs, "P_YEAR"));
+    const acres = num(readAttr(attrs, "AV_ACRES"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "caswell-owner",
+        dateLabel:
+          year != null && year > 1950 ? `${Math.round(year)}-01-01` : null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Caswell N_NAME / P_BOOK",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Caswell",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1990 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1990 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} · FMV sum $${marketUsd?.toLocaleString() ?? "—"} (Caswell).`
+                : "Caswell AV_FMV_LAN + AV_FMV_IMP — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.caswellcountync.gov/",
+        imapLabel: parcelId
+          ? `Caswell Tax ${parcelId}`
+          : "Caswell County Tax",
+        method:
+          "AA_HOUSE_N/N_HOUSE_NR then point on webgis Caswell/9 — AV_FMV_LAN+AV_FMV_IMP (sale $ not on layer).",
+        disclaimer:
+          "Caswell FMV values are educational public records — not a listing price or insurance quote. Sale consideration is not published on this extract.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Caswell NC parcel request failed",
+    };
+  }
+}
+
+/** Rockingham County NC — webgis.net Parcels (TotalValue + SalesAmount). Point-first: no situs street. */
+const ROCKINGHAM_NC_PARCELS_URL =
+  "https://www.webgis.net/arcgis/rest/services/NC/Rockingham/MapServer/8/query";
+const ROCKINGHAM_NC_OUT_FIELDS =
+  "PIN,ParcelNumber,Name1,Name2,TaxpayAddress1,TaxpayCity,TaxpayZIP,LandValue,ImprovmentValue,TotalValue,SalesAmount,DateSold,DeedBook,DeedPage,DeedYear,DeedAcres,YearBuilt";
+
+async function lookupRockinghamNc(
+  lat: number,
+  lng: number,
+  _address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Rockingham County NC Parcels (webgis Rockingham/8)";
+  try {
+    const attrs = await queryArcGisPoint<Record<string, unknown>>(
+      ROCKINGHAM_NC_PARCELS_URL,
+      lat,
+      lng,
+    );
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Rockingham County NC parcel matched this point (layer has no situs street).",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "ParcelNumber");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TotalValue"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const bldg = num(readAttr(attrs, "ImprovmentValue"));
+    const marketUsd = market != null && market > 0 ? market : null;
+    const o1 = readAttr(attrs, "Name1");
+    const o2 = readAttr(attrs, "Name2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const mail = readAttr(attrs, "TaxpayAddress1");
+    const city = readAttr(attrs, "TaxpayCity");
+    const zip = readAttr(attrs, "TaxpayZIP");
+    const situsParts = [
+      mail != null && String(mail).trim() ? String(mail).trim() : null,
+      city != null && String(city).trim() ? String(city).trim() : null,
+      zip != null && String(zip).trim() ? String(zip).trim() : null,
+    ].filter(Boolean);
+    const situs = situsParts.length
+      ? situsParts.join(", ").replace(/\s+/g, " ").trim()
+      : null;
+    const sale = num(readAttr(attrs, "SalesAmount"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const dateSold = readAttr(attrs, "DateSold");
+    let saleDate: string | null = null;
+    if (dateSold != null) {
+      const s = String(dateSold).trim();
+      if (/^\d{8}$/.test(s) && s !== "00000000") {
+        saleDate = `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+      }
+    }
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const deedYear = num(readAttr(attrs, "DeedYear"));
+    const acres = num(readAttr(attrs, "DeedAcres"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "rockingham-sale",
+        dateLabel:
+          saleDate ||
+          (deedYear != null && deedYear > 1950
+            ? `${Math.round(deedYear)}-01-01`
+            : null),
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Rockingham SalesAmount / DateSold",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Rockingham",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} · TotalValue $${marketUsd?.toLocaleString() ?? "—"} (Rockingham).`
+                : "Rockingham TotalValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.rockinghamcountync.gov/",
+        imapLabel: parcelId
+          ? `Rockingham Tax ${parcelId}`
+          : "Rockingham County Tax",
+        method:
+          "Point-only on webgis Rockingham/8 — TotalValue + SalesAmount (no situs street; TaxpayAddress is mailing).",
+        disclaimer:
+          "Rockingham values are educational public records — not a listing price or insurance quote. Address shown may be mailing, not situs.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Rockingham NC parcel request failed",
+    };
+  }
+}
+
+/** Montgomery County NC — webgis.net Parcels (TotASVCur + SalesAmt). */
+const MONTGOMERY_NC_PARCELS_URL =
+  "https://www.webgis.net/arcgis/rest/services/NC/Montgomery/MapServer/1/query";
+const MONTGOMERY_NC_OUT_FIELDS =
+  "PIN,Name_1,Name_2,PhyAddress,HouseNum,StrName,StrType,LandASVCur,ImpMajASVC,ImpMisASVC,TotASVCur,SalesAmt,TransDate,DeedBook,DeedPage,DeedYear,Deed_Acre,City,Zip,YearBuilt,FinishedAr";
+
+async function queryMontgomeryNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const numN = Number(parts.num);
+  const where =
+    Number.isFinite(numN) && numN > 0
+      ? `HouseNum=${numN} AND UPPER(StrName) LIKE '%${stem}%'`
+      : `UPPER(PhyAddress) LIKE '%${stem}%'`;
+  const url = new URL(MONTGOMERY_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MONTGOMERY_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotASVCur DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMontgomeryNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Montgomery County NC Parcels (webgis Montgomery/1)";
+  try {
+    const attrs =
+      (await queryMontgomeryNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MONTGOMERY_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Montgomery County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TotASVCur"));
+    const land = num(readAttr(attrs, "LandASVCur"));
+    const bldgMaj = num(readAttr(attrs, "ImpMajASVC"));
+    const bldgMis = num(readAttr(attrs, "ImpMisASVC"));
+    const bldg =
+      bldgMaj != null || bldgMis != null
+        ? (bldgMaj ?? 0) + (bldgMis ?? 0)
+        : null;
+    const marketUsd = market != null && market > 0 ? market : null;
+    const o1 = readAttr(attrs, "Name_1");
+    const o2 = readAttr(attrs, "Name_2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const phy = readAttr(attrs, "PhyAddress");
+    const house = readAttr(attrs, "HouseNum");
+    const street = [readAttr(attrs, "StrName"), readAttr(attrs, "StrType")]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).trim())
+      .join(" ");
+    const situs =
+      phy != null && String(phy).trim()
+        ? String(phy).replace(/\s+/g, " ").trim()
+        : [house, street]
+            .filter((x) => x != null && String(x).trim())
+            .map((x) => String(x).trim())
+            .join(" ") || null;
+    const sale = num(readAttr(attrs, "SalesAmt"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const trans = readAttr(attrs, "TransDate");
+    let saleDate: string | null = null;
+    if (typeof trans === "number" && trans > 19500101 && trans < 21000101) {
+      const s = String(Math.round(trans));
+      if (s.length === 8) {
+        saleDate = `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+      }
+    } else if (trans != null) {
+      const s = String(trans).trim();
+      if (/^\d{8}$/.test(s)) {
+        saleDate = `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+      }
+    }
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const acres = num(readAttr(attrs, "Deed_Acre"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const sqft = num(readAttr(attrs, "FinishedAr"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "montgomery-nc-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Montgomery NC SalesAmt / TransDate",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Montgomery",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} · TotASVCur $${marketUsd?.toLocaleString() ?? "—"} (Montgomery NC).`
+                : "Montgomery TotASVCur — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.montgomerycountync.com/",
+        imapLabel: parcelId
+          ? `Montgomery Tax ${parcelId}`
+          : "Montgomery County Tax",
+        method:
+          "HouseNum/StrName then point on webgis Montgomery/1 — TotASVCur + SalesAmt.",
+        disclaimer:
+          "Montgomery NC assessed/sale values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Montgomery NC parcel request failed",
+    };
+  }
+}
+
+/** Stokes County NC (City of King) — webgis CityOfKing Parcels (TOTAL_PROPERTY_VALUE). City footprint only. */
+const STOKES_KING_NC_PARCELS_URL =
+  "https://www.webgis.net/arcgis/rest/services/NC/CityOfKing/MapServer/7/query";
+const STOKES_KING_NC_OUT_FIELDS =
+  "PIN,PHYSICAL_ADDRESS,PROPERTY_OWNER_1,PROPERTY_OWNER_2,TOTAL_LAND_VAL_ASSESSED,TOTAL_BLDG_VAL_ASSESSED,TOTAL_PROPERTY_VALUE,DEED_DATE,DEED_BOOK,DEED_PAGE,DEEDED_ACREAGE,PHYS_ADDR_CITY,PHYS_ADDR_ZIP,County,PARCEL_DESCRIPTION";
+
+async function queryStokesKingNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PHYSICAL_ADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(STOKES_KING_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", STOKES_KING_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_PROPERTY_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupStokesKingNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Stokes County NC Parcels — City of King (webgis CityOfKing/7)";
+  try {
+    const attrs =
+      (await queryStokesKingNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        STOKES_KING_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No City of King / Stokes parcel matched this address/point (countywide Stokes layer not published).",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TOTAL_PROPERTY_VALUE"));
+    const land = num(readAttr(attrs, "TOTAL_LAND_VAL_ASSESSED"));
+    const bldg = num(readAttr(attrs, "TOTAL_BLDG_VAL_ASSESSED"));
+    const marketUsd = market != null && market > 0 ? market : null;
+    const o1 = readAttr(attrs, "PROPERTY_OWNER_1");
+    const o2 = readAttr(attrs, "PROPERTY_OWNER_2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "PHYSICAL_ADDRESS");
+    const city = readAttr(attrs, "PHYS_ADDR_CITY");
+    const zip = readAttr(attrs, "PHYS_ADDR_ZIP");
+    const situs =
+      [
+        situsRaw != null && String(situsRaw).trim()
+          ? String(situsRaw).trim()
+          : null,
+        city != null && String(city).trim() ? String(city).trim() : null,
+        zip != null && String(zip).trim() ? String(zip).trim() : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const saleDateRaw = readAttr(attrs, "DEED_DATE");
+    let saleDate: string | null = null;
+    if (
+      typeof saleDateRaw === "number" &&
+      saleDateRaw > Date.UTC(1950, 0, 1)
+    ) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    }
+    const book = readAttr(attrs, "DEED_BOOK");
+    const page = readAttr(attrs, "DEED_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const acres = num(readAttr(attrs, "DEEDED_ACREAGE"));
+    const legalRaw = readAttr(attrs, "PARCEL_DESCRIPTION");
+    const legal =
+      pickLegalDescription(attrs) ||
+      (legalRaw != null && String(legalRaw).trim()
+        ? String(legalRaw).trim()
+        : null);
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleDate) {
+      ownershipHistory.push({
+        id: "stokes-king-owner",
+        dateLabel: saleDate,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Stokes/King PROPERTY_OWNER / DEED_DATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Stokes",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · TOTAL_PROPERTY_VALUE $${marketUsd?.toLocaleString() ?? "—"} (King/Stokes).`
+                : "King/Stokes TOTAL_PROPERTY_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.ci.king.nc.us/",
+        imapLabel: parcelId
+          ? `King/Stokes Tax ${parcelId}`
+          : "City of King / Stokes Tax",
+        method:
+          "PHYSICAL_ADDRESS then point on webgis CityOfKing/7 — TOTAL_PROPERTY_VALUE (King footprint only; sale $ not published).",
+        disclaimer:
+          "City of King / Stokes assessed values are educational public records — not a listing price or insurance quote. Coverage is the King city GIS extract, not countywide Stokes.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Stokes/King NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -56275,6 +57013,81 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.05));
   if (alexanderNcHint) {
     return lookupAlexanderNc(input.lat, input.lng, input.address);
+  }
+
+  const caswellNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CASWELL") ||
+      addr.includes("YANCEYVILLE") ||
+      addr.includes("MILTON") ||
+      (addr.includes("PROVIDENCE") && /\b273\d{2}\b/.test(addr)) ||
+      /\b2737[9]\b/.test(addr) ||
+      /\b2730[5]\b/.test(addr) ||
+      /\b2731[4]\b/.test(addr) ||
+      /\b2731[5]\b/.test(addr) ||
+      (input.lng >= -79.55 &&
+        input.lng <= -79.05 &&
+        input.lat >= 36.25 &&
+        input.lat <= 36.55));
+  if (caswellNcHint) {
+    return lookupCaswellNc(input.lat, input.lng, input.address);
+  }
+
+  const rockinghamNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ROCKINGHAM") ||
+      addr.includes("REIDSVILLE") ||
+      addr.includes("EDEN") ||
+      addr.includes("MAYODAN") ||
+      addr.includes("STONEVILLE") ||
+      (addr.includes("MADISON") && /\b2702[5]\b/.test(addr)) ||
+      /\b2732[0]\b/.test(addr) ||
+      /\b2728[8-9]\b/.test(addr) ||
+      /\b2702[5]\b/.test(addr) ||
+      /\b2732[6]\b/.test(addr) ||
+      /\b2735[7]\b/.test(addr) ||
+      (input.lng >= -80.1 &&
+        input.lng <= -79.45 &&
+        input.lat >= 36.25 &&
+        input.lat <= 36.55));
+  if (rockinghamNcHint) {
+    return lookupRockinghamNc(input.lat, input.lng, input.address);
+  }
+
+  const montgomeryNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("MONTGOMERY") ||
+      addr.includes("TROY") ||
+      addr.includes("BISCOE") ||
+      addr.includes("CANDOR") ||
+      addr.includes("MOUNT GILEAD") ||
+      addr.includes("MT GILEAD") ||
+      addr.includes("STAR") ||
+      /\b2737[1]\b/.test(addr) ||
+      /\b2720[9]\b/.test(addr) ||
+      /\b2722[9]\b/.test(addr) ||
+      /\b2730[6]\b/.test(addr) ||
+      /\b2735[6]\b/.test(addr) ||
+      (input.lng >= -80.15 &&
+        input.lng <= -79.65 &&
+        input.lat >= 35.15 &&
+        input.lat <= 35.55));
+  if (montgomeryNcHint) {
+    return lookupMontgomeryNc(input.lat, input.lng, input.address);
+  }
+
+  const stokesKingNcHint =
+    input.regionCode === "NC" &&
+    ((county.includes("STOKES") &&
+      (addr.includes("KING") || /\b2702[1]\b/.test(addr))) ||
+      (addr.includes("KING") && /\b2702[1]\b/.test(addr)) ||
+      /\b2702[1]\b/.test(addr) ||
+      (input.lng >= -80.45 &&
+        input.lng <= -80.25 &&
+        input.lat >= 36.25 &&
+        input.lat <= 36.35));
+  if (stokesKingNcHint) {
+    return lookupStokesKingNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

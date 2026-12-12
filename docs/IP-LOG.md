@@ -4025,3 +4025,28 @@ PHYSICAL_ADDRESS then point; MARKET_VALUE/ASSESED_VALUE + LAND/STRUCTURE; OWNER_
 
 ### Still blocked
 Mitchell/Yancey/Caswell/Warren/Franklin/Surry hosts unresolved; Knox KGIS 403; Spartanburg 403.
+
+## 2026-12-11 — Caswell + Rockingham + Montgomery NC + Stokes/King webgis
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCaswellNc` webgis Caswell/9 AV_FMV_LAN+AV_FMV_IMP |
+| `src/lib/data/parcel-tax.ts` | `lookupRockinghamNc` webgis Rockingham/8 TotalValue (point-only) |
+| `src/lib/data/parcel-tax.ts` | `lookupMontgomeryNc` webgis Montgomery/1 TotASVCur + SalesAmt |
+| `src/lib/data/parcel-tax.ts` | `lookupStokesKingNc` webgis CityOfKing/7 TOTAL_PROPERTY_VALUE (King footprint) |
+
+### Data-sourcing methods
+- **Caswell:** AA_HOUSE_N/N_HOUSE_NR + street then point; FMV = AV_FMV_LAN + AV_FMV_IMP; N_NAME; deed P_BOOK/P_PAGE (sale $ not on layer).
+- **Rockingham:** Point-only (no situs street); TotalValue + LandValue/ImprovmentValue; SalesAmount/DateSold; TaxpayAddress is mailing-only.
+- **Montgomery NC:** HouseNum+StrName then point; TotASVCur + LandASVCur/Imp*; SalesAmt/TransDate.
+- **Stokes/King:** PHYSICAL_ADDRESS then point on CityOfKing extract only (~4.3k parcels); TOTAL_PROPERTY_VALUE (sale $ not published). Countywide Stokes still unresolved.
+
+### Samples
+- Caswell `1036 RIVER BEND RD` → FMV 115460 (land 32122 + imp 83338).
+- Rockingham Reidsville point → TotalValue 81054.
+- Montgomery `331 EMERALD SHORES RD` → TotASVCur 537007 / SalesAmt 145000.
+- King `120 FIVE OAKS DR` → TOTAL_PROPERTY_VALUE 210000.
+
+### Still blocked
+Warren/Franklin/Surry countywide hosts unresolved; Stokes outside King; Knox/Spartanburg 403; Lexington SC no public REST.
