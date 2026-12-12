@@ -3373,3 +3373,16 @@ No formula change.
 ### Data-sourcing methods
 - Pasco: `EHWATER/Parcels/MapServer/50` (CO_NO=61) — OWN_NAME + SALE_PRC when assemblage returns empty/ownerless.
 - Brevard Health/4, Flagler Health/16, Leon Health/35, Nassau Health/44 — SALE_PRC1/2 deepen beside county PA layers.
+
+## 2026-12-11 — gis14 CAMA deepen for thin North/Central FL counties
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupFlGis14CamaCounty` + `parseFlCamaSale` (handles Lafayette `price`=date / `adj_price`=amount swap); preferEnvelope option on FDOR/Health cadastral; rewire Lafayette/Bradford/Madison/Hamilton/Columbia/Gulf/Walton/Washington from stale Health extracts onto live `gis14.cama.io` County_Basemap layers; Suwannee/Taylor Health preferEnvelope + CO_NO guard |
+| `scripts/smoke-fl-cama-deepen.mjs` | Owner/sale smoke for CAMA + Flagler + Suwannee/Taylor |
+
+### Data-sourcing methods
+- Lafayette/Bradford/Madison/Hamilton/Columbia/Gulf/Walton/Washington: `https://gis14.cama.io/arcgis/rest/services/{County}/{County}County_Basemap/MapServer/0` — `owner_addr`/`site_addr`/`situs_addr` LIKE (street stem strips cardinals) then 4326 envelope; `tax_val`/`tax`/`price`/`adj_price`/`dos`; Health extract fallback for legal + SALE when CAMA thin.
+- Lafayette Health EHWATER/32 is ~2011 with blank/house#-only `PHY_ADDR1` — not used as primary.
+- Suwannee/Taylor: still Health EHWATER/60–61 with `preferEnvelope` (no gis14 folder); statewide FDOR/FL_Parcels deepen often times out from this host.

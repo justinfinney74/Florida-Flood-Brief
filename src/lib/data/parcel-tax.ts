@@ -12627,6 +12627,9 @@ function lookupFlHealthCounty(input: {
   imapUrl: string;
   imapLabel: string;
   coNo?: number | null;
+  /** Prefer envelope/point when PHY_ADDR1 is blank or house#-only (rural Health extracts). */
+  preferEnvelope?: boolean;
+  preferPoint?: boolean;
 }): Promise<SourceResult<ParcelTaxRecord>> {
   return lookupFdorCadastralCounty({
     lat: input.lat,
@@ -12636,7 +12639,8 @@ function lookupFlHealthCounty(input: {
     queryUrl: flHealthParcelsUrl(input.layerId),
     coNo: input.coNo ?? null,
     countyName: null,
-    preferPoint: false,
+    preferPoint: input.preferPoint ?? false,
+    preferEnvelope: input.preferEnvelope ?? false,
     addressTimeoutMs: 18_000,
     source: `${input.county} County parcels (Florida Health EHWATER MapServer/${input.layerId})`,
     imapUrl: input.imapUrl,
@@ -12906,6 +12910,7 @@ async function lookupFdorCadastralCounty(input: {
   imapLabel: string;
   countyName?: string | null;
   preferPoint?: boolean;
+  preferEnvelope?: boolean;
   addressTimeoutMs?: number;
 }): Promise<SourceResult<ParcelTaxRecord>> {
   try {
@@ -12933,7 +12938,10 @@ async function lookupFdorCadastralCounty(input: {
       ).catch(() => null);
     const usesFlParcels = input.queryUrl.includes("/FL_Parcels/");
     let attrs: Record<string, unknown> | null = null;
-    if (input.preferPoint && !usesFlParcels) {
+    if (input.preferEnvelope && !usesFlParcels) {
+      // Rural Health extracts often blank PHY_ADDR1 on sold parcels — spatial first.
+      attrs = (await byEnvelope()) || (await byPoint()) || (await byAddress());
+    } else if (input.preferPoint && !usesFlParcels) {
       attrs = (await byPoint()) || (await byAddress()) || (await byEnvelope());
     } else {
       // Address → envelope → point (skip point-first for FL_Parcels).
@@ -17050,12 +17058,13 @@ async function lookupWaltonFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlGis14CamaCounty({
     lat,
     lng,
     address,
     county: "Walton",
-    layerId: 65,
+    folderPath: "Walton/WaltonCounty_Basemap",
+    healthLayerId: 65,
     imapUrl: "https://www.waltonpa.com/",
     imapLabel: "Walton County Property Appraiser",
   });
@@ -17169,12 +17178,13 @@ async function lookupColumbiaFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlGis14CamaCounty({
     lat,
     lng,
     address,
     county: "Columbia",
-    layerId: 11,
+    folderPath: "Columbia/ColumbiaCounty_Basemap",
+    healthLayerId: 11,
     imapUrl: "https://www.columbiapa.com/",
     imapLabel: "Columbia County Property Appraiser",
   });
@@ -17453,17 +17463,360 @@ async function lookupBakerFl(
 }
 
 
+/**
+ * Shared gis14.cama.io County_Basemap adapter (Baker-class PA hosts).
+ * Some counties swap price/dos: Lafayette stores ISO date in `price` and
+ * amount in `adj_price`; Baker/Hamilton store amount in `price` and date in `dos`.
+ */
+/** outFields=* — County_Basemap schemas diverge (PIN vs PIN_DSP; site_addr optional). */
+const FL_CAMA_OUT_FIELDS = "*";
+
+function flCamaQueryUrl(folderPath: string): string {
+  return `https://gis14.cama.io/arcgis/rest/services/${folderPath}/MapServer/0/query`;
+}
+
+function parseFlCamaSale(attrs: Record<string, unknown>): {
+  dateLabel: string | null;
+  amountUsd: number | null;
+} {
+  const priceRaw = readAttr(attrs, "price");
+  const dosRaw = readAttr(attrs, "dos");
+  const adj = num(readAttr(attrs, "adj_price"));
+  let amountUsd: number | null = adj != null && adj > 0 ? adj : null;
+  let dateLabel: string | null = null;
+  if (priceRaw != null) {
+    const p = String(priceRaw).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(p)) {
+      dateLabel = p.slice(0, 10);
+    } else {
+      const priceNum = num(priceRaw);
+      if (priceNum != null && priceNum > 0) amountUsd = amountUsd ?? priceNum;
+    }
+  }
+  if (!dateLabel && dosRaw != null) {
+    const d = String(dosRaw).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(d)) dateLabel = d.slice(0, 10);
+  }
+  return { dateLabel, amountUsd };
+}
+
+function flCamaStreetStem(address: string): { num: string; stem: string } | null {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(/\s+/).filter(Boolean);
+  const stem = (
+    tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? ""
+  ).replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  return { num: parts.num, stem };
+}
+
+async function queryFlGis14CamaWhere(
+  folderPath: string,
+  where: string,
+): Promise<Record<string, unknown> | null> {
+  const url = new URL(flCamaQueryUrl(folderPath));
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", FL_CAMA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    // Prefer highest tax_val without orderByFields (not on every host).
+    const ranked = [...feats].sort((a, b) => {
+      const ta = num(readAttr(a.attributes ?? {}, "tax_val")) ?? 0;
+      const tb = num(readAttr(b.attributes ?? {}, "tax_val")) ?? 0;
+      return tb - ta;
+    });
+    return ranked[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryFlGis14CamaByAddress(
+  folderPath: string,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parsed = flCamaStreetStem(address);
+  if (!parsed) return null;
+  // Try one address field at a time — missing columns 400 the whole OR clause.
+  for (const field of ["owner_addr", "site_addr", "situs_addr"] as const) {
+    const hit = await queryFlGis14CamaWhere(
+      folderPath,
+      `${field} LIKE '${parsed.num} %${parsed.stem}%'`,
+    );
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function queryFlGis14CamaEnvelope(
+  folderPath: string,
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  const pad = 0.0012;
+  const url = new URL(flCamaQueryUrl(folderPath));
+  url.searchParams.set(
+    "geometry",
+    JSON.stringify({
+      xmin: lng - pad,
+      ymin: lat - pad,
+      xmax: lng + pad,
+      ymax: lat + pad,
+      spatialReference: { wkid: 4326 },
+    }),
+  );
+  url.searchParams.set("geometryType", "esriGeometryEnvelope");
+  url.searchParams.set("inSR", "4326");
+  url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+  url.searchParams.set("outFields", FL_CAMA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const ranked = [...feats].sort((a, b) => {
+      const ta = num(readAttr(a.attributes ?? {}, "tax_val")) ?? 0;
+      const tb = num(readAttr(b.attributes ?? {}, "tax_val")) ?? 0;
+      return tb - ta;
+    });
+    return ranked[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupFlGis14CamaCounty(input: {
+  lat: number;
+  lng: number;
+  address: string;
+  county: string;
+  folderPath: string;
+  imapUrl: string;
+  imapLabel: string;
+  healthLayerId?: number;
+  healthCoNo?: number | null;
+}): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = `${input.county} County CAMA parcels (gis14.cama.io ${input.folderPath.split("/")[1] ?? input.folderPath})`;
+  try {
+    const attrs =
+      (await queryFlGis14CamaByAddress(input.folderPath, input.address)) ||
+      (await queryFlGis14CamaEnvelope(input.folderPath, input.lat, input.lng));
+    if (!attrs) {
+      if (input.healthLayerId != null) {
+        return lookupFlHealthCounty({
+          lat: input.lat,
+          lng: input.lng,
+          address: input.address,
+          county: input.county,
+          layerId: input.healthLayerId,
+          coNo: input.healthCoNo ?? null,
+          preferEnvelope: true,
+          imapUrl: input.imapUrl,
+          imapLabel: input.imapLabel,
+        });
+      }
+      return {
+        status: "unavailable",
+        source,
+        note: `No ${input.county} CAMA parcel matched this address/point.`,
+      };
+    }
+    const pin =
+      readAttr(attrs, "PIN") ??
+      readAttr(attrs, "PIN_DSP") ??
+      readAttr(attrs, "dsp_strap") ??
+      readAttr(attrs, "strap");
+    const parcelId = pin != null ? String(pin).trim() : null;
+    const owner = pickOwnerName(attrs);
+    const taxVal = num(readAttr(attrs, "tax_val"));
+    const taxAmt = num(readAttr(attrs, "tax"));
+    const sale = parseFlCamaSale(attrs);
+    const use = readAttr(attrs, "use_dscr");
+    const living = num(readAttr(attrs, "bld_heat_area"));
+    const situs =
+      readAttr(attrs, "site_addr") ??
+      readAttr(attrs, "situs_addr") ??
+      readAttr(attrs, "owner_addr");
+    const sales: ParcelTransferRow[] =
+      (sale.amountUsd != null && sale.amountUsd > 0) || sale.dateLabel
+        ? [
+            {
+              id: `${input.county.toLowerCase()}-cama-sale`,
+              dateLabel: sale.dateLabel,
+              amountUsd:
+                sale.amountUsd != null && sale.amountUsd > 0
+                  ? sale.amountUsd
+                  : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: `${input.county} CAMA price/adj_price/dos`,
+            },
+          ]
+        : [];
+    let flSales: ParcelTransferRow[] = [];
+    let flLegal: string | null = null;
+    try {
+      const flSalesAttrs = await queryFlParcelsSalesByCounty(
+        input.county,
+        input.address,
+        input.lat,
+        input.lng,
+      );
+      if (flSalesAttrs) {
+        flSales = fdorSaleSlots(
+          flSalesAttrs,
+          `${input.county} FL_Parcels SALE_PRC1/2 / OR_BOOK`,
+        );
+        flLegal = pickLegalDescription(flSalesAttrs);
+      }
+    } catch {
+      /* keep CAMA */
+    }
+    if (!flLegal && input.healthLayerId != null) {
+      try {
+        const healthAttrs = await queryFdorCadastralEnvelope(
+          flHealthParcelsUrl(input.healthLayerId),
+          input.lat,
+          input.lng,
+          input.address,
+          { timeoutMs: 14_000 },
+        );
+        if (healthAttrs) {
+          flLegal = pickLegalDescription(healthAttrs);
+          if (sales.every((s) => !(s.amountUsd != null && s.amountUsd > 0))) {
+            flSales.push(
+              ...fdorSaleSlots(
+                healthAttrs,
+                `${input.county} Health EHWATER SALE_PRC/OR_BOOK`,
+              ),
+            );
+          }
+        }
+      } catch {
+        /* keep CAMA */
+      }
+    }
+    const priorKey = (t: ParcelTransferRow) =>
+      `${t.dateLabel ?? ""}|${t.amountUsd ?? ""}|${t.deedRef ?? ""}`;
+    const prior: ParcelTransferRow[] = [];
+    const seenPrior = new Set<string>();
+    for (const row of [...sales, ...flSales]) {
+      const k = priorKey(row);
+      if (seenPrior.has(k)) continue;
+      seenPrior.add(k);
+      prior.push(row);
+    }
+    const last = prior[0] ?? null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: input.county,
+        regionCode: "FL",
+        parcelId,
+        situsAddress:
+          situs != null ? String(situs).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: taxVal != null && taxVal > 0 ? taxVal : null,
+        taxableUsd: taxVal != null && taxVal > 0 ? taxVal : null,
+        marketOrJustUsd: taxVal != null && taxVal > 0 ? taxVal : null,
+        taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: taxVal != null && taxVal > 0 ? taxVal : null,
+            taxableUsd: taxVal != null && taxVal > 0 ? taxVal : null,
+            marketOrJustUsd: taxVal != null && taxVal > 0 ? taxVal : null,
+            taxAmountUsd: taxAmt != null && taxAmt > 0 ? taxAmt : null,
+            note: `${input.county} CAMA tax_val / tax — educational public roll, not a listing price.`,
+          },
+        ],
+        acres: null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: living != null && living > 0 ? living : null,
+        lastSalePriceUsd: last?.amountUsd ?? null,
+        lastSaleDate: last?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: input.imapUrl,
+        imapLabel: parcelId
+          ? `${input.imapLabel} (${parcelId})`
+          : input.imapLabel,
+        method:
+          "owner_addr/site_addr/situs_addr then envelope on gis14 County_Basemap; parse price↔dos swap; Health/FL_Parcels deepen legal+sale when thin.",
+        disclaimer: `${input.county} CAMA values and recorded sales are educational public records — not a tax bill or listing price. Confirm on the county PA.`,
+        ownerName: owner,
+        legalDescription: flLegal,
+        ownershipHistory: prior.length
+          ? prior
+          : owner
+            ? [
+                {
+                  id: `${input.county.toLowerCase()}-owner`,
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: `${input.county} CAMA owner_name`,
+                },
+              ]
+            : [],
+        priorSaleHistory: prior,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : `${input.county} parcel request failed`,
+    };
+  }
+}
+
 async function lookupBradfordFl(
   lat: number,
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlGis14CamaCounty({
     lat,
     lng,
     address,
     county: "Bradford",
-    layerId: 3,
+    folderPath: "Bradford/BradfordCounty_Basemap",
+    healthLayerId: 3,
     imapUrl: "https://www.bradfordappraiser.com/",
     imapLabel: "Bradford County Property Appraiser",
   });
@@ -17594,12 +17947,13 @@ async function lookupGulfFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlGis14CamaCounty({
     lat,
     lng,
     address,
     county: "Gulf",
-    layerId: 21,
+    folderPath: "Gulf/GulfCounty_Basemap",
+    healthLayerId: 21,
     imapUrl: "https://www.gulfpa.com/",
     imapLabel: "Gulf County Property Appraiser",
   });
@@ -17611,12 +17965,13 @@ async function lookupHamiltonFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlGis14CamaCounty({
     lat,
     lng,
     address,
     county: "Hamilton",
-    layerId: 22,
+    folderPath: "Hamilton/HamiltonCounty_Basemap",
+    healthLayerId: 22,
     imapUrl: "https://www.hamiltonpa.com/",
     imapLabel: "Hamilton County Property Appraiser",
   });
@@ -17696,12 +18051,15 @@ async function lookupLafayetteFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  // Health extract is ~2011 with blank PHY_ADDR1; live CAMA has price/adj_price/dos.
+  return lookupFlGis14CamaCounty({
     lat,
     lng,
     address,
     county: "Lafayette",
-    layerId: 32,
+    folderPath: "Lafayette/LafayetteCounty_Basemap",
+    healthLayerId: 32,
+    healthCoNo: 44,
     imapUrl: "https://www.lafayettepa.com/",
     imapLabel: "Lafayette County Property Appraiser",
   });
@@ -17730,12 +18088,13 @@ async function lookupMadisonFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlGis14CamaCounty({
     lat,
     lng,
     address,
     county: "Madison",
-    layerId: 38,
+    folderPath: "Madison/MadisonCounty_Basemap",
+    healthLayerId: 38,
     imapUrl: "https://www.madisonpa.com/",
     imapLabel: "Madison County Property Appraiser",
   });
@@ -18013,6 +18372,8 @@ async function lookupSuwanneeFl(
     address,
     county: "Suwannee",
     layerId: 60,
+    coNo: 71,
+    preferEnvelope: true,
     imapUrl: "https://www.suwanneepa.com/",
     imapLabel: "Suwannee County Property Appraiser",
   });
@@ -18030,6 +18391,8 @@ async function lookupTaylorFl(
     address,
     county: "Taylor",
     layerId: 61,
+    coNo: 72,
+    preferEnvelope: true,
     imapUrl: "https://www.taylorpa.com/",
     imapLabel: "Taylor County Property Appraiser",
   });
@@ -18075,12 +18438,13 @@ async function lookupWashingtonFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlGis14CamaCounty({
     lat,
     lng,
     address,
     county: "Washington",
-    layerId: 66,
+    folderPath: "Washington/WashingtonCounty_Basemap",
+    healthLayerId: 66,
     imapUrl: "https://www.washingtonpa.com/",
     imapLabel: "Washington County Property Appraiser",
   });
