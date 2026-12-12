@@ -14735,6 +14735,244 @@ async function lookupHarnettNc(
   }
 }
 
+/**
+ * Wilkes County NC — LandRecords Parcels (COSTTOTVA + SALEPRICE + OWNER1).
+ */
+const WILKES_NC_PARCELS_URL =
+  "https://gis.wilkescounty.net/arcgis/rest/services/LandRecords/Parcels/MapServer/0/query";
+const WILKES_NC_OUT_FIELDS =
+  "PIN,PARCEL_ID,PROPLOCAT,OWNER1,CITY,ZIP,COSTTOTVA,COSTLANDVA,COSTBLDGVA,TOTOBYVALU,SALEPRICE,SALEDATE,YEARBUILT,ACRES,TOTALACRES,TRUETLA,SQFT,BK,PG,CLASS,STATECLASS";
+
+async function queryWilkesNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WILKES_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PROPLOCAT) LIKE '${parts.num} %${stem}%' AND COSTTOTVA>0`,
+  );
+  url.searchParams.set("outFields", WILKES_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "COSTTOTVA DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.PROPLOCAT ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        return { f, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWilkesNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Wilkes County NC LandRecords Parcels (COSTTOTVA + SALEPRICE)";
+  try {
+    const attrs =
+      (await queryWilkesNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WILKES_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WILKES_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "COSTTOTVA DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WILKES_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "COSTTOTVA")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wilkes County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "PARCEL_ID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PROPLOCAT");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIP");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "NC",
+      zip != null ? String(zip).trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "COSTTOTVA"));
+    const land = num(readAttr(attrs, "COSTLANDVA"));
+    const bldg = num(readAttr(attrs, "COSTBLDGVA"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "SALEPRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SALEDATE"));
+    const yearBuilt = num(readAttr(attrs, "YEARBUILT"));
+    const acres =
+      num(readAttr(attrs, "ACRES")) ?? num(readAttr(attrs, "TOTALACRES"));
+    const sqft =
+      num(readAttr(attrs, "TRUETLA")) ??
+      (() => {
+        const s = num(readAttr(attrs, "SQFT"));
+        // SQFT on this layer is often lot sqft; prefer TRUETLA living area.
+        return s != null && s > 0 && s < 20000 ? s : null;
+      })();
+    const landUseRaw =
+      readAttr(attrs, "CLASS") ?? readAttr(attrs, "STATECLASS");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const ownerRaw = readAttr(attrs, "OWNER1");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const deedBook = readAttr(attrs, "BK");
+    const deedPage = readAttr(attrs, "PG");
+    const deedRef =
+      deedBook != null &&
+      String(deedBook).trim() &&
+      deedPage != null &&
+      String(deedPage).trim()
+        ? `Book ${String(deedBook).trim()} / Page ${String(deedPage).trim()}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "wilkes-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Wilkes SALEPRICE / OWNER1",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Wilkes",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Wilkes COSTTOTVA${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · bldg $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Wilkes parcel matched; total value unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook:
+          deedBook != null && String(deedBook).trim()
+            ? String(deedBook).trim()
+            : null,
+        deedPage:
+          deedPage != null && String(deedPage).trim()
+            ? String(deedPage).trim()
+            : null,
+        imapUrl: "https://www.wilkescounty.net/tax/",
+        imapLabel: idStr
+          ? `Wilkes County parcel ${idStr}`
+          : "Wilkes County Tax",
+        method:
+          "PROPLOCAT then envelope/point on LandRecords/Parcels MapServer/0; COSTTOTVA + COSTLANDVA/COSTBLDGVA + SALEPRICE + OWNER1. Tax bill $ not on this extract.",
+        disclaimer:
+          "Wilkes County cost/total values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Wilkes County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Wilkes County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -46745,6 +46983,28 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("RALEIGH")));
   if (harnettNcHint) {
     return lookupHarnettNc(input.lat, input.lng, input.address);
+  }
+
+  // Wilkes (Wilkesboro / North Wilkesboro) — NW foothills.
+  const wilkesNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("WILKES") ||
+      addr.includes("WILKESBORO") ||
+      addr.includes("NORTH WILKESBORO") ||
+      addr.includes("RONDA") ||
+      addr.includes("PURLEAR") ||
+      addr.includes("BOOMER") ||
+      addr.includes("MORAVIAN FALLS") ||
+      /\b2869[7]\b/.test(addr) ||
+      /\b2865[9]\b/.test(addr) ||
+      /\b2866[5]\b/.test(addr) ||
+      /\b2860[6]\b/.test(addr) ||
+      (input.lng >= -81.45 &&
+        input.lng <= -80.85 &&
+        input.lat >= 36.0 &&
+        input.lat <= 36.4));
+  if (wilkesNcHint) {
+    return lookupWilkesNc(input.lat, input.lng, input.address);
   }
 
   // Rowan (Salisbury / Spencer / China Grove) — before Mecklenburg catch-all.

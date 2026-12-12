@@ -3921,3 +3921,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Wilkes County NC LandRecords Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWilkesNc` COSTTOTVA + SALEPRICE + OWNER1; Wilkesboro foothills routing |
+
+### Data-sourcing methods
+- Wilkes `gis.wilkescounty.net` LandRecords/Parcels MapServer/0 — PROPLOCAT then envelope/point; COSTTOTVA + COSTLANDVA/COSTBLDGVA + SALEPRICE + SALEDATE + OWNER1 + TRUETLA. Tax bill $ not on extract.
+- Smoke: 123 Hilltop Dr, Wilkesboro → PIN 3827-49-7301, COSTTOTVA $218,150, sale $248,000 / 2025-09-30, owner RAZO, 1,508 sqft. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
