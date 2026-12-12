@@ -4062,3 +4062,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXIV: Clayton / Clinton / Butler IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupClaytonIa` AssessedTotalValue + SiteAddress; `lookupClintonIa` NetAssessed_Value + Sale_Price; `lookupButlerIa` ASV envelope (no situs) |
+
+### Data-sourcing methods
+- Clayton County IA (Strawberry Point / North Buena Vista) — Schneider ClaytonCountyIA_WFS SiteAddress then envelope; AssessedTotalValue + land/dwelling/building + Deedhold.
+- Clinton County IA (Wheatland / Lost Nation / Delmar) — Schneider ClintonCountyIA_WFS Situs_Addr then envelope; NetAssessed_Value + Sale_Price/SALEDATE + Deed_Holder + deed book/page.
+- Butler County IA (Allison / Parkersburg) — Schneider ButlerCountyIA_WFS envelope/point only (no public situs); ASV / AssdLandVal+AssdImpVal+AssdDwellVal + OwnerName + optional SalePrice.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Disclose Butler IA situs unavailable on public GIS extract.

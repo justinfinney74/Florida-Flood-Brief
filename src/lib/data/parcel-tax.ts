@@ -28446,6 +28446,533 @@ async function lookupDelawareIa(
   }
 }
 
+/** Clayton County IA Schneider WFS — AssessedTotalValue + SiteAddress (Strawberry Point). */
+const CLAYTON_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/ClaytonCountyIA_WFS/MapServer/0/query";
+const CLAYTON_IA_OUT_FIELDS =
+  "PIN,ParcelNumber,SiteAddress,SiteCity,Deedhold,AssessedTotalValue,AssessedLandValue,AssessedDwellingValue,AssessedBuildingValue,NetAcres";
+
+async function queryClaytonIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(CLAYTON_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SiteAddress) LIKE '${parts.num} %${stem}%' AND AssessedTotalValue>0`,
+  );
+  url.searchParams.set("outFields", CLAYTON_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "AssessedTotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupClaytonIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Clayton County IA Schneider WFS (AssessedTotalValue)";
+  try {
+    const attrs =
+      (await queryClaytonIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CLAYTON_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CLAYTON_IA_OUT_FIELDS,
+          where: "AssessedTotalValue>0",
+          resultRecordCount: 5,
+          orderByFields: "AssessedTotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CLAYTON_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Clayton County IA parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "ParcelNumber");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SiteAddress");
+    const city = readAttr(attrs, "SiteCity");
+    const situs =
+      site != null && String(site).trim()
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            city != null && String(city).trim()
+              ? String(city).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const total = num(readAttr(attrs, "AssessedTotalValue"));
+    const marketUsd = total != null && total > 0 ? Math.round(total) : null;
+    const land = num(readAttr(attrs, "AssessedLandValue"));
+    const dwell = num(readAttr(attrs, "AssessedDwellingValue"));
+    const bldg = num(readAttr(attrs, "AssessedBuildingValue"));
+    const acres = num(readAttr(attrs, "NetAcres"));
+    const ownerRaw = readAttr(attrs, "Deedhold");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "clayton-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Clayton IA Deedhold",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Clayton",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Clayton Assessed*).`
+                : "Clayton County IA AssessedTotalValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Clayton IA parcel ${idStr}`
+          : "Clayton County Assessor",
+        method:
+          "SiteAddress then envelope on ClaytonCountyIA_WFS MapServer/0 (AssessedTotalValue + Deedhold).",
+        disclaimer:
+          "Clayton County IA assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Clayton County Assessor.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Clayton County IA parcel request failed",
+    };
+  }
+}
+
+/** Clinton County IA Schneider WFS — NetAssessed_Value + Sale_Price (Wheatland / Lost Nation). */
+const CLINTON_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/ClintonCountyIA_WFS/MapServer/0/query";
+const CLINTON_IA_OUT_FIELDS =
+  "Parcel_ID,Situs_Addr,Deed_Holder,NetAssessed_Value,GrossAssessed_Value,Land_Value,Dwelling_Value,Improvement_Value,Sale_Price,SALEDATE,Deed_Book,Deed_Page,Net_Ac";
+
+async function queryClintonIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(CLINTON_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Situs_Addr) LIKE '${parts.num} %${stem}%' AND NetAssessed_Value>0`,
+  );
+  url.searchParams.set("outFields", CLINTON_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "NetAssessed_Value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupClintonIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Clinton County IA Schneider WFS (NetAssessed_Value)";
+  try {
+    const attrs =
+      (await queryClintonIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CLINTON_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CLINTON_IA_OUT_FIELDS,
+          where: "NetAssessed_Value>0",
+          resultRecordCount: 5,
+          orderByFields: "NetAssessed_Value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CLINTON_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Clinton County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "Parcel_ID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "Situs_Addr");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const net = num(readAttr(attrs, "NetAssessed_Value"));
+    const gross = num(readAttr(attrs, "GrossAssessed_Value"));
+    const marketUsd =
+      net != null && net > 0
+        ? Math.round(net)
+        : gross != null && gross > 0
+          ? Math.round(gross)
+          : null;
+    const land = num(readAttr(attrs, "Land_Value"));
+    const dwell = num(readAttr(attrs, "Dwelling_Value"));
+    const imp = num(readAttr(attrs, "Improvement_Value"));
+    const acres = num(readAttr(attrs, "Net_Ac"));
+    const sale = num(readAttr(attrs, "Sale_Price"));
+    const saleDateRaw = readAttr(attrs, "SALEDATE");
+    const saleDate =
+      saleDateRaw == null
+        ? null
+        : typeof saleDateRaw === "number"
+          ? new Date(saleDateRaw).toISOString().slice(0, 10)
+          : String(saleDateRaw).trim() || null;
+    const book = readAttr(attrs, "Deed_Book");
+    const page = readAttr(attrs, "Deed_Page");
+    const ownerRaw = readAttr(attrs, "Deed_Holder");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const transfers: ParcelTransferRow[] = [];
+    if (sale != null && sale > 0) {
+      transfers.push({
+        id: "clinton-ia-sale",
+        dateLabel: saleDate,
+        amountUsd: Math.round(sale),
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          book != null || page != null
+            ? `Book ${book ?? "—"} Page ${page ?? "—"}`
+            : null,
+        source: "Clinton IA Sale_Price",
+      });
+    } else if (owner != null) {
+      transfers.push({
+        id: "clinton-ia-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Clinton IA Deed_Holder",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Clinton",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null || imp != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · improvement $${imp?.toLocaleString() ?? "—"} (Clinton NetAssessed).`
+                : "Clinton County IA NetAssessed_Value — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale != null && sale > 0 ? Math.round(sale) : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Clinton IA parcel ${idStr}`
+          : "Clinton County Assessor",
+        method:
+          "Situs_Addr then envelope on ClintonCountyIA_WFS MapServer/0 (NetAssessed_Value + Sale_Price + Deed_Holder).",
+        disclaimer:
+          "Clinton County IA assessed values and sale prices are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Clinton County Assessor.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: transfers,
+        priorSaleHistory: transfers.filter((t) => t.amountUsd != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Clinton County IA parcel request failed",
+    };
+  }
+}
+
+/** Butler County IA Schneider WFS — ASV / Assd*Val envelope (no public situs). */
+const BUTLER_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/ButlerCountyIA_WFS/MapServer/0/query";
+const BUTLER_IA_OUT_FIELDS =
+  "Name,OwnerName,ASV,AssdLandVal,AssdImpVal,AssdDwellVal,SalePrice,SaleDate,AssessedAcres";
+
+async function lookupButlerIa(
+  lat: number,
+  lng: number,
+  _address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Butler County IA Schneider WFS (ASV envelope)";
+  try {
+    const attrs =
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        BUTLER_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: BUTLER_IA_OUT_FIELDS,
+          where: "ASV>0",
+          resultRecordCount: 5,
+          orderByFields: "ASV DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BUTLER_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Butler County IA parcel matched this point.",
+      };
+    }
+    const pin = readAttr(attrs, "Name");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const asv = num(readAttr(attrs, "ASV"));
+    const land = num(readAttr(attrs, "AssdLandVal"));
+    const imp = num(readAttr(attrs, "AssdImpVal"));
+    const dwell = num(readAttr(attrs, "AssdDwellVal"));
+    const summed =
+      (land ?? 0) + (imp ?? 0) + (dwell ?? 0) > 0
+        ? Math.round((land ?? 0) + (imp ?? 0) + (dwell ?? 0))
+        : null;
+    const marketUsd =
+      asv != null && asv > 0
+        ? Math.round(asv)
+        : summed != null && summed > 0
+          ? summed
+          : null;
+    const acres = num(readAttr(attrs, "AssessedAcres"));
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleDateRaw = readAttr(attrs, "SaleDate");
+    const saleDate =
+      saleDateRaw == null
+        ? null
+        : typeof saleDateRaw === "number"
+          ? new Date(saleDateRaw).toISOString().slice(0, 10)
+          : String(saleDateRaw).trim() || null;
+    const ownerRaw = readAttr(attrs, "OwnerName");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const transfers: ParcelTransferRow[] = [];
+    if (sale != null && sale > 0) {
+      transfers.push({
+        id: "butler-ia-sale",
+        dateLabel: saleDate,
+        amountUsd: Math.round(sale),
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Butler IA SalePrice",
+      });
+    } else if (owner != null) {
+      transfers.push({
+        id: "butler-ia-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Butler IA OwnerName",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Butler",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null || imp != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · improvement $${imp?.toLocaleString() ?? "—"} (Butler ASV envelope).`
+                : "Butler County IA ASV — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale != null && sale > 0 ? Math.round(sale) : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Butler IA parcel ${idStr}`
+          : "Butler County Assessor",
+        method:
+          "Envelope/point on ButlerCountyIA_WFS MapServer/0 (ASV / Assd*Val + OwnerName; no public situs field).",
+        disclaimer:
+          "Butler County IA assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Butler County Assessor. Situs address is not published on this GIS extract.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: transfers,
+        priorSaleHistory: transfers.filter((t) => t.amountUsd != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Butler County IA parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -50386,6 +50913,57 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 42.52);
     if (delawareIaHint) {
       return lookupDelawareIa(input.lat, input.lng, input.address);
+    }
+    const claytonIaHint =
+      county.includes("CLAYTON") ||
+      addr.includes("STRAWBERRY POINT") ||
+      addr.includes("ELKADER") ||
+      addr.includes("GUTTENBERG") ||
+      addr.includes("NORTH BUENA VISTA") ||
+      /\b5207[6]\b/.test(addr) ||
+      /\b5204[3]\b/.test(addr) ||
+      /\b5205[2]\b/.test(addr) ||
+      /\b5206[6]\b/.test(addr) ||
+      (input.lng >= -91.0 &&
+        input.lng <= -90.9 &&
+        input.lat >= 42.65 &&
+        input.lat <= 42.7);
+    if (claytonIaHint) {
+      return lookupClaytonIa(input.lat, input.lng, input.address);
+    }
+    const clintonIaHint =
+      county.includes("CLINTON") ||
+      addr.includes("CLINTON") ||
+      addr.includes("DEWITT") ||
+      addr.includes("WHEATLAND") ||
+      addr.includes("LOST NATION") ||
+      /\b5273[2]\b/.test(addr) ||
+      /\b5274[2]\b/.test(addr) ||
+      /\b5277[7]\b/.test(addr) ||
+      /\b5225[4]\b/.test(addr) ||
+      (input.lng >= -90.85 &&
+        input.lng <= -90.8 &&
+        input.lat >= 41.83 &&
+        input.lat <= 41.97);
+    if (clintonIaHint) {
+      return lookupClintonIa(input.lat, input.lng, input.address);
+    }
+    const butlerIaHint =
+      county.includes("BUTLER") ||
+      addr.includes("ALLISON") ||
+      addr.includes("PARKERSBURG") ||
+      addr.includes("SHELL ROCK") ||
+      addr.includes("CLARKSVILLE") ||
+      /\b5060[2]\b/.test(addr) ||
+      /\b5066[5]\b/.test(addr) ||
+      /\b5067[0]\b/.test(addr) ||
+      /\b5061[9]\b/.test(addr) ||
+      (input.lng >= -92.95 &&
+        input.lng <= -92.9 &&
+        input.lat >= 42.88 &&
+        input.lat <= 42.92);
+    if (butlerIaHint) {
+      return lookupButlerIa(input.lat, input.lng, input.address);
     }
     return lookupPolkIa(input.lat, input.lng, input.address);
   }
