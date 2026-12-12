@@ -228,3 +228,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Yolo CA (Roll_Land+Roll_Structure) + Nevada County CA (NetRollValue/situs). Camden/Alleghany/Knox/Sacramento still blocked.
 - **2026-12-11** — Wired El Dorado CA (TOTAL_VAL/owner) + Tuolumne CA (VAL_ASSD/Assessee/sale parties). Camden/Alleghany/Knox/Sacramento still blocked.
 - **2026-12-11** — Wired Placer CA (LandValue+Structure) + Calaveras CA (NETVALUE). Camden/Alleghany/Knox/Sacramento still blocked.
+- **2026-12-11** — Wired Sonoma CA Santa Rosa Area (VALUE_LAND+VALUE_BLDG/OWN_NAME), Visalia CA (LAND_VAL+IMP_VAL), Fresno CA (LAND_VALUE+IMPS_TFI_VALUE/NAME_1). Camden/Alleghany/Knox/Sacramento still blocked.

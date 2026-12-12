@@ -43093,6 +43093,559 @@ async function lookupCalaverasCa(
   }
 }
 
+/** Sonoma County CA (Santa Rosa Area) — AGOL VALUE_LAND+VALUE_BLDG + OWN_NAME. Partial county. */
+const SONOMA_CA_PARCELS_URL =
+  "https://services2.arcgis.com/BhTdzxiJkq4oXsPh/arcgis/rest/services/Santa_Rosa_Area_Parcels/FeatureServer/4/query";
+const SONOMA_CA_OUT_FIELDS =
+  "APN,OWN_NAME,SITUS_ADDRESS,SITUS_CITY,SITUS_ZIP,LOT_ACRES,VALUE_LAND,VALUE_BLDG,YR_BUILT,BLDG_SQFT,CNTY_LUCODE_DESC,GIS_ACRES";
+
+async function querySonomaCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `UPPER(SITUS_ADDRESS) LIKE '${numStr}%${stem}%'`;
+  const url = new URL(SONOMA_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", SONOMA_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "VALUE_BLDG DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSonomaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Sonoma County CA Santa Rosa Area Parcels (AGOL VALUE_LAND+VALUE_BLDG)";
+  try {
+    const attrs =
+      (await querySonomaCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SONOMA_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Sonoma County CA (Santa Rosa Area) parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "VALUE_LAND"));
+    const impr = num(readAttr(attrs, "VALUE_BLDG"));
+    const market =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const assessedUsd = market != null && market > 0 ? market : null;
+    const street = readAttr(attrs, "SITUS_ADDRESS");
+    const city = readAttr(attrs, "SITUS_CITY");
+    const zip = readAttr(attrs, "SITUS_ZIP");
+    const situs =
+      [
+        street != null && String(street).trim()
+          ? String(street).trim()
+          : null,
+        [
+          city != null && String(city).trim()
+            ? String(city).trim()
+            : null,
+          zip != null && String(zip).trim() ? String(zip).trim() : null,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const acres =
+      num(readAttr(attrs, "LOT_ACRES")) ?? num(readAttr(attrs, "GIS_ACRES"));
+    const yearBuilt = num(readAttr(attrs, "YR_BUILT"));
+    const sqft = num(readAttr(attrs, "BLDG_SQFT"));
+    const landUseRaw = readAttr(attrs, "CNTY_LUCODE_DESC");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    const ownerRaw = readAttr(attrs, "OWN_NAME");
+    const ownerName =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null && String(ownerRaw).trim()
+        ? String(ownerRaw).trim()
+        : null);
+    const ownershipHistory: ParcelTransferRow[] = ownerName
+      ? [
+          {
+            id: "sonoma-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: ownerName,
+            deedRef: null,
+            source:
+              "Sonoma OWN_NAME (sale consideration not on this extract)",
+          },
+        ]
+      : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Sonoma",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Sonoma Santa Rosa Area assessed).`
+                : "Sonoma VALUE_LAND+VALUE_BLDG — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1900
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://sonomacounty.ca.gov/administrative-support-and-fiscal-services/assessor",
+        imapLabel: parcelId
+          ? `Sonoma APN ${parcelId}`
+          : "Sonoma County Assessor",
+        method:
+          "SITUS_ADDRESS then point on Santa_Rosa_Area_Parcels — VALUE_LAND+VALUE_BLDG + OWN_NAME. Covers Santa Rosa / Sebastopol / Rohnert Park / Windsor belt (not full Sonoma). Sale $ not on extract.",
+        disclaimer:
+          "Sonoma VALUE_LAND/VALUE_BLDG are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Layer is Santa Rosa Area (partial county).",
+        ownerName,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Sonoma County CA parcel request failed",
+    };
+  }
+}
+
+/** City of Visalia CA (Tulare County) — AGOL LAND_VAL+IMP_VAL. City extract only. */
+const VISALIA_CA_PARCELS_URL =
+  "https://services5.arcgis.com/nPtzMLkb4jZLRdvG/arcgis/rest/services/21_13117_Visalia_Parcels_v2/FeatureServer/0/query";
+const VISALIA_CA_OUT_FIELDS =
+  "APN_ID,FULLADDR,Zipcode,LAND_VAL,IMP_VAL,LANDUSEDES,MUNICIPALI,TOT_ACRES,Sacres_asr,Sacres_gis";
+
+async function queryVisaliaCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `UPPER(FULLADDR) LIKE '${numStr}%${stem}%'`;
+  const url = new URL(VISALIA_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", VISALIA_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "IMP_VAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupVisaliaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Visalia CA Parcels (AGOL 21_13117_Visalia_Parcels_v2 LAND_VAL+IMP_VAL)";
+  try {
+    const attrs =
+      (await queryVisaliaCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        VISALIA_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Visalia CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN_ID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND_VAL"));
+    const impr = num(readAttr(attrs, "IMP_VAL"));
+    const market =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const assessedUsd = market != null && market > 0 ? market : null;
+    const street = readAttr(attrs, "FULLADDR");
+    const zip = readAttr(attrs, "Zipcode");
+    const city = readAttr(attrs, "MUNICIPALI");
+    const situs =
+      [
+        street != null && String(street).trim()
+          ? String(street).trim()
+          : null,
+        [
+          city != null && String(city).trim()
+            ? String(city).trim()
+            : "Visalia",
+          zip != null && String(zip).trim() ? String(zip).trim() : null,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const acres =
+      num(readAttr(attrs, "Sacres_asr")) ??
+      num(readAttr(attrs, "Sacres_gis")) ??
+      num(readAttr(attrs, "TOT_ACRES"));
+    const landUseRaw = readAttr(attrs, "LANDUSEDES");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Tulare",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Visalia assessed).`
+                : "Visalia LAND_VAL+IMP_VAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://tularecounty.ca.gov/assessor/",
+        imapLabel: parcelId
+          ? `Visalia APN ${parcelId}`
+          : "Tulare County Assessor (Visalia)",
+        method:
+          "FULLADDR then point on 21_13117_Visalia_Parcels_v2 — LAND_VAL+IMP_VAL. City of Visalia only (~49k). Owner/sale $ not on extract.",
+        disclaimer:
+          "Visalia LAND_VAL/IMP_VAL are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Extract is city-scoped (not countywide Tulare).",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Visalia CA parcel request failed",
+    };
+  }
+}
+
+/** Fresno County CA — AGOL LAND_VALUE+IMPS_TFI_VALUE + NAME_1 (2022 extract). */
+const FRESNO_CA_PARCELS_URL =
+  "https://services1.arcgis.com/4usxdjWKL0Lq9x6D/arcgis/rest/services/Fresno_Parcels_From_County_220815_with_Data/FeatureServer/0/query";
+const FRESNO_CA_OUT_FIELDS =
+  "APN,LAND_VALUE,IMPS_TFI_VALUE,MOBILE_HOME_VALUE,NAME_1,NAME_2,Street_Number,Street_Direction,Street_Name,ADDRESS_1,ADDRESS_2,Effective_Year,PW_Calc_AC,Assessors_Use,USE_CODE,NARRATIVE";
+
+function fresnoCaCleanText(v: unknown): string | null {
+  if (v == null) return null;
+  const s = String(v)
+    .replace(/<Null>/gi, "")
+    .replace(/-+$/g, "")
+    .trim();
+  return s || null;
+}
+
+async function queryFresnoCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `Street_Number LIKE '${numStr}%' AND UPPER(Street_Name) LIKE '%${stem}%'`;
+  const url = new URL(FRESNO_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", FRESNO_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "IMPS_TFI_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (!feats.length) return null;
+    let best = feats[0]?.attributes ?? null;
+    let bestVal =
+      (num(readAttr(best ?? {}, "LAND_VALUE")) ?? 0) +
+      (num(readAttr(best ?? {}, "IMPS_TFI_VALUE")) ?? 0);
+    for (const f of feats.slice(1)) {
+      const a = f.attributes;
+      if (!a) continue;
+      const v =
+        (num(readAttr(a, "LAND_VALUE")) ?? 0) +
+        (num(readAttr(a, "IMPS_TFI_VALUE")) ?? 0);
+      if (v > bestVal) {
+        best = a;
+        bestVal = v;
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupFresnoCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Fresno County CA Parcels (AGOL Fresno_Parcels_From_County LAND_VALUE+IMPS_TFI_VALUE)";
+  try {
+    let attrs = await queryFresnoCaByAddress(address);
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        FRESNO_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      // Layer has some null-attribute polygons; reject empty value hits.
+      if (
+        pointAttrs &&
+        ((num(readAttr(pointAttrs, "LAND_VALUE")) ?? 0) > 0 ||
+          (num(readAttr(pointAttrs, "IMPS_TFI_VALUE")) ?? 0) > 0)
+      ) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Fresno County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const impr = num(readAttr(attrs, "IMPS_TFI_VALUE"));
+    const mobile = num(readAttr(attrs, "MOBILE_HOME_VALUE"));
+    const market =
+      land != null || impr != null || (mobile != null && mobile > 0)
+        ? (land ?? 0) + (impr ?? 0) + (mobile != null && mobile > 0 ? mobile : 0)
+        : null;
+    const assessedUsd = market != null && market > 0 ? market : null;
+    const sn = fresnoCaCleanText(readAttr(attrs, "Street_Number"));
+    const sd = fresnoCaCleanText(readAttr(attrs, "Street_Direction"));
+    const sname = fresnoCaCleanText(readAttr(attrs, "Street_Name"));
+    const streetLine = [sn, sd, sname].filter(Boolean).join(" ").trim();
+    const mailCity = fresnoCaCleanText(readAttr(attrs, "ADDRESS_2"));
+    const situs =
+      [streetLine || null, mailCity].filter(Boolean).join(", ").trim() ||
+      fresnoCaCleanText(readAttr(attrs, "ADDRESS_1"));
+    const acres = num(readAttr(attrs, "PW_Calc_AC"));
+    const yearBuilt = num(readAttr(attrs, "Effective_Year"));
+    const useCode = fresnoCaCleanText(readAttr(attrs, "USE_CODE"));
+    const assessorUse = fresnoCaCleanText(readAttr(attrs, "Assessors_Use"));
+    const landUse =
+      useCode ||
+      (assessorUse && assessorUse !== "0" ? assessorUse : null);
+    const ownerName =
+      pickOwnerName(attrs) ||
+      fresnoCaCleanText(readAttr(attrs, "NAME_1"));
+    const ownershipHistory: ParcelTransferRow[] = ownerName
+      ? [
+          {
+            id: "fresno-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: ownerName,
+            deedRef: null,
+            source:
+              "Fresno NAME_1 (sale consideration not on this extract)",
+          },
+        ]
+      : [];
+    const legal = fresnoCaCleanText(readAttr(attrs, "NARRATIVE"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Fresno",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Fresno assessed; 2022 extract).`
+                : "Fresno LAND_VALUE+IMPS_TFI_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1900
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.fresnocountyca.gov/Departments/Assessor-Recorder",
+        imapLabel: parcelId
+          ? `Fresno APN ${parcelId}`
+          : "Fresno County Assessor",
+        method:
+          "Street_Number+Street_Name then valued point on Fresno_Parcels_From_County_220815_with_Data — LAND_VALUE+IMPS_TFI_VALUE + NAME_1. Sale $ usually absent; extract dated 2022-08.",
+        disclaimer:
+          "Fresno LAND_VALUE/IMPS_TFI_VALUE are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Roll extract may lag the current tax year.",
+        ownerName,
+        legalDescription: pickLegalDescription(attrs) || legal,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Fresno County CA parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -52736,6 +53289,86 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 38.25));
   if (tuolumneCaHint) {
     return lookupTuolumneCa(input.lat, input.lng, input.address);
+  }
+
+  // Visalia (Tulare) before Fresno: 93277/91/92 must not hit Fresno mailing bleed.
+  const visaliaCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("VISALIA") ||
+      /\b9327[7]\b/.test(addr) ||
+      /\b9329[12]\b/.test(addr) ||
+      (input.lng >= -119.45 &&
+        input.lng <= -119.15 &&
+        input.lat >= 36.25 &&
+        input.lat <= 36.4));
+  if (visaliaCaHint) {
+    return lookupVisaliaCa(input.lat, input.lng, input.address);
+  }
+
+  // Fresno after Visalia: Clovis/Fresno/Sanger/Reedley belt.
+  const fresnoCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("FRESNO") ||
+      addr.includes("FRESNO") ||
+      addr.includes("CLOVIS") ||
+      addr.includes("SANGER") ||
+      addr.includes("REEDLEY") ||
+      addr.includes("SELMA") ||
+      addr.includes("KERMAN") ||
+      addr.includes("FOWLER") ||
+      addr.includes("COALINGA") ||
+      addr.includes("FIREBAUGH") ||
+      addr.includes("MENDOTA") ||
+      addr.includes("ORANGE COVE") ||
+      addr.includes("PARLIER") ||
+      addr.includes("KINGSBURG") ||
+      /\b9370[0-9]\b/.test(addr) ||
+      /\b9371[0-9]\b/.test(addr) ||
+      /\b9372[0-9]\b/.test(addr) ||
+      /\b9372[6-7]\b/.test(addr) ||
+      /\b9373[07]\b/.test(addr) ||
+      /\b9374[01]\b/.test(addr) ||
+      /\b9375[05]\b/.test(addr) ||
+      /\b9376[05]\b/.test(addr) ||
+      /\b9377[15]\b/.test(addr) ||
+      /\b9378[06]\b/.test(addr) ||
+      /\b9379[0-4]\b/.test(addr) ||
+      /\b9361[129]\b/.test(addr) ||
+      /\b9362[5]\b/.test(addr) ||
+      /\b9363[0]\b/.test(addr) ||
+      /\b9364[068]\b/.test(addr) ||
+      /\b9365[027]\b/.test(addr) ||
+      /\b9366[27]\b/.test(addr) ||
+      /\b9367[5]\b/.test(addr) ||
+      (input.lng >= -120.55 &&
+        input.lng <= -118.85 &&
+        input.lat >= 36.0 &&
+        input.lat <= 37.15));
+  if (fresnoCaHint) {
+    return lookupFresnoCa(input.lat, input.lng, input.address);
+  }
+
+  // Sonoma (Santa Rosa Area) before Napa: 954xx / Rohnert Park must not fall into Napa bbox.
+  const sonomaCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("SONOMA") ||
+      addr.includes("SANTA ROSA") ||
+      addr.includes("SEBASTOPOL") ||
+      addr.includes("ROHNERT PARK") ||
+      addr.includes("WINDSOR") ||
+      addr.includes("HEALDSBURG") ||
+      /\b9540[1-9]\b/.test(addr) ||
+      /\b9540[37]\b/.test(addr) ||
+      /\b9547[2]\b/.test(addr) ||
+      /\b9549[2]\b/.test(addr) ||
+      /\b9492[8]\b/.test(addr) ||
+      /\b9540[4]\b/.test(addr) ||
+      (input.lng >= -122.95 &&
+        input.lng <= -122.55 &&
+        input.lat >= 38.25 &&
+        input.lat <= 38.65));
+  if (sonomaCaHint) {
+    return lookupSonomaCa(input.lat, input.lng, input.address);
   }
 
   // Napa before Solano/CC: 94558–94559 wine-country zips must not fall into bay catch-alls.

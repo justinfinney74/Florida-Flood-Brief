@@ -4239,3 +4239,27 @@ Camden/Alleghany NC; Knox TN; Sacramento assessed REST; Anderson SC 500.
 
 ### Still blocked
 Camden/Alleghany NC; Knox TN; Sacramento assessed REST; Anderson SC 500.
+
+## 2026-12-11 — Sonoma (Santa Rosa Area) + Visalia + Fresno CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSonomaCa` AGOL Santa_Rosa_Area_Parcels VALUE_LAND+VALUE_BLDG + OWN_NAME |
+| `src/lib/data/parcel-tax.ts` | `lookupVisaliaCa` AGOL Visalia_Parcels_v2 LAND_VAL+IMP_VAL (city) |
+| `src/lib/data/parcel-tax.ts` | `lookupFresnoCa` AGOL Fresno_Parcels_From_County LAND_VALUE+IMPS_TFI_VALUE + NAME_1 |
+| `src/lib/data/parcel-tax.ts` | Routing: Visalia before Fresno; Fresno central valley; Sonoma before Napa |
+
+### Data-sourcing methods
+- **Sonoma (partial):** SITUS_ADDRESS then point; ~89k VALUE_BLDG; OWN_NAME + YR_BUILT + BLDG_SQFT; Santa Rosa / Sebastopol / Rohnert Park / Windsor belt (not full Sonoma / Petaluma).
+- **Visalia:** FULLADDR then point; ~49k LAND_VAL+IMP_VAL; city-scoped Tulare; owner/sale absent. Countywide Tulare public views lack assessed $.
+- **Fresno:** Street_Number+Street_Name then valued-point guard; ~309k LAND_VALUE+IMPS_TFI_VALUE; NAME_1; 2022-08 extract; SALE_* usually empty; reject null-attribute point hits.
+- Gap hunt: Merced zoning-only; Kern MapServer 500; Tulare Current_Parcels_Public_View APN-only; Lake CA no assessed public FS; Camden/Alleghany/Knox/Sac unchanged.
+
+### Samples
+- Sonoma `6910 MCKINLEY ST` Sebastopol → Land 782724 + Bldg 2019237.
+- Visalia `2718 W CALDWELL AVE` → Land 27295 + Imp 68105.
+- Fresno `1850 CORREGIDOR` Clovis → Land 75000 + Imps 245000.
+
+### Still blocked
+Camden/Alleghany NC; Knox TN; Sacramento assessed REST; Anderson SC 500.
