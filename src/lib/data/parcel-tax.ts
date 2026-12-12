@@ -45007,6 +45007,595 @@ async function lookupRobesonNc(
   return lookupNcOneMapCounty({ county: "Robeson", lat, lng, address });
 }
 
+async function lookupSampsonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Sampson", lat, lng, address });
+}
+
+async function lookupDavieNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Davie", lat, lng, address });
+}
+
+/** Madison County AL (Huntsville) — TotalAppraisedValue + PropertyOwner/legal/deed. */
+const MADISON_AL_PARCELS_URL =
+  "https://maps.madisonal.gov/server/rest/services/Development_Dashboard_Base_MIL1/MapServer/1/query";
+const MADISON_AL_OUT_FIELDS =
+  "PIN,ParcelNum,PropertyAddress,PropertyOwner,PreviousOwners,TotalLandValue,TotalBuildingValue,TotalAppraisedValue,TotalAssessedValue,Acres,PropertyDescription,DeedBook,DeedPage,DeedDate,TaxYear,Subdivision";
+
+async function queryMadisonAlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(MADISON_AL_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%' AND TotalAppraisedValue > 0`,
+  );
+  url.searchParams.set("outFields", MADISON_AL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalAppraisedValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMadisonAl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Madison County AL parcels (TotalAppraisedValue)";
+  try {
+    const attrs =
+      (await queryMadisonAlByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MADISON_AL_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MADISON_AL_OUT_FIELDS,
+          where: "TotalAppraisedValue > 0",
+          resultRecordCount: 5,
+          orderByFields: "TotalAppraisedValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MADISON_AL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Madison County AL parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TotalAppraisedValue"));
+    const assessed = num(readAttr(attrs, "TotalAssessedValue"));
+    const land = num(readAttr(attrs, "TotalLandValue"));
+    const bldg = num(readAttr(attrs, "TotalBuildingValue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const year = num(readAttr(attrs, "TaxYear"));
+    const ownerRaw =
+      readAttr(attrs, "PropertyOwner") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw =
+      readAttr(attrs, "PropertyDescription") ?? pickLegalDescription(attrs);
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DeedDate"));
+    const pid = readAttr(attrs, "PIN") ?? readAttr(attrs, "ParcelNum");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "PropertyAddress");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "madison-al-owner",
+        dateLabel: saleDate,
+        amountUsd: null,
+        grantor: (() => {
+          const prev = readAttr(attrs, "PreviousOwners");
+          return prev != null && String(prev).trim()
+            ? String(prev).replace(/\s+/g, " ").trim().slice(0, 120)
+            : null;
+        })(),
+        grantee: owner,
+        deedRef:
+          book != null && page != null
+            ? `${String(book).trim()}/${String(page).trim()}`
+            : null,
+        source: "Madison AL PropertyOwner / DeedBook",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Madison",
+        regionCode: "AL",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, AL`
+            : null,
+        assessedUsd: assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          year != null && year > 1900 && year < 2100 ? Math.trunc(year) : null,
+        history: [
+          {
+            year:
+              year != null && year > 1900 && year < 2100
+                ? Math.trunc(year)
+                : null,
+            assessedUsd: assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Appraised $${marketUsd.toLocaleString()} · assessed $${assessedUsd?.toLocaleString() ?? "—"} · land $${land?.toLocaleString() ?? "—"} · bldg $${bldg?.toLocaleString() ?? "—"} (Madison AL).`
+                : "Madison TotalAppraisedValue unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "Acres")),
+        landUse: (() => {
+          const s = readAttr(attrs, "Subdivision");
+          return s != null && String(s).trim() ? String(s).trim() : null;
+        })(),
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.madisoncounty.al.gov/departments/revenue-commission",
+        imapLabel: idStr ? `Madison ${idStr}` : "Madison County AL",
+        method:
+          "PropertyAddress LIKE then envelope/point on MadisonCountyParcels (TotalAppraisedValue + owner/legal/deed).",
+        disclaimer:
+          "Madison County AL appraised/assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Revenue Commission.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Madison County AL parcel request failed",
+    };
+  }
+}
+
+/** Limestone County AL — TotalValue + OwnerName (Madison maps Limestone layer). */
+const LIMESTONE_AL_PARCELS_URL =
+  "https://maps.madisonal.gov/server/rest/services/Development_Dashboard_Base_MIL1/MapServer/2/query";
+const LIMESTONE_AL_OUT_FIELDS =
+  "ParcelNo,PID,OwnerName,OwnerName2,PropertyAddr1,PropertyCity,PropertyZip,TotalLandValue,TotalImpValue,TotalValue,CALC_ACRE,Book1,Page1,RecordYear,AssessmentClass";
+
+async function queryLimestoneAlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(LIMESTONE_AL_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PropertyAddr1) LIKE '${parts.num} %${stem}%' AND TotalValue > 0`,
+  );
+  url.searchParams.set("outFields", LIMESTONE_AL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupLimestoneAl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Limestone County AL parcels (TotalValue)";
+  try {
+    const attrs =
+      (await queryLimestoneAlByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        LIMESTONE_AL_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: LIMESTONE_AL_OUT_FIELDS,
+          where: "TotalValue > 0",
+          resultRecordCount: 5,
+          orderByFields: "TotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LIMESTONE_AL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Limestone County AL parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TotalValue"));
+    const land = num(readAttr(attrs, "TotalLandValue"));
+    const imps = num(readAttr(attrs, "TotalImpValue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const ownerRaw =
+      readAttr(attrs, "OwnerName") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid = readAttr(attrs, "ParcelNo") ?? readAttr(attrs, "PID");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "PropertyAddr1");
+    const city = readAttr(attrs, "PropertyCity");
+    const zip = readAttr(attrs, "PropertyZip");
+    const situs = [site, city, zip ? `AL ${String(zip).trim()}` : "AL"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const book = readAttr(attrs, "Book1");
+    const page = readAttr(attrs, "Page1");
+    const year = num(readAttr(attrs, "RecordYear"));
+    const ownershipHistory: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "limestone-al-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef:
+              book != null && page != null
+                ? `${String(book).trim()}/${String(page).trim()}`
+                : null,
+            source: "Limestone AL OwnerName",
+          },
+        ]
+      : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Limestone",
+        regionCode: "AL",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          year != null && year > 1900 && year < 2100 ? Math.trunc(year) : null,
+        history: [
+          {
+            year:
+              year != null && year > 1900 && year < 2100
+                ? Math.trunc(year)
+                : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Total $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (Limestone AL).`
+                : "Limestone TotalValue unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "CALC_ACRE")),
+        landUse: (() => {
+          const c = readAttr(attrs, "AssessmentClass");
+          return c != null && String(c).trim() ? String(c).trim() : null;
+        })(),
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.limestonecounty-al.gov/",
+        imapLabel: idStr ? `Limestone ${idStr}` : "Limestone County AL",
+        method:
+          "PropertyAddr1 LIKE then envelope/point on LimestoneCountyParcels (TotalValue + OwnerName).",
+        disclaimer:
+          "Limestone County AL values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county revenue office.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Limestone County AL parcel request failed",
+    };
+  }
+}
+
+/** York County SC Parcels — AprTotVal + Owner1/Legal/Sale. */
+const YORK_SC_PARCELS_URL =
+  "https://services1.arcgis.com/2AGLxyiJoNiVHKwq/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const YORK_SC_OUT_FIELDS =
+  "TAXMAPID,Owner1,Owner2,PropertyAddress,AprTotVal,AprLandVal,AprBldgVal,TaxTotVal,AsdTotVal,LegalDescription,SalePrice,DateSold,TransferBook,TransferPage,LandUseDesc,deededacres,PreviousOwner";
+
+async function queryYorkScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(YORK_SC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%' AND AprTotVal > 0`,
+  );
+  url.searchParams.set("outFields", YORK_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "AprTotVal DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupYorkSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "York County SC Parcels (AprTotVal)";
+  try {
+    const attrs =
+      (await queryYorkScByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        YORK_SC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: YORK_SC_OUT_FIELDS,
+          where: "AprTotVal > 0",
+          resultRecordCount: 5,
+          orderByFields: "AprTotVal DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        YORK_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No York County SC parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "AprTotVal"));
+    const land = num(readAttr(attrs, "AprLandVal"));
+    const bldg = num(readAttr(attrs, "AprBldgVal"));
+    const taxable = num(readAttr(attrs, "TaxTotVal")) ?? num(readAttr(attrs, "AsdTotVal"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleUsd = sale != null && sale > 100 ? Math.round(sale) : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DateSold"));
+    const ownerRaw = readAttr(attrs, "Owner1") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw =
+      readAttr(attrs, "LegalDescription") ?? pickLegalDescription(attrs);
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 3
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const book = readAttr(attrs, "TransferBook");
+    const page = readAttr(attrs, "TransferPage");
+    const pid = readAttr(attrs, "TAXMAPID");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "PropertyAddress");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "york-sc-owner",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: (() => {
+          const prev = readAttr(attrs, "PreviousOwner");
+          return prev != null && String(prev).trim()
+            ? String(prev).replace(/\s+/g, " ").trim()
+            : null;
+        })(),
+        grantee: owner,
+        deedRef:
+          book != null && page != null
+            ? `${String(book).trim()}/${String(page).trim()}`
+            : null,
+        source: "York SC Owner1",
+      });
+    }
+    if (saleUsd != null || saleDate != null) {
+      priorSaleHistory.push({
+        id: "york-sc-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          book != null && page != null
+            ? `${String(book).trim()}/${String(page).trim()}`
+            : null,
+        source: "York SC SalePrice/DateSold",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "York",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, SC`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd:
+          taxable != null && taxable > 0 ? Math.round(taxable) : marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Appraised $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · bldg $${bldg?.toLocaleString() ?? "—"} (York SC AprTotVal).`
+                : "York AprTotVal unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "deededacres")),
+        landUse: (() => {
+          const u = readAttr(attrs, "LandUseDesc");
+          return u != null && String(u).trim() ? String(u).trim() : null;
+        })(),
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.yorkcountygov.com/151/Assessor",
+        imapLabel: idStr ? `York ${idStr}` : "York County SC Assessor",
+        method:
+          "PropertyAddress LIKE then envelope/point on York Parcels FeatureServer (AprTotVal + Owner/Legal/Sale).",
+        disclaimer:
+          "York County SC appraised values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor. Do not use owner data for commercial solicitation (S.C. Code 30-2-50).",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "York County SC parcel request failed",
+    };
+  }
+}
+
 /** Spartanburg County SC CAMA — CurrentAppraisedLand+Building + Owner/Legal/Sale. */
 const SPARTANBURG_SC_PARCELS_URL =
   "https://maps.spartanburgcounty.org/server/rest/services/GIS/CAMA_Parcels/FeatureServer/0/query";
@@ -46270,6 +46859,46 @@ async function lookupParcelTaxAdapters(input: {
     return lookupLaCounty(input.lat, input.lng, input.address);
   }
 
+  // Limestone (Athens / west Madison fringe) before Madison — North Alabama.
+  // City of Madison straddles both counties; prefer LIMESTONE countyHint / west bbox.
+  const limestoneAlHint =
+    input.regionCode === "AL" &&
+    (county.includes("LIMESTONE") ||
+      (addr.includes("ATHENS") && /\b356\d{2}\b/.test(addr)) ||
+      (addr.includes("HARVEST") && /\b357\d{2}\b/.test(addr)) ||
+      /\b3561[1-4]\b/.test(addr) ||
+      /\b3574[9]\b/.test(addr) ||
+      (input.lng >= -87.15 &&
+        input.lng <= -86.78 &&
+        input.lat >= 34.65 &&
+        input.lat <= 34.95 &&
+        !county.includes("MADISON") &&
+        !addr.includes("HUNTSVILLE")));
+  if (limestoneAlHint) {
+    return lookupLimestoneAl(input.lat, input.lng, input.address);
+  }
+
+  // Madison (Huntsville) before Jefferson — North Alabama.
+  const madisonAlHint =
+    input.regionCode === "AL" &&
+    !county.includes("LIMESTONE") &&
+    (county.includes("MADISON") ||
+      addr.includes("HUNTSVILLE") ||
+      (addr.includes("MADISON") && /\b35[78]\d{2}\b/.test(addr)) ||
+      addr.includes("TRIAMA") ||
+      /\b3580[1-9]\b/.test(addr) ||
+      /\b3581[0-6]\b/.test(addr) ||
+      /\b3575[68]\b/.test(addr) ||
+      /\b3575[7]\b/.test(addr) ||
+      (input.lng >= -86.78 &&
+        input.lng <= -86.4 &&
+        input.lat >= 34.55 &&
+        input.lat <= 34.9 &&
+        !county.includes("JEFFERSON")));
+  if (madisonAlHint) {
+    return lookupMadisonAl(input.lat, input.lng, input.address);
+  }
+
   const jeffersonAlHint =
     input.regionCode === "AL" &&
     (county.includes("JEFFERSON") ||
@@ -46514,6 +47143,30 @@ async function lookupParcelTaxAdapters(input: {
     if (horryHint) {
       return lookupHorrySc(input.lat, input.lng, input.address);
     }
+    // York (Rock Hill / Fort Mill / York) before Spartanburg/Greenville — Charlotte SC fringe.
+    const yorkScHint =
+      county.includes("YORK") ||
+      addr.includes("ROCK HILL") ||
+      addr.includes("FORT MILL") ||
+      (addr.includes("YORK") && /\b297\d{2}\b/.test(addr)) ||
+      addr.includes("TEGA CAY") ||
+      addr.includes("CLOVER") ||
+      /\b2973[0-2]\b/.test(addr) ||
+      /\b2971[5]\b/.test(addr) ||
+      /\b2970[8]\b/.test(addr) ||
+      /\b2974[5]\b/.test(addr) ||
+      /\b2971[0]\b/.test(addr) ||
+      (input.lng >= -81.3 &&
+        input.lng <= -80.85 &&
+        input.lat >= 34.85 &&
+        input.lat <= 35.15 &&
+        !county.includes("SPARTANBURG") &&
+        !county.includes("CHEROKEE") &&
+        !addr.includes("SPARTANBURG") &&
+        !addr.includes("CHARLOTTE"));
+    if (yorkScHint) {
+      return lookupYorkSc(input.lat, input.lng, input.address);
+    }
     // Spartanburg (Spartanburg / Boiling Springs / Inman) before Greenville — Upstate east.
     const spartanburgScHint =
       county.includes("SPARTANBURG") ||
@@ -46533,8 +47186,10 @@ async function lookupParcelTaxAdapters(input: {
         input.lat >= 34.75 &&
         input.lat <= 35.15 &&
         !county.includes("GREENVILLE") &&
+        !county.includes("YORK") &&
         !addr.includes("GREENVILLE") &&
-        !addr.includes("GREER"));
+        !addr.includes("GREER") &&
+        !addr.includes("ROCK HILL"));
     if (spartanburgScHint) {
       return lookupSpartanburgSc(input.lat, input.lng, input.address);
     }
@@ -51836,6 +52491,28 @@ async function lookupParcelTaxAdapters(input: {
     return lookupBuncombeNc(input.lat, input.lng, input.address);
   }
 
+  // Davie (Mocksville / Bermuda Run) before Davidson/Forsyth — Yadkin Valley.
+  const davieNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("DAVIE") ||
+      addr.includes("MOCKSVILLE") ||
+      addr.includes("BERMUDA RUN") ||
+      (addr.includes("COOLEEMEE") && /\b270\d{2}\b/.test(addr)) ||
+      /\b2702[8]\b/.test(addr) ||
+      /\b2700[6]\b/.test(addr) ||
+      /\b2701[4]\b/.test(addr) ||
+      (input.lng >= -80.7 &&
+        input.lng <= -80.4 &&
+        input.lat >= 35.8 &&
+        input.lat <= 36.05 &&
+        !county.includes("FORSYTH") &&
+        !county.includes("DAVIDSON") &&
+        !addr.includes("WINSTON") &&
+        !addr.includes("LEXINGTON")));
+  if (davieNcHint) {
+    return lookupDavieNc(input.lat, input.lng, input.address);
+  }
+
   // Davidson (Lexington / Thomasville) before Guilford/Forsyth — Triad south.
   const davidsonNcHint =
     input.regionCode === "NC" &&
@@ -51852,6 +52529,7 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.95 &&
         !county.includes("FORSYTH") &&
         !county.includes("GUILFORD") &&
+        !county.includes("DAVIE") &&
         !addr.includes("WINSTON") &&
         !addr.includes("GREENSBORO") &&
         !addr.includes("HIGH POINT")));
@@ -52316,6 +52994,29 @@ async function lookupParcelTaxAdapters(input: {
     return lookupHarnettNc(input.lat, input.lng, input.address);
   }
 
+  // Sampson (Clinton / Roseboro) before Robeson/Cumberland — Sandhills east.
+  const sampsonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("SAMPSON") ||
+      (addr.includes("CLINTON") && /\b283\d{2}\b/.test(addr)) ||
+      addr.includes("ROSEBORO") ||
+      (addr.includes("GARLAND") && /\b284\d{2}\b/.test(addr)) ||
+      /\b2832[8]\b/.test(addr) ||
+      /\b2838[2]\b/.test(addr) ||
+      /\b2844[1]\b/.test(addr) ||
+      (input.lng >= -78.55 &&
+        input.lng <= -78.15 &&
+        input.lat >= 34.85 &&
+        input.lat <= 35.15 &&
+        !county.includes("CUMBERLAND") &&
+        !county.includes("DUPLIN") &&
+        !county.includes("WAYNE") &&
+        !addr.includes("FAYETTEVILLE") &&
+        !addr.includes("GOLDSBORO")));
+  if (sampsonNcHint) {
+    return lookupSampsonNc(input.lat, input.lng, input.address);
+  }
+
   // Robeson (Lumberton / Pembroke) before Cumberland — Sandhills south.
   const robesonNcHint =
     input.regionCode === "NC" &&
@@ -52334,6 +53035,7 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.85 &&
         !county.includes("CUMBERLAND") &&
         !county.includes("BLADEN") &&
+        !county.includes("SAMPSON") &&
         !addr.includes("FAYETTEVILLE")));
   if (robesonNcHint) {
     return lookupRobesonNc(input.lat, input.lng, input.address);
