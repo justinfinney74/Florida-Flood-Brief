@@ -219,3 +219,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Person NC (Current_Assessed_Value/Sale_Price) + Davie NC (TotalMarketValue). Mitchell/Yancey/Camden still unresolved.
 - **2026-12-11** — Wired Alexander NC (MARKET_VALUE/SALES_PRICE). Surry/Caswell/Warren/Franklin/Mitchell/Yancey still unresolved; Knox/Spartanburg 403.
 - **2026-12-11** — Wired Caswell (AV_FMV), Rockingham (TotalValue point-only), Montgomery NC (TotASVCur/SalesAmt), Stokes/King CityOfKing (TOTAL_PROPERTY_VALUE). Warren/Franklin/Surry countywide + Stokes outside King still unresolved.
+- **2026-12-11** — Wired Surry NC (TotalAssessedValue via gis.co.surry) + Lexington SC (MktTotal/SalePrice via agstserver Property/4). Warren/Franklin NC + Stokes outside King still unresolved.

@@ -15215,6 +15215,186 @@ async function lookupStokesKingNc(
   }
 }
 
+/** Surry County NC — gis.co.surry.nc.us Parcels (TotalAssessedValue). */
+const SURRY_NC_PARCELS_URL =
+  "https://gis.co.surry.nc.us/arcgis/rest/services/Parcels/MapServer/0/query";
+const SURRY_NC_OUT_FIELDS =
+  "Parcel,Name1,Name2,Address1,HouseNumber,StreetName,StreetType,City,ZipCode,TotalAssessedValue,ParcelLandValue,ParcelBuildingValue,ParcelObxfValue,DeedBook,DeedPage,Calculated_Acreage";
+
+async function querySurryNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const numN = Number(parts.num);
+  if (!Number.isFinite(numN) || numN <= 0) return null;
+  const where = `HouseNumber=${numN} AND UPPER(StreetName) LIKE '%${stem}%'`;
+  const url = new URL(SURRY_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", SURRY_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalAssessedValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSurryNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Surry County NC Parcels (gis.co.surry Parcels/0)";
+  try {
+    const attrs =
+      (await querySurryNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SURRY_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Surry County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "Parcel");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TotalAssessedValue"));
+    const land = num(readAttr(attrs, "ParcelLandValue"));
+    const bldg = num(readAttr(attrs, "ParcelBuildingValue"));
+    const marketUsd = market != null && market > 0 ? market : null;
+    const o1 = readAttr(attrs, "Name1");
+    const o2 = readAttr(attrs, "Name2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "Address1");
+    const house = readAttr(attrs, "HouseNumber");
+    const street = [readAttr(attrs, "StreetName"), readAttr(attrs, "StreetType")]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).trim())
+      .join(" ");
+    const city = readAttr(attrs, "City");
+    const zip = readAttr(attrs, "ZipCode");
+    const situs =
+      [
+        situsRaw != null && String(situsRaw).trim()
+          ? String(situsRaw).trim()
+          : [house, street]
+              .filter((x) => x != null && String(x).trim())
+              .map((x) => String(x).trim())
+              .join(" ") || null,
+        city != null && String(city).trim() ? String(city).trim() : null,
+        zip != null && String(zip).trim() ? String(zip).trim() : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const acres = num(readAttr(attrs, "Calculated_Acreage"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || bookStr || pageStr) {
+      ownershipHistory.push({
+        id: "surry-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Surry Name1 / DeedBook",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Surry",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · TotalAssessedValue $${marketUsd?.toLocaleString() ?? "—"} (Surry).`
+                : "Surry TotalAssessedValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.surrycountync.gov/",
+        imapLabel: parcelId
+          ? `Surry Tax ${parcelId}`
+          : "Surry County Tax",
+        method:
+          "HouseNumber+StreetName then point on gis.co.surry Parcels — TotalAssessedValue (sale $ not on layer).",
+        disclaimer:
+          "Surry assessed values are educational public records — not a listing price or insurance quote. Sale consideration is not published on this extract.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Surry NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -46792,6 +46972,216 @@ async function lookupGreenvilleSc(
   }
 }
 
+/** Lexington County SC — agstserver Property MapServer (MktTotal + SalePrice). */
+const LEXINGTON_SC_PARCELS_URL =
+  "https://maps.lex-co.com/agstserver/rest/services/Property/MapServer/4/query";
+const LEXINGTON_SC_OUT_FIELDS =
+  "TMS,Owner,PropAddr_Num,PropAddr_Str,PropAddr_Suf,PropAddr_City,PropAddr_Zip,MktTotal,TaxableTotal,AsmtTotal,TaxableLand,TaxableBldg,SalePrice,SaleDate,CAMA_DeedBook,CAMA_DeedPage,TM_DeedBook,TM_DeedPage,Legal_1_2,Legal_3,YearBuilt,SqftLA,Acres,TaxYearValues";
+
+async function queryLexingtonScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const numStr = parts.num.replace(/'/g, "''");
+  const where = `PropAddr_Num='${numStr}' AND UPPER(PropAddr_Str) LIKE '%${stem}%'`;
+  const url = new URL(LEXINGTON_SC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", LEXINGTON_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MktTotal DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupLexingtonSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lexington County SC Property (agstserver Property/4)";
+  try {
+    const attrs =
+      (await queryLexingtonScByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LEXINGTON_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lexington County SC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "TMS");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "MktTotal"));
+    const taxable = num(readAttr(attrs, "TaxableTotal"));
+    const asmt = num(readAttr(attrs, "AsmtTotal"));
+    const land = num(readAttr(attrs, "TaxableLand"));
+    const bldg = num(readAttr(attrs, "TaxableBldg"));
+    const marketUsd = market != null && market > 0 ? market : null;
+    const ownerRaw = readAttr(attrs, "Owner");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const numPart = readAttr(attrs, "PropAddr_Num");
+    const strPart = [
+      readAttr(attrs, "PropAddr_Str"),
+      readAttr(attrs, "PropAddr_Suf"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).trim())
+      .join(" ");
+    const city = readAttr(attrs, "PropAddr_City");
+    const zip = readAttr(attrs, "PropAddr_Zip");
+    const situs =
+      [
+        [numPart, strPart]
+          .filter((x) => x != null && String(x).trim())
+          .map((x) => String(x).trim())
+          .join(" ") || null,
+        city != null && String(city).trim() ? String(city).trim() : null,
+        zip != null && String(zip).trim() ? String(zip).trim() : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "SaleDate");
+    let saleDate: string | null = null;
+    if (
+      typeof saleDateRaw === "number" &&
+      saleDateRaw > Date.UTC(1950, 0, 1)
+    ) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    }
+    const book =
+      readAttr(attrs, "CAMA_DeedBook") ?? readAttr(attrs, "TM_DeedBook");
+    const page =
+      readAttr(attrs, "CAMA_DeedPage") ?? readAttr(attrs, "TM_DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal1 = readAttr(attrs, "Legal_1_2");
+    const legal3 = readAttr(attrs, "Legal_3");
+    const legal =
+      pickLegalDescription(attrs) ||
+      [legal1, legal3]
+        .filter(
+          (x) =>
+            x != null &&
+            String(x).trim() &&
+            String(x).trim().toUpperCase() !== "NONE",
+        )
+        .map((x) => String(x).trim())
+        .join("; ") ||
+      null;
+    const acres = num(readAttr(attrs, "Acres"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const sqft = num(readAttr(attrs, "SqftLA"));
+    const year = num(readAttr(attrs, "TaxYearValues"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "lexington-sc-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Lexington SC SalePrice / SaleDate",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lexington",
+        regionCode: "SC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: asmt != null && asmt > 0 ? asmt : marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1990 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1990 ? Math.round(year) : null,
+            assessedUsd: asmt != null && asmt > 0 ? asmt : marketUsd,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `MktTotal $${marketUsd.toLocaleString()} · taxable $${taxable?.toLocaleString() ?? "—"} · ratio asmt $${asmt?.toLocaleString() ?? "—"} (Lexington SC; educational).`
+                : "Lexington SC MktTotal — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.lex-co.com/",
+        imapLabel: parcelId
+          ? `Lexington TMS ${parcelId}`
+          : "Lexington County Assessor",
+        method:
+          "PropAddr_Num+Str then point on agstserver Property/4 — MktTotal + TaxableTotal + SalePrice (SC ratio asmt also published).",
+        disclaimer:
+          "Lexington SC market/taxable/assessed values and sale price are educational public records — not a listing price or insurance quote. SC assessed totals are often ratio-reduced vs market.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Lexington County SC parcel request failed",
+    };
+  }
+}
+
 /** Buncombe County NC (Asheville) — Property_2025 TotalMarketValue + SalePrice. */
 const BUNCOMBE_NC_PARCELS_URL =
   "https://gis.buncombenc.gov/arcgis/rest/services/opendata_2/MapServer/17/query";
@@ -49839,6 +50229,34 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.15);
     if (greenvilleScHint) {
       return lookupGreenvilleSc(input.lat, input.lng, input.address);
+    }
+    const lexingtonScHint =
+      county.includes("LEXINGTON") ||
+      (addr.includes("LEXINGTON") &&
+        !addr.includes("LEXINGTON PARK") &&
+        !/\bKY\b/.test(addr) &&
+        !/\bNC\b/.test(addr)) ||
+      addr.includes("WEST COLUMBIA") ||
+      addr.includes("CAYCE") ||
+      addr.includes("IRMO") ||
+      addr.includes("BATESBURG") ||
+      addr.includes("LEESVILLE") ||
+      addr.includes("GILBERT") ||
+      addr.includes("CHAPIN") ||
+      addr.includes("SWANSEA") ||
+      addr.includes("GASTON") ||
+      /\b2907[2-3]\b/.test(addr) ||
+      /\b2903[36]\b/.test(addr) ||
+      /\b2905[34]\b/.test(addr) ||
+      /\b2906[3]\b/.test(addr) ||
+      /\b2916[09]\b/.test(addr) ||
+      /\b2907[0]\b/.test(addr) ||
+      (input.lng >= -81.55 &&
+        input.lng <= -81.0 &&
+        input.lat >= 33.75 &&
+        input.lat <= 34.15);
+    if (lexingtonScHint) {
+      return lookupLexingtonSc(input.lat, input.lng, input.address);
     }
     const horryScHint =
       county.includes("HORRY") ||
@@ -57087,6 +57505,28 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.35));
   if (stokesKingNcHint) {
     return lookupStokesKingNc(input.lat, input.lng, input.address);
+  }
+
+  const surryNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("SURRY") ||
+      addr.includes("MOUNT AIRY") ||
+      addr.includes("MT AIRY") ||
+      addr.includes("DOBSON") ||
+      addr.includes("ELKIN") ||
+      addr.includes("PILOT MOUNTAIN") ||
+      addr.includes("SILOAM") ||
+      /\b2703[0]\b/.test(addr) ||
+      /\b2701[7]\b/.test(addr) ||
+      /\b2862[1]\b/.test(addr) ||
+      /\b2704[1]\b/.test(addr) ||
+      /\b2704[7]\b/.test(addr) ||
+      (input.lng >= -80.9 &&
+        input.lng <= -80.4 &&
+        input.lat >= 36.3 &&
+        input.lat <= 36.6));
+  if (surryNcHint) {
+    return lookupSurryNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

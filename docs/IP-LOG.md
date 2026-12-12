@@ -4050,3 +4050,22 @@ Mitchell/Yancey/Caswell/Warren/Franklin/Surry hosts unresolved; Knox KGIS 403; S
 
 ### Still blocked
 Warren/Franklin/Surry countywide hosts unresolved; Stokes outside King; Knox/Spartanburg 403; Lexington SC no public REST.
+
+## 2026-12-11 — Surry NC + Lexington SC assessor layers
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSurryNc` gis.co.surry Parcels TotalAssessedValue |
+| `src/lib/data/parcel-tax.ts` | `lookupLexingtonSc` lex-co agstserver Property MktTotal + SalePrice |
+
+### Data-sourcing methods
+- **Surry:** HouseNumber+StreetName then point; TotalAssessedValue + land/building; Name1; deed (sale $ not on layer). Unblocks prior Surry host-gap.
+- **Lexington SC:** PropAddr_Num (string)+Str then point on Property/4; prefer MktTotal over ratio AsmtTotal; TaxableTotal; SalePrice/SaleDate; CAMA deed; legal. Unblocks prior “no public REST” note (maps.lex-co.com/agstserver).
+
+### Samples
+- Surry `306 FORKNER RD` → TotalAssessedValue 105320.
+- Lexington `948 WINDY ROAD` → MktTotal 390447 / TaxableTotal 313253.
+
+### Still blocked
+Warren/Franklin NC countywide; Stokes outside King; Knox/Spartanburg 403; El Paso CAD Cloudflare; Riverside/Sac hosts unresolved this pass.
