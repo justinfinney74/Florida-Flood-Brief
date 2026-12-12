@@ -10,6 +10,7 @@
     "lint": "next lint",
     "migrate": "node scripts/migrate.mjs",
     "smoke:markets": "node scripts/smoke-markets.mjs",
+    "smoke:pr2-gaps": "npx tsx scripts/smoke-pr2-gaps.ts",
     "push:github": "bash scripts/push-github.sh",
     "plan:enqueue": "node scripts/plan-runner/enqueue.mjs",
     "plan:status": "node scripts/plan-runner/status.mjs",

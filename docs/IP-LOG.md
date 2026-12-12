@@ -3269,3 +3269,237 @@ No formula change.
 
 ### Data-sourcing methods
 - Orleans NOLA LandBaseServices TaxParcel — SITEADDRESS + OWNERNME1 + LNDVALUE/CNTASSDVAL (outFields `*`; sale amounts not published).
+
+## 2026-12-11 — Florida routing harden + Lancaster NE and statewide parcel fallbacks
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Pinellas before Hillsborough; Monroe before Broward; Seminole before Volusia; Lake city match no longer treats LAKELAND as Lake; Orange 327xx limited so Seminole ZIPs stay in Seminole |
+| `src/lib/data/parcel-tax.ts` | `queryFlParcelsPoint` explicit fields plus nearby-point sample for street geocodes |
+| `src/lib/data/parcel-tax.ts` | `lookupLancasterNe` TaxParcels + PropertySales; `lookupNebraskaStatewide`; `lookupColoradoPublicParcels` |
+| `src/lib/data/parcel-tax.ts` | MD iMAP requests LEGAL1-3, TRADATE, CONSIDR1 and maps transfer into prior-sale history |
+| `src/lib/data/parcel-public-fields.ts` | legal keys `legalDesc`, `Legal_Description`, `PRPRTYDSCRP` |
+
+### Data-sourcing methods
+- Lancaster County NE: `gis.lincoln.ne.gov` Assessor/TaxParcels (OWNERNME1/2, PRPRTYDSCRP, CNTASSDVAL, SITEADDRESS) and Assessor/PropertySales layer 1 by PID, with site-address fallback kept only when PID or grantee matches the parcel.
+- Nebraska StatewideParcelsExternal: point query for Legal_Description, Total_Assessed_Value, Sales_Date/Sales_Value. Owner name is not published on that layer.
+- Colorado Public Parcels composite: point query for owner, legalDesc, saleDate, salePrice, apprValTot/asedValTot when no county adapter matches.
+- MD iMAP Property Data: LEGAL1-3 concatenated by existing legal picker; TRADATE YYYYMMDD + CONSIDR1 as the latest transfer.
+- FL_Parcels: point query with explicit outFields; nearby point samples accepted only when PHY_ADDR1 starts with the searched house number.
+
+### Original design / UI decisions
+- Lincoln / Lancaster searches no longer go to the Douglas County Omaha adapter.
+- Douglas remains the Omaha path.
+- Prior-sale rows keep grantor, grantee, price, date, and instrument number when Lancaster publishes them.
+
+## 2026-12-11 — FL routing Seminole→Orange + Health/CAMA county extracts
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Seminole city/ZIP/bbox before Orange; Orange north bbox edge capped below Seminole core; Pinellas→Hillsborough and Monroe→Broward order kept |
+| `src/lib/data/parcel-tax.ts` | `queryFlParcelsEnvelope` + envelope-first FL_Parcels sales deepen; FDOR address stem skips N/S/E/W; no UPPER() scan |
+| `src/lib/data/parcel-tax.ts` | Seminole/Escambia/Monroe via Florida Health EHWATER county MapServers (58/15/43); Baker CAMA basemap + FDOR statewide CO_NO=12 fallback |
+
+### Data-sourcing methods
+- Seminole: `maps.floridahealth.gov` EHWATER/Parcels MapServer/58 — PHY_ADDR1 + JV/SALE/S_LEGAL (county-scoped; statewide FL_Parcels timed out).
+- Escambia: EHWATER MapServer/15 — same FDOR schema fields.
+- Monroe: EHWATER MapServer/43 — Keys parcels without Broward ZIP collision.
+- Baker: `gis14.cama.io` BakerCounty_Basemap — owner_addr / envelope for tax_val/tax/price/dos; `Florida_Statewide_Cadastral` CO_NO=12 fallback; FL_Parcels sale merge.
+- FL_Parcels: small envelope ∩ CountyName/PHY_ADDR1 with explicit outFields (point + `*` hangs).
+
+### Original design / UI decisions
+- Lancaster SC remains qPublic-only (no public ArcGIS REST) — not scraped; PR Lancaster work stays Lancaster NE.
+- Prior-sale display still uses published SALE_PRC/OR_BOOK (or Baker price/dos) when the county extract has them.
+
+## 2026-12-11 — FL Health panhandle/NE deepen + Douglas NE address harden
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `flHealthParcelsQueryUrl`; Santa Rosa/Clay/St. Johns/Okaloosa/Walton on EHWATER; FDOR/Baker sale rows ignore consideration &lt; $1000 without date/OR book; Douglas PROPERTY_A house+stem match + ownership stub |
+| `src/lib/data/parcel-tax.ts` | Clay + St. Johns before Duval; Santa Rosa before Escambia (ZIP/bbox tightened so Okaloosa 32578/79 stay Okaloosa) |
+
+### Data-sourcing methods
+- Santa Rosa 56, Clay 9, St. Johns 54, Okaloosa 45, Walton 65 — same Health EHWATER FDOR schema as Seminole/Escambia/Monroe.
+- Douglas SmartGov: `PROPERTY_A LIKE '{num} %{stem}%'` after stripping N/S/E/W; outFields OWNER_NAME/LEGAL1–3. Omaha sample 5202 Underwood Ave still unmatched on public layer (no UNDERWOOD situs rows returned).
+
+## 2026-12-11 — Bulk FL Health EHWATER migrate + more neighbor routing
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Migrated 35 rural/coastal FL_Parcels adapters to EHWATER county MapServers via `flHealthParcelsQueryUrl` |
+| `src/lib/data/parcel-tax.ts` | Routing: Osceola before Lake; Putnam before St. Johns; Martin before St. Lucie; Orange city tokens require `, CITY` / `CITY, FL` (not street-name Apopka) |
+
+### Data-sourcing methods
+- EHWATER layers for Osceola/Martin/St. Lucie/Indian River/Citrus/Hernando/Sumter/Highlands/Putnam/Columbia/Levy/Bradford/panhandle inland counties (same FDOR schema as Seminole).
+- Lake ZIP list narrowed so Kissimmee 3474x stays Osceola.
+
+## 2026-12-11 — Escambia Pensacola before Santa Rosa bbox
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Pensacola city/ZIP (`3250x/3251x/3253x`) routes to Escambia before Santa Rosa; Santa Rosa west edge tightened to `-87.20` |
+
+### Data-sourcing methods
+- No new source — Escambia remains Florida Health EHWATER MapServer/15.
+- Smoke `scripts/smoke-pr2-gaps.ts` now 10/10 soft-bar (Escambia Pensacola commercial was stolen by Santa Rosa bbox).
+
+## 2026-12-11 — PR#2 gap smoke routing regressions
+
+### Original code
+| Path | Role |
+|------|------|
+| `scripts/smoke-pr2-gaps.ts` | Added Osceola/Clay/Martin/Citrus-Apopka-street/Santa Rosa/Putnam routing regression cases |
+| `package.json` | `smoke:pr2-gaps` → `npx tsx scripts/smoke-pr2-gaps.ts` |
+| `src/lib/data/parcel-tax.ts` | Clay / ORANGE PARK before Orange; Orange `county.includes("ORANGE")` excludes ORANGE PARK / ORANGE BEACH |
+
+### Design note
+- Geocode `countyHint` is often the city string; `"ORANGE PARK".includes("ORANGE")` previously stole Clay addresses into Orange OCPA.
+
+## 2026-12-11 — Volusia Orange City / Port Orange before Orange County
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Putnam before Volusia; Volusia (Orange City / Port Orange / 32763–64 / narrowed 321xx) before Orange; Orange city-collision denylist |
+| `scripts/smoke-pr2-gaps.ts` | Orange City + Port Orange soft-bar cases |
+
+### Design note
+- Geocode cities `ORANGE CITY` and `PORT ORANGE` also contain `"ORANGE"` and were stolen into OCPA before the later Volusia hint ran.
+- Broad Volusia `321xx` also stole Putnam Palatka (`32177`); Putnam now routes first and Volusia ZIP band excludes `3214x–3217x`.
+
+## 2026-12-11 — Nassau Health migrate + Palm Beach legal deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Nassau → Florida Health EHWATER MapServer/44; reject blank FDOR spatial hits; Palm Beach street-stem match + Health/49 `S_LEGAL` when PAPA LEGAL1–3 null |
+| `src/lib/data/arcgis.ts` | Envelope fallback after point/distance; skip blank ROW polygons |
+| `scripts/smoke-pr2-gaps.ts` | Nassau Fernandina + Palm Beach Lake Worth soft-bar cases |
+
+### Data-sourcing
+- Nassau: `maps.floridahealth.gov/.../EHWATER/Parcels/MapServer/44` (FDOR schema) preferred over AGO `Nassau_FL_Parcels` street-center misses.
+- Palm Beach legal deepen: Health layer 49 `S_LEGAL` when `gis.pbcgov.org` PARCEL_INFO LEGAL1–3 empty.
+
+## 2026-12-11 — Charlotte before Lee + Duval/Charlotte Health migrate
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Charlotte (3394x/3395x/3398x / Punta Gorda) before Lee; Lee ZIP narrowed; Charlotte Health/7 + CCGIS fallback; Duval Health/14 |
+| `scripts/smoke-pr2-gaps.ts` | Port Charlotte Murdock + Jacksonville Adams soft-bar cases |
+
+### Design note
+- Lee `/\b339[0-9]{2}\b/` stole Charlotte Port Charlotte / Punta Gorda ZIPs before the later Charlotte hint ran.
+
+## 2026-12-11 — Neighbor ZIP/bbox steals: IR/Highlands/Hernando/Walton
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Indian River before Brevard; Highlands before Polk; Hernando before Pasco; Walton coastal before Santa Rosa + Okaloosa; narrowed ZIP bands |
+| `scripts/smoke-pr2-gaps.ts` | Vero / Sebring / Spring Hill / Freeport soft-bar cases |
+
+### Design note
+- Broad `329xx`/`338xx`/`346xx` and Okaloosa east bbox + `SANTA ROSA BEACH`⊂`SANTA ROSA` stole neighbor counties.
+
+## 2026-12-11 — Gadsden/Gulf/Bradford before Leon/Walton/St Johns
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Gadsden before Leon bbox; Gulf Port St Joe before Walton; Bradford Starke before St Johns 3209x; Walton ZIP band narrowed |
+| `scripts/smoke-pr2-gaps.ts` | Quincy / Port St Joe / Starke soft-bar cases |
+
+## 2026-12-11 — Hardee before Highlands; Washington before Jackson
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Hardee Wauchula 33873 before Highlands; Highlands 3387x excludes 33873; Washington Chipley before Jackson west bbox |
+| `scripts/smoke-pr2-gaps.ts` | Wauchula + Chipley soft-bar cases |
+
+## 2026-12-11 — Liberty/Hendry/Glades/Nassau Yulee routing steals
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Liberty before Calhoun; Hendry+Glades before Palm Beach 334xx; Nassau Yulee 32097 before St Johns |
+| `scripts/smoke-pr2-gaps.ts` | Bristol / Clewiston / Yulee soft-bar cases |
+
+## 2026-12-11 — Douglas Underwood Parcels_public deepen (PR #2)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Douglas Omaha: `Parcels_public` + `Address_Points` PIN (SmartGov incomplete); Nebraska statewide `Parcel_ID` for assessed + sale date |
+| `src/lib/data/parcel-tax.ts` | Baker CAMA legal deepen via FDOR statewide / FL_Parcels `S_LEGAL` when CAMA omits legal |
+| `scripts/smoke-pr2-gaps.ts` | Local gap smoke for Lancaster/Douglas/FL routing counties |
+
+### Data-sourcing methods
+- Douglas `vector/Parcels_public` HOUSE+STREET_NAM / PIN — OWNER_NAME, LEGAL1-4, ASSESSOR IMAP.
+- Address_Points PIN resolve for street geocodes that miss parcel polygons.
+- Nebraska StatewideParcelsExternal by Parcel_ID — Total_Assessed_Value + Sales_Date/Sales_Value when published.
+- Baker legal: FDOR Florida_Statewide_Cadastral CO_NO=12 `S_LEGAL` merge after CAMA hit.
+
+### Original design / UI decisions
+- Lancaster NE path unchanged. Prior-sale only when published (Underwood has sale date, $0 consideration).
+
+## 2026-12-11 — Glades/Hamilton/Taylor before Hendry/St Johns/Dixie
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Glades Moore Haven before Hendry (south edge ≥26.82; exclude Clewiston/33440); Hamilton White Springs 32096 before St Johns; Taylor Steinhatchee before Dixie |
+| `scripts/smoke-pr2-gaps.ts` | Moore Haven / White Springs / Steinhatchee soft-bar cases |
+
+### Data-sourcing methods
+- Glades / Hamilton / Taylor via Florida Health EHWATER MapServer layers 20 / 22 / 61 (owner + legal + IMAP).
+
+## 2026-12-11 — Holmes Bonifay before Washington
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Holmes before Washington (Bonifay 32425; Washington north edge <30.78) |
+| `scripts/smoke-pr2-gaps.ts` | Bonifay soft-bar case |
+
+### Data-sourcing methods
+- Holmes via Florida Health EHWATER MapServer/28 (owner + legal + IMAP).
+
+## 2026-12-11 — Jefferson Monticello FL_Parcels deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Jefferson: Health EHWATER/31 first; FL_Parcels CountyName=Jefferson preferPoint fallback when street-center misses |
+| `scripts/smoke-pr2-gaps.ts` | Monticello soft-bar case |
+
+### Data-sourcing methods
+- Jefferson Health MapServer/31; deepen via FL_Parcels FeatureServer CountyName=Jefferson (owner/legal/JV).
+
+## 2026-12-11 — Collier Immokalee before Hendry
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Collier Immokalee 341xx before Hendry; Hendry south edge ≥26.55 so Immokalee (~26.42) stays Collier |
+| `scripts/smoke-pr2-gaps.ts` | Immokalee soft-bar case |
+
+### Data-sourcing methods
+- Collier via FDOR South District cadastral (existing adapter).
+
+## 2026-12-11 — Monroe/Levy/Okaloosa routing steals
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Monroe Key Largo before Pinellas (`LARGO` substring); Levy Williston before Marion; Okaloosa Crestview 32536/39 before Escambia 3253x |
+| `scripts/smoke-pr2-gaps.ts` | Key Largo / Williston / Crestview soft-bar cases |
+
+### Data-sourcing methods
+- Monroe / Levy / Okaloosa via Florida Health EHWATER MapServers (existing adapters).

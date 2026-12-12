@@ -85,6 +85,9 @@ const LEGAL_KEYS = [
   "DESCRIPTION",
   "SITUS_LEGAL",
   "Legal",
+  "legalDesc",
+  "Legal_Description",
+  "PRPRTYDSCRP",
 ] as const;
 
 function asCleanString(v: unknown): string | null {
