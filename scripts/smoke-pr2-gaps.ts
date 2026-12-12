@@ -88,6 +88,16 @@ const CASES = [
     address: "515 Reid St, Palatka, FL 32177",
     expectCounty: /putnam/i,
   },
+  {
+    label: "Volusia Orange City (not Orange County)",
+    address: "123 E Graves Ave, Orange City, FL 32763",
+    expectCounty: /volusia/i,
+  },
+  {
+    label: "Volusia Port Orange (not Orange County)",
+    address: "4100 S Nova Rd, Port Orange, FL 32127",
+    expectCounty: /volusia/i,
+  },
 ] as const;
 
 async function main() {

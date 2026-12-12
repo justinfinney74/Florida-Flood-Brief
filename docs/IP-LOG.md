@@ -3360,6 +3360,18 @@ No formula change.
 ### Design note
 - Geocode `countyHint` is often the city string; `"ORANGE PARK".includes("ORANGE")` previously stole Clay addresses into Orange OCPA.
 
+## 2026-12-11 — Volusia Orange City / Port Orange before Orange County
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Putnam before Volusia; Volusia (Orange City / Port Orange / 32763–64 / narrowed 321xx) before Orange; Orange city-collision denylist |
+| `scripts/smoke-pr2-gaps.ts` | Orange City + Port Orange soft-bar cases |
+
+### Design note
+- Geocode cities `ORANGE CITY` and `PORT ORANGE` also contain `"ORANGE"` and were stolen into OCPA before the later Volusia hint ran.
+- Broad Volusia `321xx` also stole Putnam Palatka (`32177`); Putnam now routes first and Volusia ZIP band excludes `3214x–3217x`.
+
 ## 2026-12-11 — Douglas Underwood Parcels_public deepen (PR #2)
 
 ### Original code

@@ -33142,12 +33142,56 @@ async function lookupParcelTaxAdapters(input: {
     return lookupClayFl(input.lat, input.lng, input.address);
   }
 
+  // Putnam before Volusia / St. Johns — Palatka 3217x was swallowed by Volusia's broad 321xx.
+  const putnamBeforeVolusiaHint =
+    input.regionCode === "FL" &&
+    (county.includes("PUTNAM") ||
+      addr.includes("PALATKA") ||
+      addr.includes("INTERLACHEN") ||
+      /\b3217[0-9]\b/.test(addr) ||
+      /\b3214[0-8]\b/.test(addr) || // Interlachen / Putnam; leave 32149 for careful Volusia use
+      (input.lng >= -81.95 &&
+        input.lng <= -81.45 &&
+        input.lat >= 29.4 &&
+        input.lat <= 29.85));
+  if (putnamBeforeVolusiaHint) {
+    return lookupPutnamFl(input.lat, input.lng, input.address);
+  }
+
+  // Volusia before Orange — geocode cities "ORANGE CITY" / "PORT ORANGE" contain "ORANGE"
+  // and were stolen into Orange OCPA before the later Volusia hint could run.
+  const volusiaBeforeOrangeHint =
+    input.regionCode === "FL" &&
+    (county.includes("VOLUSIA") ||
+      county.includes("ORANGE CITY") ||
+      county.includes("PORT ORANGE") ||
+      addr.includes("ORANGE CITY") ||
+      addr.includes("PORT ORANGE") ||
+      addr.includes("DAYTONA") ||
+      addr.includes("DELAND") ||
+      addr.includes("ORMOND") ||
+      addr.includes("NEW SMYRNA") ||
+      addr.includes("EDGEWATER") ||
+      // Volusia 321xx only — exclude Putnam 3214x–3217x handled above
+      /\b321(1[4-9]|2[0-9]|3[0-6]|6[89]|7[4-6]|8[0-9]|9[0-2])\b/.test(addr) ||
+      /\b3276[3-4]\b/.test(addr) || // Orange City / Debary
+      (input.lng >= -81.45 &&
+        input.lng <= -80.85 &&
+        input.lat >= 28.75 &&
+        input.lat <= 29.35));
+  if (volusiaBeforeOrangeHint) {
+    return lookupVolusia(input.lat, input.lng, input.address);
+  }
+
+  const orangeCountyCityCollision =
+    county.includes("ORANGE PARK") ||
+    county.includes("ORANGE CITY") ||
+    county.includes("ORANGE BEACH") ||
+    county.includes("PORT ORANGE");
   const orangeFlHint =
     input.regionCode === "FL" &&
-    // Exclude Clay "ORANGE PARK" and AL "ORANGE BEACH" city/county hints.
-    ((county.includes("ORANGE") &&
-      !county.includes("ORANGE PARK") &&
-      !county.includes("ORANGE BEACH")) ||
+    // Exact Orange County only — not Clay/Volusia/AL cities that contain "ORANGE".
+    ((county.includes("ORANGE") && !orangeCountyCityCollision) ||
       addr.includes("ORLANDO") ||
       addr.includes("WINTER PARK") ||
       // City tokens only — street names like "N Apopka Ave" (Citrus) must not match.
@@ -33158,7 +33202,7 @@ async function lookupParcelTaxAdapters(input: {
       /\bWINTER GARDEN,\s*FL\b/.test(addr) ||
       /, WINTER GARDEN\b/.test(addr) ||
       /\b328[0-9]{2}\b/.test(addr) ||
-      // Orange-only 327xx band (exclude Seminole ZIPs handled above)
+      // Orange-only 327xx band (exclude Seminole ZIPs + Volusia 32763/32764 above)
       /\b327(03|12|51|57|68|89|9[0-8])\b/.test(addr) ||
       // Orange County FL / Orlando metro approx (north edge stops short of Seminole core)
       (input.lng >= -81.65 &&
@@ -33167,22 +33211,6 @@ async function lookupParcelTaxAdapters(input: {
         input.lat < 28.6));
   if (orangeFlHint) {
     return lookupOrangeFl(input.lat, input.lng, input.address);
-  }
-
-  // Putnam before St. Johns — Palatka sits inside a naive St. Johns west/south bbox.
-  const putnamBeforeStJohnsHint =
-    input.regionCode === "FL" &&
-    (county.includes("PUTNAM") ||
-      addr.includes("PALATKA") ||
-      addr.includes("INTERLACHEN") ||
-      /\b3217[0-9]\b/.test(addr) ||
-      /\b3214[0-9]\b/.test(addr) ||
-      (input.lng >= -81.95 &&
-        input.lng <= -81.45 &&
-        input.lat >= 29.4 &&
-        input.lat <= 29.85));
-  if (putnamBeforeStJohnsHint) {
-    return lookupPutnamFl(input.lat, input.lng, input.address);
   }
 
   // St. Johns before Duval — Ponte Vedra / north St. Johns touch Jacksonville bbox.
@@ -33265,8 +33293,11 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("ORMOND") ||
       addr.includes("NEW SMYRNA") ||
       addr.includes("PORT ORANGE") ||
+      addr.includes("ORANGE CITY") ||
       addr.includes("EDGEWATER") ||
-      /\b321[0-9]{2}\b/.test(addr) ||
+      // Exclude Putnam 3214x–3217x (handled earlier)
+      /\b321(1[4-9]|2[0-9]|3[0-6]|6[89]|7[4-6]|8[0-9]|9[0-2])\b/.test(addr) ||
+      /\b3276[3-4]\b/.test(addr) ||
       // Volusia approx bbox
       (input.lng >= -81.45 &&
         input.lng <= -80.85 &&
