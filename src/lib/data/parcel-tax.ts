@@ -34051,16 +34051,33 @@ async function lookupParcelTaxAdapters(input: {
     return lookupHighlandsFl(input.lat, input.lng, input.address);
   }
 
+  // Holmes before Washington — Bonifay 32425 sat inside Washington's north bbox.
+  const holmesBeforeWashingtonHint =
+    input.regionCode === "FL" &&
+    (county.includes("HOLMES") ||
+      addr.includes("BONIFAY") ||
+      /\b32425\b/.test(addr) ||
+      (input.lng >= -85.9 &&
+        input.lng <= -85.45 &&
+        input.lat >= 30.78 &&
+        input.lat <= 31.05));
+  if (holmesBeforeWashingtonHint) {
+    return lookupHolmesFl(input.lat, input.lng, input.address);
+  }
+
   // Washington before Jackson — Chipley sits inside a naive Jackson west bbox.
+  // North edge stops south of Bonifay / Holmes (~30.79).
   const washingtonBeforeJacksonHint =
     input.regionCode === "FL" &&
+    !addr.includes("BONIFAY") &&
+    !/\b32425\b/.test(addr) &&
     (county.includes("WASHINGTON") ||
       addr.includes("CHIPLEY") ||
       /\b32428\b/.test(addr) ||
       (input.lng >= -85.8 &&
         input.lng <= -85.35 &&
         input.lat >= 30.45 &&
-        input.lat <= 30.8));
+        input.lat < 30.78));
   if (washingtonBeforeJacksonHint) {
     return lookupWashingtonFl(input.lat, input.lng, input.address);
   }
@@ -34476,13 +34493,15 @@ async function lookupParcelTaxAdapters(input: {
 
   const washingtonFlHint =
     input.regionCode === "FL" &&
+    !addr.includes("BONIFAY") &&
+    !/\b32425\b/.test(addr) &&
     (county.includes("WASHINGTON") ||
       addr.includes("CHIPLEY") ||
       /\b3242[8]\b/.test(addr) ||
       (input.lng >= -85.8 &&
         input.lng <= -85.35 &&
         input.lat >= 30.45 &&
-        input.lat <= 30.8));
+        input.lat < 30.78));
   if (washingtonFlHint) {
     return lookupWashingtonFl(input.lat, input.lng, input.address);
   }

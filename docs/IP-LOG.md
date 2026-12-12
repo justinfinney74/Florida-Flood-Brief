@@ -3459,3 +3459,14 @@ No formula change.
 
 ### Data-sourcing methods
 - Glades / Hamilton / Taylor via Florida Health EHWATER MapServer layers 20 / 22 / 61 (owner + legal + IMAP).
+
+## 2026-12-11 — Holmes Bonifay before Washington
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Holmes before Washington (Bonifay 32425; Washington north edge <30.78) |
+| `scripts/smoke-pr2-gaps.ts` | Bonifay soft-bar case |
+
+### Data-sourcing methods
+- Holmes via Florida Health EHWATER MapServer/28 (owner + legal + IMAP).

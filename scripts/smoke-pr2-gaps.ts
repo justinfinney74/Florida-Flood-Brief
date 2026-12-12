@@ -164,6 +164,11 @@ const CASES = [
     expectCounty: /washington/i,
   },
   {
+    label: "Holmes Bonifay (not Washington north bbox)",
+    address: "301 N Waukesha St, Bonifay, FL 32425",
+    expectCounty: /holmes/i,
+  },
+  {
     label: "Liberty Bristol (not Calhoun bbox)",
     address: "12926 NW CR 12, Bristol, FL 32321",
     expectCounty: /liberty/i,
