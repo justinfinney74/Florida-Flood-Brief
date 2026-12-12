@@ -4093,3 +4093,22 @@ Warren/Franklin NC countywide; Stokes outside King; Knox/Spartanburg 403; El Pas
 
 ### Still blocked
 Yancey/Duplin/Camden/Alleghany OneMap empty; Knox/Spartanburg 403; El Paso CAD Cloudflare; Riverside/Sac unresolved.
+
+## 2026-12-11 — Yancey AGOL PARVAL + El Paso X022_APPRA unblock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupYanceyNc` via AGOL Yancey_Parcels (extends OneMap helper w/ custom URL + case-insensitive attrs) |
+| `src/lib/data/parcel-tax.ts` | `lookupElPasoTx` upgraded from value-less EPParcels → CachedServices/Parcels_Uncached X022_APPRA |
+
+### Data-sourcing methods
+- **Yancey:** SITEADD then point on services3…/Yancey_Parcels (~17k; OneMap PARVAL was empty for Yancey).
+- **El Paso TX:** SITUS_NUM+STRE then point; X022_APPRA (~251k residential-range); FILE_AS_NA owner; legal/acres/year built. Sale $ still not on layer. Unblocks prior “values not published” note.
+
+### Samples
+- Yancey `100 PEBBLE DR` → PARVAL 590300.
+- El Paso `6400 STRAHAN` → X022_APPRA 565487.
+
+### Still blocked
+Duplin/Camden/Alleghany (no countywide valued FS); Knox/Spartanburg 403; Riverside/Sac hosts unresolved.

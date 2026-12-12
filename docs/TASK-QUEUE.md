@@ -221,3 +221,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Caswell (AV_FMV), Rockingham (TotalValue point-only), Montgomery NC (TotASVCur/SalesAmt), Stokes/King CityOfKing (TOTAL_PROPERTY_VALUE). Warren/Franklin/Surry countywide + Stokes outside King still unresolved.
 - **2026-12-11** — Wired Surry NC (TotalAssessedValue via gis.co.surry) + Lexington SC (MktTotal/SalePrice via agstserver Property/4). Warren/Franklin NC + Stokes outside King still unresolved.
 - **2026-12-11** — Wired NC OneMap PARVAL for Warren/Franklin/Stokes/Mitchell/Dare/Beaufort/Lincoln/Bladen/Columbus/Lee/Madison. Yancey/Duplin/Camden/Alleghany OneMap empty — skipped.
+- **2026-12-11** — Wired Yancey NC AGOL PARVAL + upgraded El Paso TX to Parcels_Uncached X022_APPRA. Duplin/Camden/Alleghany + Knox/Spartanburg/Riverside/Sac still blocked.

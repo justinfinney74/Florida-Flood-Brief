@@ -15395,27 +15395,44 @@ async function lookupSurryNc(
   }
 }
 
-/** NC OneMap statewide parcels — PARVAL when county hosts are down. */
+/** NC OneMap / AGOL parcel extracts — PARVAL when county hosts are down. */
 const NC_ONEMAP_PARCELS_URL =
   "https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/MapServer/1/query";
 const NC_ONEMAP_OUT_FIELDS =
   "parno,altparno,ownname,ownname2,parval,landval,improvval,siteadd,mailadd,saledate,saledatetx,legdecfull,gisacres,cntyname,parusedesc,structyear";
+/** Yancey AGOL publish (OneMap empty for this county). */
+const YANCEY_NC_PARCELS_URL =
+  "https://services3.arcgis.com/dx9IyNF51pl2Gkip/arcgis/rest/services/Yancey_Parcels/FeatureServer/0/query";
+const YANCEY_NC_OUT_FIELDS =
+  "PARNO,ALTPARNO,OWNNAME,OWNNAME2,PARVAL,LANDVAL,IMPROVVAL,SITEADD,MAILADD,SALEDATE,SALEDATETX,LEGDECFULL,GISACRES,CNTYNAME,PARUSEDESC,STRUCTYEAR";
+
+function ncParcelAttr(
+  attrs: Record<string, unknown>,
+  lower: string,
+): string | number | null {
+  return readAttr(attrs, lower) ?? readAttr(attrs, lower.toUpperCase());
+}
 
 async function queryNcOneMapByAddress(
   county: string,
   address: string,
+  queryUrl: string,
+  outFields: string,
+  orderBy: string,
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
   const stem = parts.name.split(" ")[0].replace(/'/g, "''");
   const countyEsc = county.replace(/'/g, "''");
-  const where = `cntyname='${countyEsc}' AND UPPER(siteadd) LIKE '${parts.num} %${stem}%'`;
-  const url = new URL(NC_ONEMAP_PARCELS_URL);
+  const cntyField = queryUrl.includes("Yancey_Parcels") ? "CNTYNAME" : "cntyname";
+  const siteField = queryUrl.includes("Yancey_Parcels") ? "SITEADD" : "siteadd";
+  const where = `${cntyField}='${countyEsc}' AND UPPER(${siteField}) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(queryUrl);
   url.searchParams.set("where", where);
-  url.searchParams.set("outFields", NC_ONEMAP_OUT_FIELDS);
+  url.searchParams.set("outFields", outFields);
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "parval DESC");
+  url.searchParams.set("orderByFields", orderBy);
   url.searchParams.set("f", "json");
   try {
     const res = await fetch(url.toString(), {
@@ -15430,7 +15447,7 @@ async function queryNcOneMapByAddress(
     if (json.error) return null;
     const attrs = json.features?.[0]?.attributes ?? null;
     if (!attrs) return null;
-    const market = num(readAttr(attrs, "parval"));
+    const market = num(ncParcelAttr(attrs, "parval"));
     if (market == null || market <= 0) return null;
     return attrs;
   } catch {
@@ -15447,27 +15464,38 @@ async function lookupNcOneMapCounty(
     imapUrl: string;
     /** When true, skip SITEADD address query (thin/missing situs). */
     pointFirst?: boolean;
+    queryUrl?: string;
+    outFields?: string;
+    orderBy?: string;
+    sourceLabel?: string;
   },
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = `${opts.county} County NC Parcels (NC OneMap NC1Map_Parcels)`;
+  const queryUrl = opts.queryUrl ?? NC_ONEMAP_PARCELS_URL;
+  const outFields = opts.outFields ?? NC_ONEMAP_OUT_FIELDS;
+  const orderBy = opts.orderBy ?? "parval DESC";
+  const source =
+    opts.sourceLabel ??
+    `${opts.county} County NC Parcels (NC OneMap NC1Map_Parcels)`;
   try {
     const attrs =
       (opts.pointFirst
         ? null
-        : await queryNcOneMapByAddress(opts.county, address)) ||
-      (await queryArcGisPoint<Record<string, unknown>>(
-        NC_ONEMAP_PARCELS_URL,
-        lat,
-        lng,
-      ));
+        : await queryNcOneMapByAddress(
+            opts.county,
+            address,
+            queryUrl,
+            outFields,
+            orderBy,
+          )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(queryUrl, lat, lng));
     if (!attrs) {
       return {
         status: "unavailable",
         source,
-        note: `No ${opts.county} County NC parcel matched this address/point on NC OneMap.`,
+        note: `No ${opts.county} County NC parcel matched this address/point.`,
       };
     }
-    const cnty = readAttr(attrs, "cntyname");
+    const cnty = ncParcelAttr(attrs, "cntyname");
     if (
       cnty != null &&
       String(cnty).trim().toLowerCase() !== opts.county.toLowerCase()
@@ -15475,26 +15503,26 @@ async function lookupNcOneMapCounty(
       return {
         status: "unavailable",
         source,
-        note: `NC OneMap point matched ${String(cnty).trim()}, not ${opts.county}.`,
+        note: `Parcel extract point matched ${String(cnty).trim()}, not ${opts.county}.`,
       };
     }
     const parcelIdRaw =
-      readAttr(attrs, "parno") ?? readAttr(attrs, "altparno");
+      ncParcelAttr(attrs, "parno") ?? ncParcelAttr(attrs, "altparno");
     const parcelId =
       parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
-    const market = num(readAttr(attrs, "parval"));
-    const land = num(readAttr(attrs, "landval"));
-    const bldg = num(readAttr(attrs, "improvval"));
+    const market = num(ncParcelAttr(attrs, "parval"));
+    const land = num(ncParcelAttr(attrs, "landval"));
+    const bldg = num(ncParcelAttr(attrs, "improvval"));
     const marketUsd = market != null && market > 0 ? market : null;
     if (marketUsd == null) {
       return {
         status: "unavailable",
         source,
-        note: `${opts.county} NC OneMap parcel has no positive PARVAL.`,
+        note: `${opts.county} parcel has no positive PARVAL.`,
       };
     }
-    const o1 = readAttr(attrs, "ownname");
-    const o2 = readAttr(attrs, "ownname2");
+    const o1 = ncParcelAttr(attrs, "ownname");
+    const o2 = ncParcelAttr(attrs, "ownname2");
     const owner =
       pickOwnerName(attrs) ||
       [o1, o2]
@@ -15502,12 +15530,12 @@ async function lookupNcOneMapCounty(
         .map((x) => String(x).trim())
         .join(" / ") ||
       null;
-    const situsRaw = readAttr(attrs, "siteadd");
+    const situsRaw = ncParcelAttr(attrs, "siteadd");
     const situs =
       situsRaw != null && String(situsRaw).trim()
         ? String(situsRaw).replace(/\s+/g, " ").trim()
         : null;
-    const saleDateRaw = readAttr(attrs, "saledate");
+    const saleDateRaw = ncParcelAttr(attrs, "saledate");
     let saleDate: string | null = null;
     if (
       typeof saleDateRaw === "number" &&
@@ -15515,7 +15543,7 @@ async function lookupNcOneMapCounty(
     ) {
       saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
     } else {
-      const tx = readAttr(attrs, "saledatetx");
+      const tx = ncParcelAttr(attrs, "saledatetx");
       if (tx != null && String(tx).trim()) {
         const s = String(tx).trim();
         if (/^\d{8}$/.test(s)) {
@@ -15532,20 +15560,21 @@ async function lookupNcOneMapCounty(
         }
       }
     }
+    const legalRaw = ncParcelAttr(attrs, "legdecfull");
     const legal =
       pickLegalDescription(attrs) ||
-      (readAttr(attrs, "legdecfull") != null &&
-      String(readAttr(attrs, "legdecfull")).trim() &&
-      String(readAttr(attrs, "legdecfull")).trim() !== "0"
-        ? String(readAttr(attrs, "legdecfull")).trim()
+      (legalRaw != null &&
+      String(legalRaw).trim() &&
+      String(legalRaw).trim() !== "0"
+        ? String(legalRaw).trim()
         : null);
-    const acres = num(readAttr(attrs, "gisacres"));
-    const landUseRaw = readAttr(attrs, "parusedesc");
+    const acres = num(ncParcelAttr(attrs, "gisacres"));
+    const landUseRaw = ncParcelAttr(attrs, "parusedesc");
     const landUse =
       landUseRaw != null && String(landUseRaw).trim()
         ? String(landUseRaw).trim()
         : null;
-    const yearBuilt = num(readAttr(attrs, "structyear"));
+    const yearBuilt = num(ncParcelAttr(attrs, "structyear"));
     const ownershipHistory: ParcelTransferRow[] = [];
     if (owner || saleDate) {
       ownershipHistory.push({
@@ -15555,9 +15584,10 @@ async function lookupNcOneMapCounty(
         grantor: null,
         grantee: owner,
         deedRef: null,
-        source: `${opts.county} OneMap OWNNAME / SALEDATETX`,
+        source: `${opts.county} OWNNAME / SALEDATETX`,
       });
     }
+    const extractName = opts.queryUrl ? "AGOL parcel extract" : "NC OneMap";
     return {
       status: "ok",
       source,
@@ -15581,8 +15611,8 @@ async function lookupNcOneMapCounty(
             taxAmountUsd: null,
             note:
               land != null || bldg != null
-                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} · PARVAL $${marketUsd.toLocaleString()} (${opts.county} OneMap).`
-                : `${opts.county} OneMap PARVAL — educational, not a listing price.`,
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} · PARVAL $${marketUsd.toLocaleString()} (${opts.county} ${extractName}).`
+                : `${opts.county} PARVAL — educational, not a listing price.`,
           },
         ],
         acres: acres != null && acres > 0 ? acres : null,
@@ -15599,9 +15629,9 @@ async function lookupNcOneMapCounty(
           ? `${opts.county} Tax ${parcelId}`
           : `${opts.county} County Tax`,
         method: opts.pointFirst
-          ? `Point on NC OneMap NC1Map_Parcels (cntyname=${opts.county}; situs thin) — PARVAL + OWNNAME.`
-          : `SITEADD then point on NC OneMap NC1Map_Parcels (cntyname=${opts.county}) — PARVAL + OWNNAME (sale $ often absent).`,
-        disclaimer: `${opts.county} NC OneMap values are educational public records — not a listing price or insurance quote. Sale consideration is often missing on this statewide extract.`,
+          ? `Point on ${extractName} (cntyname=${opts.county}; situs thin) — PARVAL + OWNNAME.`
+          : `SITEADD then point on ${extractName} (cntyname=${opts.county}) — PARVAL + OWNNAME (sale $ often absent).`,
+        disclaimer: `${opts.county} ${extractName} values are educational public records — not a listing price or insurance quote. Sale consideration is often missing on this extract.`,
         ownerName: owner,
         legalDescription: legal,
         ownershipHistory,
@@ -15617,7 +15647,7 @@ async function lookupNcOneMapCounty(
       note:
         e instanceof Error
           ? e.message
-          : `${opts.county} NC OneMap parcel request failed`,
+          : `${opts.county} NC parcel request failed`,
     };
   }
 }
@@ -15743,6 +15773,21 @@ async function lookupMadisonNc(
   return lookupNcOneMapCounty(lat, lng, address, {
     county: "Madison",
     imapUrl: "https://www.madisoncountync.gov/",
+  });
+}
+
+async function lookupYanceyNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Yancey",
+    imapUrl: "https://yanceycountync.gov/",
+    queryUrl: YANCEY_NC_PARCELS_URL,
+    outFields: YANCEY_NC_OUT_FIELDS,
+    orderBy: "PARVAL DESC",
+    sourceLabel: "Yancey County NC Parcels (AGOL Yancey_Parcels)",
   });
 }
 
@@ -31461,11 +31506,11 @@ async function lookupBayFl(
   }
 }
 
-/** El Paso TX city parcels (ownership/legal; market values not published). */
+/** El Paso TX — city Parcels_Uncached (X022_APPRA market; unblocks prior value-less EPParcels). */
 const EL_PASO_PARCELS_URL =
-  "https://gis.elpasotexas.gov/arcgis/rest/services/EPParcels/FeatureServer/0/query";
+  "https://gis.elpasotexas.gov/arcgis/rest/services/CachedServices/Parcels_Uncached/FeatureServer/0/query";
 const EL_PASO_OUT_FIELDS =
-  "PIDN,PropID,LOCADDRESS,NAMEREAL,LEGAL_DESC,LEGDES1,LEGDES2,STRNUM,STREET,TYPE,HOMESTEAD,Subdivision";
+  "PIDN,PROP_ID,FILE_AS_NA,SITUS_NUM,SITUS_STRE,SITUS_DIR,SITUS_CITY,SITUS_ZIP,X022_APPRA,X022_ASSES,X022_IMP_V,X022_LAND_,LEGAL_DESC,YR_BLT,LAND_ACRES,PROP_VAL_Y";
 
 async function queryElPasoByAddress(
   address: string,
@@ -31473,19 +31518,30 @@ async function queryElPasoByAddress(
   const parts = parseStreetParts(address);
   if (!parts) return null;
   const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `UPPER(LOCADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const numStr = parts.num.replace(/'/g, "''");
+  const where = `SITUS_NUM='${numStr}' AND UPPER(SITUS_STRE) LIKE '%${stem}%'`;
   const url = new URL(EL_PASO_PARCELS_URL);
   url.searchParams.set("where", where);
   url.searchParams.set("outFields", EL_PASO_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "X022_APPRA DESC");
   url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-  };
-  return json.features?.[0]?.attributes ?? null;
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
 }
 
 async function lookupElPasoTx(
@@ -31494,11 +31550,15 @@ async function lookupElPasoTx(
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source =
-    "El Paso city EPParcels (ownership/legal; market values not on layer)";
+    "El Paso TX Parcels_Uncached (X022_APPRA)";
   try {
     const attrs =
       (await queryElPasoByAddress(address)) ||
-      (await queryArcGisPoint<Record<string, unknown>>(EL_PASO_PARCELS_URL, lat, lng));
+      (await queryArcGisPoint<Record<string, unknown>>(
+        EL_PASO_PARCELS_URL,
+        lat,
+        lng,
+      ));
     if (!attrs) {
       return {
         status: "unavailable",
@@ -31506,24 +31566,62 @@ async function lookupElPasoTx(
         note: "No El Paso parcel matched this address/point.",
       };
     }
-    const parcelIdRaw = readAttr(attrs, "PIDN") ?? readAttr(attrs, "PropID");
-    const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
-    const situs =
-      readAttr(attrs, "LOCADDRESS") != null
-        ? String(readAttr(attrs, "LOCADDRESS")).replace(/\s+/g, " ").trim()
-        : null;
+    const parcelIdRaw =
+      readAttr(attrs, "PIDN") ?? readAttr(attrs, "PROP_ID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "X022_APPRA"));
+    const assessed = num(readAttr(attrs, "X022_ASSES"));
+    const land = num(readAttr(attrs, "X022_LAND_"));
+    const bldg = num(readAttr(attrs, "X022_IMP_V"));
+    const marketUsd = market != null && market > 0 ? market : null;
+    const ownerRaw = readAttr(attrs, "FILE_AS_NA");
     const owner =
       pickOwnerName(attrs) ||
-      (readAttr(attrs, "NAMEREAL") != null
-        ? String(readAttr(attrs, "NAMEREAL")).trim()
-        : null);
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const numPart = readAttr(attrs, "SITUS_NUM");
+    const street = [
+      readAttr(attrs, "SITUS_DIR"),
+      readAttr(attrs, "SITUS_STRE"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).trim())
+      .join(" ");
+    const city = readAttr(attrs, "SITUS_CITY");
+    const zip = readAttr(attrs, "SITUS_ZIP");
+    const situs =
+      [
+        [numPart, street]
+          .filter((x) => x != null && String(x).trim())
+          .map((x) => String(x).trim())
+          .join(" ") || null,
+        city != null && String(city).trim() ? String(city).trim() : null,
+        zip != null && String(zip).trim() ? String(zip).trim() : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
     const legal =
       pickLegalDescription(attrs) ||
-      [readAttr(attrs, "LEGAL_DESC"), readAttr(attrs, "LEGDES1"), readAttr(attrs, "LEGDES2")]
-        .map((x) => (x != null ? String(x).trim() : ""))
-        .filter(Boolean)
-        .join(" ") ||
-      null;
+      (readAttr(attrs, "LEGAL_DESC") != null
+        ? String(readAttr(attrs, "LEGAL_DESC")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "LAND_ACRES"));
+    const yearBuilt = num(readAttr(attrs, "YR_BLT"));
+    const year = num(readAttr(attrs, "PROP_VAL_Y"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner) {
+      ownershipHistory.push({
+        id: "elpaso-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "El Paso FILE_AS_NA",
+      });
+    }
     return {
       status: "ok",
       source,
@@ -31532,29 +31630,31 @@ async function lookupElPasoTx(
         regionCode: "TX",
         parcelId,
         situsAddress: situs,
-        assessedUsd: null,
+        assessedUsd:
+          assessed != null && assessed > 0 ? assessed : marketUsd,
         taxableUsd: null,
-        marketOrJustUsd: null,
+        marketOrJustUsd: marketUsd,
         taxAmountUsd: null,
         taxAmountEstimated: false,
-        valuationYear: null,
+        valuationYear: year != null && year > 1990 ? Math.round(year) : null,
         history: [
           {
-            year: null,
-            assessedUsd: null,
+            year: year != null && year > 1990 ? Math.round(year) : null,
+            assessedUsd:
+              assessed != null && assessed > 0 ? assessed : marketUsd,
             taxableUsd: null,
-            marketOrJustUsd: null,
+            marketOrJustUsd: marketUsd,
             taxAmountUsd: null,
             note:
-              "El Paso city EPParcels publishes owner/legal/situs; assessed/market values are not on this public layer — confirm on EPCAD.",
+              marketUsd != null
+                ? `X022_APPRA $${marketUsd.toLocaleString()}${land != null || bldg != null ? ` · land $${land?.toLocaleString() ?? "—"} · improv $${bldg?.toLocaleString() ?? "—"}` : ""} (El Paso city GIS).`
+                : "El Paso X022_APPRA — educational, not a listing price.",
           },
         ],
-        acres: null,
-        landUse:
-          readAttr(attrs, "Subdivision") != null
-            ? String(readAttr(attrs, "Subdivision")).trim() || null
-            : null,
-        yearBuilt: null,
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
         lastSaleDate: null,
@@ -31562,27 +31662,15 @@ async function lookupElPasoTx(
         deedPage: null,
         imapUrl: "https://www.epcad.org/",
         imapLabel: parcelId
-          ? `El Paso CAD / city parcel ${parcelId}`
+          ? `El Paso CAD / parcel ${parcelId}`
           : "El Paso Central Appraisal District",
         method:
-          "Address (LOCADDRESS) then point query on city EPParcels (NAMEREAL, LEGAL_DESC). Values not published.",
+          "SITUS_NUM+STRE then point on CachedServices/Parcels_Uncached — X022_APPRA (sale $ not on layer).",
         disclaimer:
-          "El Paso city parcel layer is educational for ownership/legal only — assessed values and sale history are not published here. Confirm on EPCAD.",
+          "El Paso appraisal values are educational public records from city GIS — not a listing price or insurance quote. Confirm on EPCAD.",
         ownerName: owner,
         legalDescription: legal,
-        ownershipHistory: owner
-          ? [
-              {
-                id: "elpaso-owner",
-                dateLabel: null,
-                amountUsd: null,
-                grantor: null,
-                grantee: owner,
-                deedRef: null,
-                source: "El Paso EPParcels NAMEREAL",
-              },
-            ]
-          : [],
+        ownershipHistory,
         priorSaleHistory: [],
         sourceLabel: source,
         fetchedAt: new Date().toISOString(),
@@ -58072,6 +58160,23 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.05));
   if (madisonNcHint) {
     return lookupMadisonNc(input.lat, input.lng, input.address);
+  }
+
+  const yanceyNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("YANCEY") ||
+      addr.includes("BURNSVILLE") ||
+      addr.includes("MICAVILLE") ||
+      addr.includes("GREEN MOUNTAIN") ||
+      /\b2871[4]\b/.test(addr) ||
+      /\b2875[5]\b/.test(addr) ||
+      /\b2874[0]\b/.test(addr) ||
+      (input.lng >= -82.45 &&
+        input.lng <= -82.15 &&
+        input.lat >= 35.75 &&
+        input.lat <= 36.05));
+  if (yanceyNcHint) {
+    return lookupYanceyNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
