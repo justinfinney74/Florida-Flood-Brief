@@ -4589,3 +4589,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline MarketValue_Total; disclose fractional AssessedValue + sale $ N/A.
+
+## 2026-12-11 — City of Anderson SC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAndersonScCity` MRKT_VALUE + SALE_PRICE; city footprint routing (29621–29625) before Sumter/Berkeley |
+
+### Data-sourcing methods
+- City of Anderson `gis.cityofandersonsc.com` Local_Government/City_Parcels FeatureServer/0 (~14k) — PHYS_ADDR then envelope/point; MRKT_VALUE + SALE_PRICE/SALE_YEAR + DBOOK/DPAGE. TAXOWNSTR is a code (owner name not published). City footprint only — not county-wide Anderson / Pendleton.
+- Smoke: 804 N Main St, Anderson SC → TMS 1232909020, MRKT_VALUE $159,636, SALE_PRICE $93,000 / 1997, deed 2624/126. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline MRKT_VALUE; disclose city-only + owner N/A on extract.
