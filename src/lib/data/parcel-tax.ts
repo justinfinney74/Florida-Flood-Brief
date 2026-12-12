@@ -22292,6 +22292,246 @@ async function lookupSampsonNc(
   }
 }
 
+/**
+ * Scotland County NC (Laurinburg / Laurel Hill / Gibson) — AGOL Tax Parcels
+ * view (AssessedVa / MarketValu; sale $ N/A — DeedStamps unreliable).
+ */
+const SCOTLAND_NC_PARCELS_URL =
+  "https://services3.arcgis.com/bgKigTDifCMNj8OU/arcgis/rest/services/Tax_Parcels_Scotland_County_view/FeatureServer/6/query";
+const SCOTLAND_NC_OUT_FIELDS =
+  "PIN,AccountNum,Name,PropertyAd,Address1,City,State,ZipCode,AssessedVa,BuildingVa,MarketValu,MarketLand,DeedBook,DeedPage,DeedDate,DeedStamps,SaleInstru,ACRES,LegalDescr";
+
+async function queryScotlandNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(SCOTLAND_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PropertyAd) LIKE '${parts.num} %${stem}%' AND AssessedVa>0`,
+  );
+  url.searchParams.set("outFields", SCOTLAND_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "AssessedVa DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.PropertyAd ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        const tot = num(f.attributes.AssessedVa) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupScotlandNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Scotland County NC Tax Parcels (AssessedVa / MarketValu; sale $ N/A)";
+  try {
+    const attrs =
+      (await queryScotlandNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SCOTLAND_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SCOTLAND_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "AssessedVa DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SCOTLAND_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "AssessedVa")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Scotland County NC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "AccountNum");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PropertyAd");
+    const city = readAttr(attrs, "City");
+    const st = readAttr(attrs, "State");
+    const zipRaw = readAttr(attrs, "ZipCode");
+    const zip =
+      zipRaw != null
+        ? String(zipRaw).replace(/\D/g, "").slice(0, 5) || null
+        : null;
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "NC",
+      zip,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "AssessedVa"));
+    const market = num(readAttr(attrs, "MarketValu"));
+    const land = num(readAttr(attrs, "MarketLand"));
+    const bldg = num(readAttr(attrs, "BuildingVa"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd =
+      market != null && market > 0 ? Math.round(market) : assessedUsd;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DeedDate"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const ownerRaw = readAttr(attrs, "Name");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw)
+            .replace(/\s+&\s*/g, " / ")
+            .replace(/\s+/g, " ")
+            .trim()
+        : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DeedBook");
+    const deedPageRaw = readAttr(attrs, "DeedPage");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const instrument =
+      readAttr(attrs, "SaleInstru") != null &&
+      String(readAttr(attrs, "SaleInstru")).trim()
+        ? String(readAttr(attrs, "SaleInstru")).trim()
+        : null;
+    const legalRaw = readAttr(attrs, "LegalDescr");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      saleDate != null || owner != null || deedRef != null
+        ? [
+            {
+              id: "scotland-nc-owner",
+              dateLabel: saleDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: [deedRef, instrument].filter(Boolean).join(" · ") || null,
+              source:
+                "Scotland Name / DeedDate (sale $ N/A; DeedStamps unreliable)",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Scotland",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Scotland AssessedVa${marketUsd != null ? ` · MarketValu $${marketUsd.toLocaleString()}` : ""}${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · building $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price. Sale $ not reliably on this extract.`
+                : "Scotland parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.scotlandcounty.org/165/Tax",
+        imapLabel: idStr
+          ? `Scotland County parcel ${idStr}`
+          : "Scotland County Tax",
+        method:
+          "PropertyAd then envelope/point on Tax_Parcels_Scotland_County_view FeatureServer/6; AssessedVa + MarketValu + Name + DeedDate/Book/Page. DeedStamps not used for sale $ (unreliable magnitudes).",
+        disclaimer:
+          "Scotland County assessed/market values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale price is not reliably available on this GIS extract. Confirm with Scotland County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Scotland County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -54722,6 +54962,35 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("MOREHEAD")));
   if (onslowNcHint) {
     return lookupOnslowNc(input.lat, input.lng, input.address);
+  }
+
+  // Scotland (Laurinburg / Laurel Hill / Gibson) — before Richmond NC; not Scotland UK.
+  const scotlandNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("SCOTLAND") ||
+      addr.includes("LAURINBURG") ||
+      addr.includes("LAUREL HILL") ||
+      addr.includes("GIBSON, NC") ||
+      addr.includes("GIBSON NC") ||
+      (addr.includes("GIBSON") && /\b28343\b/.test(addr)) ||
+      addr.includes("WAGRAM") ||
+      /\b28352\b/.test(addr) ||
+      /\b28353\b/.test(addr) ||
+      /\b28351\b/.test(addr) ||
+      /\b28343\b/.test(addr) ||
+      /\b28396\b/.test(addr) ||
+      (input.lng >= -79.6 &&
+        input.lng <= -79.25 &&
+        input.lat >= 34.65 &&
+        input.lat <= 34.95 &&
+        !county.includes("RICHMOND") &&
+        !county.includes("ROBESON") &&
+        !county.includes("HOKE") &&
+        !addr.includes("HAMLET") &&
+        !addr.includes("LUMBERTON") &&
+        !addr.includes("ROCKINGHAM")));
+  if (scotlandNcHint) {
+    return lookupScotlandNc(input.lat, input.lng, input.address);
   }
 
   // Richmond NC (Rockingham city / Hamlet / Ellerbe) — not VA Richmond; not Rockingham County NC.

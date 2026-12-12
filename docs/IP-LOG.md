@@ -4435,3 +4435,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Scotland County NC Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupScotlandNc` AssessedVa/MarketValu + DeedDate/Book/Page; Laurinburg/Laurel Hill routing before Richmond NC; DeedStamps unused for sale $ |
+
+### Data-sourcing methods
+- AGOL `Tax_Parcels_Scotland_County_view` FeatureServer/6 — PropertyAd then envelope/point; AssessedVa + MarketValu + BuildingVa + Name + DeedDate/Book/Page. DeedStamps magnitudes unreliable → sale $ N/A.
+- Smoke: 16420 Bridge Creek Drive, Laurinburg → PIN 010231A01025, AssessedVa $286,320, deed date 2012-09-04, deed 1357/315, owners DUNN. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Disclose sale $ N/A.
