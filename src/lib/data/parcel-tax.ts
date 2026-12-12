@@ -15791,6 +15791,161 @@ async function lookupYanceyNc(
   });
 }
 
+async function lookupDuplinNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Duplin",
+    imapUrl: "https://www.duplincountync.com/",
+  });
+}
+
+async function lookupBrunswickNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Brunswick",
+    imapUrl: "https://www.brunswickcountync.gov/",
+  });
+}
+
+async function lookupDavidsonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Davidson",
+    imapUrl: "https://www.co.davidson.nc.us/",
+  });
+}
+
+async function lookupCatawbaNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Catawba",
+    imapUrl: "https://www.catawbacountync.gov/",
+  });
+}
+
+async function lookupChathamNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Chatham",
+    imapUrl: "https://www.chathamcountync.gov/",
+  });
+}
+
+async function lookupCurrituckNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Currituck",
+    imapUrl: "https://www.currituckcountync.gov/",
+  });
+}
+
+async function lookupRobesonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Robeson",
+    imapUrl: "https://www.robesoncountync.gov/",
+  });
+}
+
+async function lookupScotlandNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Scotland",
+    imapUrl: "https://www.scotlandcounty.org/",
+  });
+}
+
+async function lookupAnsonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Anson",
+    imapUrl: "https://www.co.anson.nc.us/",
+  });
+}
+
+async function lookupRichmondNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Richmond",
+    imapUrl: "https://www.richmondnc.com/",
+    pointFirst: true,
+  });
+}
+
+async function lookupWashingtonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Washington",
+    imapUrl: "https://www.washconc.org/",
+  });
+}
+
+async function lookupTyrrellNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Tyrrell",
+    imapUrl: "https://tyrrellcounty.org/",
+  });
+}
+
+async function lookupGreeneNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Greene",
+    imapUrl: "https://www.greenecountync.gov/",
+  });
+}
+
+async function lookupHalifaxNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Halifax",
+    imapUrl: "https://www.halifaxnc.com/",
+  });
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -58082,14 +58237,12 @@ async function lookupParcelTaxAdapters(input: {
     (county.includes("LINCOLN") ||
       addr.includes("LINCOLNTON") ||
       (addr.includes("DENVER") && /\b2803[7]\b/.test(addr)) ||
-      addr.includes("MAIDEN") ||
       /\b2809[2]\b/.test(addr) ||
       /\b2803[7]\b/.test(addr) ||
-      /\b2865[0]\b/.test(addr) ||
       (input.lng >= -81.45 &&
-        input.lng <= -80.95 &&
+        input.lng <= -81.05 &&
         input.lat >= 35.35 &&
-        input.lat <= 35.6));
+        input.lat <= 35.55));
   if (lincolnNcHint) {
     return lookupLincolnNc(input.lat, input.lng, input.address);
   }
@@ -58177,6 +58330,248 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.05));
   if (yanceyNcHint) {
     return lookupYanceyNc(input.lat, input.lng, input.address);
+  }
+
+  const duplinNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("DUPLIN") ||
+      addr.includes("KENANSVILLE") ||
+      addr.includes("WARSAW") ||
+      addr.includes("WALLACE") ||
+      addr.includes("BEULAVILLE") ||
+      addr.includes("ROSE HILL") ||
+      /\b2834[9]\b/.test(addr) ||
+      /\b2839[8]\b/.test(addr) ||
+      /\b2846[6]\b/.test(addr) ||
+      /\b2852[1]\b/.test(addr) ||
+      (input.lng >= -78.2 &&
+        input.lng <= -77.7 &&
+        input.lat >= 34.7 &&
+        input.lat <= 35.15));
+  if (duplinNcHint) {
+    return lookupDuplinNc(input.lat, input.lng, input.address);
+  }
+
+  const brunswickNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("BRUNSWICK") ||
+      addr.includes("SUPPLY") ||
+      addr.includes("SHALLOTTE") ||
+      addr.includes("OAK ISLAND") ||
+      addr.includes("SOUTHPORT") ||
+      addr.includes("Leland") ||
+      addr.includes("LELAND") ||
+      addr.includes("CALABASH") ||
+      /\b2846[1-2]\b/.test(addr) ||
+      /\b2847[0]\b/.test(addr) ||
+      /\b2846[5]\b/.test(addr) ||
+      /\b2845[1]\b/.test(addr) ||
+      (input.lng >= -78.55 &&
+        input.lng <= -77.9 &&
+        input.lat >= 33.85 &&
+        input.lat <= 34.35));
+  if (brunswickNcHint) {
+    return lookupBrunswickNc(input.lat, input.lng, input.address);
+  }
+
+  const davidsonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("DAVIDSON") ||
+      (addr.includes("LEXINGTON") && /\b272\d{2}\b/.test(addr)) ||
+      addr.includes("THOMASVILLE") ||
+      addr.includes("DENTON") ||
+      /\b2729[25]\b/.test(addr) ||
+      /\b2736[0]\b/.test(addr) ||
+      /\b2723[9]\b/.test(addr) ||
+      (input.lng >= -80.4 &&
+        input.lng <= -80.0 &&
+        input.lat >= 35.6 &&
+        input.lat <= 36.05));
+  if (davidsonNcHint) {
+    return lookupDavidsonNc(input.lat, input.lng, input.address);
+  }
+
+  const catawbaNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CATAWBA") ||
+      addr.includes("HICKORY") ||
+      addr.includes("NEWTON") ||
+      addr.includes("CONOVER") ||
+      addr.includes("MAIDEN") ||
+      /\b2860[1-3]\b/.test(addr) ||
+      /\b2865[8]\b/.test(addr) ||
+      /\b2861[3]\b/.test(addr) ||
+      (input.lng >= -81.45 &&
+        input.lng <= -80.95 &&
+        input.lat >= 35.55 &&
+        input.lat <= 35.8));
+  if (catawbaNcHint) {
+    return lookupCatawbaNc(input.lat, input.lng, input.address);
+  }
+
+  const chathamNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CHATHAM") ||
+      addr.includes("PITTSBORO") ||
+      addr.includes("SILER CITY") ||
+      addr.includes("FEARRINGTON") ||
+      /\b2731[2]\b/.test(addr) ||
+      /\b2734[4]\b/.test(addr) ||
+      /\b2751[6]\b/.test(addr) ||
+      (input.lng >= -79.55 &&
+        input.lng <= -79.0 &&
+        input.lat >= 35.55 &&
+        input.lat <= 35.9));
+  if (chathamNcHint) {
+    return lookupChathamNc(input.lat, input.lng, input.address);
+  }
+
+  const currituckNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CURRITUCK") ||
+      addr.includes("COROLLA") ||
+      addr.includes("MOYOCK") ||
+      addr.includes("CURRITUCK") ||
+      /\b2792[79]\b/.test(addr) ||
+      /\b2795[8]\b/.test(addr) ||
+      (input.lng >= -76.2 &&
+        input.lng <= -75.75 &&
+        input.lat >= 36.15 &&
+        input.lat <= 36.55));
+  if (currituckNcHint) {
+    return lookupCurrituckNc(input.lat, input.lng, input.address);
+  }
+
+  const robesonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ROBESON") ||
+      addr.includes("LUMBERTON") ||
+      addr.includes("PEMBROKE") ||
+      addr.includes("RED SPRINGS") ||
+      addr.includes("FAIRMONT") ||
+      /\b2835[8]\b/.test(addr) ||
+      /\b2837[2]\b/.test(addr) ||
+      /\b2837[7]\b/.test(addr) ||
+      /\b2834[0]\b/.test(addr) ||
+      (input.lng >= -79.35 &&
+        input.lng <= -78.85 &&
+        input.lat >= 34.4 &&
+        input.lat <= 34.9));
+  if (robesonNcHint) {
+    return lookupRobesonNc(input.lat, input.lng, input.address);
+  }
+
+  const scotlandNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("SCOTLAND") ||
+      addr.includes("LAURINBURG") ||
+      addr.includes("WAGRAM") ||
+      /\b2835[2]\b/.test(addr) ||
+      /\b2839[6]\b/.test(addr) ||
+      (input.lng >= -79.65 &&
+        input.lng <= -79.35 &&
+        input.lat >= 34.7 &&
+        input.lat <= 35.0));
+  if (scotlandNcHint) {
+    return lookupScotlandNc(input.lat, input.lng, input.address);
+  }
+
+  const ansonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ANSON") ||
+      addr.includes("WADESBORO") ||
+      addr.includes("POLKTON") ||
+      addr.includes("ANSONVILLE") ||
+      /\b2817[0]\b/.test(addr) ||
+      /\b2813[5]\b/.test(addr) ||
+      (input.lng >= -80.3 &&
+        input.lng <= -79.85 &&
+        input.lat >= 34.8 &&
+        input.lat <= 35.15));
+  if (ansonNcHint) {
+    return lookupAnsonNc(input.lat, input.lng, input.address);
+  }
+
+  const richmondNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("RICHMOND") ||
+      (addr.includes("ROCKINGHAM") && /\b283\d{2}\b/.test(addr)) ||
+      addr.includes("HAMLET") ||
+      addr.includes("ELLERBE") ||
+      /\b2837[9]\b/.test(addr) ||
+      /\b2834[5]\b/.test(addr) ||
+      /\b2833[8]\b/.test(addr) ||
+      (input.lng >= -79.9 &&
+        input.lng <= -79.55 &&
+        input.lat >= 34.8 &&
+        input.lat <= 35.15));
+  if (richmondNcHint) {
+    return lookupRichmondNc(input.lat, input.lng, input.address);
+  }
+
+  const washingtonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("WASHINGTON") ||
+      (addr.includes("PLYMOUTH") && /\b2796[2]\b/.test(addr)) ||
+      addr.includes("ROPER") ||
+      addr.includes("CRESWELL") ||
+      /\b2796[2]\b/.test(addr) ||
+      /\b2797[0]\b/.test(addr) ||
+      /\b2792[8]\b/.test(addr) ||
+      (input.lng >= -76.85 &&
+        input.lng <= -76.4 &&
+        input.lat >= 35.7 &&
+        input.lat <= 35.95));
+  if (washingtonNcHint) {
+    return lookupWashingtonNc(input.lat, input.lng, input.address);
+  }
+
+  const tyrrellNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("TYRRELL") ||
+      (addr.includes("COLUMBIA") && /\b2792[5]\b/.test(addr)) ||
+      /\b2792[5]\b/.test(addr) ||
+      (input.lng >= -76.45 &&
+        input.lng <= -76.05 &&
+        input.lat >= 35.7 &&
+        input.lat <= 36.0));
+  if (tyrrellNcHint) {
+    return lookupTyrrellNc(input.lat, input.lng, input.address);
+  }
+
+  const greeneNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("GREENE") ||
+      addr.includes("SNOW HILL") ||
+      addr.includes("HOOKERTON") ||
+      addr.includes("WALSTONBURG") ||
+      /\b2858[0]\b/.test(addr) ||
+      /\b2853[8]\b/.test(addr) ||
+      (input.lng >= -77.8 &&
+        input.lng <= -77.5 &&
+        input.lat >= 35.35 &&
+        input.lat <= 35.6));
+  if (greeneNcHint) {
+    return lookupGreeneNc(input.lat, input.lng, input.address);
+  }
+
+  const halifaxNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("HALIFAX") ||
+      addr.includes("ROANOKE RAPIDS") ||
+      addr.includes("WELDON") ||
+      addr.includes("ENFIELD") ||
+      addr.includes("SCOTLAND NECK") ||
+      /\b2787[0]\b/.test(addr) ||
+      /\b2789[0]\b/.test(addr) ||
+      /\b2782[3]\b/.test(addr) ||
+      /\b2787[4]\b/.test(addr) ||
+      (input.lng >= -77.95 &&
+        input.lng <= -77.4 &&
+        input.lat >= 36.15 &&
+        input.lat <= 36.55));
+  if (halifaxNcHint) {
+    return lookupHalifaxNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

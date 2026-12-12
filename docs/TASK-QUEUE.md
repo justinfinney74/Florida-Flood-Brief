@@ -222,3 +222,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Surry NC (TotalAssessedValue via gis.co.surry) + Lexington SC (MktTotal/SalePrice via agstserver Property/4). Warren/Franklin NC + Stokes outside King still unresolved.
 - **2026-12-11** — Wired NC OneMap PARVAL for Warren/Franklin/Stokes/Mitchell/Dare/Beaufort/Lincoln/Bladen/Columbus/Lee/Madison. Yancey/Duplin/Camden/Alleghany OneMap empty — skipped.
 - **2026-12-11** — Wired Yancey NC AGOL PARVAL + upgraded El Paso TX to Parcels_Uncached X022_APPRA. Duplin/Camden/Alleghany + Knox/Spartanburg/Riverside/Sac still blocked.
+- **2026-12-11** — Wired Duplin + Brunswick/Davidson/Catawba/Chatham/Currituck/Robeson/Scotland/Anson/Richmond/Washington/Tyrrell/Greene/Halifax via NC OneMap. Spartanburg CAMA live again. Camden/Alleghany/Knox/Riverside/Sac still blocked.

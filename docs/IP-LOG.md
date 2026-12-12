@@ -4112,3 +4112,22 @@ Yancey/Duplin/Camden/Alleghany OneMap empty; Knox/Spartanburg 403; El Paso CAD C
 
 ### Still blocked
 Duplin/Camden/Alleghany (no countywide valued FS); Knox/Spartanburg 403; Riverside/Sac hosts unresolved.
+
+## 2026-12-11 — NC OneMap batch 2 (Duplin + 13) · Spartanburg CAMA live
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | OneMap wrappers: Duplin, Brunswick, Davidson, Catawba, Chatham, Currituck, Robeson, Scotland, Anson, Richmond (point-first), Washington, Tyrrell, Greene, Halifax |
+
+### Data-sourcing methods
+- Same NC1Map_Parcels PARVAL path; Duplin previously looked empty on max-sample probe but now ~22k valued with situs.
+- Halifax uses OneMap (prior WFL1 PARVAL truncated — skipped); Tyrrell/Greene Atlas AGOL empty/null superseded.
+- Spartanburg `maps.spartanburgcounty.org/.../GIS/CAMA_Parcels` responding again (prior 403); existing adapter unchanged.
+
+### Samples
+- Duplin `870 NORWOOD EZZELL RD` → PARVAL 108800.
+- Brunswick / Davidson / Catawba / Chatham residential PARVAL samples OK.
+
+### Still blocked
+Camden/Alleghany OneMap empty; Knox 403; Riverside/Sac unresolved.
