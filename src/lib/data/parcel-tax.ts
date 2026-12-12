@@ -15949,6 +15949,254 @@ async function lookupEdgecombeNc(
   }
 }
 
+/**
+ * Yadkin County NC (Yadkinville / East Bend / Jonesville) — tax_view_fc
+ * (LAND_FMV + BLDG_FMV + SALES_AMT).
+ */
+const YADKIN_NC_PARCELS_URL =
+  "https://gis.yadkincountync.gov/arcgis/rest/services/PARCEL_ROADS_ADDRESS_PTS/FeatureServer/2/query";
+const YADKIN_NC_OUT_FIELDS =
+  "PIN,PARCEL_NO,STREET_ADDRESS,LAND_FMV_CURRENT,BLDG_FMV_CURRENT,LAND_ASV_CURRENT,LAND_LUV_CURRENT,SALES_AMT,DEED_DATE,DEED_BOOK,DEED_PAGE,TOTAL_ACRES,NAME1,NAME2,CITY,STATE,ZIP,YEAR_BUILT,FINISHED_AREA,DESCRIPTION,TAXCARD,DEEDLINK";
+
+async function queryYadkinNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(YADKIN_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(STREET_ADDRESS) LIKE '${parts.num} %${stem}%' AND (LAND_FMV_CURRENT>0 OR BLDG_FMV_CURRENT>0)`,
+  );
+  url.searchParams.set("outFields", YADKIN_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "BLDG_FMV_CURRENT DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.STREET_ADDRESS ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        const fmv =
+          (num(f.attributes.LAND_FMV_CURRENT) ?? 0) +
+          (num(f.attributes.BLDG_FMV_CURRENT) ?? 0);
+        return { f, score: score * 1_000_000 + fmv };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupYadkinNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Yadkin County NC tax_view_fc (LAND_FMV + BLDG_FMV + SALES_AMT)";
+  try {
+    const attrs =
+      (await queryYadkinNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        YADKIN_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: YADKIN_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "BLDG_FMV_CURRENT DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        YADKIN_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const landFmv = num(readAttr(attrs, "LAND_FMV_CURRENT"));
+    const bldgFmv = num(readAttr(attrs, "BLDG_FMV_CURRENT"));
+    const fmvSum =
+      landFmv != null || bldgFmv != null
+        ? Math.round((landFmv ?? 0) + (bldgFmv ?? 0))
+        : null;
+    if (!attrs || fmvSum == null || fmvSum <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Yadkin County NC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "PARCEL_NO");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "STREET_ADDRESS");
+    const city = readAttr(attrs, "CITY");
+    const st = readAttr(attrs, "STATE");
+    const zip = readAttr(attrs, "ZIP");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const marketUsd = fmvSum;
+    const assessedUsd = marketUsd;
+    const sale = num(readAttr(attrs, "SALES_AMT"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DEED_DATE"));
+    const acres = num(readAttr(attrs, "TOTAL_ACRES"));
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "FINISHED_AREA"));
+    const landUseRaw = readAttr(attrs, "DESCRIPTION");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const o1 = readAttr(attrs, "NAME1");
+    const o2 = readAttr(attrs, "NAME2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DEED_BOOK");
+    const deedPageRaw = readAttr(attrs, "DEED_PAGE");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const taxcard = readAttr(attrs, "TAXCARD");
+    const imapUrl =
+      taxcard != null && String(taxcard).startsWith("http")
+        ? String(taxcard).trim()
+        : "https://www.yadkincountync.gov/243/Tax-Administration";
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "yadkin-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Yadkin SALES_AMT / NAME1",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Yadkin",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Yadkin FMV land+bldg${landFmv != null ? ` · land $${Math.round(landFmv).toLocaleString()}` : ""}${bldgFmv != null ? ` · bldg $${Math.round(bldgFmv).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Yadkin parcel matched; FMV unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl,
+        imapLabel: idStr
+          ? `Yadkin County parcel ${idStr}`
+          : "Yadkin County Tax",
+        method:
+          "STREET_ADDRESS then envelope/point on PARCEL_ROADS_ADDRESS_PTS FeatureServer/2 tax_view_fc; LAND_FMV_CURRENT+BLDG_FMV_CURRENT + SALES_AMT/DEED_DATE + NAME1/NAME2. Tax bill $ not on this extract.",
+        disclaimer:
+          "Yadkin County fair-market values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Yadkin County Tax Administration / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Yadkin County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -48381,6 +48629,37 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("GREENVILLE")));
   if (edgecombeNcHint) {
     return lookupEdgecombeNc(input.lat, input.lng, input.address);
+  }
+
+  // Yadkin (Yadkinville / East Bend / Jonesville) — NW piedmont; before Forsyth/Wilkes catch-alls.
+  const yadkinNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("YADKIN") ||
+      addr.includes("YADKINVILLE") ||
+      addr.includes("EAST BEND") ||
+      addr.includes("HAMPTONVILLE") ||
+      addr.includes("BOONVILLE") ||
+      (addr.includes("JONESVILLE") &&
+        (/\b28642\b/.test(addr) || county.includes("YADKIN"))) ||
+      /\b27055\b/.test(addr) ||
+      /\b2701[8]\b/.test(addr) ||
+      /\b2702[0]\b/.test(addr) ||
+      /\b2701[1]\b/.test(addr) ||
+      /\b28642\b/.test(addr) ||
+      (input.lng >= -80.9 &&
+        input.lng <= -80.45 &&
+        input.lat >= 36.0 &&
+        input.lat <= 36.3 &&
+        !county.includes("FORSYTH") &&
+        !county.includes("SURRY") &&
+        !county.includes("WILKES") &&
+        !county.includes("IREDELL") &&
+        !addr.includes("WINSTON") &&
+        !addr.includes("SALEM") &&
+        !addr.includes("MOUNT AIRY") &&
+        !addr.includes("WILKESBORO")));
+  if (yadkinNcHint) {
+    return lookupYadkinNc(input.lat, input.lng, input.address);
   }
 
   // Rowan (Salisbury / Spencer / China Grove) — before Mecklenburg catch-all.

@@ -4023,3 +4023,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. SC statewide catch-all no longer steals Berkeley coords.
+
+## 2026-12-11 — Yadkin County NC tax_view_fc adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupYadkinNc` LAND_FMV+BLDG_FMV + SALES_AMT; Yadkinville/East Bend routing before Forsyth/Wilkes |
+
+### Data-sourcing methods
+- Yadkin `gis.yadkincountync.gov` PARCEL_ROADS_ADDRESS_PTS FeatureServer/2 tax_view_fc — STREET_ADDRESS then envelope/point; LAND_FMV_CURRENT+BLDG_FMV_CURRENT + SALES_AMT/DEED_DATE + NAME1/NAME2 + TAXCARD. Tax bill $ not on extract.
+- Smoke: 1336 Crepe Myrtle LN, Yadkinville → PIN 582600065164, FMV $388,594, sale $432,500 / 2025-06-23, owners MATTHEWS. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
