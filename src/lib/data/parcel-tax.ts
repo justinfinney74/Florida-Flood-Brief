@@ -14157,6 +14157,287 @@ async function lookupRowanNc(
   }
 }
 
+/**
+ * Onslow County NC (Jacksonville) — GISWebsite Parcels layer 7
+ * (TAXMARKETVALUE + SALEPRICE + OWNER1 + LEGAL1).
+ */
+const ONSLOW_NC_PARCELS_URL =
+  "https://maps.onslowcountync.gov/arcgis/rest/services/GISWebsite/GISWebsiteLayers/MapServer/7/query";
+const ONSLOW_NC_OUT_FIELDS =
+  "PIN,PHYSICALADDRESS,PHYSICALCITY,PHYSICALZIP,OWNER1,OWNER2,TAXMARKETVALUE,FINALFULLLANDVALUE,FINALFULLBUILDINGVALUE,TOTALTAXABLEVALUE,SALEPRICE,SALEDATE,SaleDate2,SALEBOOK,SALEPAGE,LEGAL1,LEGAL2,LEGAL3,YEARBUILT,VALUEYEAR,ACRES,PROPERTYTYPE,LANDUSEDESCR";
+
+function parseOnslowNcSaleDate(raw: unknown): string | null {
+  const fromEpoch = formatEpochSaleDate(raw);
+  if (fromEpoch && /^\d{4}-\d{2}-\d{2}$/.test(fromEpoch)) return fromEpoch;
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const s = raw.trim().toUpperCase();
+  // e.g. 08-MAY-25
+  const m = s.match(/^(\d{1,2})-([A-Z]{3})-(\d{2})$/);
+  if (!m) return null;
+  const months: Record<string, string> = {
+    JAN: "01",
+    FEB: "02",
+    MAR: "03",
+    APR: "04",
+    MAY: "05",
+    JUN: "06",
+    JUL: "07",
+    AUG: "08",
+    SEP: "09",
+    OCT: "10",
+    NOV: "11",
+    DEC: "12",
+  };
+  const mm = months[m[2]];
+  if (!mm) return null;
+  const yy = Number(m[3]);
+  const yyyy = yy <= 69 ? 2000 + yy : 1900 + yy;
+  const dd = String(Number(m[1])).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+async function queryOnslowNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ONSLOW_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PHYSICALADDRESS) LIKE '${parts.num} %${stem}%' AND TAXMARKETVALUE>0`,
+  );
+  url.searchParams.set("outFields", ONSLOW_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TAXMARKETVALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.PHYSICALADDRESS ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        return { f, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupOnslowNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Onslow County NC GISWebsite Parcels (TAXMARKETVALUE + SALEPRICE)";
+  try {
+    const attrs =
+      (await queryOnslowNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ONSLOW_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ONSLOW_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TAXMARKETVALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ONSLOW_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TAXMARKETVALUE")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Onslow County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PHYSICALADDRESS");
+    const city = readAttr(attrs, "PHYSICALCITY");
+    const zip = readAttr(attrs, "PHYSICALZIP");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TAXMARKETVALUE"));
+    const land = num(readAttr(attrs, "FINALFULLLANDVALUE"));
+    const bldg = num(readAttr(attrs, "FINALFULLBUILDINGVALUE"));
+    const taxable = num(readAttr(attrs, "TOTALTAXABLEVALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const taxableUsd =
+      taxable != null && taxable > 0 ? Math.round(taxable) : marketUsd;
+    const sale = num(readAttr(attrs, "SALEPRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate =
+      parseOnslowNcSaleDate(readAttr(attrs, "SALEDATE")) ||
+      formatEpochSaleDate(readAttr(attrs, "SaleDate2"));
+    const taxYear = num(readAttr(attrs, "VALUEYEAR"));
+    const yearBuilt = num(readAttr(attrs, "YEARBUILT"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const landUseRaw =
+      readAttr(attrs, "LANDUSEDESCR") ?? readAttr(attrs, "PROPERTYTYPE");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const o1 = readAttr(attrs, "OWNER1");
+    const o2 = readAttr(attrs, "OWNER2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBook = readAttr(attrs, "SALEBOOK");
+    const deedPage = readAttr(attrs, "SALEPAGE");
+    const deedRef =
+      deedBook != null &&
+      String(deedBook).trim() &&
+      deedPage != null &&
+      String(deedPage).trim()
+        ? `Book ${String(deedBook).trim()} / Page ${String(deedPage).trim()}`
+        : null;
+    const legalParts = ["LEGAL1", "LEGAL2", "LEGAL3"]
+      .map((k) => readAttr(attrs, k))
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim());
+    const legal =
+      legalParts.length > 0
+        ? legalParts.join(" ")
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "onslow-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Onslow SALEPRICE / OWNER1",
+            },
+          ]
+        : [];
+    const yearLabel =
+      taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null;
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Onslow",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: yearLabel,
+        history: [
+          {
+            year: yearLabel,
+            assessedUsd: marketUsd,
+            taxableUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Onslow TAXMARKETVALUE${yearLabel != null ? ` (${yearLabel})` : ""}${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · bldg $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Onslow parcel matched; market unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook:
+          deedBook != null && String(deedBook).trim()
+            ? String(deedBook).trim()
+            : null,
+        deedPage:
+          deedPage != null && String(deedPage).trim()
+            ? String(deedPage).trim()
+            : null,
+        imapUrl: "https://www.onslowcountync.gov/233/Tax-Administration",
+        imapLabel: idStr
+          ? `Onslow County parcel ${idStr}`
+          : "Onslow County Tax Administration",
+        method:
+          "PHYSICALADDRESS then envelope/point on GISWebsite/GISWebsiteLayers MapServer/7; TAXMARKETVALUE + land/bldg + SALEPRICE + OWNER1 + LEGAL1. Tax bill $ not on this extract.",
+        disclaimer:
+          "Onslow County tax market values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Onslow County Tax Administration / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Onslow County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -46113,6 +46394,31 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.4));
   if (newHanoverNcHint) {
     return lookupNewHanoverNc(input.lat, input.lng, input.address);
+  }
+
+  // Onslow (Jacksonville / Swansboro / Sneads Ferry) — SE coast, N of New Hanover.
+  const onslowNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ONSLOW") ||
+      addr.includes("JACKSONVILLE, NC") ||
+      addr.includes("JACKSONVILLE NC") ||
+      (addr.includes("JACKSONVILLE") && /\b2854[06]\b/.test(addr)) ||
+      addr.includes("SWANSBORO") ||
+      addr.includes("SNEADS FERRY") ||
+      addr.includes("HOLLY RIDGE") ||
+      addr.includes("RICHLANDS") ||
+      addr.includes("CAMP LEJEUNE") ||
+      /\b2854[06]\b/.test(addr) ||
+      /\b2857[4]\b/.test(addr) ||
+      /\b2858[4]\b/.test(addr) ||
+      /\b2844[5]\b/.test(addr) ||
+      /\b2846[0]\b/.test(addr) ||
+      (input.lng >= -77.7 &&
+        input.lng <= -77.2 &&
+        input.lat >= 34.4 &&
+        input.lat <= 34.9));
+  if (onslowNcHint) {
+    return lookupOnslowNc(input.lat, input.lng, input.address);
   }
 
   // Rowan (Salisbury / Spencer / China Grove) — before Mecklenburg catch-all.

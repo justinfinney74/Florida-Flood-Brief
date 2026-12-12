@@ -3887,3 +3887,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Onslow County NC GISWebsite Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOnslowNc` TAXMARKETVALUE + SALEPRICE; `parseOnslowNcSaleDate` for `08-MAY-25` strings; Jacksonville coastal routing |
+
+### Data-sourcing methods
+- Onslow `maps.onslowcountync.gov` GISWebsite/GISWebsiteLayers MapServer/7 — PHYSICALADDRESS then envelope/point; TAXMARKETVALUE + land/bldg + SALEPRICE + SALEDATE + OWNER1 + LEGAL1 + YEARBUILT. Tax bill $ not on extract.
+- Smoke: 123 Verona Rd, Jacksonville → PIN 435302888188, market $243,346, sale $302,000 / 2025-05-08, owner GANT, built 1984. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
