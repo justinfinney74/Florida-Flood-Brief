@@ -3853,3 +3853,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — New Hanover County NC PropertyOwners adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupNewHanoverNc` APRTOT + SALE_PRICE + OWN1 + LEGAL1; Wilmington coastal routing before Meck/Wake |
+
+### Data-sourcing methods
+- New Hanover `gis.nhcgov.com` Layers/PropertyOwners FeatureServer/0 — ADRNO+ADRSTR then envelope/point; APRTOT + APRLAND/APRBLDG + SALE_PRICE/DATE + book/page + OWN1 + LEGAL1 + SFLA. Tax bill $ not on extract.
+- Smoke: 4908 Marlin Ct, Wilmington → PARID R05519-004-002-000, APRTOT $259,000, sale $112,000 / 2016-05-13, owner PEARSON, 1,292 sqft. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
