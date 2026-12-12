@@ -3808,3 +3808,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer envelope + attribute; Canyon address-primary; Snohomish before King; Cass before Fargo city.
+
+## 2026-12-12 — Plains/metro deepen X: Missoula MT + Benton OR
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMissoulaMt` DNRC COUNTYCD=4 → StateCadastral geocode→taxid → Finance market_2026/tax; `lookupBentonOr` TaxlotOwners + Appraisal Sales; routing before statewide MT / Marion OR |
+
+### Data-sourcing methods
+- Missoula County MT — Montana DNRC cadastral (COUNTYCD=4) for situs/owner/PARCELID; Missoula StateCadastral geocode→taxid; Finance AllTaxesOperational market_2026/taxable_2026/tax_2026 (land/impr_2026 often null on extract). Prefer before statewide MT cadastral.
+- Benton County OR — Public/TaxlotOwners FeatureServer (Situs_Addr1 + Party_Name); Public/Appraisal MapServer Sales by MapTaxlot (SALE_PRICE/DATE_SALE/DEED). Assessed RMV not published on this public extract.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Missoula before MT statewide; Benton before Marion Salem cluster.

@@ -23779,6 +23779,529 @@ async function lookupCassNd(
   }
 }
 
+/** Missoula County MT — DNRC cadastral (address/owner) + Finance AllTaxes (market_2026/tax). */
+const MISSOULA_MT_STATE_PARCELS_URL =
+  "https://gis.missoulacounty.us/arcgis/rest/services/StateCadastral/State_Cadastral_Parcels/FeatureServer/0/query";
+const MISSOULA_MT_FINANCE_URL =
+  "https://gis.missoulacounty.us/arcgis/rest/services/Finance/AllTaxesOperational/MapServer/0/query";
+const MISSOULA_MT_CADASTRE_FIELDS =
+  "PARCELID,AddressLine1,CityStateZip,TotalValue,TotalLandValue,TotalBuildingValue,TaxYear,OwnerName,COUNTYCD,TotalAcres,PropType";
+
+async function queryMissoulaMtCadastreByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(MONTANA_CADASTRAL_URL);
+  url.searchParams.set(
+    "where",
+    `COUNTYCD=4 AND TotalValue > 0 AND (UPPER(AddressLine1) LIKE '${safe}%' OR UPPER(AddressLine1) LIKE '%${safe}%')`,
+  );
+  url.searchParams.set("outFields", MISSOULA_MT_CADASTRE_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TotalValue"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryMissoulaMtTaxIdByGeocode(
+  geocode: string,
+): Promise<number | null> {
+  const safe = geocode.replace(/'/g, "''");
+  const url = new URL(MISSOULA_MT_STATE_PARCELS_URL);
+  url.searchParams.set("where", `geocode='${safe}' OR name='${safe}'`);
+  url.searchParams.set("outFields", "taxid,geocode,name");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "3");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const tid = json.features?.[0]
+      ? num(readAttr(json.features[0].attributes, "taxid"))
+      : null;
+    return tid != null && tid > 0 ? tid : null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryMissoulaMtFinanceByTaxId(
+  taxId: number,
+): Promise<Record<string, unknown> | null> {
+  const url = new URL(MISSOULA_MT_FINANCE_URL);
+  url.searchParams.set("where", `taxid=${Math.trunc(taxId)}`);
+  url.searchParams.set(
+    "outFields",
+    "taxid,land_2026,impr_2026,market_2026,taxable_2026,tax_2026,current_year",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "3");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMissoulaMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Missoula County MT Finance market_2026 (+ DNRC cadastral)";
+  try {
+    let cadastre = await queryMissoulaMtCadastreByAddress(address);
+    if (!cadastre) {
+      cadastre = await queryArcGisEnvelope<Record<string, unknown>>(
+        MONTANA_CADASTRAL_URL,
+        lat,
+        lng,
+        {
+          outFields: MISSOULA_MT_CADASTRE_FIELDS,
+          where: "COUNTYCD=4 AND TotalValue>0",
+          resultRecordCount: 5,
+          orderByFields: "TotalValue DESC",
+          timeoutMs: 15000,
+        },
+      );
+    }
+    if (!cadastre) {
+      cadastre = await queryArcGisPoint<Record<string, unknown>>(
+        MONTANA_CADASTRAL_URL,
+        lat,
+        lng,
+      );
+    }
+    const parcelIdRaw = cadastre ? readAttr(cadastre, "PARCELID") : null;
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    let finance: Record<string, unknown> | null = null;
+    if (parcelId) {
+      const taxId = await queryMissoulaMtTaxIdByGeocode(parcelId);
+      if (taxId != null) {
+        finance = await queryMissoulaMtFinanceByTaxId(taxId);
+      }
+    }
+    if (!finance) {
+      finance = await queryArcGisEnvelope<Record<string, unknown>>(
+        MISSOULA_MT_FINANCE_URL,
+        lat,
+        lng,
+        {
+          outFields:
+            "taxid,land_2026,impr_2026,market_2026,taxable_2026,tax_2026,current_year",
+          where: "market_2026>0",
+          resultRecordCount: 5,
+          orderByFields: "market_2026 DESC",
+          timeoutMs: 15000,
+        },
+      );
+    }
+    if (!cadastre && !finance) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Missoula County MT parcel matched this address/point.",
+      };
+    }
+    const marketFinance = finance
+      ? num(readAttr(finance, "market_2026"))
+      : null;
+    const landFinance = finance ? num(readAttr(finance, "land_2026")) : null;
+    const imprFinance = finance ? num(readAttr(finance, "impr_2026")) : null;
+    const taxable = finance ? num(readAttr(finance, "taxable_2026")) : null;
+    const taxAmt = finance ? num(readAttr(finance, "tax_2026")) : null;
+    const yearFinance = finance ? num(readAttr(finance, "current_year")) : null;
+    const marketCad = cadastre ? num(readAttr(cadastre, "TotalValue")) : null;
+    const landCad = cadastre ? num(readAttr(cadastre, "TotalLandValue")) : null;
+    const bldgCad = cadastre
+      ? num(readAttr(cadastre, "TotalBuildingValue"))
+      : null;
+    const yearCad = cadastre ? num(readAttr(cadastre, "TaxYear")) : null;
+    const marketUsd =
+      marketFinance != null && marketFinance > 0
+        ? Math.round(marketFinance)
+        : marketCad != null && marketCad > 0
+          ? Math.round(marketCad)
+          : null;
+    const land =
+      landFinance != null && landFinance > 0 ? landFinance : landCad;
+    const bldg =
+      imprFinance != null && imprFinance > 0 ? imprFinance : bldgCad;
+    const year =
+      yearFinance != null
+        ? Math.trunc(yearFinance)
+        : yearCad != null
+          ? Math.trunc(yearCad)
+          : null;
+    const site = cadastre ? readAttr(cadastre, "AddressLine1") : null;
+    const cityZip = cadastre ? readAttr(cadastre, "CityStateZip") : null;
+    const situs =
+      site != null
+        ? `${String(site).trim()}${cityZip != null ? `, ${String(cityZip).trim()}` : ""}`
+            .replace(/\s+,/g, ",")
+            .replace(/,\s*,/g, ",")
+        : null;
+    const ownerRaw = cadastre ? readAttr(cadastre, "OwnerName") : null;
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(cadastre ?? {});
+    const acres = cadastre ? num(readAttr(cadastre, "TotalAcres")) : null;
+    const use = cadastre ? readAttr(cadastre, "PropType") : null;
+    const taxIdStr =
+      finance && readAttr(finance, "taxid") != null
+        ? String(readAttr(finance, "taxid")).trim()
+        : null;
+    const idStr = parcelId ?? taxIdStr;
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "missoula-mt-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Montana DNRC OwnerName (Missoula)",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Missoula",
+        regionCode: "MT",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: taxAmt != null && taxAmt > 0 ? Math.round(taxAmt) : null,
+        taxAmountEstimated: false,
+        valuationYear: year,
+        history: [
+          {
+            year,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd:
+              taxAmt != null && taxAmt > 0 ? Math.round(taxAmt) : null,
+            note:
+              finance != null
+                ? `Missoula Finance market_2026${marketUsd != null ? ` $${marketUsd.toLocaleString()}` : ""}${taxAmt != null ? ` · tax $${Math.round(taxAmt).toLocaleString()}` : ""}.`
+                : land != null || bldg != null
+                  ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (DNRC TotalValue; Finance join missed).`
+                  : "Missoula / DNRC market values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://gis.missoulacounty.us/finance/taxes/",
+        imapLabel: idStr
+          ? `Missoula parcel ${idStr}`
+          : "Missoula County Finance taxes",
+        method:
+          "DNRC cadastral COUNTYCD=4 address/point → Missoula StateCadastral geocode→taxid → Finance AllTaxesOperational market_2026/taxable_2026/tax_2026. Prefer before statewide MT cadastral.",
+        disclaimer:
+          "Missoula County Finance market/tax figures and DNRC cadastral values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Missoula County.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Missoula County MT parcel request failed",
+    };
+  }
+}
+
+/** Benton County OR TaxlotOwners + Appraisal Sales (no public RMV on extract). */
+const BENTON_OR_OWNERS_URL =
+  "https://gis.co.benton.or.us/arcgis/rest/services/Public/TaxlotOwners/FeatureServer/0/query";
+const BENTON_OR_SALES_URL =
+  "https://gis.co.benton.or.us/arcgis/rest/services/Public/Appraisal/MapServer/1/query";
+const BENTON_OR_OWNER_FIELDS =
+  "Account_Num,MapTaxlot,ORTaxlot,Situs_Addr1,Situs_City,Situs_State,Situs_Zip,Party_Name,Tax_Code_Area";
+const BENTON_OR_SALES_FIELDS =
+  "ACCT,MAPTAXLOT,DEED,SALE_PRICE,Sale_Year,DATE_SALE";
+
+async function queryBentonOrOwnerByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(BENTON_OR_OWNERS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Situs_Addr1) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", BENTON_OR_OWNER_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryBentonOrSalesByMapTaxlot(
+  mapTaxlot: string,
+): Promise<Record<string, unknown>[]> {
+  const safe = mapTaxlot.replace(/'/g, "''").trim();
+  const url = new URL(BENTON_OR_SALES_URL);
+  url.searchParams.set("where", `MAPTAXLOT='${safe}'`);
+  url.searchParams.set("outFields", BENTON_OR_SALES_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "12");
+  url.searchParams.set("orderByFields", "DATE_SALE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    return (json.features ?? []).map((f) => f.attributes);
+  } catch {
+    return [];
+  }
+}
+
+async function lookupBentonOr(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Benton County OR TaxlotOwners + Appraisal Sales";
+  try {
+    const ownerAttrs =
+      (await queryBentonOrOwnerByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        BENTON_OR_OWNERS_URL,
+        lat,
+        lng,
+        {
+          outFields: BENTON_OR_OWNER_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BENTON_OR_OWNERS_URL,
+        lat,
+        lng,
+      ));
+    if (!ownerAttrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Benton County OR taxlot owner matched this address/point.",
+      };
+    }
+    const mapTaxlotRaw = readAttr(ownerAttrs, "MapTaxlot");
+    const mapTaxlot =
+      mapTaxlotRaw != null ? String(mapTaxlotRaw).trim() : null;
+    const acctRaw = readAttr(ownerAttrs, "Account_Num");
+    const idStr =
+      (acctRaw != null ? String(acctRaw).trim() : null) || mapTaxlot;
+    const site = readAttr(ownerAttrs, "Situs_Addr1");
+    const city = readAttr(ownerAttrs, "Situs_City");
+    const zip = readAttr(ownerAttrs, "Situs_Zip");
+    const situs = [site, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const ownerRaw = readAttr(ownerAttrs, "Party_Name");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(ownerAttrs);
+    const salesRows = mapTaxlot
+      ? await queryBentonOrSalesByMapTaxlot(mapTaxlot)
+      : [];
+    const transfers: ParcelTransferRow[] = [];
+    for (const row of salesRows) {
+      const amt = num(readAttr(row, "SALE_PRICE"));
+      const rawDate = readAttr(row, "DATE_SALE");
+      const dateLabel =
+        rawDate == null
+          ? null
+          : typeof rawDate === "number"
+            ? new Date(rawDate).toISOString().slice(0, 10)
+            : String(rawDate).slice(0, 10);
+      if ((amt == null || amt <= 0) && !dateLabel) continue;
+      const deed = readAttr(row, "DEED");
+      transfers.push({
+        id: `benton-or-${dateLabel ?? "na"}-${amt ?? 0}-${transfers.length}`,
+        dateLabel,
+        amountUsd: amt != null && amt > 0 ? Math.round(amt) : null,
+        grantor: null,
+        grantee: owner,
+        deedRef: deed != null ? String(deed).trim() : null,
+        source: "Benton Appraisal Sales SALE_PRICE",
+      });
+    }
+    const latest = transfers[0] ?? null;
+    const ownership =
+      transfers.length > 0
+        ? transfers
+        : owner
+          ? [
+              {
+                id: "benton-or-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Benton TaxlotOwners Party_Name",
+              },
+            ]
+          : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Benton",
+        regionCode: "OR",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: null,
+        taxableUsd: null,
+        marketOrJustUsd: null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: null,
+            taxableUsd: null,
+            marketOrJustUsd: null,
+            taxAmountUsd: null,
+            note:
+              latest?.amountUsd != null
+                ? `Benton public extract has no RMV; latest recorded sale $${latest.amountUsd.toLocaleString()}${latest.dateLabel ? ` (${latest.dateLabel})` : ""}.`
+                : "Benton TaxlotOwners publishes owner/situs; assessed RMV not on this public extract — sales when joined by MapTaxlot.",
+          },
+        ],
+        acres: null,
+        landUse:
+          readAttr(ownerAttrs, "Tax_Code_Area") != null
+            ? String(readAttr(ownerAttrs, "Tax_Code_Area")).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: latest?.amountUsd ?? null,
+        lastSaleDate: latest?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.benton.or.us/assessment",
+        imapLabel: idStr
+          ? `Benton account ${idStr}`
+          : "Benton County Assessment",
+        method:
+          "Situs_Addr1 then envelope on TaxlotOwners; Appraisal Sales by MapTaxlot (SALE_PRICE). Assessed RMV not published on this extract.",
+        disclaimer:
+          "Benton County owner/sale records are educational public records — not a listing price, appraisal quote, or insurance quote. Assessed market value is not on this public GIS extract; confirm with Benton County Assessment.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: ownership,
+        priorSaleHistory: transfers,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Benton County OR parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -45509,6 +46032,22 @@ async function lookupParcelTaxAdapters(input: {
     if (billingsMtHint) {
       return lookupBillingsMt(input.lat, input.lng, input.address);
     }
+    const missoulaMtHint =
+      county.includes("MISSOULA") ||
+      addr.includes("MISSOULA") ||
+      addr.includes("LOLO") ||
+      addr.includes("SEELEY LAKE") ||
+      addr.includes("FRENCHTOWN") ||
+      /\b5980[1-8]\b/.test(addr) ||
+      /\b5984[7]\b/.test(addr) ||
+      /\b5982[3]\b/.test(addr) ||
+      (input.lng >= -114.25 &&
+        input.lng <= -113.85 &&
+        input.lat >= 46.75 &&
+        input.lat <= 47.05);
+    if (missoulaMtHint) {
+      return lookupMissoulaMt(input.lat, input.lng, input.address);
+    }
     return lookupMontanaCadastral(input.lat, input.lng, input.address);
   }
 
@@ -49411,6 +49950,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 45.65));
   if (washingtonOrHint) {
     return lookupWashingtonOr(input.lat, input.lng, input.address);
+  }
+
+  // Benton (Corvallis / Philomath / N. Albany) before Marion Salem cluster.
+  const bentonOrHint =
+    input.regionCode === "OR" &&
+    (county.includes("BENTON") ||
+      addr.includes("CORVALLIS") ||
+      addr.includes("PHILOMATH") ||
+      addr.includes("ADAIR VILLAGE") ||
+      (addr.includes("ALBANY") &&
+        (county.includes("BENTON") ||
+          /\b9732[1]\b/.test(addr) ||
+          /\b9733[0-3]\b/.test(addr))) ||
+      /\b9733[0-3]\b/.test(addr) ||
+      /\b9737[0]\b/.test(addr) ||
+      (input.lng >= -123.45 &&
+        input.lng <= -123.05 &&
+        input.lat >= 44.45 &&
+        input.lat <= 44.75));
+  if (bentonOrHint) {
+    return lookupBentonOr(input.lat, input.lng, input.address);
   }
 
   const marionOrHint =
