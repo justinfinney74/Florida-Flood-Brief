@@ -21093,6 +21093,58 @@ async function lookupAdamsNe(
   );
 }
 
+async function lookupMadisonNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Madison",
+      countyId: "119",
+      imapUrl: "https://www.madisoncountyne.com/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupPlatteNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Platte",
+      countyId: "141",
+      imapUrl: "https://www.plattecounty.net/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+/** Lincoln County NE (North Platte / Brady) — not Lancaster/Lincoln city. */
+async function lookupLincolnNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Lincoln",
+      countyId: "111",
+      imapUrl: "https://lincolncounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -52992,6 +53044,57 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.59);
     if (adamsNeHint) {
       return lookupAdamsNe(input.lat, input.lng, input.address);
+    }
+    const madisonNeHint =
+      county.includes("MADISON") ||
+      addr.includes("NORFOLK") ||
+      addr.includes("BATTLE CREEK") ||
+      addr.includes("MADISON") ||
+      addr.includes("TILDEN") ||
+      /\b6870[1-2]\b/.test(addr) ||
+      /\b6871[5]\b/.test(addr) ||
+      /\b6874[8]\b/.test(addr) ||
+      /\b6878[1]\b/.test(addr) ||
+      (input.lng >= -97.6 &&
+        input.lng <= -97.58 &&
+        input.lat >= 41.99 &&
+        input.lat <= 42.01);
+    if (madisonNeHint) {
+      return lookupMadisonNe(input.lat, input.lng, input.address);
+    }
+    const platteNeHint =
+      county.includes("PLATTE") ||
+      addr.includes("COLUMBUS") ||
+      addr.includes("HUMPHREY") ||
+      addr.includes("PLATTE CENTER") ||
+      addr.includes("NEWMAN GROVE") ||
+      /\b6860[1-2]\b/.test(addr) ||
+      /\b6864[2]\b/.test(addr) ||
+      /\b6865[3]\b/.test(addr) ||
+      /\b6875[8]\b/.test(addr) ||
+      (input.lng >= -97.52 &&
+        input.lng <= -97.5 &&
+        input.lat >= 41.48 &&
+        input.lat <= 41.5);
+    if (platteNeHint) {
+      return lookupPlatteNe(input.lat, input.lng, input.address);
+    }
+    const lincolnNeHint =
+      county.includes("LINCOLN") ||
+      addr.includes("NORTH PLATTE") ||
+      addr.includes("BRADY") ||
+      addr.includes("SUTHERLAND") ||
+      addr.includes("MAXWELL") ||
+      /\b6910[1-3]\b/.test(addr) ||
+      /\b6912[3]\b/.test(addr) ||
+      /\b6916[5]\b/.test(addr) ||
+      /\b6915[1]\b/.test(addr) ||
+      (input.lng >= -100.37 &&
+        input.lng <= -100.36 &&
+        input.lat >= 41.02 &&
+        input.lat <= 41.03);
+    if (lincolnNeHint) {
+      return lookupLincolnNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }

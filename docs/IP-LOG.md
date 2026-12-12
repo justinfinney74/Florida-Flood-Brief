@@ -4157,3 +4157,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Disclose NE statewide extract omits owner name.
+
+## 2026-12-12 — Plains/metro deepen XXIX: Madison / Platte / Lincoln NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMadisonNe` 119; `lookupPlatteNe` 141; `lookupLincolnNe` 111 (North Platte — not Lancaster city) via shared statewide helper |
+
+### Data-sourcing methods
+- Madison County NE (Norfolk / Battle Creek) — StatewideParcelsExternal County_ID=119.
+- Platte County NE (Columbus) — StatewideParcelsExternal County_ID=141.
+- Lincoln County NE (North Platte / Brady) — StatewideParcelsExternal County_ID=111; Lancaster city Lincoln remains on dedicated TaxParcels adapter (checked first).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
