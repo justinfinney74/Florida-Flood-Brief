@@ -3615,3 +3615,959 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Plains/metro deepen: Linn IA, Sarpy NE, Sheboygan WI, Racine WI, Genesee MI, St. Louis County MO
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLinnIa` ValueTotal+TaxNet+OwnerDeed; `lookupSarpyNe` CNTASSDVAL+TOTCNTTXOD; `lookupSheboyganWi` FMVAL; `lookupRacineWi` FAIRMKTVAL+CNTASSDVAL; `lookupGeneseeMi` SEV (+2× market); `lookupStlcoMo` TOTAPVAL+TOTASSMT; routing before Polk/Douglas/Milwaukee/Detroit/Jackson |
+
+### Data-sourcing methods
+- Linn IA RealEstateParcel FeatureServer — SitusAddress then envelope; ValueTotal/ValueAssessedTotal/ValueTaxableTotal + TaxNet + OwnerDeed + LegalDescription + RecorderBook/Page/Date (sale $ not published).
+- Sarpy NE LandRecordsSearch MapServer/5 Tax Parcels — SITEADDRESS then envelope; CNTASSDVAL/CNTTXBLVAL + TOTCNTTXOD + OWNERNME1 + PRPRTYDSCRP (sale $ not on extract).
+- Sheboygan WI ParcelsOD FeatureServer — SITEADDRESS then envelope; FMVAL + OWNERNME1 + CNVYNAME (sale $ not on extract).
+- Racine WI DataPortal Parcels MapServer/0 — SITEADDRESS then envelope; FAIRMKTVAL + CNTASSDVAL + TOTCNTTXOD + OWNERNME1 + PRPRTYDSCRP (sale $ not on extract).
+- Genesee MI Parcels2025County FeatureServer — PropNum+PropStreet then envelope; SEV/Assessment + OwnName + PropComb (sale $ not on extract; educational true-cash ≈ 2× SEV).
+- St. Louis County MO Pardata_JurisFeb2024 FeatureServer/5 — PROP_ADRNU+PROP_ADD then envelope; TOTAPVAL/TOTASSMT + OWNER_NAME + LEGAL (sale consideration not published).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute over point on large shared layers; Sarpy routes before Douglas; Sheboygan/Racine before Milwaukee metro cluster; Genesee before Wayne; St. Louis County before Jackson MO catch-all.
+
+## 2026-12-11 — Plains/metro deepen II: Peoria IL, Scott/Story IA, Ottawa/Kalamazoo MI, Fond du Lac WI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPeoriaIl` total_assessed_value; `lookupScottIa` TotVal+SalePrice; `lookupStoryIa` AssessedTotalValue; `lookupOttawaMi` SEVValue (+2×); `lookupKalamazooMi` SAR1_MBOR (+2×); `lookupFondDuLacWi` TOTAL_VAL; routing before DuPage/Polk/Kent/Milwaukee |
+
+### Data-sourcing methods
+- Peoria IL Tax_Parcels FeatureServer/5 — HOUSE_+STREET then envelope; total_assessed_value + land/improvements + owner_name + LEGAL (sale $ not on extract).
+- Scott IA Cadastral FeatureServer/3 — PropertyAddress then envelope; TotVal + SalePrice/SaleDate + DeedHold + LegalDesc* (sale consideration published).
+- Story IA parcels MapServer — FullSitus then envelope; AssessedTotalValue/FullTotalValue + NetTaxes + OwnerName + Legal + DeededBook/Page/Date (sale $ not published).
+- Ottawa MI ParcelsPublic FeatureServer — AddressNumber+StreetName then envelope; SEVValue/AssessedValue + OwnerName + LegalDesc (educational true-cash ≈ 2× SEV).
+- Kalamazoo MI Parcels_2025 FeatureServer/11 — PSSNUMBER+PSSSTREET then envelope; SAR1_MBOR + TAX + ONERNAME1 + legaldesc (educational true-cash ≈ 2×).
+- Fond du Lac WI Parcels_Hub FeatureServer — ST_NUMBER+ST_NAME then envelope; TOTAL_VAL + OWN_FULL + DESC_ (sale $ not on extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Scott IA is a sale-history deepen for Quad Cities.
+
+## 2026-12-11 — WI statewide parcels deepen + Riley KS
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWisconsinStatewide` CONAME-filtered V1200 statewide extract; metro routing for Brown/Outagamie/Winnebago/Eau Claire/La Crosse/Portage/Marathon + remaining-WI fallback; `lookupRileyKs` TotalVal18 |
+
+### Data-sourcing methods
+- Wisconsin_Statewide_Parcels_DB FeatureServer/0 (V1200_WisconsinParcels_2026) — ADDNUM+STREETNAME with `UPPER(CONAME)=…` then envelope; ESTFMKVALUE + CNTASSDVALUE + LNDVALUE/IMPVALUE + NETPRPTA + OWNERNME1. Sale $ not on extract. Dedicated Milwaukee/Waukesha/Dane/Rock/Sheboygan/Racine/Fond du Lac adapters remain preferred when routed first.
+- Riley County KS Parcels FeatureServer — Property_A then envelope; TotalVal18/LandVal18/BldgVal18 + Party_Name + Legal_Desc (2018 roll fields on this public extract; sale $ not published).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + CONAME attribute filter on the large statewide WI layer.
+
+## 2026-12-11 — Plains/metro deepen III: Macomb MI, Rock Island IL, St. Joseph IN, Billings MT
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMacombMi` mborsev_0 (+2×); `lookupRockIslandIl` EMV+net_sale_p; `lookupStJosephIn` REALLANDVA+REALIMPROV+SALESPRICE; `lookupBillingsMt` TotalValue; routing before Wayne/DuPage/Allen/MT cadastral |
+
+### Data-sourcing methods
+- Macomb MI Tax Parcels FeatureServer/10 — propstreetcombined/ADDRESS then envelope; mborsev_0/mbortax + ownername1 + LEGAL (educational true-cash ≈ 2× SEV; sale $ not on extract).
+- Rock Island IL Parcels_Online5 FeatureServer — site_addre then envelope; EMV/EAV + net_sale_p/gross_sale/date_of_sa + owner1_nam + legal (sale consideration published).
+- St. Joseph IN South Bend LandRecords/Parcels MapServer/1 — PROP_ADDR then envelope; REALLANDVA+REALIMPROV + SALESPRICE/SALEDATE + OWNERNAME + LEGALDESC.
+- Billings / Yellowstone MT Billings_Parcels_FP FeatureServer — AddressLin then envelope; TotalValue + owner + legal (sale $ not on extract). Prefer before statewide Montana cadastral.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Macomb before Wayne/Detroit; Rock Island before Peoria/DuPage; St. Joseph before Allen/Marion; Billings before MT statewide.
+
+## 2026-12-11 — Plains/metro deepen IV: Johnson KS, Lancaster NE, Pennington SD
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJohnsonKs` CNTASSDVAL; `lookupLancasterNe` CNTASSDVAL+OWNERNME1; `lookupPenningtonSd` ValueTotal+Grantee*; routing before Shawnee KS / Douglas NE / Minnehaha SD |
+
+### Data-sourcing methods
+- Johnson County KS AIMS ParcelValue FeatureServer — SITEADDRESS then envelope/point; CNTASSDVAL (owner/sale not on extract). Note: layer native SR is KS State Plane; WGS84 spatial hits are unreliable — address match is primary.
+- Lancaster County NE (Lincoln) TaxParcels FeatureServer — SITEADDRESS then envelope; CNTASSDVAL/CNTTXBLVAL + OWNERNME1 + PRPRTYDSCRP (sale $ not on extract).
+- Pennington County SD / Rapid City OpenData TaxParcels FeatureServer — PropAddress then envelope; ValueTotal/ValueLand/ValueNAStructure + Grantee* owner + LegalDescription + deed book/page (sale $ not on extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Johnson before Sedgwick/Shawnee KS fallback; Lancaster before Douglas; Pennington before Minnehaha SD catch-all.
+
+## 2026-12-11 — Plains/metro deepen V: Washington OR + Weber UT
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWashingtonOr` TOTALVAL+SALEPRICE; `lookupWeberUt` TOT_MARKET; routing before Multnomah/Clackamas and Salt Lake/LIR |
+
+### Data-sourcing methods
+- Washington County OR Urban_Services_Framework Taxlots FeatureServer/151 — SITESTRNO+SITEADDR then envelope; TOTALVAL/LANDVAL/BLDGVAL + SALEPRICE/SALEDATE + OWNERNAME + LEGAL_DESCRIPTION.
+- Weber County UT Assessor Assessed_Values_Map_2026 FeatureServer — PROP_STREET then envelope; TOT_MARKET/TOT_TAXABLE + NAME_ONE (sale $ not on extract). Prefer before Utah AGRC LIR fallback.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Washington OR west-metro before Multnomah catch; Weber deepen before statewide UT LIR.
+
+## 2026-12-12 — Plains/metro deepen VI: Tulsa OK, Douglas KS, Spokane County WA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupTulsaOk` TotalAcctValue+SalePrice; `lookupDouglasKs` Orion situs/owner + TotalValue Joinpin join; `lookupSpokaneWa` countywide assessed_amt; routing before OKC/Shawnee KS/Spokane Valley remainder |
+
+### Data-sourcing methods
+- Tulsa County OK INCOG Parcels_TulsaCo FeatureServer — PropertyAddress then envelope; TotalAcctValue/TaxableValue + SalePrice/SaleDate + Owner + Legal.
+- Douglas County KS OrionCustomLayers MapServer/0 (situs/owner1/legal) joined to MapServer/18 TotalValue via Joinpin (sale $ not on extract).
+- Spokane County WA AGO Parcels FeatureServer — site_address then envelope; assessed_amt/taxable_amt/land_value (owner/sale not on extract). Spokane Valley city layer remains preferred when routed first.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Tulsa before Oklahoma County; Douglas KS before Sedgwick/Shawnee; Spokane County after Spokane Valley city.
+
+## 2026-12-12 — Plains/metro deepen VII: Utah County UT + Deschutes OR
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupUtahCountyUt` MKT_CUR_VALUE via Provo FS layers 1/2; `lookupDeschutesOr` taxlot + GIS_ROLLVALUES/OWNERS/SALES joins; routing before Weber/Salt Lake/LIR and Portland-metro OR |
+
+### Data-sourcing methods
+- Utah County UT — Provo City Parcel FeatureServer/1 (Provo) + /2 (Outside Provo); SITE_HOUSE_NUM+SITE_STREET_NAME then envelope; MKT_CUR_VALUE/MKT_LAND_VALUE/MKT_IMP_VALUE + OWNER_NAME + LEGAL_DESCR (sale $ not on extract). Prefer before Utah AGRC LIR.
+- Deschutes County OR Hosted/Taxlots — GIS_ASSESSOR_ACCOUNT address → taxlot; join GIS_ROLLVALUES (rmv_total/av_total), GIS_OWNERS, GIS_SALES (total_sales_price_*); geometry envelope/point fallback on Taxlots/0.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Utah County before Weber/Salt Lake; Deschutes before Washington/Multnomah OR cluster.
+
+## 2026-12-12 — Plains/metro deepen VIII: Cache UT + Yakima WA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCacheUt` land/building market; `lookupYakimaWa` Property MKT_* + Party/Legal/Sales joins; routing before Utah County/LIR and WA statewide FIPS |
+
+### Data-sourcing methods
+- Cache County UT BaseMap/Parcels_Current FeatureServer — property_address then envelope; land_market_value+building_market_value + owner_name + legal (sale $ not on extract). Prefer before Utah LIR.
+- Yakima County WA Assessor Taxlots — Property table SITUS_ADDR (MKT_LAND+MKT_IMPVT); optional Taxlots envelope; join Party/Legal/Sales by ASSESSOR_N. Prefer before WA statewide Current_Parcels FIPS extract.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Cache before Utah County/Weber; Yakima before statewide WA fallback.
+
+## 2026-12-12 — Plains/metro deepen IX: Canyon ID + Snohomish WA + Cass ND
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCanyonId` FCVTotal (address-primary State Plane); `lookupSnohomishWa` MKTTL before King; `lookupCassNd` CassNDParcels + CassSales Assessed_Val/AdjSale_Amnt before City of Fargo |
+
+### Data-sourcing methods
+- Canyon County ID Horrocks ROE Parcels FeatureServer/2 — SiteNum+SiteStreet / SiteAddres (WGS84 envelope unreliable on Idaho State Plane); Parcel_Admin_FCVLand+FCVImp+FCVTotal + OwnerName + Legal (sale $ not on extract). Prefer before Ada County.
+- Snohomish County WA Tax_Parcels MapServer — SITUSHOUSE+SITUSSTRT then envelope (STATUS=A); MKTTL/MKLND/MKIMP + TVR + TAXPRNAME (sale $ not on extract). Routed before King County (northern bbox overlap).
+- Cass County ND CassNDParcels FeatureServer + Public/CassSales MapServer — PropertyAddress prefix (preserves N/S/E/W grids) then envelope; Assessed_Val + AdjSale_Amnt/Sale_Date/Grantor/Grantee by PARCELID. Prefer for West Fargo/county remainder; City of Fargo layer remains for Fargo city.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Canyon address-primary; Snohomish before King; Cass before Fargo city.
+
+## 2026-12-12 — Plains/metro deepen X: Missoula MT + Benton OR
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMissoulaMt` DNRC COUNTYCD=4 → StateCadastral geocode→taxid → Finance market_2026/tax; `lookupBentonOr` TaxlotOwners + Appraisal Sales; routing before statewide MT / Marion OR |
+
+### Data-sourcing methods
+- Missoula County MT — Montana DNRC cadastral (COUNTYCD=4) for situs/owner/PARCELID; Missoula StateCadastral geocode→taxid; Finance AllTaxesOperational market_2026/taxable_2026/tax_2026 (land/impr_2026 often null on extract). Prefer before statewide MT cadastral.
+- Benton County OR — Public/TaxlotOwners FeatureServer (Situs_Addr1 + Party_Name); Public/Appraisal MapServer Sales by MapTaxlot (SALE_PRICE/DATE_SALE/DEED). Assessed RMV not published on this public extract.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Missoula before MT statewide; Benton before Marion Salem cluster.
+
+## 2026-12-12 — Plains/metro deepen XI: Josephine OR + Lake IL
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJosephineOr` RMV+ASSD+sale; `lookupLakeIl` assess_total_assyr (+ sale_amt*); Lake address parser preserves NORTH/SOUTH street names; routing before Marion/Cook clusters |
+
+### Data-sourcing methods
+- Josephine County OR Assessor_Taxlots FeatureServer — SITUS then envelope; RMV/APPR_VALUE/ASSD_VALUE/LAND_MKT/IMP_VALUE + SALE_PRICE/SALE_DATE + NAME + Taxes.
+- Lake County IL GISMapping/WABParcels MapServer/12 — situs_addr_line_1 then envelope; assess_total/land/bldg_assyr (+ taxyr) + sale_amt1/2 + sale_date1/2 + taxpayer_name. IL assessed ≈ 1/3 market (disclosed). Prefer before Cook northern bbox.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Josephine southern OR; Lake IL before Cook.
+
+## 2026-12-12 — Plains/metro deepen XII: Lane OR + Nez Perce ID
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLaneOr` Eugene RLID totval + AT sales join; `lookupNezPerceId` Idaho Public_Idaho_Parcels_ VAL_TOTAL filtered to Nez Perce; OR Lane + ID Nez Perce routing |
+
+### Data-sourcing methods
+- Lane County OR via Eugene gis.eugene-or.gov PDDTaxlots FeatureServer — address then envelope; totval / landval / impval / aav + owner + situs. Related AT AddressParcelSales for last sale when parcel joins.
+- Nez Perce County ID via statewide Idaho Public Parcels FeatureServer (county filter) — PARCEL_ID + VAL_TOTAL + OWNER_NAME + situs; Twin Falls dedicated FS unavailable / statewide lacks Twin Falls coverage so Nez Perce used as northern ID VAL_TOTAL path.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Lane before Marion Salem cluster; Nez Perce before Ada fallback.
+
+## 2026-12-12 — Plains/metro deepen XIII: Jackson OR + Gallatin/Flathead MT
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJacksonOr` Taxlots2 LANDRMV+IMPRMV; shared `lookupMontanaDnrcCounty` + `lookupGallatinMt` (COUNTYCD=6) / `lookupFlatheadMt` (COUNTYCD=7); OR Jackson + MT Gallatin/Flathead routing |
+
+### Data-sourcing methods
+- Jackson County OR jcportal Property/Taxlots2 FeatureServer/1 — SITEADD / ADDRESSNUM+STREETNAME then point (State Plane 6827 address-primary); LANDRMV+IMPRMV as RMV, ASSESSEDVALUE, FEEOWNER.
+- Gallatin (Bozeman) + Flathead (Kalispell) via Montana DNRC DNRALL/Cadastral FeatureServer — COUNTYCD filter + AddressLine1 then envelope; TotalValue / TotalLandValue / TotalBuildingValue + OwnerName + LegalDescriptionShort. Prefer before statewide MT cadastral / Missoula.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Jackson before Josephine; Gallatin/Flathead before Missoula statewide fallback.
+
+## 2026-12-12 — Plains/metro deepen XIV: Cascade MT + Gooding ID
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCascadeMt` DNRC COUNTYCD=2; `lookupGoodingId` Idaho Public VAL_TOTAL; MT Cascade + ID Gooding routing |
+
+### Data-sourcing methods
+- Cascade County MT (Great Falls) — DNRC DNRALL/Cadastral COUNTYCD=2 AddressLine1 then envelope; TotalValue + OwnerName (reuses shared Montana DNRC helper).
+- Gooding County ID (Wendell / Hagerman / Bliss) — Idaho Public_Idaho_Parcels_ County='Gooding' VAL_TOTAL; Twin Falls dedicated FS unavailable so Magic Valley coverage via Gooding.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Cascade before Missoula/statewide MT; Gooding before Ada ID fallback.
+
+## 2026-12-12 — Plains/metro deepen XV: Lewis & Clark / Silver Bow MT + Valley / Washington ID
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLewisClarkMt` (COUNTYCD=5), `lookupSilverBowMt` (COUNTYCD=1); shared `lookupIdahoPublicCounty` + `lookupValleyId` / `lookupWashingtonId`; MT + ID routing |
+
+### Data-sourcing methods
+- Lewis and Clark (Helena) + Silver Bow (Butte) — DNRC DNRALL/Cadastral COUNTYCD filters with AddressLine1 then envelope; TotalValue + OwnerName via shared Montana DNRC helper.
+- Valley (McCall) + Washington (Weiser) ID — Idaho Public_Idaho_Parcels_ County filter VAL_TOTAL via shared Idaho Public county helper (SITE_ADD then envelope).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer county-filtered DNRC/Idaho Public before statewide Ada/MT fallbacks.
+
+## 2026-12-12 — Plains/metro deepen XVI: Ravalli/Park/Lake MT + Teton ID
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRavalliMt` (13), `lookupParkMt` (49), `lookupLakeMt` (15); `lookupTetonId` via Idaho Public helper; MT + ID routing |
+
+### Data-sourcing methods
+- Ravalli (Hamilton), Park (Livingston), Lake (Polson) — DNRC DNRALL/Cadastral COUNTYCD filters + AddressLine1/envelope; TotalValue + OwnerName.
+- Teton County ID (Driggs / Victor) — Idaho Public_Idaho_Parcels_ County='Teton' VAL_TOTAL via shared Idaho Public county helper.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Ravalli/Park/Lake before Missoula/statewide MT; Teton before Ada ID fallback.
+
+## 2026-12-12 — Plains/metro deepen XVII: Bear Lake ID
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBearLakeId` via Idaho Public helper; ID Bear Lake routing (Montpelier / Paris / Georgetown / Fish Haven) |
+
+### Data-sourcing methods
+- Bear Lake County ID — Idaho Public_Idaho_Parcels_ County='Bear Lake' VAL_TOTAL (SITE_ADD then envelope).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Bear Lake before Ada ID fallback.
+
+## 2026-12-12 — Plains/metro deepen XVIII: Madison/Glacier/Hill/Deer Lodge MT + Lincoln ID
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMadisonMt` (25), `lookupGlacierMt` (38), `lookupHillMt` (12), `lookupDeerLodgeMt` (30); `lookupLincolnId` via Idaho Public; MT + ID routing |
+
+### Data-sourcing methods
+- Madison (Ennis), Glacier (Cut Bank), Hill (Havre), Deer Lodge (Anaconda) — DNRC DNRALL/Cadastral COUNTYCD filters + AddressLine1/envelope; TotalValue + OwnerName.
+- Lincoln County ID (Shoshone / Dietrich / Richfield) — Idaho Public_Idaho_Parcels_ County='Lincoln' VAL_TOTAL.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- County-filtered DNRC/Idaho Public before statewide fallbacks.
+
+## 2026-12-12 — Plains/metro deepen XIX: Johnson IA + Beaverhead/Powell MT
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJohnsonIa` Assessor Land_Records TotalValue_Full + assessed/taxable + DeedDate; `lookupBeaverheadMt` (18) / `lookupPowellMt` (28); IA + MT routing |
+
+### Data-sourcing methods
+- Johnson County IA (Iowa City / Coralville / North Liberty) — Assessor/Land_Records MapServer/9 SiteAddress/HouseNumber+Street then envelope; TotalValue_Full / TotalValue_Assessed / TotalValue_Taxable + DeedHolder + DeedDate (MMDDYYYY) + legal. State Plane address-primary.
+- Beaverhead (Dillon) + Powell (Deer Lodge city) — DNRC DNRALL/Cadastral COUNTYCD filters via shared Montana helper.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Johnson IA before Polk fallback; Beaverhead/Powell before Missoula/statewide MT.
+
+## 2026-12-12 — Plains/metro deepen XX: Marshall / Mills / Dallas IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMarshallIa` WebParcels assessed_value; `lookupMillsIa` Value_/DeedHold; `lookupDallasIa` AppraisedValue envelope + Sales Sale1; IA routing before Polk |
+
+### Data-sourcing methods
+- Marshall County IA WebParcels MapServer — property_address then envelope; assessed_value / taxable_value + title_owner + legal.
+- Mills County IA Parcels FeatureServer — Location then envelope; Value_ + DeedHold + LegalDesc (Malvern / Glenwood / Tabor).
+- Dallas County IA Assessor AppraisedValue MapServer/3 — envelope/point only (no public situs/owner); Appr_Total/Land/Dwelling; optional Sales MapServer Sale1 by ParcelPin (Waukee / Adel / Perry metro).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Disclose Dallas situs/owner unavailable on public GIS extract.
+
+## 2026-12-12 — Plains/metro deepen XXI: Jackson / Cedar / Muscatine IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJacksonIa` value_/DEEDHOLD; `lookupCedarIa` CURR_TOTAL + HOUSENUM/ADDRESS; `lookupMuscatineIa` NetValue + SLSAMT; Cedar routed before Linn bbox |
+
+### Data-sourcing methods
+- Jackson County IA (Maquoketa) — Parcels FeatureServer location then envelope; value_ + DEEDHOLD + legal.
+- Cedar County IA (Tipton / West Branch) — Cedar_County_IA_Parcels_and_Muni FeatureServer HOUSENUM+ADDRESS then envelope; CURR_TOTAL/LAND/DWELL + DEEDHOLDER.
+- Muscatine County IA — MAGIC Countywide_ParcelLayers/44 HOUSENUM+ADDRESS then envelope; NetValue + SLSAMT/SLSDATE + DEEDHLDR.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Cedar city/ZIP hints before Linn envelope to avoid Lisbon/Mount Vernon misroute.
+
+## 2026-12-12 — Plains/metro deepen XXII: Hardin / Benton / Cass IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHardinIa` Assessed_Value + Net_Taxable; `lookupBentonIa` TotalValue + DEEDHOLD; `lookupCassIa` value_ + SalePrice; Benton city/ZIP before Linn bbox |
+
+### Data-sourcing methods
+- Hardin County IA (Iowa Falls / Eldora) — Schneider HardinCountyIA_WFS ADDRESS then envelope; Assessed_Value + Net_Taxable + OWNERNME1.
+- Benton County IA (Vinton / Atkins) — Schneider BentonCountyIA_WFS ADDRESS then envelope; TotalValue + Land/Dwelling/Building + DEEDHOLD; routed before Linn so Atkins ZIP 52206 is not swallowed by Linn bbox.
+- Cass County IA (Atlantic) — Schneider CassCountyIA_WFS location/streetnum then envelope; value_/TOTALVALUE + SalePrice/SaleDate (deedhold often blank on public extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Disclose Cass owner name often unavailable on public GIS extract.
+
+## 2026-12-12 — Plains/metro deepen XXIII: Chickasaw / Humboldt / Delaware IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupChickasawIa` NetAssessVal + deedhold; `lookupHumboldtIa` value_ + deedhold; `lookupDelawareIa` VALUATION + LAND/DWELLING + DEEDHOLD |
+
+### Data-sourcing methods
+- Chickasaw County IA (New Hampton / Fredericksburg / Ionia) — Schneider ChickasawCountyIA_WFS address then envelope; NetAssessVal + deedhold.
+- Humboldt County IA (Dakota City / Humboldt) — Schneider HumboldtCountyIA_WFS location/streetnum then envelope; value_ + deedhold.
+- Delaware County IA (Manchester) — Schneider DelawareCountyIA_WFS MapServer/2 LOCATION/STREETNUM then envelope; VALUATION + LAND/DWELLING/BUILDING + DEEDHOLD.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXIV: Clayton / Clinton / Butler IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupClaytonIa` AssessedTotalValue + SiteAddress; `lookupClintonIa` NetAssessed_Value + Sale_Price; `lookupButlerIa` ASV envelope (no situs) |
+
+### Data-sourcing methods
+- Clayton County IA (Strawberry Point / North Buena Vista) — Schneider ClaytonCountyIA_WFS SiteAddress then envelope; AssessedTotalValue + land/dwelling/building + Deedhold.
+- Clinton County IA (Wheatland / Lost Nation / Delmar) — Schneider ClintonCountyIA_WFS Situs_Addr then envelope; NetAssessed_Value + Sale_Price/SALEDATE + Deed_Holder + deed book/page.
+- Butler County IA (Allison / Parkersburg) — Schneider ButlerCountyIA_WFS envelope/point only (no public situs); ASV / AssdLandVal+AssdImpVal+AssdDwellVal + OwnerName + optional SalePrice.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Disclose Butler IA situs unavailable on public GIS extract.
+
+## 2026-12-12 — Plains/metro deepen XXV: Mahaska / Harrison / Guthrie IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMahaskaIa` Value + LOCATION; `lookupHarrisonIa` TOTALVAL + taxablevalue; `lookupGuthrieIa` land+dwellings+buildings sum via deedaddr1 |
+
+### Data-sourcing methods
+- Mahaska County IA (Oskaloosa / Rose Hill) — Schneider MahaskaCountyIA_WFS LOCATION/streetnum then envelope; Value + DEEDHOLD/LEGALDESC.
+- Harrison County IA (Woodbine / Modale) — Schneider HarrisonCountyIA_WFS LOCATION/STREETNUM then envelope; TOTALVAL + LANDVAL/BUILDVAL/DWELLVAL + taxablevalue + DEEDHOLD.
+- Guthrie County IA (Coon Rapids / Guthrie Center) — Schneider GuthrieCountyIA_WFS MapServer/1 deedaddr1 then envelope; land+dwellings+buildings component sum + deedhold (situs may be deed/mailing).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Disclose Guthrie situs may be deed/mailing on public extract.
+
+## 2026-12-12 — Plains/metro deepen XXVI: Lyon / Wright / Webster IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLyonIa` AssessedValue; `lookupWrightIa` TOTALVALUATION string parse; `lookupWebsterIa` FullTotalValue; shared `parseMoneyish` |
+
+### Data-sourcing methods
+- Lyon County IA (Rock Rapids / Lester) — Schneider LyonCountyIA_WFS MapServer/1 Location/StreetNum then envelope; AssessedValue + deedhold/legaldesc.
+- Wright County IA (Clarion / Belmond) — Schneider WrightCountyIA_WFS MapServer/2 PROPERTYADDRESS then envelope; TOTALVALUATION/LAND/BUILD/DWELLING as money strings + Deedhold.
+- Webster County IA (Fort Dodge) — Schneider WebsterCountyIA_WFS MapServer/58 ADDRESS/FullSitus then envelope; FullTotalValue + DeedHold (+ ExemptValue note).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXVII: Franklin / Jasper IA + Hall NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFranklinIa` ASSESSED_VALUE; `lookupJasperIa` AssessedTotalValue (before Story ZIP 50208); `lookupHallNe` NE StatewideParcels County_ID=079 |
+
+### Data-sourcing methods
+- Franklin County IA (Hampton) — Schneider FranklinCountyIA_WFS MapServer/4 PRIMARY_ADDRESS/Property_A then envelope; ASSESSED_VALUE + TAXABLE_VALUE + PRIMARY_NAME.
+- Jasper County IA (Newton) — Schneider JasperCountyIA_WFS MapServer/12 FullSitus then envelope; AssessedTotalValue + Land/Dwell/Bldg + DeedHold; routed before Story (ZIP 50208 was misclaimed by Story).
+- Hall County NE (Grand Island / Wood River) — Nebraska StatewideParcelsExternal MapServer/0 filtered County_ID=079; Total_Assessed_Value + Land/Improvements + Sales_Value (owner not on statewide extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Disclose Hall NE owner name unavailable on statewide parcel extract.
+
+## 2026-12-12 — Plains/metro deepen XXVIII: Buffalo / Dodge / Adams NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupNeStatewideCounty` + `queryNeStatewideByAddress`; `lookupBuffaloNe` 019; `lookupDodgeNe` 053; `lookupAdamsNe` 001; Hall refactored onto shared helper |
+
+### Data-sourcing methods
+- Buffalo County NE (Kearney / Odessa) — StatewideParcelsExternal County_ID=019; Total_Assessed_Value + Sales_Value.
+- Dodge County NE (Fremont) — StatewideParcelsExternal County_ID=053; Total_Assessed_Value + Sales_Value.
+- Adams County NE (Hastings) — StatewideParcelsExternal County_ID=001; Total_Assessed_Value + Sales_Value.
+- Hall NE left behaviorally unchanged via shared helper.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Disclose NE statewide extract omits owner name.
+
+## 2026-12-12 — Plains/metro deepen XXIX: Madison / Platte / Lincoln NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMadisonNe` 119; `lookupPlatteNe` 141; `lookupLincolnNe` 111 (North Platte — not Lancaster city) via shared statewide helper |
+
+### Data-sourcing methods
+- Madison County NE (Norfolk / Battle Creek) — StatewideParcelsExternal County_ID=119.
+- Platte County NE (Columbus) — StatewideParcelsExternal County_ID=141.
+- Lincoln County NE (North Platte / Brady) — StatewideParcelsExternal County_ID=111; Lancaster city Lincoln remains on dedicated TaxParcels adapter (checked first).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXX: Scotts Bluff / Dakota / Gage NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupScottsBluffNe` 157; `lookupDakotaNe` 043; `lookupGageNe` 067 via shared statewide helper |
+
+### Data-sourcing methods
+- Scotts Bluff County NE (Scottsbluff / Minatare) — StatewideParcelsExternal County_ID=157.
+- Dakota County NE (South Sioux City / Emerson) — StatewideParcelsExternal County_ID=043.
+- Gage County NE (Beatrice) — StatewideParcelsExternal County_ID=067.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXI: Seward / York / Dawson NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSewardNe` 159; `lookupYorkNe` 185; `lookupDawsonNe` 047 via shared statewide helper |
+
+### Data-sourcing methods
+- Seward County NE (Seward / Milford) — StatewideParcelsExternal County_ID=159.
+- York County NE (York) — StatewideParcelsExternal County_ID=185.
+- Dawson County NE (Lexington / Cozad / Gothenburg) — StatewideParcelsExternal County_ID=047.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXII: Red Willow / Box Butte / Cheyenne NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRedWillowNe` 145; `lookupBoxButteNe` 013; `lookupCheyenneNe` 033 via shared statewide helper |
+
+### Data-sourcing methods
+- Red Willow County NE (McCook) — StatewideParcelsExternal County_ID=145.
+- Box Butte County NE (Alliance) — StatewideParcelsExternal County_ID=013.
+- Cheyenne County NE (Sidney) — StatewideParcelsExternal County_ID=033.
+- Saline NE deferred (sparse situs on County_ID=151 extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXIII: Keith / Cass / Saunders NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupKeithNe` 101; `lookupCassNe` 025; `lookupSaundersNe` 155 via shared statewide helper |
+
+### Data-sourcing methods
+- Keith County NE (Ogallala) — StatewideParcelsExternal County_ID=101.
+- Cass County NE (Plattsmouth) — StatewideParcelsExternal County_ID=025.
+- Saunders County NE (Wahoo / Ashland) — StatewideParcelsExternal County_ID=155.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXIV: Phelps / Custer / Holt NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPhelpsNe` 137; `lookupCusterNe` 041; `lookupHoltNe` 089 via shared statewide helper |
+
+### Data-sourcing methods
+- Phelps County NE (Holdrege) — StatewideParcelsExternal County_ID=137.
+- Custer County NE (Broken Bow) — StatewideParcelsExternal County_ID=041.
+- Holt County NE (O'Neill) — StatewideParcelsExternal County_ID=089.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXV: Washington / Otoe / Colfax NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWashingtonNe` 177; `lookupOtoeNe` 131; `lookupColfaxNe` 037 via shared statewide helper |
+
+### Data-sourcing methods
+- Washington County NE (Blair) — StatewideParcelsExternal County_ID=177.
+- Otoe County NE (Nebraska City) — StatewideParcelsExternal County_ID=131.
+- Colfax County NE (Schuyler) — StatewideParcelsExternal County_ID=037.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXVI: Butler / Nemaha / Thayer NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupButlerNe` 023; `lookupNemahaNe` 127; `lookupThayerNe` 169 via shared statewide helper |
+
+### Data-sourcing methods
+- Butler County NE (David City) — StatewideParcelsExternal County_ID=023.
+- Nemaha County NE (Auburn) — StatewideParcelsExternal County_ID=127.
+- Thayer County NE (Hebron) — StatewideParcelsExternal County_ID=169.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXVII: Jefferson / Fillmore / Nuckolls NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJeffersonNe` 095; `lookupFillmoreNe` 059; `lookupNuckollsNe` 129 via shared statewide helper |
+
+### Data-sourcing methods
+- Jefferson County NE (Fairbury) — StatewideParcelsExternal County_ID=095.
+- Fillmore County NE (Geneva) — StatewideParcelsExternal County_ID=059.
+- Nuckolls County NE (Superior) — StatewideParcelsExternal County_ID=129.
+- SD/KS public GIS hosts remain egress-blocked this turn; continue NE statewide + retry later.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXVIII: Webster / Clay / Hamilton NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWebsterNe` 181 (early before Adams ZIP 68970 collision); `lookupClayNe` 035; `lookupHamiltonNe` 081 |
+
+### Data-sourcing methods
+- Webster County NE (Red Cloud) — StatewideParcelsExternal County_ID=181; removed erroneous Adams ZIP 68970 claim.
+- Clay County NE (Clay Center) — StatewideParcelsExternal County_ID=035.
+- Hamilton County NE (Aurora) — StatewideParcelsExternal County_ID=081.
+- SD/KS GIS hosts still blocked this turn.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXIX: Merrick / Pierce / Dixon NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMerrickNe` 121; `lookupPierceNe` 139; `lookupDixonNe` 051 via shared statewide helper |
+
+### Data-sourcing methods
+- Merrick County NE (Central City) — StatewideParcelsExternal County_ID=121.
+- Pierce County NE (Pierce) — StatewideParcelsExternal County_ID=139.
+- Dixon County NE (Ponca) — StatewideParcelsExternal County_ID=051.
+- SD/KS GIS hosts still egress-blocked; continue NE statewide.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XL: Antelope / Cedar / Knox NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAntelopeNe` 003; `lookupCedarNe` 027; `lookupKnoxNe` 107; allow numeric township road stems in `queryNeStatewideByAddress` |
+
+### Data-sourcing methods
+- Antelope County NE (Clearwater/Neligh) — StatewideParcelsExternal County_ID=003.
+- Cedar County NE (Hartington) — StatewideParcelsExternal County_ID=027.
+- Knox County NE (Creighton) — StatewideParcelsExternal County_ID=107.
+- Address matcher now accepts numeric NE road names (e.g. `56229 885 RD`).
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLI: Boone / Wayne / Cuming NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBooneNe` 011; `lookupWayneNe` 179; `lookupCumingNe` 039 via shared statewide helper |
+
+### Data-sourcing methods
+- Boone County NE (Albion) — StatewideParcelsExternal County_ID=011.
+- Wayne County NE (Wayne) — StatewideParcelsExternal County_ID=179.
+- Cuming County NE (West Point) — StatewideParcelsExternal County_ID=039.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLII: Stanton / Burt / Thurston NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupStantonNe` 167; `lookupBurtNe` 021; `lookupThurstonNe` 173 via shared statewide helper |
+
+### Data-sourcing methods
+- Stanton County NE (Stanton) — StatewideParcelsExternal County_ID=167.
+- Burt County NE (Tekamah) — StatewideParcelsExternal County_ID=021.
+- Thurston County NE (Pender) — StatewideParcelsExternal County_ID=173.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLIII: Richardson / Pawnee / Johnson NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRichardsonNe` 147; `lookupPawneeNe` 133; `lookupJohnsonNe` 097 via shared statewide helper |
+
+### Data-sourcing methods
+- Richardson County NE (Falls City) — StatewideParcelsExternal County_ID=147.
+- Pawnee County NE (Pawnee City) — StatewideParcelsExternal County_ID=133.
+- Johnson County NE (Tecumseh) — StatewideParcelsExternal County_ID=097.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLIV: Polk / Nance / Howard NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPolkNe` 143; `lookupNanceNe` 125; `lookupHowardNe` 093 via shared statewide helper |
+
+### Data-sourcing methods
+- Polk County NE (Osceola) — StatewideParcelsExternal County_ID=143.
+- Nance County NE (Fullerton) — StatewideParcelsExternal County_ID=125.
+- Howard County NE (St Paul) — StatewideParcelsExternal County_ID=093.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLV: Valley / Greeley / Garfield NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupValleyNe` 175; `lookupGreeleyNe` 077; `lookupGarfieldNe` 071 via shared statewide helper |
+
+### Data-sourcing methods
+- Valley County NE (Ord) — StatewideParcelsExternal County_ID=175.
+- Greeley County NE (Greeley) — StatewideParcelsExternal County_ID=077.
+- Garfield County NE (Burwell) — StatewideParcelsExternal County_ID=071.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLVI: Boyd / Cherry / Keya Paha NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBoydNe` 015; `lookupCherryNe` 031; `lookupKeyaPahaNe` 103 via shared statewide helper |
+
+### Data-sourcing methods
+- Boyd County NE (Butte) — StatewideParcelsExternal County_ID=015.
+- Cherry County NE (Valentine) — StatewideParcelsExternal County_ID=031.
+- Keya Paha County NE (Springview) — StatewideParcelsExternal County_ID=103.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLVII: Rock / Brown / Blaine NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRockNe` 149; `lookupBrownNe` 017; `lookupBlaineNe` 009; match `N.0` house-number suffixes in `queryNeStatewideByAddress` |
+
+### Data-sourcing methods
+- Rock County NE (Bassett) — StatewideParcelsExternal County_ID=149.
+- Brown County NE (Ainsworth) — StatewideParcelsExternal County_ID=017.
+- Blaine County NE (Brewster) — StatewideParcelsExternal County_ID=009.
+- Address matcher now accepts `88007.0 …` style NE house numbers.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLVIII: Loup / Thomas / Hooker NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLoupNe` 115; `lookupThomasNe` 171; `lookupHookerNe` 091; tighten Valley `ORD` city match so Thedford is not stolen |
+
+### Data-sourcing methods
+- Loup County NE (Taylor) — StatewideParcelsExternal County_ID=115.
+- Thomas County NE (Thedford) — StatewideParcelsExternal County_ID=171.
+- Hooker County NE (Mullen) — StatewideParcelsExternal County_ID=091.
+- Valley Ord city hint now requires word-boundary `ORD, NE` (avoid Thedford substring).
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLIX: Grant / Arthur / Logan NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGrantNe` 075; `lookupArthurNe` 005; `lookupLoganNe` 113 via shared statewide helper |
+
+### Data-sourcing methods
+- Grant County NE (Hyannis) — StatewideParcelsExternal County_ID=075.
+- Arthur County NE (Arthur) — StatewideParcelsExternal County_ID=005.
+- Logan County NE (Stapleton) — StatewideParcelsExternal County_ID=113.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen L: McPherson / Banner / Dawes NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMcPhersonNe` 117; `lookupBannerNe` 007; `lookupDawesNe` 045 via shared statewide helper |
+
+### Data-sourcing methods
+- McPherson County NE (Tryon) — StatewideParcelsExternal County_ID=117.
+- Banner County NE (Harrisburg) — StatewideParcelsExternal County_ID=007.
+- Dawes County NE (Chadron) — StatewideParcelsExternal County_ID=045.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
