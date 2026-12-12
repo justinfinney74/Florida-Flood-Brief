@@ -40700,6 +40700,264 @@ async function lookupCharlestonSc(
   }
 }
 
+/**
+ * Berkeley County SC (Moncks Corner / Goose Creek / Summerville fringe) —
+ * CAD_API PARCELS_PATRIOT (TotalTaxValue + SalePrice + OwnerName).
+ */
+const BERKELEY_SC_PARCELS_URL =
+  "https://gis.berkeleycountysc.gov/arcgis/rest/services/API/CAD_API/MapServer/0/query";
+const BERKELEY_SC_OUT_FIELDS =
+  "ParcelID,O_TMS,OwnerName,PreviousOwner,StreetAddress1,City,StateProvince,Zip,GIS_Address,GIS_Street,TotalTaxValue,LandMarket,BuildingMarket,QRLandValue,QRBuildingValue,SalePrice,SaleDate,DeedBook,DeedPage,TotalAcres,LegalDesc,UseType,ResBuildingSQFT";
+
+async function queryBerkeleyScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(BERKELEY_SC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(GIS_Address) LIKE '${parts.num} %${stem}%' OR UPPER(StreetAddress1) LIKE '${parts.num} %${stem}%') AND TotalTaxValue>0`,
+  );
+  url.searchParams.set("outFields", BERKELEY_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalTaxValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const gis = String(f.attributes.GIS_Address ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        const street = String(f.attributes.StreetAddress1 ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (gis.startsWith(`${parts.num} `) || street.startsWith(`${parts.num} `))
+          score += 3;
+        if (gis.includes(stemU) || street.includes(stemU)) score += 4;
+        const tax = num(f.attributes.TotalTaxValue) ?? 0;
+        return { f, score: score * 1_000_000 + tax };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupBerkeleySc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Berkeley County SC PARCELS_PATRIOT (TotalTaxValue + SalePrice)";
+  try {
+    const attrs =
+      (await queryBerkeleyScByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        BERKELEY_SC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: BERKELEY_SC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TotalTaxValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BERKELEY_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TotalTaxValue")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Berkeley County SC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "ParcelID") ??
+      readAttr(attrs, "O_TMS") ??
+      readAttr(attrs, "O_TMS_NODASH");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site =
+      readAttr(attrs, "GIS_Address") ?? readAttr(attrs, "StreetAddress1");
+    const city = readAttr(attrs, "City");
+    const st = readAttr(attrs, "StateProvince");
+    const zip = readAttr(attrs, "Zip");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "SC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const taxVal = num(readAttr(attrs, "TotalTaxValue"));
+    const landMkt = num(readAttr(attrs, "LandMarket"));
+    const bldgMkt = num(readAttr(attrs, "BuildingMarket"));
+    const marketSum =
+      landMkt != null || bldgMkt != null
+        ? Math.round((landMkt ?? 0) + (bldgMkt ?? 0))
+        : null;
+    const assessedUsd =
+      taxVal != null && taxVal > 0 ? Math.round(taxVal) : null;
+    const marketUsd =
+      marketSum != null && marketSum > 0
+        ? marketSum
+        : assessedUsd;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SaleDate"));
+    const acres = num(readAttr(attrs, "TotalAcres"));
+    const sqft = num(readAttr(attrs, "ResBuildingSQFT"));
+    const landUseRaw = readAttr(attrs, "UseType");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const ownerRaw = readAttr(attrs, "OwnerName");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const prevOwnerRaw = readAttr(attrs, "PreviousOwner");
+    const prevOwner =
+      prevOwnerRaw != null && String(prevOwnerRaw).trim().length >= 2
+        ? String(prevOwnerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const deedBookRaw = readAttr(attrs, "DeedBook");
+    const deedPageRaw = readAttr(attrs, "DeedPage");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const legalRaw = readAttr(attrs, "LegalDesc");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "berkeley-sc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: prevOwner,
+              grantee: owner,
+              deedRef,
+              source: "Berkeley SalePrice / OwnerName",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Berkeley",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Berkeley TotalTaxValue${landMkt != null ? ` · land mkt $${Math.round(landMkt).toLocaleString()}` : ""}${bldgMkt != null ? ` · bldg mkt $${Math.round(bldgMkt).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Berkeley parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.berkeleycountysc.gov/dept/assessor/",
+        imapLabel: idStr
+          ? `Berkeley County parcel ${idStr}`
+          : "Berkeley County Assessor",
+        method:
+          "GIS_Address/StreetAddress1 then envelope/point on API/CAD_API MapServer/0 PARCELS_PATRIOT; TotalTaxValue + LandMarket/BuildingMarket + SalePrice/SaleDate + OwnerName/PreviousOwner. Tax bill $ not on this extract.",
+        disclaimer:
+          "Berkeley County assessed/tax values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Berkeley County Assessor / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Berkeley County SC parcel request failed",
+    };
+  }
+}
+
 const EBR_TAX_PARCELS_URL =
   "https://services.arcgis.com/KYvXadMcgf0K1EzK/arcgis/rest/services/Tax_Parcels_2026/FeatureServer/0/query";
 const EBR_OUT_FIELDS =
@@ -42997,6 +43255,44 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "SC") {
+    // Berkeley (Moncks Corner / Goose Creek / Summerville / Daniel Island) before Charleston catch-all.
+    const berkeleyScHint =
+      county.includes("BERKELEY") ||
+      addr.includes("MONCKS CORNER") ||
+      addr.includes("GOOSE CREEK") ||
+      addr.includes("HANAHAN") ||
+      addr.includes("CORDESVILLE") ||
+      addr.includes("BONNEAU") ||
+      addr.includes("CROSS, SC") ||
+      addr.includes("JAMESTOWN, SC") ||
+      addr.includes("DANIEL ISLAND") ||
+      (addr.includes("SUMMERVILLE") &&
+        (county.includes("BERKELEY") ||
+          /\b2948[36]\b/.test(addr) ||
+          (input.lng >= -80.3 &&
+            input.lng <= -80.0 &&
+            input.lat >= 33.0 &&
+            input.lat <= 33.15))) ||
+      /\b29461\b/.test(addr) ||
+      /\b29445\b/.test(addr) ||
+      /\b29456\b/.test(addr) ||
+      /\b29410\b/.test(addr) ||
+      /\b29492\b/.test(addr) ||
+      /\b2943[16]\b/.test(addr) ||
+      /\b2946[89]\b/.test(addr) ||
+      (input.lng >= -80.35 &&
+        input.lng <= -79.75 &&
+        input.lat >= 32.85 &&
+        input.lat <= 33.35 &&
+        !county.includes("CHARLESTON") &&
+        !addr.includes("CHARLESTON") &&
+        !addr.includes("MOUNT PLEASANT") &&
+        !addr.includes("MT PLEASANT") &&
+        !addr.includes("FOLLY BEACH") &&
+        !addr.includes("JAMES ISLAND"));
+    if (berkeleyScHint) {
+      return lookupBerkeleySc(input.lat, input.lng, input.address);
+    }
     return lookupCharlestonSc(input.lat, input.lng, input.address);
   }
 

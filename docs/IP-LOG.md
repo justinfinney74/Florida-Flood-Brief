@@ -4006,3 +4006,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Berkeley County SC PARCELS_PATRIOT adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBerkeleySc` TotalTaxValue + SalePrice + OwnerName; SC routing Berkeley before Charleston catch-all |
+
+### Data-sourcing methods
+- Berkeley `gis.berkeleycountysc.gov` API/CAD_API MapServer/0 PARCELS_PATRIOT — GIS_Address/StreetAddress1 then envelope/point; TotalTaxValue + LandMarket/BuildingMarket + SalePrice/SaleDate + OwnerName/PreviousOwner + DeedBook/Page. Tax bill $ not on extract.
+- Smoke: 221 Quimby Hill DR, Huger → ParcelID 240-05-01-023, assessed $600,000, sale $612,780 / 2022-07-20, owner OLESON. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. SC statewide catch-all no longer steals Berkeley coords.
