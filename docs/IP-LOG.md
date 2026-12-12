@@ -4520,3 +4520,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline AprTotVal; disclose fractional AsdTotVal.
+
+## 2026-12-11 — Sumter County SC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSumterSc` market_value_total + fractional assessed; Sumter/Rembert routing before Berkeley/Charleston SC |
+
+### Data-sourcing methods
+- Sumter City/County `gis.sumter-sc.com` FeatureServer/7 Parcel — parcel_address_one then envelope/point; market_value_total + assessed_value_land/building + deed_book/page. owner_city/zip may be mailing; sale $ N/A on extract. SC assessed often fractional vs market (~4%).
+- Skipped Lancaster SC LC_Parcels / Dorchester Parcel_PUBLIC (sale/owner only, no assessed/market). Greenville_Parcels AGOL is Jefferson FL NAL (Monticello) — not Greenville SC.
+- Smoke: 8275 St Johns Rd, Rembert SC → parid 1440003005, market_value_total $267,296, assessed land+bldg $10,570, owner GRAHAM. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline market_value_total; disclose fractional assessed + sale $ N/A.
