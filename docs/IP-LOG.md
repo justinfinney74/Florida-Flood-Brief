@@ -4469,3 +4469,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Stanly County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupStanlyNc` TotalASVCurrent + SaleAmount; Albemarle/Locust/Norwood routing before Cabarrus |
+
+### Data-sourcing methods
+- AGOL `parcel_records_base_2` FeatureServer/3 — PhyStreetAddr then envelope/point; TotalASVCurrent/TotalFMVCurrent + SaleAmount/DateSold + Name1/2 + DeedBook/Page + YearBuilt. Sale outlier cap vs ASV×40.
+- Smoke: 729 E Main St, Albemarle → PIN 654802555129, TotalASVCurrent $284,273, SaleAmount $265,000 / 2023-04-04, deed 1816/1367, owners DENNEY/COPELAND, built 1928. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

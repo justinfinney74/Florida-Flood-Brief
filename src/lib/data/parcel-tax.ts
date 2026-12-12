@@ -22794,6 +22794,261 @@ async function lookupLenoirNc(
   }
 }
 
+/**
+ * Stanly County NC (Albemarle / Locust / Norwood) — AGOL parcel_records_base_2
+ * Parcels (TotalASVCurrent / TotalFMVCurrent + SaleAmount).
+ */
+const STANLY_NC_PARCELS_URL =
+  "https://services6.arcgis.com/w1igg0Q14weqYXUh/arcgis/rest/services/parcel_records_base_2/FeatureServer/3/query";
+const STANLY_NC_OUT_FIELDS =
+  "PIN,Name1,Name2,PhyStreetAddr,TaxPayerCity,Zip,TotalASVCurrent,TotalFMVCurrent,LandFMVCurrent,SaleAmount,DateSold,DeedBook,DeedPage,YearBuilt,FinishedArea,ACRES,Description1";
+
+async function queryStanlyNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(STANLY_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PhyStreetAddr) LIKE '${parts.num} %${stem}%' AND TotalASVCurrent>0`,
+  );
+  url.searchParams.set("outFields", STANLY_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalASVCurrent DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.PhyStreetAddr ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        if (dir) {
+          if (
+            site.includes(` ${dir} `) ||
+            site.startsWith(`${parts.num} ${dir} `)
+          ) {
+            score += 5;
+          }
+        }
+        const tot = num(f.attributes.TotalASVCurrent) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupStanlyNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Stanly County NC Parcels (TotalASVCurrent + SaleAmount)";
+  try {
+    const attrs =
+      (await queryStanlyNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        STANLY_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: STANLY_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TotalASVCurrent DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        STANLY_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TotalASVCurrent")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Stanly County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PhyStreetAddr");
+    const city = readAttr(attrs, "TaxPayerCity");
+    const zipRaw = readAttr(attrs, "Zip");
+    const zip =
+      zipRaw != null
+        ? String(zipRaw).replace(/\D/g, "").slice(0, 5) || null
+        : null;
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "NC",
+      zip,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "TotalASVCurrent"));
+    const market = num(readAttr(attrs, "TotalFMVCurrent"));
+    const land = num(readAttr(attrs, "LandFMVCurrent"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd =
+      market != null && market > 0 ? Math.round(market) : assessedUsd;
+    const sale = num(readAttr(attrs, "SaleAmount"));
+    const lastSale =
+      sale != null &&
+      sale > 100 &&
+      sale < 50_000_000 &&
+      (assessedUsd == null || sale < assessedUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DateSold"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const living = num(readAttr(attrs, "FinishedArea"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const landUseRaw = readAttr(attrs, "Description1");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const o1 = readAttr(attrs, "Name1");
+    const o2 = readAttr(attrs, "Name2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DeedBook");
+    const deedPageRaw = readAttr(attrs, "DeedPage");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "stanly-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Stanly SaleAmount / Name1",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Stanly",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Stanly TotalASVCurrent${marketUsd != null && marketUsd !== assessedUsd ? ` · FMV $${marketUsd.toLocaleString()}` : ""}${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Stanly parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt >= 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft:
+          living != null && living > 100 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.stanlycountync.gov/tax-administration/",
+        imapLabel: idStr
+          ? `Stanly County parcel ${idStr}`
+          : "Stanly County Tax",
+        method:
+          "PhyStreetAddr then envelope/point on parcel_records_base_2 FeatureServer/3; TotalASVCurrent/TotalFMVCurrent + SaleAmount + DateSold + Name1/2 + DeedBook/Page + YearBuilt. TaxPayerCity may be mailing.",
+        disclaimer:
+          "Stanly County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. City may be mailing. Confirm with Stanly County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Stanly County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -56111,6 +56366,45 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("WADESBORO")));
   if (unionNcHint) {
     return lookupUnionNc(input.lat, input.lng, input.address);
+  }
+
+  // Stanly (Albemarle / Locust / Norwood) — before Cabarrus/Meck; not Albemarle VA.
+  const stanlyNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("STANLY") ||
+      addr.includes("ALBEMARLE, NC") ||
+      addr.includes("ALBEMARLE NC") ||
+      (addr.includes("ALBEMARLE") && /\b28001\b/.test(addr)) ||
+      addr.includes("LOCUST, NC") ||
+      addr.includes("LOCUST NC") ||
+      (addr.includes("LOCUST") && /\b28097\b/.test(addr)) ||
+      addr.includes("NORWOOD, NC") ||
+      addr.includes("NORWOOD NC") ||
+      (addr.includes("NORWOOD") && /\b28128\b/.test(addr)) ||
+      addr.includes("BADIN") ||
+      addr.includes("OAKBORO") ||
+      addr.includes("NEW LONDON, NC") ||
+      addr.includes("RICHFIELD, NC") ||
+      /\b28001\b/.test(addr) ||
+      /\b28097\b/.test(addr) ||
+      /\b28128\b/.test(addr) ||
+      /\b28009\b/.test(addr) ||
+      /\b28129\b/.test(addr) ||
+      /\b28127\b/.test(addr) ||
+      /\b28137\b/.test(addr) ||
+      (input.lng >= -80.45 &&
+        input.lng <= -80.05 &&
+        input.lat >= 35.15 &&
+        input.lat <= 35.5 &&
+        !county.includes("CABARRUS") &&
+        !county.includes("MONTGOMERY") &&
+        !county.includes("UNION") &&
+        !county.includes("ANSON") &&
+        !addr.includes("CONCORD") &&
+        !addr.includes("MONROE") &&
+        !addr.includes("KANNAPOLIS")));
+  if (stanlyNcHint) {
+    return lookupStanlyNc(input.lat, input.lng, input.address);
   }
 
   // Cabarrus (Concord / Kannapolis / Harrisburg) — before Meck Charlotte steal.
