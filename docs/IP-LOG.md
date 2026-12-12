@@ -4211,3 +4211,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXII: Red Willow / Box Butte / Cheyenne NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRedWillowNe` 145; `lookupBoxButteNe` 013; `lookupCheyenneNe` 033 via shared statewide helper |
+
+### Data-sourcing methods
+- Red Willow County NE (McCook) — StatewideParcelsExternal County_ID=145.
+- Box Butte County NE (Alliance) — StatewideParcelsExternal County_ID=013.
+- Cheyenne County NE (Sidney) — StatewideParcelsExternal County_ID=033.
+- Saline NE deferred (sparse situs on County_ID=151 extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

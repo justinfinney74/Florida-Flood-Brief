@@ -21247,6 +21247,57 @@ async function lookupDawsonNe(
   );
 }
 
+async function lookupRedWillowNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Red Willow",
+      countyId: "145",
+      imapUrl: "https://www.co.red-willow.ne.us/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupBoxButteNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Box Butte",
+      countyId: "013",
+      imapUrl: "https://www.boxbuttecounty.com/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupCheyenneNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Cheyenne",
+      countyId: "033",
+      imapUrl: "https://www.cheyennecounty.net/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -53299,6 +53350,53 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.77);
     if (dawsonNeHint) {
       return lookupDawsonNe(input.lat, input.lng, input.address);
+    }
+    const redWillowNeHint =
+      county.includes("RED WILLOW") ||
+      county.includes("REDWILLOW") ||
+      addr.includes("MCCOOK") ||
+      addr.includes("INDIANOLA") ||
+      addr.includes("BARTLEY") ||
+      addr.includes("DANBURY") ||
+      /\b6900[1]\b/.test(addr) ||
+      /\b6903[4]\b/.test(addr) ||
+      /\b6902[0]\b/.test(addr) ||
+      /\b6902[6]\b/.test(addr) ||
+      (input.lng >= -100.65 &&
+        input.lng <= -100.63 &&
+        input.lat >= 40.21 &&
+        input.lat <= 40.22);
+    if (redWillowNeHint) {
+      return lookupRedWillowNe(input.lat, input.lng, input.address);
+    }
+    const boxButteNeHint =
+      county.includes("BOX BUTTE") ||
+      county.includes("BOXBUTTE") ||
+      addr.includes("ALLIANCE") ||
+      addr.includes("HEMINGFORD") ||
+      /\b6930[1]\b/.test(addr) ||
+      /\b6934[8]\b/.test(addr) ||
+      (input.lng >= -102.85 &&
+        input.lng <= -102.7 &&
+        input.lat >= 42.08 &&
+        input.lat <= 42.1);
+    if (boxButteNeHint) {
+      return lookupBoxButteNe(input.lat, input.lng, input.address);
+    }
+    const cheyenneNeHint =
+      county.includes("CHEYENNE") ||
+      addr.includes("SIDNEY") ||
+      addr.includes("POTTER") ||
+      addr.includes("LODGEPOLE") ||
+      /\b6916[2]\b/.test(addr) ||
+      /\b6915[6]\b/.test(addr) ||
+      /\b6915[4]\b/.test(addr) ||
+      (input.lng >= -102.86 &&
+        input.lng <= -102.84 &&
+        input.lat >= 41.15 &&
+        input.lat <= 41.16);
+    if (cheyenneNeHint) {
+      return lookupCheyenneNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
