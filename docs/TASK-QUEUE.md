@@ -64,7 +64,8 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 
 | Worker | bcId | Status | Coverage |
 |--------|------|--------|----------|
-| Hunt remaining market layers | `bc-a69fc8ab-56bc-51b6-b950-4f318a505a57` | **abandoned** — stop retrying (errored repeatedly; Justin direction 2026-12-09) | Goal covered by finished **Hunt remaining 10 markets** (`bc-de56e32d-febc-5a02-93e0-17fa6852f295`) assessor/market-layer close-out. Related remaining-parity track also locked by finished **Hunt remaining-9 evac layers** (documented-none / ship 47/56). |
+| Hunt remaining market layers | `bc-8514ec9d-e853-5060-a4e4-87330399f79f` | **in_progress** (fresh restart 2026-12-11; prior `bc-a69fc8ab-…` abandoned) | Open-web GIS hunt: Escambia myescambia + Monroe Current_Parcels wired; Douglas NE owner/legal deepen; CO OIT Public Parcels for 17 missing counties. Baker/Seminole still FL statewide-only (no county FS). |
+| Hunt remaining market layers (old) | `bc-a69fc8ab-56bc-51b6-b950-4f318a505a57` | **abandoned** | Superseded by fresh run above. |
 | Hunt remaining 10 markets | `bc-de56e32d-febc-5a02-93e0-17fa6852f295` | **done** | Assessor/market-layer remaining-markets hunt finished. |
 | Hunt remaining-9 evac layers | (finished) | **done** | Local-evac remaining-9 permanently documented-none; do not re-hunt. |
 
@@ -175,3 +176,59 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-09** — #3/#4 deepen: York PA AprTotVal/SalePrice + Berks PA VALUTOTAL/DEEDAMOUNT — still **12/14 done**.
 - **2026-12-09** — #3/#4 deepen: Cumberland PA TOTAL_VAL/SALEPRICE + Lehigh PA TAXASMT/SPRICE — still **12/14 done**.
 - **2026-12-09** — **Abandoned** sidecar worker **Hunt remaining market layers** (`bc-a69fc8ab-56bc-51b6-b950-4f318a505a57`) — stop all retries. Goal covered by finished **Hunt remaining 10 markets** (`bc-de56e32d-febc-5a02-93e0-17fa6852f295`) + finished **Hunt remaining-9 evac layers**. Marked #3 + #4 **done**. **Final tally: 14/14 done.**
+- **2026-12-11** — Fresh restart of sidecar **Hunt remaining market layers** as `bc-8514ec9d-e853-5060-a4e4-87330399f79f` (branch `cursor/market-layers-escambia-monroe-232d`). Wired Escambia myescambia + Monroe Current_Parcels + Douglas NE owner/legal deepen + CO Public Parcels for 17 missing counties. Baker/Seminole remain statewide-only (no county FeatureServer).
+- **2026-12-11** — Market-layers deepen (same run): wired **Guilford NC** GISDV Parcels + **San Diego CA** PDS Assessor (ASR_TOTAL). Chatham GA / Nueces TX already live. Richland SC GIS values still purchase/WMS-only; Larimer CO values CSV-only (no assessed on Tax Parcels FS).
+- **2026-12-11** — Market-layers deepen: wired **Horry SC** ParcelLandRecords (point-first MarketProp) + **Buncombe NC** Property_2025; narrowed SC Charleston catch-all. Blocked: Gwinnett GA 403; Orange CA parcels lack owner/values.
+- **2026-12-11** — Market-layers deepen: wired **DeKalb GA** IASWorld, **Durham NC** Parcels, **Greenville SC** Tax Parcel/37 (still live). Riverside CA Assessor 403-blocked.
+- **2026-12-11** — Wired **York SC**, **Cumberland NC**, **Forsyth GA** Tax_Parcel. NH NC / Sacramento thin; Spartanburg token; Forsyth NC DNS dead.
+- **2026-12-11** — Baker FL street geocode via Baker+Nassau FS; Contra Costa CA Parcels_LayFH wired. Seminole still FL_Parcels-only.
+- **2026-12-11** — Wired **Chester PA** Parcels_owners + **Montgomery PA** Parcels/6 (ASSESSMENT/CONSIDERAT). Dorchester SC Parcel_PUBLIC next candidate if values present.
+- **2026-12-11** — Wired **Dorchester SC** Parcel_PUBLIC (sale/owner/deed; assessed $ absent).
+- **2026-12-11** — Wired **Bucks PA** TOTAL_VALUE/OWNER1 + **Washoe NV** TOTALAPR/SALEPRICE. Delco PA PIN-only; Anderson SC 500.
+- **2026-12-11** — Pierce WA owner/legal deepen; wired **Blount TN** BlountParcels (APPRAISAL/sale). Knox TN still gap.
+- **2026-12-11** — Wired Rutherford / Sumner / Sullivan TN. Knox still gap; Anderson SC 500.
+- **2026-12-11** — Wired Sevier / Washington / Bradley TN via shared TN_County_Parcel_Map helper. Knox still gap.
+- **2026-12-11** — Batch-wired 10 more TN counties via TN_County_Parcel_Map helper (Wilson/Maury/Hamblen/Putnam/Madison/Anderson/Robertson/Greene/Coffee/Cumberland). Knox still gap.
+- **2026-12-11** — Wired 15 more TN counties + Montgomery TN custom schema + Spartanburg SC CAMA. Delco/El Paso still insufficient for IMAPS value fields.
+- **2026-12-11** — Near-complete TN_County_Parcel_Map sweep (+33). Remaining TN gaps: Davidson/Shelby/Knox/Hamilton/Williamson. Non-TN: Anderson SC, Lexington SC, El Paso CAD value, Sac/Gwinnett/Riverside still blocked.
+- **2026-12-11** — Wired Hamilton TN (Chattanooga) full CAMA + finished remaining TN_County_Parcel_Map small counties. Shelby/Williamson/Knox still open.
+- **2026-12-11** — Wired Williamson TN (Brentwood/Franklin) via HTTP DataPull + Forsyth NC CAD_Parcels (Winston-Salem). Shelby/Knox still blocked.
+- **2026-12-11** — Wired Berkeley SC CAD_API (Goose Creek / Moncks Corner). Shelby still no public assessed-value REST field.
+- **2026-12-11** — Wired Gwinnett GA via dwrarcgis BackgroundData (TOTVAL1/owner/grantor). mapvis host empty from agent network.
+- **2026-12-11** — Wired New Hanover NC (Wilmington) via IASTAX APRTOT/owner/sale. Sac/Riverside still no usable value REST.
+- **2026-12-11** — Wired Beaufort SC EnerGov (appraised/assessed/sale) + Cabarrus NC MapCabarrusProperty (market/assessed/PIN). Anderson/Sac/Riverside/Knox/Delco countywide still blocked.
+- **2026-12-11** — Wired Gaston NC (FMV/TOTVAL/sale) + Aiken SC countywide CAMA via City of Aiken PublicGIS/13. Anderson still 500; Richland public value FS not found.
+- **2026-12-11** — Wired Rowan/Iredell/Union NC assessor layers (TOT_VAL / Total_Value / market_total AV join).
+- **2026-12-11** — Wired Alamance NC (JMTCTM/XXTCAS) + Johnston NC (MARKET_VALUE/TOTAL_VALUE).
+- **2026-12-11** — Wired Onslow (TAXMARKETVALUE), Pitt (CurTaxValue), Orange NC (VALUATION) assessor layers.
+- **2026-12-11** — Wired Randolph NC (TOT_REAL_VALUE) + Wayne NC Goldsboro (TOTVALUE/SALEPRICE). Davidson host timeout; Catawba iasWorld token; Anderson still 500.
+- **2026-12-11** — Wired Wake (TOTAL_VALUE_ASSD), Wilson (TotalFMVCurrent), Harnett (TotalMarketValue), Craven (totval) NC assessor layers.
+- **2026-12-11** — Wired Cleveland (COUNTY_TOTAL_VALUE), Carteret (Total_EMV countywide AGOL), Yadkin (LAND+BLDG FMV) NC assessor layers. Burke values null; Davidson/Catawba/Anderson still blocked.
+- **2026-12-11** — Wired Moore NC (TOTAL_VAL/sale), Sumter SC (market_value_total), Watauga NC (PARVAL). Davidson/Brunswick/Nash/Robeson/Anderson still blocked; Laurens sale-only.
+- **2026-12-11** — Wired Ashe NC (TotalMarketValue) + Wilkes NC (COSTTOTVA/SALEPRICE). Lee/Stanly/Lincoln/El Paso CAD/Knox/Sac/Anderson SC still blocked.
+- **2026-12-11** — Wired Jackson NC (TaxableValue/SalePrice) + Rutherford NC (Total_Property_Value). Oconee SC no value fields; Florence host unresolved.
+- **2026-12-11** — Wired Haywood (Mkt_Value), Macon (ASSESSED_VALUE), Transylvania (ASSESSED_V) NC assessor layers.
+- **2026-12-11** — Wired Swain NC (Total_Assessed_Value) + McDowell NC (parval). Riverside/Sac alts still no usable assessed value; El Paso CAD/Anderson still blocked.
+- **2026-12-11** — Wired Pender NC (TOTAL_VALUE/SALE_PRICE) + Hertford NC (TOTAL_PROP_VALUE). Graham Tax_View token-gated.
+- **2026-12-11** — Wired Sampson NC (ASSESSED_V/SALE_PRICE), Bertie NC (TAXVAL), Pasquotank NC (CURTOTAL). Duplin/Dare/Beaufort hosts still unresolved; Graham token-gated.
+- **2026-12-11** — Wired Northampton/Nash/Edgecombe NC via NC_County_Parcels_WFL1 PARVAL. Halifax WFL1 PARVAL truncated (~997 max) — skipped.
+- **2026-12-11** — Wired Henderson NC (TOTAL_PROP_VALUE/sale), Stanly NC (TotalFMVCurrent), Cherokee NC (TotalAsses). Pickens SC sale-only; Lee/Lincoln/Duplin still unresolved.
+- **2026-12-11** — Wired Chowan/Perquimans/Lenoir/Martin/Gates/Pamlico/Jones/Avery/Hyde NC via nJb Atlas AGOL. Greene values null; Tyrrell empty; Lee_Service is MS.
+- **2026-12-11** — Wired Granville (REALVALUE), Vance (TOTAL_FMV_CURRENT), Graham AGOL unblock (TOTAL_VALU), Polk (TOTAL_TAX_VALUE). Madison AGOL is OH — skipped.
+- **2026-12-11** — Wired Caldwell TaxView (MarketValue), Clay + Burke via VacantProperties PARVAL (Burke prior null-value unblock). Madison VacantProperties PARVAL=0.
+- **2026-12-11** — Wired Person NC (Current_Assessed_Value/Sale_Price) + Davie NC (TotalMarketValue). Mitchell/Yancey/Camden still unresolved.
+- **2026-12-11** — Wired Alexander NC (MARKET_VALUE/SALES_PRICE). Surry/Caswell/Warren/Franklin/Mitchell/Yancey still unresolved; Knox/Spartanburg 403.
+- **2026-12-11** — Wired Caswell (AV_FMV), Rockingham (TotalValue point-only), Montgomery NC (TotASVCur/SalesAmt), Stokes/King CityOfKing (TOTAL_PROPERTY_VALUE). Warren/Franklin/Surry countywide + Stokes outside King still unresolved.
+- **2026-12-11** — Wired Surry NC (TotalAssessedValue via gis.co.surry) + Lexington SC (MktTotal/SalePrice via agstserver Property/4). Warren/Franklin NC + Stokes outside King still unresolved.
+- **2026-12-11** — Wired NC OneMap PARVAL for Warren/Franklin/Stokes/Mitchell/Dare/Beaufort/Lincoln/Bladen/Columbus/Lee/Madison. Yancey/Duplin/Camden/Alleghany OneMap empty — skipped.
+- **2026-12-11** — Wired Yancey NC AGOL PARVAL + upgraded El Paso TX to Parcels_Uncached X022_APPRA. Duplin/Camden/Alleghany + Knox/Spartanburg/Riverside/Sac still blocked.
+- **2026-12-11** — Wired Duplin + Brunswick/Davidson/Catawba/Chatham/Currituck/Robeson/Scotland/Anson/Richmond/Washington/Tyrrell/Greene/Halifax via NC OneMap. Spartanburg CAMA live again. Camden/Alleghany/Knox/Riverside/Sac still blocked.
+- **2026-12-11** — Wired Riverside CA (LAND+STRUCTURES), San Bernardino CA (LandValue+ImprovementValue), Solano CA (VAL_ASSD/owner). Camden/Alleghany/Knox/Sacramento still blocked.
+- **2026-12-11** — Wired Napa CA (NetAssessedValues) + Monterey CA (Land_Value+Improved_Value/Assessee). Camden/Alleghany OneMap empty; Knox still 403; Sac still no public assessed REST.
+- **2026-12-11** — Wired Yolo CA (Roll_Land+Roll_Structure) + Nevada County CA (NetRollValue/situs). Camden/Alleghany/Knox/Sacramento still blocked.
+- **2026-12-11** — Wired El Dorado CA (TOTAL_VAL/owner) + Tuolumne CA (VAL_ASSD/Assessee/sale parties). Camden/Alleghany/Knox/Sacramento still blocked.
+- **2026-12-11** — Wired Placer CA (LandValue+Structure) + Calaveras CA (NETVALUE). Camden/Alleghany/Knox/Sacramento still blocked.
+- **2026-12-11** — Wired Sonoma CA Santa Rosa Area (VALUE_LAND+VALUE_BLDG/OWN_NAME), Visalia CA (LAND_VAL+IMP_VAL), Fresno CA (LAND_VALUE+IMPS_TFI_VALUE/NAME_1). Camden/Alleghany/Knox/Sacramento still blocked.
+- **2026-12-11** — Wired Madera CA (Land+Total), Kern CA Parcels_Public partial (LAND_VAL+IMP_VAL+NET_VAL), Redding CA (LAND_VALUE+IMPRV_VALUE+NET_VALUE). Camden/Alleghany assessed / Knox / Sac still blocked.
+- **2026-12-11** — Wired Turlock CA (rollland+rollstruct/owner) + Shasta Lake CA (Land+Structure). Camden/Alleghany assessed / Knox / Sac still blocked.
+- **2026-12-11** — Wired Pickens SC (Energov ACTUALVAL/LOCADD/NAME1). Merced Assessment_Parcels still APN-only; Camden/Alleghany/Knox/Sac still blocked.

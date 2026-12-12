@@ -3269,3 +3269,1060 @@ No formula change.
 
 ### Data-sourcing methods
 - Orleans NOLA LandBaseServices TaxParcel — SITEADDRESS + OWNERNME1 + LNDVALUE/CNTASSDVAL (outFields `*`; sale amounts not published).
+
+## 2026-12-11 — Hunt remaining market layers (fresh run bc-8514ec9d)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Replace Escambia FL_Parcels-only with myescambia `Individual_Layers/parcels` (SITEADDR + CURRMKT/owner/legal + FL sale merge); replace Monroe FL_Parcels-only with AGO `Current_Parcels` (ADD1 + PJUST2/PASSD2/PTAX2 + SALE1/2); deepen Douglas NE SmartGov outFields (OWNER_NAME + DCALEGAL/LEGAL* + BLDG_YRBLT/SF); add `lookupCoPublicParcels` + routing for 17 CO counties missing dedicated adapters (Douglas/Eagle/Summit/La Plata/Pitkin/Elbert/Park/Teller/Archuleta/Montezuma/Rio Grande/Rio Blanco/Lake/Huerfano/San Juan/Hinsdale/Dolores) via Colorado OIT `Colorado_Public_Parcels` |
+| `src/lib/data/parcel-public-fields.ts` | Add `DCALEGAL` legal key |
+
+### Data-sourcing methods
+- Escambia: `https://gismaps.myescambia.com/arcgis/rest/services/Individual_Layers/parcels/FeatureServer/0` — SITEADDR street geocode, OWNER, LEGAL1–6, CURRMKT + assessed land/bldg/xf; FL_Parcels SALE_PRC1/2 merge (sale $ not on county layer).
+- Monroe Keys: `https://services.arcgis.com/D7K7hj5GW1YIVRiA/ArcGIS/rest/services/Current_Parcels/FeatureServer/0` — ADD1 street, NAME owner, LEGAL*, PJUST2/PASSD2/PTAX2, SALE1/2 + ORBOOK/ORPAGE; MCPA_URL imap; FL_Parcels sale merge when local thin.
+- Douglas NE: existing SmartGov MapServer — expand outFields for OWNER_NAME + DCALEGAL (sale consideration still unpublished on public GIS; Parcels_public also lacks sale $).
+- Colorado OIT: `https://gis.colorado.gov/public/rest/services/Address_and_Parcel/Colorado_Public_Parcels/FeatureServer/0` — countyName filter; string apprValTot/asedValTot/saleDate/salePrice/owner/legalDesc.
+
+### Blocked / not wired this pass
+- Baker FL / Seminole FL: no county-native FeatureServer (SCPA downloads + Casselberry polygons-only; Baker PA HTML/CSV). Statewide FL_Parcels / Florida_Statewide_Cadastral remain; Seminole attribute WHERE often times out (>25s) — keep point-first.
+- Douglas NE sale history: not published on SmartGov or Parcels_public.
+- Larimer CO: Tax Parcels MapServer has owner/address but no assessed value fields; sales on layer 5 only — composite also lacks Larimer apprValTot.
+
+## 2026-12-11 — Guilford NC + San Diego CA assessor adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGuilfordNc` (Total_Assessed + land/building + DEED_DATE); `lookupSanDiegoCa` (ASR_TOTAL + OWN_NAME* + LEGLDESC); NC/CA routing |
+
+### Data-sourcing methods
+- Guilford: `https://gcgis.guilfordcountync.gov/arcgis/rest/services/GISDV/Parcels/FeatureServer/0` — LOCATION_ADDR, Owner, PROPERTY_DESCR, Total_Assessed/Land/Building, DEED_DATE/Deed (sale $ not published; Owner_History is attachment URL).
+- San Diego: `https://gis-public.sandiegocounty.gov/arcgis/rest/services/PDS/PDS_Layers/MapServer/0` — SITUS_ADDRESS+STREET, ASR_LAND/IMPR/TOTAL, OWN_NAME1–3, LEGLDESC, DOCDATE/DOCNMBR (sale consideration not published).
+
+## 2026-12-11 — Horry SC + Buncombe NC assessor adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHorrySc` point-first ParcelLandRecords (MarketProp/OwnerName/LegalDescr/SaleDate); `lookupBuncombeNc` Property_2025 (TotalMarketValue + SalePrice/Deed); SC routing split so Horry is not swallowed by Charleston catch-all |
+
+### Data-sourcing methods
+- Horry: `https://gisportal.horrycounty.org/server/rest/services/ClosedData/ParcelLandRecords/FeatureServer/0` — publicly queryable despite ClosedData path; no situs street (point-only); sale $ not published.
+- Buncombe: `https://gis.buncombenc.gov/arcgis/rest/services/opendata_2/MapServer/17` — HouseNumber+StreetName / Address; string TotalMarketValue/SalePrice/DeedDate.
+
+### Blocked this pass
+- Gwinnett GA GC_Parcel MapServer → HTTP 403 from agent egress.
+- Orange CA OCGIS Parcels → APN/SITE_ADDRESS only (no owner/values on public layer).
+
+## 2026-12-11 — DeKalb GA + Durham NC + Greenville SC assessors
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDekalbGa` (TOTAPR1 FMV + CNTASSDVAL); `lookupDurhamNc` (TOTAL_VALU + SALE_PRICE/SITE_ADDRE); `lookupGreenvilleSc` (FAIRMKTVAL + SLPRICE + TOTTAX); GA/NC/SC routing |
+
+### Data-sourcing methods
+- DeKalb: `https://dcgis.dekalbcountyga.gov/hosted/rest/services/PropertyAppraisal/Parcels_IASWorld/FeatureServer/0` — SITEADDRESS, OWNERNME1, TOTAPR1 (FMV), CNTASSDVAL (~40%); sale $ not on extract.
+- Durham: `https://services2.arcgis.com/G5vR3cOjh6g2Ed8E/arcgis/rest/services/Parcels/FeatureServer/0` — SITE_ADDRE, OWNER_NAME, TOTAL_VALU, SALE_PRICE/DATE_SOLD/deed.
+- Greenville SC: `https://www.gcgis.org/arcgis3/rest/services/GCGIA/Greenville_Base/MapServer/37` — still publicly queryable; FAIRMKTVAL, SLPRICE, TOTTAX/PAIDDATE, OWNAM1, POWNNM.
+
+### Blocked this pass
+- Riverside CA OpenData/Assessor/50 → HTTP 403 from agent egress.
+
+## 2026-12-11 — York SC + Cumberland NC + Forsyth GA assessors
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupYorkSc` (AprTotVal/SalePrice/PreviousOwner); `lookupCumberlandNc` (TOTAL_PROP_VALUE/PKG_SALE_PRICE); `lookupForsythGa` (CNTASSDVAL; owner absent); SC/NC/GA routing |
+
+### Data-sourcing methods
+- York SC: `https://services1.arcgis.com/2AGLxyiJoNiVHKwq/arcgis/rest/services/Parcels/FeatureServer/0` — PropertyAddress, Owner1, PreviousOwner, SalePrice/DateSold, AprTotVal/AsdTotVal.
+- Cumberland NC: `https://gis.co.cumberland.nc.us/server/rest/services/Tax/Parcels/MapServer/0` — OWNER, ADDRESS/PHYADDR_*, TOTAL_PROP_VALUE, PKG_SALE_PRICE/DATE, deed.
+- Forsyth GA: `https://geo.forsythco.com/gis/rest/services/Public/Tax_Parcel/FeatureServer/0` — SITEADDRESS, CNTASSDVAL/CNTTXBLVAL/LNDVALUE; **owner + sale $ not on extract** (qPublic Link only).
+
+### Blocked this pass
+- New Hanover NC Parcels FeatureServer: PIN/acres only (no owner/value/sale).
+- Sacramento County Parcels (5NARefyPVtAeuJPU): APN/situs only — no owner/values.
+- Spartanburg SCDOT parcel layer: token required.
+- Forsyth NC / Winston-Salem hosts: DNS unresolved from agent egress.
+
+## 2026-12-11 — Baker FL street geocode + Contra Costa CA assessor
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Rewrote `lookupBakerFl` onto Baker+Nassau FeatureServer (`PHYADDR1`/`JV`/`ONAME`); added `lookupContraCostaCa` (`OwnerName`/`ValueNetTotal`) |
+
+### Data-sourcing methods
+- Baker FL: `https://services2.arcgis.com/PYn6bWCjT6bhw1z3/arcgis/rest/services/Parcels_in_Baker_and_Nassau_Counties/FeatureServer/0` filtered `CNTYNAME='BAKER'` — street geocode via PHYADDR1; JV/LNDVAL/IMPROVVAL; ONAME; SALEPRC1/2 when present; FL_Parcels fallback.
+- Contra Costa CA: `https://services6.arcgis.com/yGWezgaq4oIlwApY/arcgis/rest/services/Parcels_LayFH/FeatureServer/0` — SitusAddress, OwnerName, ValueLand/ValueImp/ValueNetTotal (Prop 13 assessed); sale $ not on extract.
+
+### Still blocked
+- Seminole FL: no county-native street FS found beyond FL_Parcels.
+
+## 2026-12-11 — Chester PA + Montgomery PA assessors
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupChesterPa` (TOT_ASSESS + LAST_SALE_PRICE + OWN1); `lookupMontgomeryPa` (ASSESSMENT + CONSIDERAT + EST_CO_TAX); PA routing |
+
+### Data-sourcing methods
+- Chester PA: `https://services.arcgis.com/G4S1dGvn7PIgYd6Y/arcgis/rest/services/Parcels_owners/FeatureServer/0` — LOC_ADDRESS, OWN1/OWN2, TOT_ASSESS, LAST_SALE_PRICE, DEED_REC_DATE, BOOK/PAGE, LEGAL1/2.
+- Montgomery PA: `https://services1.arcgis.com/kOChldNuKsox8qZD/arcgis/rest/services/Montgomery_County_Parcels/FeatureServer/6` — LOC_NO/STR, OWN1, ASSESSMENT, CONSIDERAT, SALE_DATE, DEED_BOOK/PAGE, EST_CO_TAX.
+
+### Still blocked this pass
+- Seminole FL: Address_Parcel_QA is QA issues only (no CAMA).
+- Columbia SC Parcels_Address: owner/TMS only (no assessed/sale $) — insufficient for IMAPS deepen.
+- Spartanburg/Lexington SCDOT SC_Parcels: token required.
+- Riverside 403; Gwinnett 404; Hays already wired with stronger CAD.
+
+## 2026-12-11 — Dorchester SC Parcel_PUBLIC (owner/sale)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDorchesterSc` point-first OWNER/GRANTOR/GRANTEE + SALE_PRICE (no assessed $ / no situs street) |
+
+### Data-sourcing methods
+- Dorchester SC: `https://services.arcgis.com/ehmkfEMN55hUsomR/arcgis/rest/services/Parcel_PUBLIC/FeatureServer/0` — TMS, OWNER, GRANTOR/GRANTEE, SALE_PRICE/SALE_DATE, DEED; assessed values not published.
+
+## 2026-12-11 — Bucks PA + Washoe NV assessors
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBucksPa` (TOTAL_VALUE + OWNER1); `lookupWashoeNv` (TOTALAPR/TOTALASS + SALEPRICE); PA/NV routing |
+
+### Data-sourcing methods
+- Bucks PA: `https://services3.arcgis.com/SP47Tddf7RK32lBU/arcgis/rest/services/Bucks_County_Parcels/FeatureServer/0` — ADDRESS, OWNER1/2, TOTAL_VALUE/LAND_VALUE/BUILDING_VALUE; sale $ not on extract.
+- Washoe NV: `https://services.arcgis.com/iCGWaR7ZHc5saRIl/arcgis/rest/services/Nightly_OpenData_Update/FeatureServer/1` — FullAddress, FIRSTNAME/LASTNAME, TOTALAPR/TOTALASS, SALEPRICE/SALEDATE.
+
+### Blocked this pass
+- Delaware PA AssessmentViewers/Parcels: PIN/municipality only (no owner/values).
+- Anderson SC propertyviewer: HTTP 500.
+- Lexington/Spartanburg SCDOT: token; Seminole FL: no CAMA street FS; Riverside 403; Gwinnett 404.
+- El Paso TX city layer remains ownership-only (no EPCAD values FS found).
+
+## 2026-12-11 — Pierce WA owner/legal deepen + Blount TN assessor
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Pierce Tax_Parcels now maps `Business_Name` + `Legal_Description`; new `lookupBlountTn` (APPRAISAL/OWNER/PRICE) |
+
+### Data-sourcing methods
+- Pierce WA deepen: same Tax_Parcels FeatureServer — added Business_Name (owner when present) + Legal_Description (sale $ still absent).
+- Blount TN: `https://services3.arcgis.com/NIOS5f3vobGvnGtD/arcgis/rest/services/BlountParcels/FeatureServer/0` — ADDRESS is street-then-number; APPRAISAL, LANDVAL/IMPVAL, OWNER, PRICE/SALEDATE, V_DEEDBKPG.
+
+### Still blocked
+- Knox TN absent from TN statewide public boundaries; Chattanooga Misc/Parcels owner fields show maintenance placeholder.
+- Anderson SC 500; Delaware PA PIN-only; SCDOT token; Seminole FL; Riverside/Gwinnett.
+
+## 2026-12-11 — Rutherford + Sumner + Sullivan TN assessors
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRutherfordTn` (TotalValue/SalePrice); `lookupSumnerTn` + `lookupSullivanTn` via TN_County_Parcel_Map |
+
+### Data-sourcing methods
+- Rutherford: `…/Parcel_Data/FeatureServer/1` — FormattedLocation, Owner1, TotalValue/TotalAssessedValue, SalePrice/SaleDate.
+- Sumner: `TN_County_Parcel_Map/FeatureServer/11` — ASSESSMENT_DATA_83_* APPRAISAL/OWNER/PRICE/SALEDATE (street-then-number ADDRESS).
+- Sullivan: `TN_County_Parcel_Map/FeatureServer/12` — Assessment_Data_82_* same pattern.
+
+### Still blocked
+- Knox TN: not in TN_County_Parcel_Map; KGIS 403.
+- Hamilton/Chattanooga Misc/Parcels: values present but owner quality uneven; deferred.
+- Anderson SC propertyviewer still HTTP 500.
+
+## 2026-12-11 — Sevier + Washington + Bradley TN (TN_County_Parcel_Map helper)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupTnCountyParcelMap` + `lookupSevierTn` / `lookupWashingtonTn` / `lookupBradleyTn` |
+
+### Data-sourcing methods
+- Base: `https://services.arcgis.com/rD2ylXRs80UroD90/arcgis/rest/services/TN_County_Parcel_Map/FeatureServer/{id}`
+- Sevier L15 `Assessment_Data_78_*`; Washington L4 `Assessment_Data_90_*`; Bradley L78 `Assessment_Data_06_*` — APPRAISAL, OWNER, PRICE, SALEDATE, deed book/page; ADDRESS street-then-number.
+
+### Still blocked
+- Knox TN absent from this service; Hamilton/Chattanooga deferred; Anderson SC 500.
+
+## 2026-12-11 — TN_County_Parcel_Map batch (Wilson→Cumberland)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Thin wrappers on `lookupTnCountyParcelMap` for Wilson, Maury, Hamblen, Putnam, Madison, Anderson, Robertson, Greene, Coffee, Cumberland TN |
+
+### Data-sourcing methods
+| County | Layer | Prefix |
+|--------|-------|--------|
+| Wilson | 0 | ASSESSMENT_DATA_95_ |
+| Maury | 33 | Assessment_Data_60_ |
+| Hamblen | 55 | Assessment_Data_32_ |
+| Putnam | 21 | Assessment_Data_71_ |
+| Madison | 36 | Assessment_Data_57_ |
+| Anderson | 83 | Assessment_Data_01_ |
+| Robertson | 18 | Assessment_Data_74_ |
+| Greene | 57 | Assessment_Data_30_ |
+| Coffee | 69 | Assessment_Data_16_ |
+| Cumberland | 67 | Assessment_Data_18_ |
+
+All expose APPRAISAL/OWNER/PRICE/SALEDATE via public TN_County_Parcel_Map FeatureServer.
+
+## 2026-12-11 — TN mid-tier batch + Spartanburg SC CAMA + Montgomery TN
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Wired Loudon/McMinn/Jefferson/Roane/Cheatham/Dickson/Tipton/Fayette/Carter/Hawkins/Cocke/Monroe/Marshall/Bedford/Campbell via helper; custom `lookupMontgomeryTn` (AppraisedV currency strings); `lookupSpartanburgSc` on GIS/CAMA_Parcels |
+
+### Data-sourcing methods
+- TN_County_Parcel_Map FeatureServer layers as above (APPRAISAL/OWNER/PRICE).
+- Montgomery L28 non-prefixed: PropertyAd, AppraisedV, SalesPrice (owner absent).
+- Spartanburg: `https://maps.spartanburgcounty.org/server/rest/services/GIS/CAMA_Parcels/FeatureServer/0` — OwnerName, PreviousOwnerName, CurrentAppraised*, SaleAmount.
+
+### Blocked this pass
+Delaware PA AssessmentViewers/Parcels still PIN-only; El Paso EPParcels owner/legal but no assessed value; Anderson SC 500; Knox KGIS 403.
+
+## 2026-12-11 — TN near-complete TN_County_Parcel_Map sweep
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Batch-wired 33 additional TN counties via `lookupTnCountyParcelMap`; helper now falls back to LANDMKTVAL when APPRAISAL absent (Haywood) |
+
+### Counties added
+Gibson, Lincoln, Warren, Franklin, Claiborne, Giles, Henry, Obion, Dyer, Carroll, Weakley, Marion, Sequatchie, Rhea, Grainger, Union, Unicoi, White, DeKalb, Cannon, Macon, Smith, Trousdale, Stewart, Humphreys, Henderson, Hardin, McNairy, Lauderdale, Crockett, Benton, Decatur, Haywood
+
+### Still absent from TN_County_Parcel_Map
+Davidson, Shelby, Knox, Hamilton, Williamson (major metros — need separate CAMA)
+
+## 2026-12-11 — Hamilton TN CAMA + remaining TN_County_Parcel_Map counties
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHamiltonTn` on `gis.hamiltontn.gov/.../Parcels/MapServer/0` (APPVALUE, ASSVALUE, SALE1–3, owner, legal); batch-wired final 19 small TN counties on statewide map |
+
+### Data-sourcing methods
+- Hamilton: ADDRESS/STNUM+STNAME then point; market=`APPVALUE`, assessed=`ASSVALUE`, prior sales `SALE{n}CONSD/DATE/BOOK/PAGE`.
+- Leftover TN layers: Wayne, Van Buren, Scott, Polk, Pickett, Perry, Morgan, Moore, Meigs, Lewis, Lake, Johnson, Jackson, Houston, Hardeman, Hancock, Grundy, Clay, Bledsoe.
+
+### Still blocked
+Shelby CERT parcels lack assessed value (AGOL CERTParcel SSL legacy); Williamson CAD host SSL/empty; Knox KGIS 403; Anderson SC 500.
+
+## 2026-12-11 — Williamson TN DataPull + Forsyth NC CAD_Parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWilliamsonTn` on `http://arcgis2.williamsoncounty-tn.gov/.../IDT/DataPull/MapServer/4` (HTTPS cert mismatch — HTTP works); `lookupForsythNc` on `maps.co.forsyth.nc.us/.../CAD/CAD_Parcels/FeatureServer/0` |
+
+### Data-sourcing methods
+- Williamson: total_mark / total_asse / considerat / owner1 / ADDRESS; sale date pxfer_date; deed_book/page.
+- Forsyth NC: TOTALVALUE (string), LASTQUALIFIEDSALEPRICE, CURRENTOWNERNAME*, PROPERTYADDRESS, CURRENTDEEDBKPG/DATE, RESCOMYRBLT/SQFT.
+
+### Still blocked
+Shelby scgis legacy SSL renegotiation; Knox KGIS 403; Anderson SC 500; Lexington SC no public REST; Georgetown SC TMS/zoning only.
+
+## 2026-12-11 — Berkeley County SC CAD_API
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBerkeleySc` on `gis.berkeleycountysc.gov/.../API/CAD_API/MapServer/0` |
+
+### Data-sourcing methods
+- Address via `GIS_Address` / `GIS_Num`+`GIS_Street`, then point.
+- Market = BuildingMarket + LandMarket; taxable = TotalTaxValue; owner/PreviousOwner; SalePrice/SaleDate; deed book/page.
+
+### Still blocked this pass
+Shelby scgis CERT parcels (legacy SSL works but no assessed value fields); Knox 403; Anderson SC 500; El Paso CAD Cloudflare; Sacramento/Gwinnett/Riverside unresolved.
+
+## 2026-12-11 — Gwinnett County GA BackgroundData parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGwinnettGa` on `dwrarcgis.gwinnettcounty.com/.../Gwinnett_Services/BackgroundData/MapServer/2` |
+
+### Data-sourcing methods
+- Address via LOCADDR / STRNUM+STRNAME, then point.
+- TOTVAL1 (string), LANDVAL1, DWLGVAL1, TAXTOT1, OWNER1/2, GRANTOR1, DOC1REF, LEGAL1.
+- Note: gis3.gwinnettcounty.com/mapvis was empty/blocked from this environment; dwrarcgis host answers.
+
+### Still blocked
+Shelby no assessed value; Knox 403; Anderson SC 500; Charleston already wired but host often times out; Sacramento/Riverside/El Paso unresolved.
+
+## 2026-12-11 — New Hanover NC IASTAX (Wilmington)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupNewHanoverNc` on `gis.nhcgov.com/.../Layers/IASTAX` table 1 + parcel polygon 0 for point→MAPID join |
+
+### Data-sourcing methods
+- Address: `CUR='Y' AND ADRNO=… AND ADRSTR LIKE …` on IASTAX.
+- Point: parcel polygon MAPID/PIN → IASTAX join.
+- Fields: APRTOT/APRLAND/APRBLDG, OWN1, SALE_PRICE/DATE/BOOK/PAGE, LEGAL1, SFLA.
+
+### Still blocked
+Sacramento public parcels lack assessed value; Riverside 403; Shelby no value; Knox/Anderson; Delco PIN-only; Utah Assr_Parcels geometry-only (LIR path may already cover).
+
+## 2026-12-11 — Beaufort SC EnerGov + Cabarrus NC MapCabarrus
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBeaufortSc` on `EnerGov/MapServer/1` (GisFile_Appraised/Assessed/owner/sale) |
+| `src/lib/data/parcel-tax.ts` | `lookupCabarrusNc` on `MapCabarrusPropertyData12_NEW` + TaxParcelsDash fallback (market/assessed/PIN/deed) |
+
+### Data-sourcing methods
+- **Beaufort SC:** Address `UPPER(GisFile_SitusAddre) LIKE 'num %stem%'`; point via shared `queryArcGisPoint` (distance retries). Appraised = market-ish; Assessed/Taxable are ratio-reduced SC values.
+- **Cabarrus NC:** Point-first (no situs street on public layers). String market/assessed values parsed via `num()`.
+
+### Samples
+- Beaufort: `100 LAUREL BAY RD` → appraised 488800 / assessed 11640 / sale 253000 (2018).
+- Cabarrus: Concord courthouse point → pin14 `56209756090000`, market/assessed ≈ $16.3M.
+
+### Still blocked
+Anderson SC PropertyViewer_2026 HTTP 500; Sacramento parcels no assessed value; Riverside county GIS 403 / CREST clips are city-only; Knox TN queryable:false; Delco 319 project only ~297 parcels (not countywide); Shelby no value fields.
+
+## 2026-12-11 — Gaston NC PublicGIS + Aiken SC CAMA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGastonNc` on `PublicGIS/Parcels/FeatureServer/11` (FMV_TOTAL/TOTVAL/owner/sale) |
+| `src/lib/data/parcel-tax.ts` | `lookupAikenSc` on City of Aiken `PublicGIS/MapServer/13` countywide CAMA |
+
+### Data-sourcing methods
+- **Gaston:** Address on `WHOLE_ADDRESS`; point via `queryArcGisPoint`. FMV_* fair market; TOTVAL assessed; SALESAMT/SALEDATE/DEED_*.
+- **Aiken:** Address on `LocationAddress`; TotalMarketValue/AssessedValue + SalePrice/SaleBookPage. Hosted by City of Aiken GIS but covers county (~103k parcels incl. North Augusta).
+
+### Samples
+- Gaston: `100 S MAIN ST` → FMV 193160 / sale 875000.
+- Aiken: point downtown → market ~$10.9M (city hall); N Augusta point market 273440 / assessed 16410.
+
+### Still blocked
+Anderson SC PropertyViewer HTTP 500; Sacramento no assessed value; Riverside 403/city CREST clips; Knox queryable:false; Delco 319 subset-only; Richland no public value FS located this pass.
+
+## 2026-12-11 — Rowan / Iredell / Union NC tax layers
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRowanNc` on `Public/RowanTaxParcels` (TOT_VAL/owner/sale) |
+| `src/lib/data/parcel-tax.ts` | `lookupIredellNc` on `Data/TaxSQL_Parcels` (Total_Value; point-first) |
+| `src/lib/data/parcel-tax.ts` | `lookupUnionNc` on `Property_Tax_Live` Parcels + Assessed_Value AV join |
+
+### Data-sourcing methods
+- **Rowan:** Address on PROP_ADDRESS; TOT_VAL/LANDFMV/IMP_FMV; SALE_AMT/DATESOLD/DEED*.
+- **Iredell:** Point-first (STREET filters unreliable); HouseNumber fallback with client-side street stem match.
+- **Union:** Address on Parcels.Address → parcel_number join to Assessed_Value `assess_category='AV'` (atlas host). Owner/sale not on public value layer.
+
+### Samples
+- Rowan: `100 N MAIN ST` → TOT_VAL 76218 / sale 70000.
+- Iredell: Statesville point → Total_Value 1467970 / owner HOLLAND PROPERTIES.
+- Union: Monroe point parcel `09232262` → market_total 1459300 / Address 150 WINCHESTER AVE.
+
+## 2026-12-11 — Alamance + Johnston NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAlamanceNc` on `Tax/AlamanceParcels` (JMTCTM/XXTCAS/OWNAM1/AMSLAM) |
+| `src/lib/data/parcel-tax.ts` | `lookupJohnstonNc` on `TAX/ParcelMap` (MARKET_VALUE/TOTAL_VALUE/Name1/sale) |
+
+### Data-sourcing methods
+- **Alamance:** Address on CAKPSAD / AKPLC_+AKPSTN; FMV JMTCTM; ASV XXTCAS; sale AMSLAM/AMDBOK.
+- **Johnston:** Address on Address1; MARKET_VALUE/TOTAL_VALUE + land/building; SALES_PRICE/DATE.
+
+### Samples
+- Alamance: `1353 S MAIN ST` → JMTCTM 170628 / sale 125000.
+- Johnston: Smithfield point → TOTAL_VALUE 2466230 / sale 2000000.
+
+### Still blocked
+Catawba public parcels acreage-only; Florence TOTBDGVAL building-only; Anderson 500; Sac/Riverside/Knox/Delco/Richland/Lexington/Shelby.
+
+## 2026-12-11 — Onslow / Pitt / Orange NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOnslowNc` on County_Map_Layers Parcels Full Data (TAXMARKETVALUE) |
+| `src/lib/data/parcel-tax.ts` | `lookupPittNc` on GUC/GUCFS PittParcel (CurTaxValue) |
+| `src/lib/data/parcel-tax.ts` | `lookupOrangeNc` on Chapel Hill OpenData OrangeCountyParcels (VALUATION) |
+
+### Data-sourcing methods
+- **Onslow:** ADRNO/ADRSTR or PHYSICALADDRESS; TAXMARKETVALUE + land/building; SALEPRICE/SALEDATE (dd-MON-yy).
+- **Pitt:** PhysicalAddress; CurTaxValue/Land/Build; SalesPrice/SalesMonthYear.
+- **Orange:** Point-first (prefer VALUATION-populated row); ADDRESS1 often mailing; sale inferred from TAXSTAMPS×1000 when present.
+
+### Samples
+- Onslow: `100 MAINSAIL DR` → TAXMARKETVALUE 624530 / sale 380500.
+- Pitt: Greenville point → CurTaxValue 211502 / sale 70000.
+- Orange: downtown CH point → VALUATION 57494500 (Granville Towers).
+
+## 2026-12-11 — Randolph + Wayne NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRandolphNc` on PW/ParcelQuery (TOT_REAL_VALUE + ACCT_NAME) |
+| `src/lib/data/parcel-tax.ts` | `lookupWayneNc` on Goldsboro Parcels VIEW (TOTVALUE + SALEPRICE/YRSALE) |
+
+### Data-sourcing methods
+- **Randolph:** Address on `LOCADDRESS`; point via `queryArcGisPoint`. TOT_REAL_VALUE + LAND/BLDG; ACCT_NAME; DOCUMENT_BOOK/PAGE (sale $ not on ParcelQuery).
+- **Wayne:** Address on `PROPADDRESS` via City of Goldsboro `Parcels/FeatureServer/0` VIEW; TOTVALUE + LAND/BLDG; OWNERNAME; SALEPRICE; YRSALE (2-digit year string → 20xx).
+
+### Samples
+- Randolph: `100 N MAIN ST` → TOT_REAL_VALUE 225460 / owner POTEAT, RONALD THOMAS.
+- Wayne: `100 MAIN ST` → TOTVALUE 58770 / SALEPRICE 850000 / YRSALE 22.
+
+### Still blocked this pass
+- Davidson NC LexingtonService FeatureServer — connection timed out from agent egress (retry later / alternate host).
+- Catawba NC iasWorld — Token Required on public CAMA FS.
+- Anderson SC PropertyViewer — still HTTP 500.
+
+## 2026-12-11 — Wake / Wilson / Harnett / Craven NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWakeNc` on Property/Parcels (TOTAL_VALUE_ASSD + OWNER/TOTSALPRICE) |
+| `src/lib/data/parcel-tax.ts` | `lookupWilsonNc` on Tax/Taxparcels (TotalFMVCurrent + SalesAmount; YYYYMMDD DateSold) |
+| `src/lib/data/parcel-tax.ts` | `lookupHarnettNc` on Tax/Parcels (TotalMarketValue + SalePrice/SaleYear) |
+| `src/lib/data/parcel-tax.ts` | `lookupCravenNc` on JustParcels (totval + SALE_PRICE epoch) |
+
+### Data-sourcing methods
+- **Wake:** Address on SITE_ADDRESS; TOTAL_VALUE_ASSD + LAND/BLDG; OWNER; TOTSALPRICE/SALE_DATE; deed acres/heated area.
+- **Wilson:** House# + street name; TotalFMVCurrent / TotalASVCurrent; Name1; SalesAmount; DateSold as YYYYMMDD (reject <1950 placeholders).
+- **Harnett:** PhysicalAddress; TotalMarketValue/Assessed; Owner1; SalePrice + SaleYear/Month.
+- **Craven:** FULLADD; totval/totlnd/totbld; PANAME; SALE_PRICE; SALE_DATE ms epoch; SELLER1/BUYER1.
+
+### Samples
+- Wake: `100 S MAIN ST` → TOTAL_VALUE_ASSD 44662157.
+- Wilson: downtown point → TotalFMVCurrent 45545 (city parcel).
+- Harnett: `100 S MAIN ST` Lillington → market 381642 / sale 600000 (2017).
+- Craven: `100 W MAIN ST` → totval 130470 / sale 60000.
+
+## 2026-12-11 — Cleveland / Carteret / Yadkin NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupClevelandNc` on GISWebsite/Parcels (COUNTY_TOTAL_VALUE + owner; sale $ absent) |
+| `src/lib/data/parcel-tax.ts` | `lookupCarteretNc` on AGOL Morehead_City_-_Parcel_Data (~64k countywide Total_EMV + SALE_PRICE) |
+| `src/lib/data/parcel-tax.ts` | `lookupYadkinNc` on BASIC_LOOKUP2 tax_view_fc (LAND_FMV+BLDG_FMV + SALES_AMT) |
+
+### Data-sourcing methods
+- **Cleveland:** Address on COUNTY_ADDRESS; COUNTY_TOTAL/LAND/BUILDING_VALUE; COUNTY_OWNER_*; deed book/page (no sale $).
+- **Carteret:** Address on PropertyAd; Total_EMV + LAND_VALUE/STRUC_VAL; OWNER; SALE_PRICE/SaleDate; service name is city-branded but covers Beaufort/Newport/etc.
+- **Yadkin:** Address on STREET_ADDRESS; market = LAND_FMV_CURRENT + BLDG_FMV_CURRENT; NAME1; SALES_AMT; DEED_*; TAXCARD IMAP link.
+
+### Samples
+- Cleveland: `100 W MAIN ST` → COUNTY_TOTAL_VALUE 253351.
+- Carteret: `101 QUAIL RUN CT` Newport → Total_EMV 672754 / SALE_PRICE 325000.
+- Yadkin: point/query BLDG_FMV top → combined FMV ~$23.5M (DIONE PROPERTY) / sale 39570000.
+
+### Still blocked / skipped
+- Burke NC Parcels_VIEWER — TOTAL_PROP_VALUE null on public layer (owner/deed only).
+- Davidson NC hosts unresolved/timeout; Catawba iasWorld token; Anderson/Pickens/Richland/Lexington SC hosts unresolved or 404 this pass.
+
+## 2026-12-11 — Moore NC + Sumter SC + Watauga NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMooreNc` on Tax/Tax_Layers (TOTAL_VAL + RECENT_SALE_PRICE) |
+| `src/lib/data/parcel-tax.ts` | `lookupSumterSc` on Sumter_City_County/7 (market_value_total + assessed; sale $ absent) |
+| `src/lib/data/parcel-tax.ts` | `lookupWataugaNc` on AGOL Watauga_County_Parcels (PARVAL + OWNNAME; sale $ absent) |
+
+### Data-sourcing methods
+- **Moore:** Address on ADDRESS; TOTAL_VAL/LANDVALUE/BUILD_VAL; NAME; RECENT_SALE_PRICE + TRANSDATE/VALID_SALESDT.
+- **Sumter:** Address on parcel_address_one; market_value_* + assessed_value_*; owner_name; deed (SC assessed ratio-reduced).
+- **Watauga:** Point-first (SITEADD often incomplete); PARVAL/LANDVAL/IMPROVVAL; OWNNAME; SALEDATE without amount.
+
+### Samples
+- Moore: `100 NORTH POND` → TOTAL_VAL 25547730.
+- Sumter: `100 N MAIN ST` → market_value_total 699898 / assessed ~41840.
+- Watauga: Boone point → PARVAL 26800 / owner D & R PROPERTIES.
+
+### Still blocked this pass
+Davidson/Nash/Brunswick/Robeson hosts unresolved; Anderson SC timeout; Laurens SC sale-only (no assessed/market); Catawba token.
+
+## 2026-12-11 — Ashe + Wilkes NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAsheNc` on OpenData/TaxParcel (TotalMarketValue + SalePrice) |
+| `src/lib/data/parcel-tax.ts` | `lookupWilkesNc` on LandRecords/Parcels (COSTTOTVA + SALEPRICE) |
+
+### Data-sourcing methods
+- **Ashe:** Address/point on ParcelPropertyAddress; TotalMarketValue/TotalAssessedValue + land/building; Name1; SalePrice/SaleYear; deed.
+- **Wilkes:** Address on PROPLOCAT; COSTTOTVA/COSTLANDVA/COSTBLDGVA; OWNER1; SALEPRICE/SALEDATE; BK/PG. (Reval25 APRTOT available as alternate but LandRecords preferred for situs.)
+
+### Samples
+- Ashe: `757 E MAIN ST` → TotalMarketValue 9269200 / SalePrice 10500000.
+- Wilkes: `100 MAIN ST` → COSTTOTVA 1553660; sale sample SALEPRICE 17094000 (Walmart).
+
+### Still blocked this pass
+Lee/Stanly/Lincoln hosts unresolved; El Paso city EPParcels legal/address only (EPCAD Cloudflare); Knox kgis 403; Sac host unresolved; Anderson/Pickens/Richland/Lexington SC still no public value FS.
+
+## 2026-12-11 — Jackson + Rutherford NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJacksonNc` on Tax_Admin/Parcels_Cached (TaxableValue + SalePrice) |
+| `src/lib/data/parcel-tax.ts` | `lookupRutherfordNc` on TemplateSite/SearchableLayers Parcels (Total_Property_Value + Package_Sale_Price) |
+
+### Data-sourcing methods
+- **Jackson:** Address/point on PropAddr; TaxableValue + TotLand/TotBldg; CurrentOwner1; SalePrice/SaleDate; TransferringRef.
+- **Rutherford:** Address on Physical_Address; Total_Property_Value + land/building assessed; Property_Owner; Package_Sale_Price/Sale_Price; deed.
+
+### Samples
+- Jackson: valued query → TaxableValue 37511614 / SalePrice 37670000 (Cullowhee apartments).
+- Rutherford: `408 SOCIAL CIR` → Total_Property_Value 178252300.
+
+### Still blocked this pass
+Oconee SC PARCELDATA — TMS/acres only (no assessed/market). Florence arcportal host unresolved. Cherokee/McDowell/Avery hosts unresolved. Anderson SC still down.
+
+## 2026-12-11 — Haywood / Macon / Transylvania NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHaywoodNc` on SmartGovTaxView (Mkt_Value/Assd_Value + Sale_Price) |
+| `src/lib/data/parcel-tax.ts` | `lookupMaconNc` on TemplateSite/TaxParcels (ASSESSED_VALUE + SALES_PRICE) |
+| `src/lib/data/parcel-tax.ts` | `lookupTransylvaniaNc` on Parcels/2 (ASSESSED_V + SALE_PRICE; point-first) |
+
+### Data-sourcing methods
+- **Haywood:** Address on Prop_Addr; Mkt_Value/Assd_Value + land/building; Owner_1; Sale_Price/Sale_Date.
+- **Macon:** Address on PROP_ADDR; ASSESSED_VALUE + LAND/BLDG; OWNER_NAME; SALES_PRICE; DEED_BK_PG; FIRST_GRANTOR_NAME.
+- **Transylvania:** Point-first (LEGAL_ADDR thin); ASSESSED_V + LAND/BUILDING; OWNER_NAME; SALE_PRICE; SALE_DATE as YYYYMM.
+
+### Samples
+- Haywood: `100 S MAIN ST` Waynesville → Mkt_Value 5003000.
+- Macon: `100 W MAIN ST` → ASSESSED_VALUE 1109900 / SALES_PRICE 347000.
+- Transylvania: valued query → ASSESSED_V 52860810 (Brevard College).
+
+### Still blocked
+Cherokee SC hosts unresolved; Swain has Total_Assessed_Value but situs often null (candidate later); Henderson/Davidson/Anderson still blocked.
+
+## 2026-12-11 — Swain + McDowell NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSwainNc` on AGOL Swain_County_Parcels (Total_Assessed_Value; sale $ absent) |
+| `src/lib/data/parcel-tax.ts` | `lookupMcDowellNc` on AGOL McDowell_Parcels (parval; point-first; sale $ absent) |
+
+### Data-sourcing methods
+- **Swain:** Address on ParcelPropertyAddress; Total_Assessed_Value + land/building; Name__1; deed book/page (no sale $).
+- **McDowell:** Point-first (siteadd formatting irregular, e.g. `000021 MAIN  ST`); parval/landval/improvval; ownname; saledate without amount.
+
+### Samples
+- Swain: `270 MAIN ST` → Total_Assessed_Value 5750730.
+- McDowell: `MAIN ST` matches → parval 7414760 (county).
+
+### Still blocked
+Riverside Parcel_Info_Public — no assessed fields; Sac BOE roll layer is boundary changes only; Collierville parcels ID-only; El Paso CAD Cloudflare; Anderson SC still down.
+
+## 2026-12-11 — Pender + Hertford NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPenderNc` on Energov Parcels (TOTAL_VALUE + SALE_PRICE) |
+| `src/lib/data/parcel-tax.ts` | `lookupHertfordNc` on TaxParcels (TOTAL_PROP_VALUE + PKG_SALE_PRICE) |
+
+### Data-sourcing methods
+- **Pender:** Address on PROPERTY_ADDRESS/ADDR; TOTAL_VALUE + LAND/BUILDING; NAME; SALE_PRICE/DATE; deed.
+- **Hertford:** Address on LOCATION_ADDR; TOTAL_PROP_VALUE + land/building assessed; PROPERTY_OWNER; PKG_SALE_PRICE/DATE.
+
+### Samples
+- Pender: Burgaw point → TOTAL_VALUE 408522 / SALE_PRICE 28000; valued query TOTAL_VALUE 84964369.
+- Hertford: `145 PARKERS FISHERY RD` → TOTAL_PROP_VALUE 52219088.
+
+### Still blocked
+Graham Tax_View token required; Anderson SC still down; Davidson/Brunswick/Nash/Robeson hosts unresolved.
+
+## 2026-12-11 — Sampson + Bertie + Pasquotank NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSampsonNc` on AGOL Parcels (ASSESSED_V + SALE_PRICE) |
+| `src/lib/data/parcel-tax.ts` | `lookupBertieNc` on Bertie_Parcel_Viewer/4 (TAXVAL + OWNER) |
+| `src/lib/data/parcel-tax.ts` | `lookupPasquotankNc` on PasquotankCountyNC_20260101 (CURTOTAL + OWNER1) |
+
+### Data-sourcing methods
+- **Sampson:** Address on PARCEL_ADD then point; ASSESSED_V; CURRENT_OW; SALE_PRICE/DATE_RECOR; BK_PG.
+- **Bertie:** Address on PARADDR then point; TAXVAL + LANDVAL/BLDGVAL; OWNER; DEEDBKPG (sale $ not on layer).
+- **Pasquotank:** Address on zero-padded LOCATION then point; CURTOTAL/TOTASSD + CURLAND/CURBLDG; OWNER1/2; deed book/page/date (sale $ not on annual extract).
+
+### Samples
+- Sampson: `100 E MAIN ST` → ASSESSED_V 498362 / SALE_PRICE 120000.
+- Bertie: valued query → TAXVAL 51661574 (state); `716 US 13N` → TAXVAL 17812219.
+- Pasquotank: `01144 N ROAD ST` → CURTOTAL 111077500.
+
+### Still blocked
+Graham Tax_View token; Anderson SC; Davidson/Brunswick/Robeson/Duplin hosts unresolved or no public value FS yet. Halifax WFL1 PARVAL appears truncated (max ~997) — skipped.
+
+## 2026-12-11 — Northampton + Nash + Edgecombe NC (WFL1 PARVAL)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupNcWfl1County` + Northampton/Nash/Edgecombe wrappers on NC_County_Parcels_WFL1 |
+
+### Data-sourcing methods
+- Address on SITEADD then point; PARVAL + LANDVAL/IMPROVVAL; OWNNAME; SALEDATE (no sale $); LEGDECFULL.
+- Layers: Northampton/1, Nash/2, Edgecombe/4 (Halifax/3 skipped — unusable PARVAL scale).
+
+### Samples
+- Northampton: `620 LOWES BLVD` → PARVAL 35172869.
+- Nash: valued query → PARVAL 60099480 (Hospira).
+- Edgecombe: valued query → PARVAL 55704830.
+
+### Still blocked
+Halifax WFL1 PARVAL truncated; Duplin/Dare/Beaufort/Anderson/Graham still blocked.
+
+## 2026-12-11 — Henderson + Stanly + Cherokee NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHendersonNc` on gisweb Parcels (TOTAL_PROP_VALUE + PKG_SALE_PRICE) |
+| `src/lib/data/parcel-tax.ts` | `lookupStanlyNc` on parcel_records_base/3 (TotalFMVCurrent + SaleAmount) |
+| `src/lib/data/parcel-tax.ts` | `lookupCherokeeNc` on AGOL Parcels (TotalAsses + SalePrice) |
+
+### Data-sourcing methods
+- **Henderson:** LOCATION_ADDR then point; TOTAL_PROP_VALUE + land/bldg assessed; PROPERTY_OWNER; PKG_SALE_PRICE/DATE; deed.
+- **Stanly:** PhyStreetAddr then point; TotalFMVCurrent/TotalASVCurrent; Name1; SaleAmount/DateSold.
+- **Cherokee NC:** HouseNumbe+StreetName then point; TotalAsses + ParcelLand/Buil; Name1; SalePrice/Year (avoid bare CHEROKEE city routing vs Swain).
+
+### Samples
+- Henderson: `650 LAKESIDE FIVE LN` → TOTAL_PROP_VALUE 54595500 / PKG_SALE_PRICE 26500000.
+- Stanly: `8504 SWIFT RD` → TotalFMVCurrent 86444773.
+- Cherokee: valued query → TotalAsses 151207330 (USFS).
+
+### Still blocked
+Pickens SC AssessorAssessment* sale-only / no assessed $; York SC already wired; Duplin/Dare/Beaufort/Lee/Lincoln hosts unresolved; Graham token; Anderson SC down.
+
+## 2026-12-11 — NE NC coastal/inland batch (nJb Atlas org)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupChowanNc` TOT_VAL + SALE_PRICE |
+| `src/lib/data/parcel-tax.ts` | `lookupPerquimansNc` TAX_VAL |
+| `src/lib/data/parcel-tax.ts` | `lookupLenoirNc` TotalFMVCu + SalesAmt |
+| `src/lib/data/parcel-tax.ts` | `lookupMartinNc` CURRENT_TOTAL_VALUE + SALE_PRICE |
+| `src/lib/data/parcel-tax.ts` | `lookupGatesNc` marketvalue + saleprice |
+| `src/lib/data/parcel-tax.ts` | `lookupPamlicoNc` TOTAL_VAL + SALE_AMT |
+| `src/lib/data/parcel-tax.ts` | `lookupJonesNc` marketvalue + saleprice |
+| `src/lib/data/parcel-tax.ts` | `lookupAveryNc` TOTAL_VALU |
+| `src/lib/data/parcel-tax.ts` | `lookupHydeNc` Parcel_Total_Value |
+
+### Data-sourcing methods
+Public AGOL FeatureServers under org `nJbIFHiSnaX0z0hS` (Atlas/county extracts). Address then point (Hyde point-first). IMAPS-depth owner + assessed/market; sale when published.
+
+### Samples
+- Chowan: `859 SOUNDSIDE RD` → TOT_VAL 236323 / SALE_PRICE 127500.
+- Martin: Domtar → CURRENT_TOTAL_VALUE 23321580.
+- Pamlico: `601 N THIRD ST` → TOTAL_VAL 40337230 / SALE_AMT 25229000.
+- Jones: `8460 HWY 58 S` → marketvalue 42231550 (geom NC).
+- Avery: `600 AMITY PARK RD` → TOTAL_VALU 38857300.
+- Hyde: USPS → Parcel_Total_Value 479243489.
+
+### Still blocked
+Greene_Service values null/truncated; Tyrrell_parcels empty query; Lee_Service appears MS (Tupelo mall); Lancaster SC sale-only; Duplin/Dare/Beaufort/Lincoln still unresolved.
+
+## 2026-12-11 — Granville + Vance + Graham AGOL unblock + Polk NC
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGranvilleNc` REALVALUE + SALEPRICE |
+| `src/lib/data/parcel-tax.ts` | `lookupVanceNc` TOTAL_FMV_CURRENT (point; owner not on extract) |
+| `src/lib/data/parcel-tax.ts` | `lookupGrahamNc` GrahamAGOL TOTAL_VALU + SALEPRICE (unblocks Tax_View token) |
+| `src/lib/data/parcel-tax.ts` | `lookupPolkNc` TOTAL_TAX_VALUE |
+
+### Data-sourcing methods
+- Granville/Graham/Polk: address then point. Vance: point-only (PHYSICAL_LOCATION_ unusable).
+- Graham: public GrahamAGOL/15 replaces token-gated Tax_View.
+
+### Samples
+- Granville county parcel → REALVALUE 7654288.
+- Vance → TOTAL_FMV_CURRENT 49292499.
+- Graham hydro → TOTAL_VALU 62732700 / SALEPRICE 194967000.
+- Polk → TOTAL_TAX_VALUE 64007655 at `617 LAUREL LAKE DR`.
+
+### Still blocked
+Madison AGO_Parcels is Ohio Madison (not NC); Bladen/Columbus/Camden/Duplin hosts unresolved; Anderson SC down.
+
+## 2026-12-11 — Caldwell TaxView + Clay/Burke VacantProperties PARVAL
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCaldwellNc` TaxViewPublic MarketValue + AcctName1 |
+| `src/lib/data/parcel-tax.ts` | Shared `lookupNcVacantPropsCounty` + Clay/Burke wrappers (PARVAL) |
+
+### Data-sourcing methods
+- **Caldwell:** FullPropAddress then point on TaxViewPublic/TaxView — MarketValue/AssessedValue (sale $ not on layer).
+- **Clay / Burke:** SITEADD then point on Dogwood Health VacantProperties layers 4/0 — PARVAL + OWNNAME. Burke unblocks prior null-value county GIS.
+
+### Samples
+- Caldwell: `708 LYNHAVEN ST` → MarketValue 445915200; `100 NORTH MAIN ST` → 79200.
+- Clay: `135 YELLOW JACKET DR` → PARVAL 21274800.
+- Burke: Broughton Hospital → PARVAL 223591021.
+
+### Still blocked
+Madison VacantProperties PARVAL max 0; Mitchell/Yancey/Camden/Bladen/Columbus/Duplin unresolved; Berkeley SC energov 403; Anderson SC down.
+
+## 2026-12-11 — Person + Davie NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPersonNc` BitekParcelInfo Current_Assessed_Value + Sale_Price |
+| `src/lib/data/parcel-tax.ts` | `lookupDavieNc` Parcels/7 TotalMarketValue (point-first) |
+
+### Data-sourcing methods
+- **Person:** Site_Address then point; Current_Assessed_Value + land/structure; Primary_Owner; Sale_Price/Date; deed.
+- **Davie:** Point then StreetName; TotalMarketValue/TotalAssessedValue + Name1 (house # / sale $ not on BITEK_VIEW extract).
+
+### Samples
+- Person: `3100 JIM THORPE HWY` → Current_Assessed_Value 32684588 / Sale_Price 18540000; `100 S MAIN ST` → 806401.
+- Davie: Ashley Furniture → TotalMarketValue 93600000.
+
+### Still blocked
+Mitchell/Yancey/Camden/Bladen/Columbus/Duplin hosts unresolved; Greer parcels owner-only; Anderson SC down.
+
+## 2026-12-11 — Alexander NC Parcels MARKET_VALUE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAlexanderNc` maps Parcels MARKET_VALUE + SALES_PRICE |
+
+### Data-sourcing methods
+PHYSICAL_ADDRESS then point; MARKET_VALUE/ASSESED_VALUE + LAND/STRUCTURE; OWNER_NAME1; SALES_PRICE/DEED_YEAR; deed book/page. Address query uses OID orderBy (server rejects MARKET_VALUE pagination) then picks max market client-side.
+
+### Samples
+- `634 OLD LANDFILL RD` → MARKET_VALUE 79785990.
+
+### Still blocked
+Mitchell/Yancey/Caswell/Warren/Franklin/Surry hosts unresolved; Knox KGIS 403; Spartanburg 403.
+
+## 2026-12-11 — Caswell + Rockingham + Montgomery NC + Stokes/King webgis
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCaswellNc` webgis Caswell/9 AV_FMV_LAN+AV_FMV_IMP |
+| `src/lib/data/parcel-tax.ts` | `lookupRockinghamNc` webgis Rockingham/8 TotalValue (point-only) |
+| `src/lib/data/parcel-tax.ts` | `lookupMontgomeryNc` webgis Montgomery/1 TotASVCur + SalesAmt |
+| `src/lib/data/parcel-tax.ts` | `lookupStokesKingNc` webgis CityOfKing/7 TOTAL_PROPERTY_VALUE (King footprint) |
+
+### Data-sourcing methods
+- **Caswell:** AA_HOUSE_N/N_HOUSE_NR + street then point; FMV = AV_FMV_LAN + AV_FMV_IMP; N_NAME; deed P_BOOK/P_PAGE (sale $ not on layer).
+- **Rockingham:** Point-only (no situs street); TotalValue + LandValue/ImprovmentValue; SalesAmount/DateSold; TaxpayAddress is mailing-only.
+- **Montgomery NC:** HouseNum+StrName then point; TotASVCur + LandASVCur/Imp*; SalesAmt/TransDate.
+- **Stokes/King:** PHYSICAL_ADDRESS then point on CityOfKing extract only (~4.3k parcels); TOTAL_PROPERTY_VALUE (sale $ not published). Countywide Stokes still unresolved.
+
+### Samples
+- Caswell `1036 RIVER BEND RD` → FMV 115460 (land 32122 + imp 83338).
+- Rockingham Reidsville point → TotalValue 81054.
+- Montgomery `331 EMERALD SHORES RD` → TotASVCur 537007 / SalesAmt 145000.
+- King `120 FIVE OAKS DR` → TOTAL_PROPERTY_VALUE 210000.
+
+### Still blocked
+Warren/Franklin/Surry countywide hosts unresolved; Stokes outside King; Knox/Spartanburg 403; Lexington SC no public REST.
+
+## 2026-12-11 — Surry NC + Lexington SC assessor layers
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSurryNc` gis.co.surry Parcels TotalAssessedValue |
+| `src/lib/data/parcel-tax.ts` | `lookupLexingtonSc` lex-co agstserver Property MktTotal + SalePrice |
+
+### Data-sourcing methods
+- **Surry:** HouseNumber+StreetName then point; TotalAssessedValue + land/building; Name1; deed (sale $ not on layer). Unblocks prior Surry host-gap.
+- **Lexington SC:** PropAddr_Num (string)+Str then point on Property/4; prefer MktTotal over ratio AsmtTotal; TaxableTotal; SalePrice/SaleDate; CAMA deed; legal. Unblocks prior “no public REST” note (maps.lex-co.com/agstserver).
+
+### Samples
+- Surry `306 FORKNER RD` → TotalAssessedValue 105320.
+- Lexington `948 WINDY ROAD` → MktTotal 390447 / TaxableTotal 313253.
+
+### Still blocked
+Warren/Franklin NC countywide; Stokes outside King; Knox/Spartanburg 403; El Paso CAD Cloudflare; Riverside/Sac hosts unresolved this pass.
+
+## 2026-12-11 — NC OneMap PARVAL unlock (Warren/Franklin/Stokes + 8)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupNcOneMapCounty` on NC1Map_Parcels/1 |
+| `src/lib/data/parcel-tax.ts` | Wrappers: Warren, Franklin (point-first), Stokes countywide, Mitchell, Dare, Beaufort, Lincoln, Bladen/Columbus (point-first), Lee, Madison |
+
+### Data-sourcing methods
+- Public NC OneMap `services.nconemap.gov/secure/.../NC1Map_Parcels` — `parval`/`landval`/`improvval` + `ownname`/`siteadd`/`legdecfull`/`saledatetx`.
+- Address: `cntyname` + `UPPER(siteadd) LIKE`; skip address when situs thin (Franklin/Bladen/Columbus).
+- Rejects cross-county point hits via `cntyname` check; skips zero PARVAL.
+- Unblocks prior county-host gaps; Madison OneMap supersedes VacantProperties PARVAL=0 skip for Madison NC.
+- Still zero/null on OneMap (not wired): Yancey, Duplin, Camden, Alleghany.
+
+### Samples
+- Warren `100 CAMERON PL` → PARVAL 488583.
+- Stokes `2285 LOCUST GROVE RD` → PARVAL 321500.
+- Mitchell `9562 N 226 HWY` → PARVAL 492600.
+- Lee `400 CHARLOTTE AVE` → PARVAL 124500.
+
+### Still blocked
+Yancey/Duplin/Camden/Alleghany OneMap empty; Knox/Spartanburg 403; El Paso CAD Cloudflare; Riverside/Sac unresolved.
+
+## 2026-12-11 — Yancey AGOL PARVAL + El Paso X022_APPRA unblock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupYanceyNc` via AGOL Yancey_Parcels (extends OneMap helper w/ custom URL + case-insensitive attrs) |
+| `src/lib/data/parcel-tax.ts` | `lookupElPasoTx` upgraded from value-less EPParcels → CachedServices/Parcels_Uncached X022_APPRA |
+
+### Data-sourcing methods
+- **Yancey:** SITEADD then point on services3…/Yancey_Parcels (~17k; OneMap PARVAL was empty for Yancey).
+- **El Paso TX:** SITUS_NUM+STRE then point; X022_APPRA (~251k residential-range); FILE_AS_NA owner; legal/acres/year built. Sale $ still not on layer. Unblocks prior “values not published” note.
+
+### Samples
+- Yancey `100 PEBBLE DR` → PARVAL 590300.
+- El Paso `6400 STRAHAN` → X022_APPRA 565487.
+
+### Still blocked
+Duplin/Camden/Alleghany (no countywide valued FS); Knox/Spartanburg 403; Riverside/Sac hosts unresolved.
+
+## 2026-12-11 — NC OneMap batch 2 (Duplin + 13) · Spartanburg CAMA live
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | OneMap wrappers: Duplin, Brunswick, Davidson, Catawba, Chatham, Currituck, Robeson, Scotland, Anson, Richmond (point-first), Washington, Tyrrell, Greene, Halifax |
+
+### Data-sourcing methods
+- Same NC1Map_Parcels PARVAL path; Duplin previously looked empty on max-sample probe but now ~22k valued with situs.
+- Halifax uses OneMap (prior WFL1 PARVAL truncated — skipped); Tyrrell/Greene Atlas AGOL empty/null superseded.
+- Spartanburg `maps.spartanburgcounty.org/.../GIS/CAMA_Parcels` responding again (prior 403); existing adapter unchanged.
+
+### Samples
+- Duplin `870 NORWOOD EZZELL RD` → PARVAL 108800.
+- Brunswick / Davidson / Catawba / Chatham residential PARVAL samples OK.
+
+### Still blocked
+Camden/Alleghany OneMap empty; Knox 403; Riverside/Sac unresolved.
+
+## 2026-12-11 — Riverside + San Bernardino + Solano CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRiversideCa` AGOL Riverside_County_for_ArcGIS_Online LAND+STRUCTURES |
+| `src/lib/data/parcel-tax.ts` | `lookupSanBernardinoCa` AGOL Parcels_for_San_Bernardino_County LandValue+ImprovementValue (point-only; owner often CA-redacted) |
+| `src/lib/data/parcel-tax.ts` | `lookupSolanoCa` AGOL Solano_County_Parcels VAL_ASSD + OWNER_NAME_1 + situs |
+| `src/lib/data/parcel-tax.ts` | Routing: SB before Riverside/LA; Riverside before LA (bbox edge); Solano before Contra Costa |
+
+### Data-sourcing methods
+- **Riverside:** STREET_NUM+NAM then point; ~625k parcels; LAND+STRUCTURES assessed sum; BOOK/PAGE deed map refs; owner/sale $ absent on extract.
+- **San Bernardino:** Point-only (no situs street fields); LandValue/ImprovementValue published as comma-formatted strings (`num()` strips); ~840k; OwnerName often “Protected Per CA Gov Code…”.
+- **Solano:** SITE_HOUSE_NUMBER+SITE_STREET_NAME then point; VAL_ASSD (~143k valued); owner + year built.
+- Unblocks prior Riverside 403 / “no usable assessed REST” notes. Sacramento assessor viewer still WAF-blocked; Camden/Alleghany OneMap empty; Knox KGIS 403.
+
+### Samples
+- Riverside Corona `4718 GREEN RIVER RD` → LAND 188664 + STRUCTURES 1554839.
+- San Bernardino Fontana point → LandValue 1,042,529 + ImprovementValue 4,044,508 (commercial sample).
+- Solano `3386 SACKETT LN` → VAL_ASSD 401025.
+
+### Still blocked
+Camden/Alleghany NC; Knox TN 403; Sacramento assessed REST (viewer WAF / open parcels value-less); Laurens SC sale-only; Florence SC building-only.
+
+## 2026-12-11 — Napa + Monterey CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupNapaCa` AGOL Napa_County_Public_Parcels NetAssessedValues |
+| `src/lib/data/parcel-tax.ts` | `lookupMontereyCa` AGOL Monterey_County_Parcels Land_Value+Improved_Value + Assessee |
+| `src/lib/data/parcel-tax.ts` | Routing: Napa before Solano/CC; Monterey before San Diego |
+
+### Data-sourcing methods
+- **Napa:** StreetNum+Street then point; ~49k valued; NetAssessedValues / CurrentMarketLandValue+CurrentStructuralImprValue; YearBuilt/sqft/acres; owner/sale absent.
+- **Monterey:** SitusNum+Situs_St then point; ~118k Land_Value; Assessee owner; EffYear.
+- Gap hunt notes: Alleghany webgis parcels acres-only (no PARVAL); Camden OneMap PARVAL still 0 / I-87 corridor subset-only (~205); Knox AGOL “Parcel_Data” is Rutherford/Murfreesboro (already wired); Sac Area Parcels Large LandValueA is `#N/A` paywall; Lancaster SC sale/owner only.
+
+### Samples
+- Napa `4452 MOFFITT DR` → NetAssessedValues 663727.
+- Monterey `38900 MADRONE RD` → Land 477674 + Improved 114097.
+
+### Still blocked
+Camden/Alleghany NC; Knox TN 403; Sacramento assessed REST; Anderson SC 500.
+
+## 2026-12-11 — Yolo + Nevada County CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupYoloCa` AGOL Yolo_County_Tax_Parcels_Open_Data_ Roll_Land+Roll_Structure |
+| `src/lib/data/parcel-tax.ts` | `lookupNevadaCa` maps.nevadacountyca.gov parcel_mail_situs_external NetRollValue |
+| `src/lib/data/parcel-tax.ts` | Routing: Nevada County before Napa; Yolo before Solano (West Sacramento/Davis) |
+
+### Data-sourcing methods
+- **Yolo:** Situs_StreetNum+Street then point; ~58k structure-valued; Roll_Land/Roll_Structure string nums; owner/sale absent.
+- **Nevada County:** ADDRESS LIKE then point; ~63k NetRollValue; TotalLandValue+TotalImproveValue; legal/acres/RollYear 2026; owner/sale absent on this extract (richer Parcel Information layer is point/APN join).
+- Gap hunt: Camden/Alleghany OneMap PARVAL still 0; Knox KGIS 403; Sac open parcels still value-less; Santa Cruz Assessor_Parcels no $ fields; SLO ASR_PARCEL APN-only; Sutter LAND_VAL null countywide; Orangeburg public tax parcels owner-thin / single-parcel extract.
+
+### Samples
+- Yolo `824 SINTER LN` → Roll_Land 142171 + Roll_Structure 337935.
+- Nevada `14925 CHISUM TRAIL` → NetRollValue 326902.
+
+### Still blocked
+Camden/Alleghany NC; Knox TN; Sacramento city/county assessed REST; Anderson SC 500.
+
+## 2026-12-11 — El Dorado + Tuolumne CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupElDoradoCa` AGOL wlemp_master_parcels_info TOTAL_VAL/LAND_VAL/STRUCT_VAL + OWNER_NAME |
+| `src/lib/data/parcel-tax.ts` | `lookupTuolumneCa` AGOL TuolumneCounty_Parcels VAL_ASSD + Assessee + LAST_SALE_* |
+| `src/lib/data/parcel-tax.ts` | Routing hints for El Dorado Hills/Placerville and Sonora/Twain Harte belt |
+
+### Data-sourcing methods
+- **El Dorado:** PRCL_ADDR LIKE then point; ~100k TOTAL_VAL>0; owner on extract; sale $ absent.
+- **Tuolumne:** SITE_HOUSE_NUMBER+STREET_NAME then point; ~36k VAL_ASSD; Assessee owner; LAST_SALE_DATE/seller/buyer (sale $ often 0).
+- Gap hunt: Colusa Tax Parcels situs/year only (no $); Amador parcels no assessed; Mendocino AOI owner/situs subset; Camden/Alleghany OneMap PARVAL still 0; Knox/Sac unchanged.
+
+### Samples
+- El Dorado `2500 SHADOWFAX LN` → TOTAL_VAL 116732.
+- Tuolumne `39550 BLUE ROCK TRL` → VAL_ASSD 57508.
+
+### Still blocked
+Camden/Alleghany NC; Knox TN; Sacramento assessed REST; Anderson SC 500.
+
+## 2026-12-11 — Placer + Calaveras CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPlacerCa` AGOL Placer_County_Parcels LandValue+Structure |
+| `src/lib/data/parcel-tax.ts` | `lookupCalaverasCa` AGOL Calaveras_County_Parcels NETVALUE |
+| `src/lib/data/parcel-tax.ts` | Routing: Placer after El Dorado; Calaveras before Tuolumne (Arnold) |
+
+### Data-sourcing methods
+- **Placer:** StreetNum+StreetName then point; ~178k LandValue>0; Structure + StructureSF + EffectiveYr; owner/sale absent.
+- **Calaveras:** STRNUM+STREET then point; ~39k NETVALUE; LANDVALUE/STRCTVALUE; SITUS1/2; TAXYEAR on extract may lag; owner/sale absent.
+- Gap hunt: Butte public parcels situs-only; Shasta AGOL token/ASMT-only; Lassen/Glenn/Inyo/Mono LAND_VAL null; Amador no assessed; Camden/Alleghany/Knox/Sac unchanged.
+
+### Samples
+- Placer `3101 LAKE FOREST RD` → Land 81001 + Structure 166640.
+- Calaveras `1030 POKER FLAT RD` → NETVALUE 681000.
+
+### Still blocked
+Camden/Alleghany NC; Knox TN; Sacramento assessed REST; Anderson SC 500.
+
+## 2026-12-11 — Sonoma (Santa Rosa Area) + Visalia + Fresno CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSonomaCa` AGOL Santa_Rosa_Area_Parcels VALUE_LAND+VALUE_BLDG + OWN_NAME |
+| `src/lib/data/parcel-tax.ts` | `lookupVisaliaCa` AGOL Visalia_Parcels_v2 LAND_VAL+IMP_VAL (city) |
+| `src/lib/data/parcel-tax.ts` | `lookupFresnoCa` AGOL Fresno_Parcels_From_County LAND_VALUE+IMPS_TFI_VALUE + NAME_1 |
+| `src/lib/data/parcel-tax.ts` | Routing: Visalia before Fresno; Fresno central valley; Sonoma before Napa |
+
+### Data-sourcing methods
+- **Sonoma (partial):** SITUS_ADDRESS then point; ~89k VALUE_BLDG; OWN_NAME + YR_BUILT + BLDG_SQFT; Santa Rosa / Sebastopol / Rohnert Park / Windsor belt (not full Sonoma / Petaluma).
+- **Visalia:** FULLADDR then point; ~49k LAND_VAL+IMP_VAL; city-scoped Tulare; owner/sale absent. Countywide Tulare public views lack assessed $.
+- **Fresno:** Street_Number+Street_Name then valued-point guard; ~309k LAND_VALUE+IMPS_TFI_VALUE; NAME_1; 2022-08 extract; SALE_* usually empty; reject null-attribute point hits.
+- Gap hunt: Merced zoning-only; Kern MapServer 500; Tulare Current_Parcels_Public_View APN-only; Lake CA no assessed public FS; Camden/Alleghany/Knox/Sac unchanged.
+
+### Samples
+- Sonoma `6910 MCKINLEY ST` Sebastopol → Land 782724 + Bldg 2019237.
+- Visalia `2718 W CALDWELL AVE` → Land 27295 + Imp 68105.
+- Fresno `1850 CORREGIDOR` Clovis → Land 75000 + Imps 245000.
+
+### Still blocked
+Camden/Alleghany NC; Knox TN; Sacramento assessed REST; Anderson SC 500.
+
+## 2026-12-11 — Madera + Kern (partial) + Redding CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMaderaCa` AGOL MaderaCounty_Parcels Land+Total |
+| `src/lib/data/parcel-tax.ts` | `lookupKernCa` AGOL Parcels_Public LAND_VAL+IMP_VAL+NET_VAL |
+| `src/lib/data/parcel-tax.ts` | `lookupReddingCa` City of Redding Parcels LAND_VALUE+IMPRV_VALUE+NET_VALUE |
+| `src/lib/data/parcel-tax.ts` | Routing: Madera before Fresno bbox; Kern after Fresno; Redding city zips |
+
+### Data-sourcing methods
+- **Madera:** Situs then point; ~66k Land+Total; Descr legal; owner/sale absent.
+- **Kern:** ADDR_SITUS then point; ~37k NET_VAL (partial — Shafter/Wasco/Bakersfield belt); LEGAL_DESC; owner/sale absent. Countywide Kern MapServer still broken.
+- **Redding:** SITUSADDRESS then point; ~48k NET_VALUE; city-scoped Shasta fill; owner name absent (mail addr only).
+- Gap hunt: York/Beaufort/Horry SC already live; Alleghany webgis OWNER/deed only (no assessed $); Camden still empty; Knox 403; Sac assessed REST still missing; Merced zoning-only; Stanislaus view value-less.
+
+### Samples
+- Madera `48994 RIVER PARK RD` Oakhurst → Land 193157 + Total 731647.
+- Kern `655 N SHAFTER AV` → Land 168007 + Imp 629788 + Net 797795.
+- Redding `3232 VEDA ST` → Land 38275 + Imprv 98426 + Net 129701.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN; Sacramento assessed REST; Anderson SC 500.
+
+## 2026-12-11 — Turlock + Shasta Lake CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupTurlockCa` AGOL TURLOCKPARCELS rollland+rollstruct + owner |
+| `src/lib/data/parcel-tax.ts` | `lookupShastaLakeCa` AGOL Parcel_Boundaries Land+Structure |
+| `src/lib/data/parcel-tax.ts` | Routing: Shasta Lake (96019) before Redding; Turlock 95380–82 |
+
+### Data-sourcing methods
+- **Turlock:** situs_numb+situs_stre then point; ~21k rollland+rollstruct; owner; taxyear on extract (often 2022); Stanislaus city fill (countywide Stanislaus still value-less).
+- **Shasta Lake:** PhysicalAddress then point; ~6.6k Land+Structure; YearBuilt/BuildingSize; city-scoped; owner/sale absent.
+- Gap hunt: Sumter SC already live; Fairfield Assessed_* is CT (skipped); Tracy AGOL parcels are FL mislabel; Colusa LAND_VAL null; Merced/Lake still no public assessed FS; Camden/Alleghany/Knox/Sac unchanged.
+
+### Samples
+- Turlock `1220 HARVEST DR` → Land 78871 + Structure 268783.
+- Shasta Lake `5213 FRONT ST` → Land 45191 + Structure 50465.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN; Sacramento assessed REST; Anderson SC 500.
+
+## 2026-12-11 — Pickens SC ACTUALVAL unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPickensSc` Energov_AGOL/7 ACTUALVAL + LOCADD + NAME1 |
+| `src/lib/data/parcel-tax.ts` | Routing: Pickens before Greenville (Clemson/Easley zips) |
+
+### Data-sourcing methods
+- **Pickens:** LOCADD then valued-point guard; ~67k parcels / ~12k ACTUALVAL>0; NAME1 owner; SALEP usually 0; ACTUALVAL stored as string.
+- Gap hunt: Merced Assessment_Parcels APN-only (Assessor folder token); Rutherford TN already live; Dorchester already live (sale/owner); Elizabeth NJ misindexed as Elizabeth City; Camden/Alleghany/Knox/Sac unchanged.
+
+### Samples
+- Pickens `202 ADDIS ST` Easley → ACTUALVAL 99800.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN; Sacramento assessed REST; Anderson SC 500; Merced assessed $.
