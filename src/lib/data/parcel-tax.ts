@@ -47037,8 +47037,6 @@ async function lookupLexingtonSc(
     const market = num(readAttr(attrs, "MktTotal"));
     const taxable = num(readAttr(attrs, "TaxableTotal"));
     const asmt = num(readAttr(attrs, "AsmtTotal"));
-    const land = num(readAttr(attrs, "TaxableLand"));
-    const bldg = num(readAttr(attrs, "TaxableBldg"));
     const marketUsd = market != null && market > 0 ? market : null;
     const ownerRaw = readAttr(attrs, "Owner");
     const owner =
