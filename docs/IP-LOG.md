@@ -3776,3 +3776,22 @@ Davidson/Nash/Brunswick/Robeson hosts unresolved; Anderson SC timeout; Laurens S
 
 ### Still blocked this pass
 Lee/Stanly/Lincoln hosts unresolved; El Paso city EPParcels legal/address only (EPCAD Cloudflare); Knox kgis 403; Sac host unresolved; Anderson/Pickens/Richland/Lexington SC still no public value FS.
+
+## 2026-12-11 — Jackson + Rutherford NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJacksonNc` on Tax_Admin/Parcels_Cached (TaxableValue + SalePrice) |
+| `src/lib/data/parcel-tax.ts` | `lookupRutherfordNc` on TemplateSite/SearchableLayers Parcels (Total_Property_Value + Package_Sale_Price) |
+
+### Data-sourcing methods
+- **Jackson:** Address/point on PropAddr; TaxableValue + TotLand/TotBldg; CurrentOwner1; SalePrice/SaleDate; TransferringRef.
+- **Rutherford:** Address on Physical_Address; Total_Property_Value + land/building assessed; Property_Owner; Package_Sale_Price/Sale_Price; deed.
+
+### Samples
+- Jackson: valued query → TaxableValue 37511614 / SalePrice 37670000 (Cullowhee apartments).
+- Rutherford: `408 SOCIAL CIR` → Total_Property_Value 178252300.
+
+### Still blocked this pass
+Oconee SC PARCELDATA — TMS/acres only (no assessed/market). Florence arcportal host unresolved. Cherokee/McDowell/Avery hosts unresolved. Anderson SC still down.

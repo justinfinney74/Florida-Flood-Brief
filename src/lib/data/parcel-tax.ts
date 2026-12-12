@@ -8756,6 +8756,371 @@ async function lookupWilkesNc(
   }
 }
 
+
+/** Jackson County NC — Tax_Admin Parcels_Cached (TaxableValue + owner/sale). */
+const JACKSON_NC_PARCELS_URL =
+  "https://gis.jacksonnc.org/jcgis/rest/services/Tax_Admin/Parcels_Cached/FeatureServer/2/query";
+const JACKSON_NC_OUT_FIELDS =
+  "PIN,PropAddr,CurrentOwner1,CurrentOwner2,TaxableValue,TotLandValue,TotBldgValue,SalePrice,SaleDate,TransferringRef,PlatRef,PropDesc,AssessedAcres";
+
+async function queryJacksonNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PropAddr) LIKE '%${parts.num} %${stem}%' OR UPPER(PropAddr) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(JACKSON_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", JACKSON_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TaxableValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupJacksonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Jackson County NC Tax_Admin Parcels_Cached (Tax_Admin/Parcels_Cached/2)";
+  try {
+    const attrs =
+      (await queryJacksonNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JACKSON_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Jackson County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const taxable = num(readAttr(attrs, "TaxableValue"));
+    const land = num(readAttr(attrs, "TotLandValue"));
+    const bldg = num(readAttr(attrs, "TotBldgValue"));
+    const landBldg =
+      land != null || bldg != null ? (land ?? 0) + (bldg ?? 0) : null;
+    const market =
+      taxable != null && taxable > 0
+        ? taxable
+        : landBldg != null && landBldg > 0
+          ? landBldg
+          : null;
+    const o1 = readAttr(attrs, "CurrentOwner1");
+    const o2 = readAttr(attrs, "CurrentOwner2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "PropAddr");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "SaleDate");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      saleDate = String(saleDateRaw).trim().slice(0, 10);
+    }
+    const transferring = readAttr(attrs, "TransferringRef");
+    const deedRef =
+      transferring != null && String(transferring).trim()
+        ? String(transferring).trim()
+        : null;
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "PropDesc") != null
+        ? String(readAttr(attrs, "PropDesc")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "AssessedAcres"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "jackson-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef,
+        source: "Jackson SalePrice / SaleDate",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Jackson",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market,
+        taxableUsd: null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: null,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · TaxableValue $${market?.toLocaleString() ?? "—"} (Jackson).`
+                : "Jackson TaxableValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.jacksonnc.org/tax",
+        imapLabel: parcelId
+          ? `Jackson Tax ${parcelId}`
+          : "Jackson County Tax",
+        method:
+          "ADDRESS then point on Tax_Admin Parcels_Cached — TaxableValue + CurrentOwner1/SalePrice.",
+        disclaimer:
+          "Jackson taxable/sale values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Jackson NC parcel request failed",
+    };
+  }
+}
+
+/** Rutherford County NC — SearchableLayers Parcels (Total_Property_Value + owner/sale). */
+const RUTHERFORD_NC_PARCELS_URL =
+  "https://gis.rutherfordcountync.gov/server/rest/services/TemplateSite/SearchableLayers/MapServer/1/query";
+const RUTHERFORD_NC_OUT_FIELDS =
+  "PIN,Parcel_Number,Physical_Address,Property_Owner,Total_Property_Value,Total_Land_Value_Assessed,Total_Building_Value_Assessed,Sale_Price,Package_Sale_Price,Package_Sale_Date,Deed_Book,Deed_Page,Deed_Date,Deeded_Acreage,Parcel_Description,Heated_Area";
+
+async function queryRutherfordNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(Physical_Address) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(RUTHERFORD_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", RUTHERFORD_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Total_Property_Value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRutherfordNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Rutherford County NC SearchableLayers Parcels (TemplateSite/SearchableLayers/1)";
+  try {
+    const attrs =
+      (await queryRutherfordNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        RUTHERFORD_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Rutherford County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "Parcel_Number");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "Total_Property_Value"));
+    const land = num(readAttr(attrs, "Total_Land_Value_Assessed"));
+    const bldg = num(readAttr(attrs, "Total_Building_Value_Assessed"));
+    // Some exempt rows show Total_Property_Value 0 with land assessed only
+    const marketUsd =
+      market != null && market > 0
+        ? market
+        : land != null || bldg != null
+          ? (land ?? 0) + (bldg ?? 0) || null
+          : null;
+    const ownerRaw = readAttr(attrs, "Property_Owner");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "Physical_Address");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale =
+      num(readAttr(attrs, "Package_Sale_Price")) ??
+      num(readAttr(attrs, "Sale_Price"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "Package_Sale_Date");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      saleDate = String(saleDateRaw).trim().slice(0, 10);
+    }
+    const book = readAttr(attrs, "Deed_Book");
+    const page = readAttr(attrs, "Deed_Page");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "Parcel_Description") != null
+        ? String(readAttr(attrs, "Parcel_Description")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "Deeded_Acreage"));
+    const sqft = num(readAttr(attrs, "Heated_Area"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "rutherford-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Rutherford Package_Sale_Price / Sale_Price",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Rutherford",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd != null && marketUsd > 0 ? marketUsd : null,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd != null && marketUsd > 0 ? marketUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd != null && marketUsd > 0 ? marketUsd : null,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd != null && marketUsd > 0 ? marketUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land assessed $${land?.toLocaleString() ?? "—"} · building assessed $${bldg?.toLocaleString() ?? "—"} · Total_Property_Value $${market?.toLocaleString() ?? "—"} (Rutherford).`
+                : "Rutherford Total_Property_Value — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.rutherfordcountync.gov/departments/tax/",
+        imapLabel: parcelId
+          ? `Rutherford Tax ${parcelId}`
+          : "Rutherford County Tax",
+        method:
+          "ADDRESS then point on TemplateSite/SearchableLayers Parcels — Total_Property_Value + owner/sale.",
+        disclaimer:
+          "Rutherford assessed/sale values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Rutherford NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -49887,6 +50252,46 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.4));
   if (wilkesNcHint) {
     return lookupWilkesNc(input.lat, input.lng, input.address);
+  }
+
+  const jacksonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("JACKSON") ||
+      addr.includes("SYLVA") ||
+      addr.includes("CULLOWHEE") ||
+      addr.includes("DILLSBORO") ||
+      addr.includes("WEBSTER") ||
+      addr.includes("CASHIERS") ||
+      /\b2877[9]\b/.test(addr) ||
+      /\b2872[3]\b/.test(addr) ||
+      /\b2871[7]\b/.test(addr) ||
+      /\b2871[3]\b/.test(addr) ||
+      (input.lng >= -83.4 &&
+        input.lng <= -82.9 &&
+        input.lat >= 35.15 &&
+        input.lat <= 35.55));
+  if (jacksonNcHint) {
+    return lookupJacksonNc(input.lat, input.lng, input.address);
+  }
+
+  const rutherfordNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("RUTHERFORD") ||
+      addr.includes("RUTHERFORDTON") ||
+      addr.includes("FOREST CITY") ||
+      addr.includes("SPINDALE") ||
+      addr.includes("ELLENBORO") ||
+      addr.includes("BOSTIC") ||
+      /\b2813[9]\b/.test(addr) ||
+      /\b2804[3]\b/.test(addr) ||
+      /\b2816[0]\b/.test(addr) ||
+      /\b2801[8]\b/.test(addr) ||
+      (input.lng >= -82.15 &&
+        input.lng <= -81.65 &&
+        input.lat >= 35.2 &&
+        input.lat <= 35.55));
+  if (rutherfordNcHint) {
+    return lookupRutherfordNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
