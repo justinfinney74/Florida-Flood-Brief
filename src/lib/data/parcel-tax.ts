@@ -25573,6 +25573,243 @@ async function lookupCascadeMt(
   });
 }
 
+async function lookupLewisClarkMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMontanaDnrcCounty(lat, lng, address, {
+    countyCd: 5,
+    countyName: "Lewis and Clark",
+    source: "Lewis and Clark County MT DNRC cadastral (TotalValue)",
+    imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+  });
+}
+
+async function lookupSilverBowMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMontanaDnrcCounty(lat, lng, address, {
+    countyCd: 1,
+    countyName: "Silver Bow",
+    source: "Silver Bow County MT DNRC cadastral (TotalValue)",
+    imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+  });
+}
+
+/** Shared Idaho Public Parcels county filter (VAL_TOTAL). */
+async function queryIdahoPublicCountyByAddress(
+  countyName: string,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const safeCounty = countyName.replace(/'/g, "''");
+  const url = new URL(IDAHO_PUBLIC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `County='${safeCounty}' AND UPPER(SITE_ADD) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", IDAHO_PUBLIC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "VAL_TOTAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "VAL_TOTAL"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupIdahoPublicCounty(
+  lat: number,
+  lng: number,
+  address: string,
+  opts: {
+    countyName: string;
+    source: string;
+    imapUrl: string;
+  },
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const { countyName, source, imapUrl } = opts;
+  try {
+    const safeCounty = countyName.replace(/'/g, "''");
+    const attrs =
+      (await queryIdahoPublicCountyByAddress(countyName, address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        IDAHO_PUBLIC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: IDAHO_PUBLIC_OUT_FIELDS,
+          where: `County='${safeCounty}' AND VAL_TOTAL>0`,
+          resultRecordCount: 5,
+          orderByFields: "VAL_TOTAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        IDAHO_PUBLIC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: `No ${countyName} County ID parcel matched this address/point.`,
+      };
+    }
+    const pin = readAttr(attrs, "PARCEL_ID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITE_ADD");
+    const city = readAttr(attrs, "SITE_CITY");
+    const zip = readAttr(attrs, "SITE_ZIP");
+    const situs = [site, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const total = num(readAttr(attrs, "VAL_TOTAL"));
+    const land = num(readAttr(attrs, "VAL_LAND"));
+    const bldg = num(readAttr(attrs, "VAL_IMPVTS"));
+    const marketUsd = total != null && total > 0 ? Math.round(total) : null;
+    const acres = num(readAttr(attrs, "ASR_ACRES"));
+    const legalRaw = readAttr(attrs, "LGL_DESCR");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const ownerRaw =
+      readAttr(attrs, "OWNER1") ?? readAttr(attrs, "OWNER2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const website = readAttr(attrs, "WEBSITE");
+    const slug = countyName.toLowerCase().replace(/\s+/g, "-");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: `${slug}-id-owner`,
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Idaho Public Parcels OWNER1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: countyName,
+        regionCode: "ID",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} (Idaho Public VAL_*). Sale $ not on extract.`
+                : `${countyName} VAL_TOTAL — educational, not a listing price.`,
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          website != null && String(website).startsWith("http")
+            ? String(website)
+            : imapUrl,
+        imapLabel: idStr
+          ? `${countyName} parcel ${idStr}`
+          : `${countyName} County Assessor`,
+        method: `SITE_ADD then envelope on State of Idaho Public_Idaho_Parcels_ (County='${countyName}', VAL_TOTAL). Sale $ not on extract.`,
+        disclaimer: `${countyName} / Idaho Public Parcel values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the ${countyName} County Assessor.`,
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${countyName} County ID parcel request failed`,
+    };
+  }
+}
+
+async function lookupValleyId(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIdahoPublicCounty(lat, lng, address, {
+    countyName: "Valley",
+    source: "Valley County ID Public Parcels (VAL_TOTAL)",
+    imapUrl: "https://www.co.valley.id.us/assessor",
+  });
+}
+
+async function lookupWashingtonId(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIdahoPublicCounty(lat, lng, address, {
+    countyName: "Washington",
+    source: "Washington County ID Public Parcels (VAL_TOTAL)",
+    imapUrl: "https://www.co.washington.id.us/assessor",
+  });
+}
+
 /** Gooding County ID via State of Idaho Public Parcels (VAL_TOTAL). */
 async function queryGoodingIdByAddress(
   address: string,
@@ -47262,6 +47499,38 @@ async function lookupParcelTaxAdapters(input: {
     if (goodingIdHint) {
       return lookupGoodingId(input.lat, input.lng, input.address);
     }
+    const valleyIdHint =
+      county.includes("VALLEY") ||
+      addr.includes("MCCALL") ||
+      addr.includes("MC CALL") ||
+      addr.includes("CASCADE") ||
+      addr.includes("DONNELLY") ||
+      addr.includes("LAKE FORK") ||
+      /\b8363[8]\b/.test(addr) ||
+      /\b8361[1]\b/.test(addr) ||
+      /\b8361[5]\b/.test(addr) ||
+      (input.lng >= -116.2 &&
+        input.lng <= -115.7 &&
+        input.lat >= 44.7 &&
+        input.lat <= 45.05);
+    if (valleyIdHint) {
+      return lookupValleyId(input.lat, input.lng, input.address);
+    }
+    const washingtonIdHint =
+      (county.includes("WASHINGTON") && !addr.includes("OR ")) ||
+      addr.includes("WEISER") ||
+      addr.includes("CAMBRIDGE") ||
+      addr.includes("MIDVALE") ||
+      /\b8367[2]\b/.test(addr) ||
+      /\b8361[0]\b/.test(addr) ||
+      /\b8364[5]\b/.test(addr) ||
+      (input.lng >= -117.1 &&
+        input.lng <= -116.6 &&
+        input.lat >= 44.15 &&
+        input.lat <= 44.4);
+    if (washingtonIdHint) {
+      return lookupWashingtonId(input.lat, input.lng, input.address);
+    }
     return lookupAdaId(input.lat, input.lng, input.address);
   }
 
@@ -47596,6 +47865,36 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 47.6);
     if (cascadeMtHint) {
       return lookupCascadeMt(input.lat, input.lng, input.address);
+    }
+    const lewisClarkMtHint =
+      county.includes("LEWIS AND CLARK") ||
+      county.includes("LEWIS & CLARK") ||
+      addr.includes("HELENA") ||
+      addr.includes("EAST HELENA") ||
+      addr.includes("LINCOLN") ||
+      addr.includes("AUGUSTA") ||
+      /\b5960[1-2]\b/.test(addr) ||
+      /\b5963[5]\b/.test(addr) ||
+      /\b5963[9]\b/.test(addr) ||
+      (input.lng >= -112.2 &&
+        input.lng <= -111.85 &&
+        input.lat >= 46.55 &&
+        input.lat <= 46.75);
+    if (lewisClarkMtHint) {
+      return lookupLewisClarkMt(input.lat, input.lng, input.address);
+    }
+    const silverBowMtHint =
+      county.includes("SILVER BOW") ||
+      county.includes("SILVERBOW") ||
+      addr.includes("BUTTE") ||
+      addr.includes("WALKERVILLE") ||
+      /\b5970[1-3]\b/.test(addr) ||
+      (input.lng >= -112.65 &&
+        input.lng <= -112.45 &&
+        input.lat >= 45.95 &&
+        input.lat <= 46.05);
+    if (silverBowMtHint) {
+      return lookupSilverBowMt(input.lat, input.lng, input.address);
     }
     const missoulaMtHint =
       county.includes("MISSOULA") ||

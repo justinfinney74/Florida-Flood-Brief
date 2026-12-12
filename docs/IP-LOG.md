@@ -3898,3 +3898,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Cascade before Missoula/statewide MT; Gooding before Ada ID fallback.
+
+## 2026-12-12 — Plains/metro deepen XV: Lewis & Clark / Silver Bow MT + Valley / Washington ID
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLewisClarkMt` (COUNTYCD=5), `lookupSilverBowMt` (COUNTYCD=1); shared `lookupIdahoPublicCounty` + `lookupValleyId` / `lookupWashingtonId`; MT + ID routing |
+
+### Data-sourcing methods
+- Lewis and Clark (Helena) + Silver Bow (Butte) — DNRC DNRALL/Cadastral COUNTYCD filters with AddressLine1 then envelope; TotalValue + OwnerName via shared Montana DNRC helper.
+- Valley (McCall) + Washington (Weiser) ID — Idaho Public_Idaho_Parcels_ County filter VAL_TOTAL via shared Idaho Public county helper (SITE_ADD then envelope).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer county-filtered DNRC/Idaho Public before statewide Ada/MT fallbacks.
