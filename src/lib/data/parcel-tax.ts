@@ -44943,6 +44943,46 @@ async function lookupBrunswickNc(
   return lookupNcOneMapCounty({ county: "Brunswick", lat, lng, address });
 }
 
+async function lookupWilsonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Wilson", lat, lng, address });
+}
+
+async function lookupBurkeNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Burke", lat, lng, address });
+}
+
+async function lookupHaywoodNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Haywood", lat, lng, address });
+}
+
+async function lookupWataugaNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Watauga", lat, lng, address });
+}
+
+async function lookupCarteretNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Carteret", lat, lng, address });
+}
+
 /** Caldwell County NC TaxView — MarketValue + AcctName1/LegalDesc/tax_card_link. */
 const CALDWELL_NC_TAXVIEW_URL =
   "https://gis.caldwellcountync.org/arcgis/rest/services/TaxViewPublic/TaxView/MapServer/0/query";
@@ -51125,6 +51165,29 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMarionIndy(input.lat, input.lng, input.address);
   }
 
+  // Carteret (Morehead City / Beaufort / Atlantic Beach) before Onslow — Crystal Coast.
+  const carteretNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CARTERET") ||
+      addr.includes("MOREHEAD CITY") ||
+      (addr.includes("BEAUFORT") && /\b285\d{2}\b/.test(addr) && /\bNC\b/.test(addr)) ||
+      addr.includes("ATLANTIC BEACH") ||
+      (addr.includes("NEWPORT") && /\b2857[0]\b/.test(addr)) ||
+      addr.includes("EMERALD ISLE") ||
+      /\b2855[7]\b/.test(addr) ||
+      /\b2851[6]\b/.test(addr) ||
+      /\b2851[2]\b/.test(addr) ||
+      /\b2859[4]\b/.test(addr) ||
+      (input.lng >= -77.15 &&
+        input.lng <= -76.5 &&
+        input.lat >= 34.6 &&
+        input.lat <= 35.0 &&
+        !county.includes("ONSLOW") &&
+        !addr.includes("JACKSONVILLE")));
+  if (carteretNcHint) {
+    return lookupCarteretNc(input.lat, input.lng, input.address);
+  }
+
   // Onslow (Jacksonville / Sneads Ferry) before New Hanover — Crystal Coast.
   const onslowNcHint =
     input.regionCode === "NC" &&
@@ -51195,6 +51258,26 @@ async function lookupParcelTaxAdapters(input: {
     return lookupNewHanoverNc(input.lat, input.lng, input.address);
   }
 
+  // Watauga (Boone / Blowing Rock) before Ashe — High Country.
+  const wataugaNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("WATAUGA") ||
+      addr.includes("BOONE") ||
+      addr.includes("BLOWING ROCK") ||
+      (addr.includes("SUGAR GROVE") && /\b286\d{2}\b/.test(addr)) ||
+      /\b2860[7]\b/.test(addr) ||
+      /\b2860[5]\b/.test(addr) ||
+      /\b2867[9]\b/.test(addr) ||
+      (input.lng >= -81.85 &&
+        input.lng <= -81.5 &&
+        input.lat >= 36.1 &&
+        input.lat <= 36.35 &&
+        !county.includes("ASHE") &&
+        !county.includes("AVERY")));
+  if (wataugaNcHint) {
+    return lookupWataugaNc(input.lat, input.lng, input.address);
+  }
+
   // Ashe (Jefferson / West Jefferson) before Buncombe — High Country.
   const asheNcHint =
     input.regionCode === "NC" &&
@@ -51209,9 +51292,32 @@ async function lookupParcelTaxAdapters(input: {
         input.lat >= 36.25 &&
         input.lat <= 36.6 &&
         !county.includes("BUNCOMBE") &&
-        !addr.includes("ASHEVILLE")));
+        !county.includes("WATAUGA") &&
+        !addr.includes("ASHEVILLE") &&
+        !addr.includes("BOONE")));
   if (asheNcHint) {
     return lookupAsheNc(input.lat, input.lng, input.address);
+  }
+
+  // Haywood (Waynesville / Canton) before Henderson/Buncombe — west of Asheville.
+  const haywoodNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("HAYWOOD") ||
+      addr.includes("WAYNESVILLE") ||
+      (addr.includes("CANTON") && /\b287\d{2}\b/.test(addr)) ||
+      addr.includes("MAGGIE VALLEY") ||
+      /\b2878[6]\b/.test(addr) ||
+      /\b2871[6]\b/.test(addr) ||
+      /\b2875[1]\b/.test(addr) ||
+      (input.lng >= -83.15 &&
+        input.lng <= -82.75 &&
+        input.lat >= 35.4 &&
+        input.lat <= 35.65 &&
+        !county.includes("BUNCOMBE") &&
+        !county.includes("HENDERSON") &&
+        !addr.includes("ASHEVILLE")));
+  if (haywoodNcHint) {
+    return lookupHaywoodNc(input.lat, input.lng, input.address);
   }
 
   // Henderson (Hendersonville / Flat Rock) before Buncombe — south of Asheville.
@@ -51484,6 +51590,28 @@ async function lookupParcelTaxAdapters(input: {
     return lookupGastonNc(input.lat, input.lng, input.address);
   }
 
+  // Burke (Morganton / Valdese) before Caldwell/Catawba — foothills west.
+  const burkeNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("BURKE") ||
+      addr.includes("MORGANTON") ||
+      addr.includes("VALDESE") ||
+      (addr.includes("DREXEL") && /\b286\d{2}\b/.test(addr)) ||
+      /\b2865[5]\b/.test(addr) ||
+      /\b2869[0]\b/.test(addr) ||
+      /\b2861[2]\b/.test(addr) ||
+      (input.lng >= -81.85 &&
+        input.lng <= -81.5 &&
+        input.lat >= 35.65 &&
+        input.lat <= 35.85 &&
+        !county.includes("CATAWBA") &&
+        !county.includes("CALDWELL") &&
+        !addr.includes("HICKORY") &&
+        !addr.includes("LENOIR")));
+  if (burkeNcHint) {
+    return lookupBurkeNc(input.lat, input.lng, input.address);
+  }
+
   // Caldwell (Lenoir / Hudson / Granite Falls) before Catawba — foothills west.
   // NC-gated so TX Caldwell CAD is unaffected.
   const caldwellNcHint =
@@ -51503,7 +51631,8 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.05 &&
         !county.includes("CATAWBA") &&
         !county.includes("BURKE") &&
-        !addr.includes("HICKORY")));
+        !addr.includes("HICKORY") &&
+        !addr.includes("MORGANTON")));
   if (caldwellNcHint) {
     return lookupCaldwellNc(input.lat, input.lng, input.address);
   }
@@ -51736,6 +51865,29 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("NASH")));
   if (wayneNcHint) {
     return lookupWayneNc(input.lat, input.lng, input.address);
+  }
+
+  // Wilson (Wilson / Bailey) before Nash/Wayne — Coastal Plain.
+  const wilsonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("WILSON") ||
+      (addr.includes("WILSON") && /\b278\d{2}\b/.test(addr) && !addr.includes("WILSONVILLE")) ||
+      (addr.includes("BAILEY") && /\b278\d{2}\b/.test(addr)) ||
+      (addr.includes("ELM CITY") && /\b278\d{2}\b/.test(addr)) ||
+      /\b2789[3-6]\b/.test(addr) ||
+      /\b2782[2]\b/.test(addr) ||
+      /\b2788[3]\b/.test(addr) ||
+      (input.lng >= -78.05 &&
+        input.lng <= -77.75 &&
+        input.lat >= 35.65 &&
+        input.lat <= 35.85 &&
+        !county.includes("NASH") &&
+        !county.includes("WAYNE") &&
+        !county.includes("EDGECOMBE") &&
+        !addr.includes("ROCKY MOUNT") &&
+        !addr.includes("GOLDSBORO")));
+  if (wilsonNcHint) {
+    return lookupWilsonNc(input.lat, input.lng, input.address);
   }
 
   // Nash (Rocky Mount / Nashville NC) before Wayne/Pitt — Coastal Plain north.

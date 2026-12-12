@@ -3869,3 +3869,25 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave12: Wilson / Burke / Haywood / Watauga / Carteret NC
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Five NEW NC OneMap county adapters + neighbor-safe ZIP/bbox routing (Wilson→Nash/Wayne; Burke→Caldwell; Haywood→Henderson/Buncombe; Watauga→Ashe; Carteret→Onslow) |
+
+### Data-sourcing methods
+- Shared `lookupNcOneMapCounty` on `NC1Map_Parcels`/1 — county-filtered siteadd LIKE → parval/ownname/legdecfull.
+- **Wilson** Wilson / Bailey (Coastal Plain).
+- **Burke** Morganton / Valdese (foothills).
+- **Haywood** Waynesville / Canton (west of Asheville).
+- **Watauga** Boone / Blowing Rock (High Country).
+- **Carteret** Morehead City / Beaufort NC / Atlantic Beach (Crystal Coast; Beaufort gated to 285xx+NC vs SC).
+- Smokes: Wilson Nash St → $2.47M; Valdese Main → $7.33M; Waynesville Main → $29.7M; Boone King → $28.1M theatre; Morehead Arendell → $106.8M county hospital acreage.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
