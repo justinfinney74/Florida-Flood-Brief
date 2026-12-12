@@ -27417,6 +27417,534 @@ async function lookupMuscatineIa(
   }
 }
 
+/** Hardin County IA Schneider WFS — Assessed_Value + Property_Address (Iowa Falls). */
+const HARDIN_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/HardinCountyIA_AGS/MapServer/37/query";
+const HARDIN_IA_OUT_FIELDS =
+  "Parcel_ID,Property_Address,Owner_1,Assessed_Value,Taxable_Value,Assessed_Land_Value,Assessed_Dwelling_Value,Assessed_Building_Value";
+
+async function queryHardinIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(HARDIN_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Property_Address) LIKE '${parts.num} %${stem}%' AND Assessed_Value>0`,
+  );
+  url.searchParams.set("outFields", HARDIN_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Assessed_Value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHardinIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Hardin County IA Schneider WFS (Assessed_Value)";
+  try {
+    const attrs =
+      (await queryHardinIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        HARDIN_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: HARDIN_IA_OUT_FIELDS,
+          where: "Assessed_Value>0",
+          resultRecordCount: 5,
+          orderByFields: "Assessed_Value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HARDIN_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hardin County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "Parcel_ID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "Property_Address");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const assessed = num(readAttr(attrs, "Assessed_Value"));
+    const taxable = num(readAttr(attrs, "Taxable_Value"));
+    const land = num(readAttr(attrs, "Assessed_Land_Value"));
+    const dwell = num(readAttr(attrs, "Assessed_Dwelling_Value"));
+    const bldg = num(readAttr(attrs, "Assessed_Building_Value"));
+    const marketUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const ownerRaw = readAttr(attrs, "Owner_1");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "hardin-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Hardin IA Owner_1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hardin",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Hardin Assessed_*).`
+                : "Hardin County IA Assessed_Value — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Hardin parcel ${idStr}`
+          : "Hardin County Assessor",
+        method:
+          "Property_Address then envelope on HardinCountyIA_AGS MapServer/37 (Assessed_Value / Taxable_Value + Owner_1).",
+        disclaimer:
+          "Hardin County IA assessed/taxable values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Hardin County Assessor.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Hardin County IA parcel request failed",
+    };
+  }
+}
+
+/** Benton County IA Schneider WFS — TotalValue + ADDRESS (Vinton / Atkins). */
+const BENTON_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/BentonCountyIA_WFS/MapServer/0/query";
+const BENTON_IA_OUT_FIELDS =
+  "PARCELID,ADDRESS,DEEDHOLD,TotalValue,LandValue,DwellingValue,BuildingValue,ASSESSEDAC";
+
+async function queryBentonIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(BENTON_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDRESS) LIKE '${parts.num} %${stem}%' AND TotalValue>0`,
+  );
+  url.searchParams.set("outFields", BENTON_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupBentonIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Benton County IA Schneider WFS (TotalValue)";
+  try {
+    const attrs =
+      (await queryBentonIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        BENTON_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: BENTON_IA_OUT_FIELDS,
+          where: "TotalValue>0",
+          resultRecordCount: 5,
+          orderByFields: "TotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BENTON_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Benton County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "ADDRESS");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const total = num(readAttr(attrs, "TotalValue"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const dwell = num(readAttr(attrs, "DwellingValue"));
+    const bldg = num(readAttr(attrs, "BuildingValue"));
+    const acres = num(readAttr(attrs, "ASSESSEDAC"));
+    const marketUsd = total != null && total > 0 ? Math.round(total) : null;
+    const ownerRaw = readAttr(attrs, "DEEDHOLD");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "benton-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Benton IA DEEDHOLD",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Benton",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Benton TotalValue).`
+                : "Benton County IA TotalValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Benton IA parcel ${idStr}`
+          : "Benton County Assessor",
+        method:
+          "ADDRESS then envelope on BentonCountyIA_WFS MapServer/0 (TotalValue + DEEDHOLD).",
+        disclaimer:
+          "Benton County IA assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Benton County Assessor.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Benton County IA parcel request failed",
+    };
+  }
+}
+
+/** Cass County IA Schneider WFS — value_/TOTALVALUE + SalePrice (Atlantic). */
+const CASS_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/CassCountyIA_WFS/MapServer/0/query";
+const CASS_IA_OUT_FIELDS =
+  "ParcelID,location,deedhold,value_,TOTALVALUE,SalePrice,SaleDate,streetnum,streetname";
+
+async function queryCassIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(CASS_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(location) LIKE '${parts.num} %${stem}%' OR (streetnum='${parts.num}' AND UPPER(streetname) LIKE '%${stem}%')) AND value_>0`,
+  );
+  url.searchParams.set("outFields", CASS_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "value_ DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCassIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Cass County IA Schneider WFS (value_)";
+  try {
+    const attrs =
+      (await queryCassIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CASS_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CASS_IA_OUT_FIELDS,
+          where: "value_>0",
+          resultRecordCount: 5,
+          orderByFields: "value_ DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CASS_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cass County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "ParcelID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "location");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const value = num(readAttr(attrs, "value_"));
+    const totalRaw = readAttr(attrs, "TOTALVALUE");
+    const total =
+      num(totalRaw) ??
+      (totalRaw != null && String(totalRaw).trim()
+        ? Number(String(totalRaw).replace(/,/g, ""))
+        : null);
+    const marketUsd =
+      value != null && value > 0
+        ? Math.round(value)
+        : total != null && Number.isFinite(total) && total > 0
+          ? Math.round(total)
+          : null;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleDateRaw = readAttr(attrs, "SaleDate");
+    const saleDate =
+      saleDateRaw == null
+        ? null
+        : typeof saleDateRaw === "number"
+          ? new Date(saleDateRaw).toISOString().slice(0, 10)
+          : String(saleDateRaw).trim() || null;
+    const ownerRaw = readAttr(attrs, "deedhold");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const transfers: ParcelTransferRow[] = [];
+    if (sale != null && sale > 0) {
+      transfers.push({
+        id: "cass-ia-sale",
+        dateLabel: saleDate,
+        amountUsd: Math.round(sale),
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Cass IA SalePrice",
+      });
+    } else if (owner != null) {
+      transfers.push({
+        id: "cass-ia-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Cass IA deedhold",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cass",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Cass County IA value_ — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale != null && sale > 0 ? Math.round(sale) : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr ? `Cass IA parcel ${idStr}` : "Cass County Assessor",
+        method:
+          "location/streetnum+streetname then envelope on CassCountyIA_WFS MapServer/0 (value_/TOTALVALUE + SalePrice).",
+        disclaimer:
+          "Cass County IA assessed values and sale prices are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Cass County Assessor.",
+        ownerName: owner || null,
+        legalDescription: null,
+        ownershipHistory: transfers,
+        priorSaleHistory: transfers.filter((t) => t.amountUsd != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Cass County IA parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -49134,6 +49662,21 @@ async function lookupParcelTaxAdapters(input: {
     if (cedarIaHintEarly) {
       return lookupCedarIa(input.lat, input.lng, input.address);
     }
+    const bentonIaHintEarly =
+      county.includes("BENTON") ||
+      addr.includes("VINTON") ||
+      addr.includes("ATKINS") ||
+      addr.includes("BELLE PLAINE") ||
+      addr.includes("URBANA") ||
+      addr.includes("SHELLSBURG") ||
+      /\b5234[9]\b/.test(addr) ||
+      /\b5220[6]\b/.test(addr) ||
+      /\b5220[8]\b/.test(addr) ||
+      /\b5234[0]\b/.test(addr) ||
+      /\b5233[2]\b/.test(addr);
+    if (bentonIaHintEarly) {
+      return lookupBentonIa(input.lat, input.lng, input.address);
+    }
     const linnIaHint =
       county.includes("LINN") ||
       addr.includes("CEDAR RAPIDS") ||
@@ -49257,6 +49800,40 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.5);
     if (muscatineIaHint) {
       return lookupMuscatineIa(input.lat, input.lng, input.address);
+    }
+    const hardinIaHint =
+      county.includes("HARDIN") ||
+      addr.includes("IOWA FALLS") ||
+      addr.includes("ELDORA") ||
+      addr.includes("ACKLEY") ||
+      addr.includes("HUBBARD") ||
+      /\b5012[6]\b/.test(addr) ||
+      /\b5062[7]\b/.test(addr) ||
+      /\b5060[1]\b/.test(addr) ||
+      /\b5012[2]\b/.test(addr) ||
+      (input.lng >= -93.3 &&
+        input.lng <= -93.2 &&
+        input.lat >= 42.5 &&
+        input.lat <= 42.55);
+    if (hardinIaHint) {
+      return lookupHardinIa(input.lat, input.lng, input.address);
+    }
+    const cassIaHint =
+      county.includes("CASS") ||
+      addr.includes("ATLANTIC") ||
+      addr.includes("ANITA") ||
+      addr.includes("GRISWOLD") ||
+      addr.includes("LEWIS") ||
+      /\b5002[2]\b/.test(addr) ||
+      /\b5002[0]\b/.test(addr) ||
+      /\b5153[5]\b/.test(addr) ||
+      /\b5154[4]\b/.test(addr) ||
+      (input.lng >= -95.05 &&
+        input.lng <= -94.95 &&
+        input.lat >= 41.35 &&
+        input.lat <= 41.45);
+    if (cassIaHint) {
+      return lookupCassIa(input.lat, input.lng, input.address);
     }
     return lookupPolkIa(input.lat, input.lng, input.address);
   }

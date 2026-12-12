@@ -4025,3 +4025,22 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Cedar city/ZIP hints before Linn envelope to avoid Lisbon/Mount Vernon misroute.
+
+## 2026-12-12 — Plains/metro deepen XXII: Hardin / Benton / Cass IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHardinIa` Assessed_Value + Net_Taxable; `lookupBentonIa` TotalValue + DEEDHOLD; `lookupCassIa` value_ + SalePrice; Benton city/ZIP before Linn bbox |
+
+### Data-sourcing methods
+- Hardin County IA (Iowa Falls / Eldora) — Schneider HardinCountyIA_WFS ADDRESS then envelope; Assessed_Value + Net_Taxable + OWNERNME1.
+- Benton County IA (Vinton / Atkins) — Schneider BentonCountyIA_WFS ADDRESS then envelope; TotalValue + Land/Dwelling/Building + DEEDHOLD; routed before Linn so Atkins ZIP 52206 is not swallowed by Linn bbox.
+- Cass County IA (Atlantic) — Schneider CassCountyIA_WFS location/streetnum then envelope; value_/TOTALVALUE + SalePrice/SaleDate (deedhold often blank on public extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Disclose Cass owner name often unavailable on public GIS extract.
