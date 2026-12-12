@@ -17490,6 +17490,230 @@ async function lookupDavieNc(
   }
 }
 
+/**
+ * Oneida County WI (Rhinelander / Minocqua / Lake Tomahawk) — Oneview Tax Parcels
+ * (EstFmkValue + AssdValue + Taxes).
+ */
+const ONEIDA_WI_PARCELS_URL =
+  "https://gis.oneidacountywi.gov/arcgis/rest/services/Oneview/Parcels/MapServer/16/query";
+const ONEIDA_WI_OUT_FIELDS =
+  "GIS_PIN,SiteAdress,AddNum,StreetName,StreetType,PstlCity,PstlState,PstlZip,EstFmkValue,AssdValue,LndValue,ImpValue,OwnerNme1,OwnerNme2,DeedAcres,Taxes,GrossTaxes,PropClass,BriefLegal";
+
+async function queryOneidaWiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY|CTH)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ONEIDA_WI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(SiteAdress) LIKE '${parts.num} %${stem}%' OR (AddNum='${parts.num}' AND UPPER(StreetName) LIKE '%${stem}%')) AND EstFmkValue>0`,
+  );
+  url.searchParams.set("outFields", ONEIDA_WI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "EstFmkValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.SiteAdress ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        const fmv = num(f.attributes.EstFmkValue) ?? 0;
+        return { f, score: score * 1_000_000 + fmv };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupOneidaWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Oneida County WI Tax Parcels (EstFmkValue + AssdValue)";
+  try {
+    const attrs =
+      (await queryOneidaWiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ONEIDA_WI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ONEIDA_WI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "EstFmkValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ONEIDA_WI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "EstFmkValue")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Oneida County WI parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "GIS_PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SiteAdress");
+    const city = readAttr(attrs, "PstlCity");
+    const st = readAttr(attrs, "PstlState");
+    const zip = readAttr(attrs, "PstlZip");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "WI",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const fmv = num(readAttr(attrs, "EstFmkValue"));
+    const assessed = num(readAttr(attrs, "AssdValue"));
+    const land = num(readAttr(attrs, "LndValue"));
+    const impr = num(readAttr(attrs, "ImpValue"));
+    const marketUsd = fmv != null && fmv > 0 ? Math.round(fmv) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const taxAmt = num(readAttr(attrs, "Taxes")) ?? num(readAttr(attrs, "GrossTaxes"));
+    const acres =
+      num(readAttr(attrs, "DeedAcres")) ?? num(readAttr(attrs, "Acres"));
+    const landUseRaw = readAttr(attrs, "PropClass");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const o1 = readAttr(attrs, "OwnerNme1");
+    const o2 = readAttr(attrs, "OwnerNme2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "BriefLegal");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "oneida-wi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Oneida OwnerNme1 (sale $ not on extract)",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Oneida",
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd:
+          taxAmt != null && taxAmt > 0 ? Math.round(taxAmt * 100) / 100 : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd:
+              taxAmt != null && taxAmt > 0
+                ? Math.round(taxAmt * 100) / 100
+                : null,
+            note:
+              marketUsd != null
+                ? `Oneida EstFmkValue${assessedUsd != null ? ` · assessed $${assessedUsd.toLocaleString()}` : ""}${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${impr != null ? ` · improv $${Math.round(impr).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Oneida parcel matched; FMV unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.oneidacountywi.gov/departments/land-information/",
+        imapLabel: idStr
+          ? `Oneida County parcel ${idStr}`
+          : "Oneida County Land Information",
+        method:
+          "SiteAdress/AddNum+StreetName then envelope/point on Oneview/Parcels MapServer/16 Tax Parcels; EstFmkValue + AssdValue + LndValue/ImpValue + Taxes + OwnerNme1. Sale $ not on this extract.",
+        disclaimer:
+          "Oneida County estimated fair-market and assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Oneida County Land Information / Treasurer.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Oneida County WI parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -49395,6 +49619,36 @@ async function lookupParcelTaxAdapters(input: {
       input.address,
       county,
     );
+  }
+
+  // Oneida (Rhinelander / Minocqua / Lake Tomahawk) — northwoods WI.
+  const oneidaWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("ONEIDA") ||
+      addr.includes("RHINELANDER") ||
+      addr.includes("MINOCQUA") ||
+      addr.includes("LAKE TOMAHAWK") ||
+      addr.includes("THREE LAKES") ||
+      addr.includes("WOODRUFF, WI") ||
+      addr.includes("WOODRUFF WI") ||
+      addr.includes("HAZELHURST") ||
+      addr.includes("PELICAN LAKE") ||
+      /\b5450[1]\b/.test(addr) ||
+      /\b5454[8]\b/.test(addr) ||
+      /\b5453[9]\b/.test(addr) ||
+      /\b5456[2]\b/.test(addr) ||
+      /\b5456[8]\b/.test(addr) ||
+      /\b5453[1]\b/.test(addr) ||
+      (input.lng >= -90.0 &&
+        input.lng <= -89.0 &&
+        input.lat >= 45.45 &&
+        input.lat <= 45.95 &&
+        !county.includes("VILAS") &&
+        !county.includes("LINCOLN") &&
+        !addr.includes("EAGLE RIVER") &&
+        !addr.includes("MERRILL")));
+  if (oneidaWiHint) {
+    return lookupOneidaWi(input.lat, input.lng, input.address);
   }
 
   // Wood (Wisconsin Rapids / Marshfield) — central WI, before Rock/Dane.

@@ -4126,3 +4126,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Oneida County WI Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOneidaWi` EstFmkValue + AssdValue + Taxes; Rhinelander/Minocqua/Lake Tomahawk northwoods routing |
+
+### Data-sourcing methods
+- Oneida `gis.oneidacountywi.gov` Oneview/Parcels MapServer/16 Tax Parcels — SiteAdress/AddNum+StreetName then envelope/point; EstFmkValue + AssdValue + LndValue/ImpValue + Taxes + OwnerNme1/2. Sale $ not on extract.
+- Smoke: 6415 Flicker Rd, Lake Tomahawk → GIS_PIN LT-1117, FMV $399,900 / assessed $324,600, taxes $2,363.04, owners FREED. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
