@@ -25690,6 +25690,32 @@ async function lookupDeerLodgeMt(
   });
 }
 
+async function lookupBeaverheadMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMontanaDnrcCounty(lat, lng, address, {
+    countyCd: 18,
+    countyName: "Beaverhead",
+    source: "Beaverhead County MT DNRC cadastral (TotalValue)",
+    imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+  });
+}
+
+async function lookupPowellMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMontanaDnrcCounty(lat, lng, address, {
+    countyCd: 28,
+    countyName: "Powell",
+    source: "Powell County MT DNRC cadastral (TotalValue)",
+    imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+  });
+}
+
 /** Shared Idaho Public Parcels county filter (VAL_TOTAL). */
 async function queryIdahoPublicCountyByAddress(
   countyName: string,
@@ -26113,6 +26139,218 @@ async function lookupGoodingId(
         e instanceof Error
           ? e.message
           : "Gooding County ID parcel request failed",
+    };
+  }
+}
+
+/** Johnson County IA Assessor Land_Records — TotalValue_Full + assessed/taxable + deed. */
+const JOHNSON_IA_PARCELS_URL =
+  "https://gis.johnsoncountyiowa.gov/arcgis/rest/services/Assessor/Land_Records/MapServer/9/query";
+const JOHNSON_IA_OUT_FIELDS =
+  "PPN,SiteAddress,PropertyAddress,DeedHolder1,DeedHolder2,TotalValue_Full,TotalValue_Assessed,TotalValue_Taxable,LandValue_Full,DwellValue_Full,BldgValue_Full,DeedDate,DeedBook,DeedPage,year,WebLink,Assessors_Link,City,ZipCode,Acres_Net,PropClass,LegalDescription,HouseNumber,Street,StreetSuffix";
+
+function formatJohnsonIaDeedDate(raw: unknown): string | null {
+  if (raw == null) return null;
+  const s = String(raw).replace(/\D/g, "");
+  if (s.length !== 8) return null;
+  const mm = s.slice(0, 2);
+  const dd = s.slice(2, 4);
+  const yyyy = s.slice(4, 8);
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+async function queryJohnsonIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(JOHNSON_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(SiteAddress) LIKE '${parts.num} %${stem}%' OR (HouseNumber='${parts.num}' AND UPPER(Street) LIKE '%${stem}%')) AND TotalValue_Full>0`,
+  );
+  url.searchParams.set("outFields", JOHNSON_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue_Full DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupJohnsonIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Johnson County IA Assessor Land_Records (TotalValue_Full)";
+  try {
+    // State Plane (WKID 6465) — address-primary; envelope/point as fallback.
+    const attrs =
+      (await queryJohnsonIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        JOHNSON_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: JOHNSON_IA_OUT_FIELDS,
+          where: "TotalValue_Full>0",
+          resultRecordCount: 5,
+          orderByFields: "TotalValue_Full DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JOHNSON_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Johnson County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PPN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site =
+      readAttr(attrs, "SiteAddress") ?? readAttr(attrs, "PropertyAddress");
+    const city = readAttr(attrs, "City");
+    const zip = readAttr(attrs, "ZipCode");
+    const situs = [site, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TotalValue_Full"));
+    const assessed = num(readAttr(attrs, "TotalValue_Assessed"));
+    const taxable = num(readAttr(attrs, "TotalValue_Taxable"));
+    const land = num(readAttr(attrs, "LandValue_Full"));
+    const dwell = num(readAttr(attrs, "DwellValue_Full"));
+    const bldg = num(readAttr(attrs, "BldgValue_Full"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const yearRaw = readAttr(attrs, "year");
+    const year =
+      yearRaw != null && /^\d{4}$/.test(String(yearRaw).trim())
+        ? Number(String(yearRaw).trim())
+        : null;
+    const acres = num(readAttr(attrs, "Acres_Net"));
+    const use = readAttr(attrs, "PropClass");
+    const legalRaw = readAttr(attrs, "LegalDescription");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const ownerRaw =
+      readAttr(attrs, "DeedHolder1") ?? readAttr(attrs, "DeedHolder2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const deedDate = formatJohnsonIaDeedDate(readAttr(attrs, "DeedDate"));
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Bk ${String(book).trim()}${page != null && String(page).trim() ? ` Pg ${String(page).trim()}` : ""}`
+        : null;
+    const web = readAttr(attrs, "WebLink") ?? readAttr(attrs, "Assessors_Link");
+    const sales: ParcelTransferRow[] =
+      owner != null || deedDate != null || deedRef != null
+        ? [
+            {
+              id: "johnson-ia-deed",
+              dateLabel: deedDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Johnson IA DeedHolder / DeedDate",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Johnson",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year,
+        history: [
+          {
+            year,
+            assessedUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Johnson TotalValue_Full).`
+                : "Johnson County IA TotalValue_Full — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl:
+          web != null && String(web).startsWith("http")
+            ? String(web)
+            : "https://ww1.johnsoncountyiowa.gov/RealEstate/",
+        imapLabel: idStr
+          ? `Johnson IA parcel ${idStr}`
+          : "Johnson County IA Assessor",
+        method:
+          "SiteAddress/HouseNumber+Street then envelope on Assessor/Land_Records MapServer/9 (TotalValue_Full / Assessed / Taxable + DeedDate). State Plane — address-primary.",
+        disclaimer:
+          "Johnson County IA assessor full/assessed/taxable values and deed fields are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Johnson County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Johnson County IA parcel request failed",
     };
   }
 }
@@ -47839,6 +48077,25 @@ async function lookupParcelTaxAdapters(input: {
     if (linnIaHint) {
       return lookupLinnIa(input.lat, input.lng, input.address);
     }
+    const johnsonIaHint =
+      county.includes("JOHNSON") ||
+      addr.includes("IOWA CITY") ||
+      addr.includes("CORALVILLE") ||
+      addr.includes("NORTH LIBERTY") ||
+      addr.includes("SOLON") ||
+      addr.includes("SWISHER") ||
+      addr.includes("TIFFIN") ||
+      /\b5224[0-6]\b/.test(addr) ||
+      /\b5231[7]\b/.test(addr) ||
+      /\b5233[38]\b/.test(addr) ||
+      /\b5234[0]\b/.test(addr) ||
+      (input.lng >= -91.8 &&
+        input.lng <= -91.45 &&
+        input.lat >= 41.6 &&
+        input.lat <= 41.85);
+    if (johnsonIaHint) {
+      return lookupJohnsonIa(input.lat, input.lng, input.address);
+    }
     return lookupPolkIa(input.lat, input.lng, input.address);
   }
 
@@ -48182,6 +48439,33 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 46.2);
     if (deerLodgeMtHint) {
       return lookupDeerLodgeMt(input.lat, input.lng, input.address);
+    }
+    const beaverheadMtHint =
+      county.includes("BEAVERHEAD") ||
+      addr.includes("DILLON") ||
+      addr.includes("WISDOM") ||
+      addr.includes("LIMA") ||
+      /\b5972[5]\b/.test(addr) ||
+      /\b5976[1]\b/.test(addr) ||
+      (input.lng >= -112.7 &&
+        input.lng <= -112.55 &&
+        input.lat >= 45.15 &&
+        input.lat <= 45.25);
+    if (beaverheadMtHint) {
+      return lookupBeaverheadMt(input.lat, input.lng, input.address);
+    }
+    const powellMtHint =
+      county.includes("POWELL") ||
+      (addr.includes("DEER LODGE") && !county.includes("DEER LODGE")) ||
+      addr.includes("AVON") ||
+      addr.includes("ELLISTON") ||
+      /\b5972[2]\b/.test(addr) ||
+      (input.lng >= -112.75 &&
+        input.lng <= -112.7 &&
+        input.lat >= 46.35 &&
+        input.lat <= 46.45);
+    if (powellMtHint) {
+      return lookupPowellMt(input.lat, input.lng, input.address);
     }
     const missoulaMtHint =
       county.includes("MISSOULA") ||

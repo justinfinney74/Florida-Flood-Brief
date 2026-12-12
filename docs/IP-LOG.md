@@ -3969,3 +3969,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - County-filtered DNRC/Idaho Public before statewide fallbacks.
+
+## 2026-12-12 — Plains/metro deepen XIX: Johnson IA + Beaverhead/Powell MT
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJohnsonIa` Assessor Land_Records TotalValue_Full + assessed/taxable + DeedDate; `lookupBeaverheadMt` (18) / `lookupPowellMt` (28); IA + MT routing |
+
+### Data-sourcing methods
+- Johnson County IA (Iowa City / Coralville / North Liberty) — Assessor/Land_Records MapServer/9 SiteAddress/HouseNumber+Street then envelope; TotalValue_Full / TotalValue_Assessed / TotalValue_Taxable + DeedHolder + DeedDate (MMDDYYYY) + legal. State Plane address-primary.
+- Beaverhead (Dillon) + Powell (Deer Lodge city) — DNRC DNRALL/Cadastral COUNTYCD filters via shared Montana helper.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Johnson IA before Polk fallback; Beaverhead/Powell before Missoula/statewide MT.
