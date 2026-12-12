@@ -41347,8 +41347,9 @@ const SAN_BERNARDINO_CA_PARCELS_URL =
 async function lookupSanBernardinoCa(
   lat: number,
   lng: number,
-  _address: string,
+  address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
+  void address; // point-only AGOL extract (situs not queryable)
   const source =
     "San Bernardino County CA Parcels (AGOL Parcels_for_San_Bernardino_County)";
   try {
