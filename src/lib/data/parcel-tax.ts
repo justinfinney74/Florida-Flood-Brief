@@ -15213,6 +15213,246 @@ async function lookupAsheNc(
   }
 }
 
+/**
+ * Caldwell County NC — TaxViewPublic TaxView (MarketValue + AssessedValue +
+ * AcctName1). Sale $ not on layer; LegalDesc may embed BK/PG/YR.
+ */
+const CALDWELL_NC_PARCELS_URL =
+  "https://gis.caldwellcountync.org/arcgis/rest/services/TaxViewPublic/TaxView/MapServer/0/query";
+const CALDWELL_NC_OUT_FIELDS =
+  "NCPIN,PID,FullPropAddress,AcctName1,AcctName2,MarketValue,AssessedValue,LandValue,BuildingValue,ObxfValue,LegalDesc,TotalCalcAcres,MailCity,MailZipCode,tax_card_link";
+
+function parseCaldwellNcLegalDeed(legal: string | null): {
+  book: string | null;
+  page: string | null;
+  year: number | null;
+} {
+  if (!legal) return { book: null, page: null, year: null };
+  const m = legal.match(
+    /BK\s+(\d+)\s+PG\s+(\d+)(?:\s+YR\s+(\d{2,4}))?/i,
+  );
+  if (!m) return { book: null, page: null, year: null };
+  let year: number | null = null;
+  if (m[3]) {
+    const y = Number(m[3]);
+    year = y < 100 ? (y <= 69 ? 2000 + y : 1900 + y) : y;
+  }
+  return { book: m[1], page: m[2], year };
+}
+
+async function queryCaldwellNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CALDWELL_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(FullPropAddress) LIKE '${parts.num} %${stem}%' AND MarketValue>0`,
+  );
+  url.searchParams.set("outFields", CALDWELL_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MarketValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.FullPropAddress ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        const bldg = num(readAttr(f.attributes, "BuildingValue"));
+        if (bldg != null && bldg > 0) score += 1;
+        return { f, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCaldwellNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Caldwell County NC TaxView (MarketValue + AssessedValue)";
+  try {
+    const attrs =
+      (await queryCaldwellNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CALDWELL_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CALDWELL_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "MarketValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CALDWELL_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "MarketValue")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Caldwell County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "NCPIN") ?? readAttr(attrs, "PID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "FullPropAddress");
+    const city = readAttr(attrs, "MailCity");
+    const zip = readAttr(attrs, "MailZipCode");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "NC",
+      zip != null ? String(zip).trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "MarketValue"));
+    const assessed = num(readAttr(attrs, "AssessedValue"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const bldg = num(readAttr(attrs, "BuildingValue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const acres = num(readAttr(attrs, "TotalCalcAcres"));
+    const o1 = readAttr(attrs, "AcctName1");
+    const o2 = readAttr(attrs, "AcctName2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LegalDesc");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const deed = parseCaldwellNcLegalDeed(legal);
+    const taxCard = readAttr(attrs, "tax_card_link");
+    const imapUrl =
+      taxCard != null && String(taxCard).trim().startsWith("http")
+        ? String(taxCard).trim()
+        : "https://www.caldwellcountync.org/tax";
+    const sales: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "caldwell-nc-owner",
+            dateLabel:
+              deed.year != null ? `${deed.year}-01-01` : null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef:
+              deed.book && deed.page
+                ? `Book ${deed.book} / Page ${deed.page}`
+                : null,
+            source: "Caldwell AcctName1 / LegalDesc BK-PG",
+          },
+        ]
+      : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Caldwell",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Caldwell MarketValue${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · bldg $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Caldwell parcel matched; market unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deed.year != null ? `${deed.year}-01-01` : null,
+        deedBook: deed.book,
+        deedPage: deed.page,
+        imapUrl,
+        imapLabel: idStr
+          ? `Caldwell County parcel ${idStr}`
+          : "Caldwell County Tax",
+        method:
+          "FullPropAddress then envelope/point on TaxViewPublic/TaxView MapServer/0; MarketValue + AssessedValue + AcctName1. Sale $ not on this extract (LegalDesc may include BK/PG/YR).",
+        disclaimer:
+          "Caldwell County market/assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale consideration is not published on this extract; confirm with Caldwell County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Caldwell County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -47270,6 +47510,34 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.6));
   if (asheNcHint) {
     return lookupAsheNc(input.lat, input.lng, input.address);
+  }
+
+  // Caldwell (Lenoir / Hudson / Granite Falls) — foothills W of Hickory.
+  const caldwellNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CALDWELL") ||
+      addr.includes("LENOIR") ||
+      addr.includes("HUDSON, NC") ||
+      addr.includes("HUDSON NC") ||
+      (addr.includes("HUDSON") && /\b2863[8]\b/.test(addr)) ||
+      addr.includes("GRANITE FALLS") ||
+      addr.includes("GAMEWELL") ||
+      addr.includes("COLLETTSVILLE") ||
+      addr.includes("SAWMILLS") ||
+      addr.includes("CAJAH") ||
+      /\b2864[5]\b/.test(addr) ||
+      /\b2863[08]\b/.test(addr) ||
+      /\b2861[1]\b/.test(addr) ||
+      (input.lng >= -81.75 &&
+        input.lng <= -81.35 &&
+        input.lat >= 35.8 &&
+        input.lat <= 36.1 &&
+        !county.includes("BURKE") &&
+        !county.includes("CATAWBA") &&
+        !addr.includes("HICKORY") &&
+        !addr.includes("MORGANTON")));
+  if (caldwellNcHint) {
+    return lookupCaldwellNc(input.lat, input.lng, input.address);
   }
 
   // Rowan (Salisbury / Spencer / China Grove) — before Mecklenburg catch-all.

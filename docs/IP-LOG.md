@@ -3955,3 +3955,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Caldwell County NC TaxView adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCaldwellNc` MarketValue + AssessedValue + AcctName1; `parseCaldwellNcLegalDeed` BK/PG/YR from LegalDesc; Lenoir foothills routing |
+
+### Data-sourcing methods
+- Caldwell `gis.caldwellcountync.org` TaxViewPublic/TaxView MapServer/0 — FullPropAddress then envelope/point; MarketValue + AssessedValue + Land/Building + AcctName1 + LegalDesc (BK/PG/YR) + tax_card_link. Sale $ not on extract.
+- Smoke: 1231 New Covenant Ct, Lenoir → NCPIN 2719791351, market/assessed $304,100, owner PHILYAW, deed Book 1948 / Page 1742. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
