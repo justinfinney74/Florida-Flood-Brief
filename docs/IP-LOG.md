@@ -4176,3 +4176,24 @@ Camden/Alleghany NC; Knox TN 403; Sacramento assessed REST (viewer WAF / open pa
 
 ### Still blocked
 Camden/Alleghany NC; Knox TN 403; Sacramento assessed REST; Anderson SC 500.
+
+## 2026-12-11 — Yolo + Nevada County CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupYoloCa` AGOL Yolo_County_Tax_Parcels_Open_Data_ Roll_Land+Roll_Structure |
+| `src/lib/data/parcel-tax.ts` | `lookupNevadaCa` maps.nevadacountyca.gov parcel_mail_situs_external NetRollValue |
+| `src/lib/data/parcel-tax.ts` | Routing: Nevada County before Napa; Yolo before Solano (West Sacramento/Davis) |
+
+### Data-sourcing methods
+- **Yolo:** Situs_StreetNum+Street then point; ~58k structure-valued; Roll_Land/Roll_Structure string nums; owner/sale absent.
+- **Nevada County:** ADDRESS LIKE then point; ~63k NetRollValue; TotalLandValue+TotalImproveValue; legal/acres/RollYear 2026; owner/sale absent on this extract (richer Parcel Information layer is point/APN join).
+- Gap hunt: Camden/Alleghany OneMap PARVAL still 0; Knox KGIS 403; Sac open parcels still value-less; Santa Cruz Assessor_Parcels no $ fields; SLO ASR_PARCEL APN-only; Sutter LAND_VAL null countywide; Orangeburg public tax parcels owner-thin / single-parcel extract.
+
+### Samples
+- Yolo `824 SINTER LN` → Roll_Land 142171 + Roll_Structure 337935.
+- Nevada `14925 CHISUM TRAIL` → NetRollValue 326902.
+
+### Still blocked
+Camden/Alleghany NC; Knox TN; Sacramento city/county assessed REST; Anderson SC 500.

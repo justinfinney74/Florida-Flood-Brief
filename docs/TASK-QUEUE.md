@@ -225,3 +225,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Duplin + Brunswick/Davidson/Catawba/Chatham/Currituck/Robeson/Scotland/Anson/Richmond/Washington/Tyrrell/Greene/Halifax via NC OneMap. Spartanburg CAMA live again. Camden/Alleghany/Knox/Riverside/Sac still blocked.
 - **2026-12-11** — Wired Riverside CA (LAND+STRUCTURES), San Bernardino CA (LandValue+ImprovementValue), Solano CA (VAL_ASSD/owner). Camden/Alleghany/Knox/Sacramento still blocked.
 - **2026-12-11** — Wired Napa CA (NetAssessedValues) + Monterey CA (Land_Value+Improved_Value/Assessee). Camden/Alleghany OneMap empty; Knox still 403; Sac still no public assessed REST.
+- **2026-12-11** — Wired Yolo CA (Roll_Land+Roll_Structure) + Nevada County CA (NetRollValue/situs). Camden/Alleghany/Knox/Sacramento still blocked.

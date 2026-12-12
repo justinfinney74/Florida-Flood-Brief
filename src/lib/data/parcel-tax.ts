@@ -42014,6 +42014,358 @@ async function lookupMontereyCa(
   }
 }
 
+/** Yolo County CA — Tax Parcels Open Data (Roll_Land + Roll_Structure). Owner not on extract. */
+const YOLO_CA_PARCELS_URL =
+  "https://services2.arcgis.com/RETsakmE0SJfZXCd/arcgis/rest/services/Yolo_County_Tax_Parcels_Open_Data_/FeatureServer/0/query";
+const YOLO_CA_OUT_FIELDS =
+  "Roll_Asmt,MPTS_ASMT_NUMBER,Roll_Land,Roll_Structure,Situs_StreetNum,Situs_StreetDirection,Situs_Street,Situs_StreetType,Situs_Address,CITY,ZIP,GIS_Acres,Deed_Acres,LU_Descr,LU_LandUseCode,Roll_AsmtDescription";
+
+async function queryYoloCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `Situs_StreetNum='${numStr}' AND UPPER(Situs_Street) LIKE '%${stem}%'`;
+  const url = new URL(YOLO_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", YOLO_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (!feats.length) return null;
+    let best = feats[0]?.attributes ?? null;
+    let bestVal =
+      (num(readAttr(best ?? {}, "Roll_Land")) ?? 0) +
+      (num(readAttr(best ?? {}, "Roll_Structure")) ?? 0);
+    for (const f of feats.slice(1)) {
+      const attrs = f.attributes;
+      if (!attrs) continue;
+      const v =
+        (num(readAttr(attrs, "Roll_Land")) ?? 0) +
+        (num(readAttr(attrs, "Roll_Structure")) ?? 0);
+      if (v > bestVal) {
+        best = attrs;
+        bestVal = v;
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupYoloCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Yolo County CA Tax Parcels Open Data (Roll_Land+Roll_Structure)";
+  try {
+    const attrs =
+      (await queryYoloCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        YOLO_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Yolo County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "Roll_Asmt") ?? readAttr(attrs, "MPTS_ASMT_NUMBER");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "Roll_Land"));
+    const impr = num(readAttr(attrs, "Roll_Structure"));
+    const market =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const assessedUsd = market != null && market > 0 ? market : null;
+    const situsRaw = readAttr(attrs, "Situs_Address");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIP");
+    const situs =
+      [
+        situsRaw != null && String(situsRaw).trim()
+          ? String(situsRaw).trim()
+          : null,
+        city != null && String(city).trim() ? String(city).trim() : null,
+        zip != null && String(zip).trim() ? String(zip).trim() : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const acres =
+      num(readAttr(attrs, "GIS_Acres")) ?? num(readAttr(attrs, "Deed_Acres"));
+    const landUseRaw = readAttr(attrs, "LU_Descr");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    const legalRaw = readAttr(attrs, "Roll_AsmtDescription");
+    const legal =
+      pickLegalDescription(attrs) ||
+      (legalRaw != null && String(legalRaw).trim()
+        ? String(legalRaw).trim()
+        : null);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Yolo",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Yolo roll / Prop 13 assessed).`
+                : "Yolo Roll_Land+Roll_Structure — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.yolocounty.org/government/general-government-departments/assessor",
+        imapLabel: parcelId
+          ? `Yolo ASMT ${parcelId}`
+          : "Yolo County Assessor",
+        method:
+          "Situs_StreetNum+Street then point on Yolo_County_Tax_Parcels_Open_Data_ — Roll_Land+Roll_Structure. Owner/sale $ not on extract.",
+        disclaimer:
+          "Yolo roll land/structure values are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: null,
+        legalDescription: legal,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Yolo County CA parcel request failed",
+    };
+  }
+}
+
+/** Nevada County CA — parcel_mail_situs_external (NetRollValue + situs). Owner not on extract. */
+const NEVADA_CA_PARCELS_URL =
+  "https://maps.nevadacountyca.gov/arcgis/rest/services/web_public/parcel_mail_situs_external/MapServer/0/query";
+const NEVADA_CA_OUT_FIELDS =
+  "APN,APN_FORMATTED,ADDRESS,SitusPO_Zip,ZipCode,TotalLandValue,TotalImproveValue,GrossRollValue,NetRollValue,RollYear,LegalDescription,AssessedAcreage,REPORT_URL,UseCode,ZONING";
+
+async function queryNevadaCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `UPPER(ADDRESS) LIKE '${numStr}%${stem}%'`;
+  const url = new URL(NEVADA_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", NEVADA_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "NetRollValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupNevadaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Nevada County CA parcel_mail_situs_external (NetRollValue)";
+  try {
+    const attrs =
+      (await queryNevadaCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        NEVADA_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Nevada County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "APN_FORMATTED") ?? readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "TotalLandValue"));
+    const impr = num(readAttr(attrs, "TotalImproveValue"));
+    const net = num(readAttr(attrs, "NetRollValue"));
+    const gross = num(readAttr(attrs, "GrossRollValue"));
+    const assessed =
+      net != null && net > 0
+        ? net
+        : gross != null && gross > 0
+          ? gross
+          : land != null || impr != null
+            ? (land ?? 0) + (impr ?? 0)
+            : null;
+    const assessedUsd = assessed != null && assessed > 0 ? assessed : null;
+    const addrRaw = readAttr(attrs, "ADDRESS");
+    const cityZip = readAttr(attrs, "SitusPO_Zip");
+    const zip = readAttr(attrs, "ZipCode");
+    const situs =
+      [
+        addrRaw != null && String(addrRaw).trim() && String(addrRaw).trim() !== "N/A"
+          ? String(addrRaw).trim()
+          : null,
+        cityZip != null && String(cityZip).trim()
+          ? String(cityZip).trim()
+          : zip != null && String(zip).trim()
+            ? String(zip).trim()
+            : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const acres = num(readAttr(attrs, "AssessedAcreage"));
+    const rollYear = num(readAttr(attrs, "RollYear"));
+    const landUseRaw = readAttr(attrs, "UseCode");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    const reportUrl = readAttr(attrs, "REPORT_URL");
+    const imapUrl =
+      reportUrl != null && String(reportUrl).trim()
+        ? String(reportUrl).trim()
+        : "https://www.nevadacountyca.gov/151/Assessor";
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Nevada",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          rollYear != null && rollYear > 1900 ? Math.round(rollYear) : null,
+        history: [
+          {
+            year:
+              rollYear != null && rollYear > 1900
+                ? Math.round(rollYear)
+                : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · net roll $${assessedUsd?.toLocaleString() ?? "—"} (Nevada County Prop 13 assessed).`
+                : "Nevada County NetRollValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl,
+        imapLabel: parcelId
+          ? `Nevada County APN ${parcelId}`
+          : "Nevada County Assessor",
+        method:
+          "ADDRESS then point on parcel_mail_situs_external — NetRollValue / TotalLandValue+TotalImproveValue. Owner/sale $ not on extract.",
+        disclaimer:
+          "Nevada County NetRollValue is a Prop 13 assessed amount for tax education — not a listing price or insurance quote.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Nevada County CA parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -51533,6 +51885,28 @@ async function lookupParcelTaxAdapters(input: {
     return lookupSanDiegoCa(input.lat, input.lng, input.address);
   }
 
+  // Nevada County CA (Grass Valley / Truckee) — before Napa name collisions.
+  const nevadaCaHint =
+    input.regionCode === "CA" &&
+    ((county.includes("NEVADA") && !county.includes("CLARK")) ||
+      addr.includes("GRASS VALLEY") ||
+      addr.includes("NEVADA CITY") ||
+      addr.includes("PENN VALLEY") ||
+      addr.includes("TRUCKEE") ||
+      addr.includes("ROUGH AND READY") ||
+      addr.includes("ROUGH & READY") ||
+      /\b9594[56]\b/.test(addr) ||
+      /\b9595[9]\b/.test(addr) ||
+      /\b9597[5]\b/.test(addr) ||
+      /\b9616[01]\b/.test(addr) ||
+      (input.lng >= -121.4 &&
+        input.lng <= -120.0 &&
+        input.lat >= 39.0 &&
+        input.lat <= 39.55));
+  if (nevadaCaHint) {
+    return lookupNevadaCa(input.lat, input.lng, input.address);
+  }
+
   // Napa before Solano/CC: 94558–94559 wine-country zips must not fall into bay catch-alls.
   const napaCaHint =
     input.regionCode === "CA" &&
@@ -51558,6 +51932,28 @@ async function lookupParcelTaxAdapters(input: {
     return lookupNapaCa(input.lat, input.lng, input.address);
   }
 
+  // Yolo before Solano: West Sacramento / Davis / Woodland / Winters.
+  const yoloCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("YOLO") ||
+      addr.includes("WEST SACRAMENTO") ||
+      addr.includes("WOODLAND") ||
+      addr.includes("DAVIS") ||
+      addr.includes("WINTERS") ||
+      /\b9560[5]\b/.test(addr) ||
+      /\b9561[26]\b/.test(addr) ||
+      /\b9561[8]\b/.test(addr) ||
+      /\b9569[15]\b/.test(addr) ||
+      /\b9569[7]\b/.test(addr) ||
+      /\b9577[6]\b/.test(addr) ||
+      (input.lng >= -122.05 &&
+        input.lng <= -121.5 &&
+        input.lat >= 38.45 &&
+        input.lat <= 38.95));
+  if (yoloCaHint) {
+    return lookupYoloCa(input.lat, input.lng, input.address);
+  }
+
   // Solano before Contra Costa: Vallejo/Fairfield bbox overlaps CC bay edge.
   const solanoCaHint =
     input.regionCode === "CA" &&
@@ -51578,7 +51974,7 @@ async function lookupParcelTaxAdapters(input: {
       (input.lng >= -122.25 &&
         input.lng <= -121.6 &&
         input.lat >= 38.05 &&
-        input.lat <= 38.55));
+        input.lat <= 38.45));
   if (solanoCaHint) {
     return lookupSolanoCa(input.lat, input.lng, input.address);
   }
