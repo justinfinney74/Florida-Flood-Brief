@@ -3938,3 +3938,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Ashe County NC OpenData TaxParcel adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAsheNc` TotalMarketValue + SalePrice + Name1 + LegalDescription; High Country Jefferson routing |
+
+### Data-sourcing methods
+- Ashe `gis.ashecountygov.com` OpenData/TaxParcel FeatureServer/0 — ParcelPropertyAddress then envelope/point; TotalMarketValue + TotalAssessedValue + SalePrice + DeedDate + Name1 + LegalDescription. Tax bill $ not on extract.
+- Smoke: 360 Quail Hollow Rd, Jefferson → ParcelNumber 012999744692, market $265,100, sale $250,000 / 2021-07-22, owners ANDERSON & SCHNEIDER. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
