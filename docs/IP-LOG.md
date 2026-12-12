@@ -3828,3 +3828,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave10: Licking OH + Caldwell/Cleveland/Harnett/Wayne NC
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Five NEW public GIS assessor adapters + neighbor-safe ZIP/bbox routing (Licking→Franklin; Caldwell→Catawba; Cleveland→Gaston; Harnett→Cumberland; Wayne→Pitt) |
+
+### Data-sourcing methods
+- **Licking OH** `gis.lickingcounty.gov` Auditor/Parcels/0 — SiteAddress LIKE → MarketTotalValue/NetTotalValue + OwnerName/LegalDescription + T1–T3SaleAmount.
+- **Caldwell NC** TaxViewPublic/TaxView/0 — FullPropAddress LIKE → MarketValue/AssessedValue + AcctName1/LegalDesc + tax_card_link (before Catawba; NC-gated vs TX Caldwell CAD).
+- **Cleveland / Harnett / Wayne NC** — shared NC OneMap `cntyname` filter (Shelby/Kings Mountain; Lillington/Dunn; Goldsboro).
+- Smokes: Newark Main → $381k; Lenoir Main → $170k TaxView; Kings Mountain Shelby Rd Walmart → $5.93M; Lillington Main → $382k; Goldsboro Main → $101k.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
