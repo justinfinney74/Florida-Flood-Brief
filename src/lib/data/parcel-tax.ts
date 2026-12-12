@@ -14678,14 +14678,13 @@ async function lookupCaswellNc(
 /** Rockingham County NC — webgis.net Parcels (TotalValue + SalesAmount). Point-first: no situs street. */
 const ROCKINGHAM_NC_PARCELS_URL =
   "https://www.webgis.net/arcgis/rest/services/NC/Rockingham/MapServer/8/query";
-const ROCKINGHAM_NC_OUT_FIELDS =
-  "PIN,ParcelNumber,Name1,Name2,TaxpayAddress1,TaxpayCity,TaxpayZIP,LandValue,ImprovmentValue,TotalValue,SalesAmount,DateSold,DeedBook,DeedPage,DeedYear,DeedAcres,YearBuilt";
 
 async function lookupRockinghamNc(
   lat: number,
   lng: number,
-  _address: string,
+  address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
+  void address;
   const source = "Rockingham County NC Parcels (webgis Rockingham/8)";
   try {
     const attrs = await queryArcGisPoint<Record<string, unknown>>(
