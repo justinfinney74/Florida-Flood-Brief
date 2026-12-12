@@ -4230,3 +4230,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Union County NC Property_Tax_Live adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupUnionNc` Parcels Address + Assessed_Value `market_total` join; Referer-gated fetch; Union-before-Meck/Cabarrus routing (not FL Union) |
+
+### Data-sourcing methods
+- Union `gis.unioncountync.gov` Property_Tax_Live/Parcels MapServer/0 — Address then envelope (Referer required; bare requests 403).
+- Join Property_Tax_Live/Assessed_Value MapServer/2 by `parcel_number` for market_total/land/building (`assess_category=AV`), with brief retry. Sale $ / owner / deed not on extract.
+- Smoke: 500 Hillsdale Dr, Monroe → parcel 09219003, market_total $295,700. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

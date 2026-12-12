@@ -19083,6 +19083,261 @@ async function lookupCabarrusNc(
   }
 }
 
+/**
+ * Union County NC (Monroe / Waxhaw / Indian Trail) — Property_Tax_Live Parcels
+ * + Assessed_Value join (market_total; sale $ N/A). Host requires Referer.
+ */
+const UNION_NC_PARCELS_URL =
+  "https://gis.unioncountync.gov/server/rest/services/Property_Tax_Live/Parcels/MapServer/0/query";
+const UNION_NC_ASSESSED_URL =
+  "https://gis.unioncountync.gov/server/rest/services/Property_Tax_Live/Assessed_Value/MapServer/2/query";
+const UNION_NC_REFERER =
+  "https://gis.unioncountync.gov/server/rest/services";
+const UNION_NC_PARCEL_FIELDS =
+  "parcel_number,parcel_year,Address,land_use,use_code_group,neighborhood_code,py_tax_code,tax_status";
+
+async function fetchUnionNcJson(
+  url: string,
+): Promise<{
+  features?: Array<{ attributes: Record<string, unknown> }>;
+  error?: unknown;
+} | null> {
+  try {
+    const res = await fetch(url, {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        Accept: "application/json",
+        Referer: UNION_NC_REFERER,
+      },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function queryUnionNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(UNION_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Address) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", UNION_NC_PARCEL_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const json = await fetchUnionNcJson(url.toString());
+  if (!json || json.error) return null;
+  const feats = json.features ?? [];
+  if (feats.length === 0) return null;
+  const stemU = stem.toUpperCase();
+  const scored = feats
+    .map((f) => {
+      const site = String(f.attributes.Address ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      let score = 0;
+      if (site.startsWith(`${parts.num} `)) score += 3;
+      if (site.includes(stemU)) score += 4;
+      return { f, score };
+    })
+    .sort((a, b) => b.score - a.score);
+  return (scored[0] ?? { f: feats[0] }).f.attributes;
+}
+
+async function queryUnionNcByPoint(
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  const pad = 0.0004;
+  const url = new URL(UNION_NC_PARCELS_URL);
+  url.searchParams.set(
+    "geometry",
+    JSON.stringify({
+      xmin: lng - pad,
+      ymin: lat - pad,
+      xmax: lng + pad,
+      ymax: lat + pad,
+      spatialReference: { wkid: 4326 },
+    }),
+  );
+  url.searchParams.set("geometryType", "esriGeometryEnvelope");
+  url.searchParams.set("inSR", "4326");
+  url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+  url.searchParams.set("outFields", UNION_NC_PARCEL_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  const json = await fetchUnionNcJson(url.toString());
+  if (!json || json.error) return null;
+  return json.features?.[0]?.attributes ?? null;
+}
+
+async function queryUnionNcAssessed(
+  parcelNumber: string,
+): Promise<{
+  marketTotal: number | null;
+  marketLand: number | null;
+  marketBuilding: number | null;
+  parcelYear: number | null;
+} | null> {
+  const pid = parcelNumber.replace(/'/g, "''");
+  const url = new URL(UNION_NC_ASSESSED_URL);
+  url.searchParams.set(
+    "where",
+    `parcel_number='${pid}' AND assess_category='AV'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "parcel_number,parcel_year,market_total,market_land,market_building,assess_category",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("f", "json");
+  // Host is intermittently flaky on attribute queries — retry briefly.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const json = await fetchUnionNcJson(url.toString());
+    if (!json || json.error) continue;
+    const attrs = json.features?.[0]?.attributes;
+    if (!attrs) continue;
+    return {
+      marketTotal: num(readAttr(attrs, "market_total")),
+      marketLand: num(readAttr(attrs, "market_land")),
+      marketBuilding: num(readAttr(attrs, "market_building")),
+      parcelYear: num(readAttr(attrs, "parcel_year")),
+    };
+  }
+  return null;
+}
+
+async function lookupUnionNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Union County NC Property_Tax_Live (market_total via Assessed_Value join; sale $ N/A)";
+  try {
+    const attrs =
+      (await queryUnionNcByAddress(address)) ||
+      (await queryUnionNcByPoint(lat, lng));
+    const parcelRaw = attrs ? readAttr(attrs, "parcel_number") : null;
+    const parcelId =
+      parcelRaw != null && String(parcelRaw).trim()
+        ? String(parcelRaw).trim()
+        : null;
+    if (!attrs || !parcelId) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Union County NC parcel matched this address/point.",
+      };
+    }
+    const assessed = await queryUnionNcAssessed(parcelId);
+    const assessedUsd =
+      assessed?.marketTotal != null && assessed.marketTotal > 0
+        ? Math.round(assessed.marketTotal)
+        : null;
+    if (assessedUsd == null) {
+      return {
+        status: "unavailable",
+        source,
+        note: "Union County NC parcel matched but assessed market_total unavailable.",
+      };
+    }
+    const marketUsd = assessedUsd;
+    const site = readAttr(attrs, "Address");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const landUseRaw =
+      readAttr(attrs, "use_code_group") ?? readAttr(attrs, "land_use");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const taxYear = assessed?.parcelYear ?? num(readAttr(attrs, "parcel_year"));
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Union",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: `Union Assessed_Value market_total${assessed?.marketLand != null ? ` · land $${Math.round(assessed.marketLand).toLocaleString()}` : ""}${assessed?.marketBuilding != null ? ` · building $${Math.round(assessed.marketBuilding).toLocaleString()}` : ""} — educational, not a listing price. Sale $ / owner not on this extract.`,
+          },
+        ],
+        acres: null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.unioncountync.gov/government/departments-a-d/tax-administration",
+        imapLabel: `Union County parcel ${parcelId}`,
+        method:
+          "Address then envelope on Property_Tax_Live/Parcels (Referer required); join Assessed_Value MapServer/2 market_total (assess_category=AV) by parcel_number. Sale $ / owner / deed not on this extract.",
+        disclaimer:
+          "Union County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale price, owner name, and deed book/page are not on this GIS extract. Confirm with Union County Tax / Register of Deeds.",
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Union County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -51896,6 +52151,42 @@ async function lookupParcelTaxAdapters(input: {
     return lookupRowanNc(input.lat, input.lng, input.address);
   }
 
+  // Union NC (Monroe / Waxhaw / Indian Trail) — before Meck/Cabarrus; not FL Union.
+  const unionNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("UNION") ||
+      addr.includes("MONROE, NC") ||
+      addr.includes("MONROE NC") ||
+      (addr.includes("MONROE") &&
+        (/\b2811[02]\b/.test(addr) || county.includes("UNION"))) ||
+      addr.includes("WAXHAW") ||
+      addr.includes("INDIAN TRAIL") ||
+      addr.includes("STALLINGS") ||
+      addr.includes("WEDDINGTON") ||
+      addr.includes("WESLEY CHAPEL") ||
+      addr.includes("MARVIN, NC") ||
+      addr.includes("MARSHVILLE") ||
+      addr.includes("WINGATE") ||
+      addr.includes("MINERAL SPRINGS") ||
+      /\b2811[02]\b/.test(addr) ||
+      /\b2817[3]\b/.test(addr) ||
+      /\b2807[9]\b/.test(addr) ||
+      /\b2810[4]\b/.test(addr) ||
+      /\b2810[3]\b/.test(addr) ||
+      (input.lng >= -80.85 &&
+        input.lng <= -80.35 &&
+        input.lat >= 34.85 &&
+        input.lat <= 35.2 &&
+        !county.includes("MECKLENBURG") &&
+        !county.includes("ANSON") &&
+        !county.includes("CABARRUS") &&
+        !addr.includes("CHARLOTTE") &&
+        !addr.includes("CONCORD") &&
+        !addr.includes("WADESBORO")));
+  if (unionNcHint) {
+    return lookupUnionNc(input.lat, input.lng, input.address);
+  }
+
   // Cabarrus (Concord / Kannapolis / Harrisburg) — before Meck Charlotte steal.
   const cabarrusNcHint =
     input.regionCode === "NC" &&
@@ -51916,7 +52207,6 @@ async function lookupParcelTaxAdapters(input: {
       /\b2808[13]\b/.test(addr) ||
       /\b2807[5]\b/.test(addr) ||
       /\b2812[4]\b/.test(addr) ||
-      /\b2807[9]\b/.test(addr) ||
       (input.lng >= -80.85 &&
         input.lng <= -80.45 &&
         input.lat >= 35.2 &&
@@ -51924,9 +52214,11 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("MECKLENBURG") &&
         !county.includes("ROWAN") &&
         !county.includes("STANLY") &&
+        !county.includes("UNION") &&
         !addr.includes("CHARLOTTE") &&
         !addr.includes("SALISBURY") &&
-        !addr.includes("ALBEMARLE")));
+        !addr.includes("ALBEMARLE") &&
+        !addr.includes("MONROE")));
   if (cabarrusNcHint) {
     return lookupCabarrusNc(input.lat, input.lng, input.address);
   }
@@ -51948,11 +52240,15 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.5 &&
         !county.includes("IREDELL") &&
         !county.includes("CABARRUS") &&
+        !county.includes("UNION") &&
         !addr.includes("MOORESVILLE") &&
         !addr.includes("STATESVILLE") &&
         !addr.includes("CONCORD") &&
         !addr.includes("KANNAPOLIS") &&
-        !addr.includes("HARRISBURG")));
+        !addr.includes("HARRISBURG") &&
+        !addr.includes("MONROE") &&
+        !addr.includes("WAXHAW") &&
+        !addr.includes("INDIAN TRAIL")));
   if (meckHint) {
     return lookupMeckNc(input.lat, input.lng, input.address);
   }
