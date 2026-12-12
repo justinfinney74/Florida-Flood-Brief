@@ -26744,8 +26744,9 @@ async function queryDallasIaSales(
 async function lookupDallasIa(
   lat: number,
   lng: number,
-  _address: string,
+  address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
+  void address;
   const source = "Dallas County IA Assessor AppraisedValue (Appr_Total)";
   try {
     // No public situs on AppraisedValue — envelope/point only (State Plane 3418).
