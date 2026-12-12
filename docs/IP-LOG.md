@@ -4623,3 +4623,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline MRKT_VALUE; town footprint only.
+
+## 2026-12-11 — Florence County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFlorenceWi` ESTFMKVALU + CNTASSDVAL; Florence/Fern/54121 routing before Oneida WI |
+
+### Data-sourcing methods
+- AGOL Florence_Parcels_2022_SHP FeatureServer/0 (WI statewide V4 schema) — ADDNUM+STREETNAME / SITEADRESS then envelope/point; ESTFMKVALU (fair market) + CNTASSDVAL + LNDVALUE/IMPVALUE. Sale $ N/A. Diversified from thinning SC public valued layers (Oconee OpenData has TMS only; Dare NC GIS HTML gateway).
+- Smoke: 3794 STH 101, Florence WI → PARCELID 008-00593-0000, ESTFMKVALU $70,800, CNTASSDVAL $57,500, owner JACKSON. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALU; disclose CNTASSDVAL + sale $ N/A.
