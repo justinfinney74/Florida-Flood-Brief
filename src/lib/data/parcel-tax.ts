@@ -49405,6 +49405,265 @@ async function lookupBeaufortScCity(
   }
 }
 
+/**
+ * Greenwood County SC (Greenwood / Ware Shoals / Hodges / Ninety Six) —
+ * City of Greenwood CAMA Parcels (MarketValue_Total + AssessedValue).
+ */
+const GREENWOOD_SC_PARCELS_URL =
+  "https://www.greenwoodsc.gov/arcgis/rest/services/Operational_Layers/CAMA/FeatureServer/9/query";
+const GREENWOOD_SC_OUT_FIELDS =
+  "PIN,SHORTPIN,SiteAddress,Owner,MailAddress,MailCityState,PurchaseDate,Deed,MarketValue_Total,AssessedValue,TaxValue_Total,MarketValue_Land,MarketValue_Improvement,YearBuilt,SqFt,DeedAcres,PropUseCode,Description";
+
+async function queryGreenwoodScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(GREENWOOD_SC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SiteAddress) LIKE '${parts.num} %${stem}%' AND MarketValue_Total>0`,
+  );
+  url.searchParams.set("outFields", GREENWOOD_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MarketValue_Total DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.SiteAddress ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        if (dir) {
+          // Greenwood often puts direction after street: "1007 MAIN ST S"
+          if (site.endsWith(` ${dir}`) || site.includes(` ${dir} `)) {
+            score += 5;
+          }
+        }
+        const tot = num(f.attributes.MarketValue_Total) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupGreenwoodSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Greenwood County SC CAMA Parcels (MarketValue_Total + AssessedValue)";
+  try {
+    const attrs =
+      (await queryGreenwoodScByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        GREENWOOD_SC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: GREENWOOD_SC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "MarketValue_Total DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GREENWOOD_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "MarketValue_Total")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Greenwood County SC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "SHORTPIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SiteAddress");
+    const mailCityState = readAttr(attrs, "MailCityState");
+    const siteStr =
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null;
+    // MailCityState may be mailing; only append when it looks local.
+    let cityPart: string | null = null;
+    let zipPart: string | null = null;
+    if (mailCityState != null && String(mailCityState).trim()) {
+      const mcs = String(mailCityState).replace(/\s+/g, " ").trim();
+      const m = mcs.match(
+        /^([^,]+),\s*SC\s+(\d{5})/i,
+      );
+      if (m) {
+        const z = m[2];
+        if (
+          /^(29646|29648|29649|29653|29666|29692|29638)$/.test(z)
+        ) {
+          cityPart = m[1].trim();
+          zipPart = z;
+        }
+      }
+    }
+    const situs = [siteStr, cityPart, cityPart ? "SC" : null, zipPart]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "MarketValue_Total"));
+    const assessed = num(readAttr(attrs, "AssessedValue"));
+    const taxVal = num(readAttr(attrs, "TaxValue_Total"));
+    const land = num(readAttr(attrs, "MarketValue_Land"));
+    const bldg = num(readAttr(attrs, "MarketValue_Improvement"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const taxableUsd =
+      taxVal != null && taxVal > 0 ? Math.round(taxVal) : assessedUsd;
+    const purchase = readAttr(attrs, "PurchaseDate");
+    const saleDate = formatEpochSaleDate(purchase);
+    // Sale $ not a dedicated field; PurchaseDate only — leave amount null.
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const living = num(readAttr(attrs, "SqFt"));
+    const acres = num(readAttr(attrs, "DeedAcres"));
+    const landUseRaw =
+      readAttr(attrs, "Description") ?? readAttr(attrs, "PropUseCode");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const owner = pickOwnerName(attrs);
+    const deedRaw = readAttr(attrs, "Deed");
+    let deedBook: string | null = null;
+    let deedPage: string | null = null;
+    if (deedRaw != null && String(deedRaw).trim()) {
+      const dm = String(deedRaw)
+        .trim()
+        .match(/^(\d+)\s*[-/]\s*(\d+)/);
+      if (dm) {
+        deedBook = dm[1];
+        deedPage = dm[2];
+      }
+    }
+    const deedRef =
+      deedBook && deedPage
+        ? `Book ${deedBook} / Page ${deedPage}`
+        : deedRaw != null && String(deedRaw).trim()
+          ? String(deedRaw).trim()
+          : null;
+    const sales: ParcelTransferRow[] =
+      saleDate != null || owner != null || deedRef != null
+        ? [
+            {
+              id: "greenwood-sc-sale",
+              dateLabel: saleDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Greenwood PurchaseDate / Deed / Owner",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Greenwood",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress: situs || siteStr,
+        assessedUsd,
+        taxableUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Greenwood MarketValue_Total $${marketUsd.toLocaleString()}${assessedUsd != null && assessedUsd !== marketUsd ? ` · AssessedValue $${assessedUsd.toLocaleString()}` : ""}${land != null ? ` · mkt land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · mkt improv $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price. SC assessed often fractional vs market. Sale $ N/A on extract.`
+                : "Greenwood parcel matched; market value unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt >= 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft:
+          living != null && living > 100 ? Math.round(living) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.greenwoodsc.gov/",
+        imapLabel: idStr
+          ? `Greenwood parcel ${idStr}`
+          : "Greenwood CAMA GIS",
+        method:
+          "SiteAddress then envelope/point on Greenwood CAMA FeatureServer/9; MarketValue_Total + AssessedValue + PurchaseDate + Deed. MailCityState may be mailing. Sale $ not published.",
+        disclaimer:
+          "Greenwood County market/assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. SC assessed value is often a fraction of market. Sale amount not on this extract. Confirm with Greenwood County Assessor / ROD.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Greenwood County SC parcel request failed",
+    };
+  }
+}
+
 const EBR_TAX_PARCELS_URL =
   "https://services.arcgis.com/KYvXadMcgf0K1EzK/arcgis/rest/services/Tax_Parcels_2026/FeatureServer/0/query";
 const EBR_OUT_FIELDS =
@@ -51809,6 +52068,37 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("SENECA"));
     if (pickensScHint) {
       return lookupPickensSc(input.lat, input.lng, input.address);
+    }
+
+    // Greenwood (Greenwood / Ware Shoals / Hodges / Ninety Six) before Sumter/Berkeley.
+    const greenwoodScHint =
+      county.includes("GREENWOOD") ||
+      addr.includes("GREENWOOD, SC") ||
+      addr.includes("GREENWOOD SC") ||
+      (addr.includes("GREENWOOD") &&
+        (/\b2964[689]\b/.test(addr) || county.includes("GREENWOOD"))) ||
+      addr.includes("WARE SHOALS") ||
+      addr.includes("HODGES, SC") ||
+      addr.includes("HODGES SC") ||
+      (addr.includes("HODGES") && /\b29653\b/.test(addr)) ||
+      addr.includes("NINETY SIX") ||
+      addr.includes("NINETY-SIX") ||
+      /\b2964[689]\b/.test(addr) ||
+      /\b29653\b/.test(addr) ||
+      /\b29666\b/.test(addr) ||
+      /\b29692\b/.test(addr) ||
+      (input.lng >= -82.35 &&
+        input.lng <= -81.95 &&
+        input.lat >= 34.05 &&
+        input.lat <= 34.45 &&
+        !county.includes("ABBEVILLE") &&
+        !county.includes("LAURENS") &&
+        !county.includes("NEWBERRY") &&
+        !county.includes("SALUDA") &&
+        !addr.includes("ABBEVILLE") &&
+        !addr.includes("LAURENS"));
+    if (greenwoodScHint) {
+      return lookupGreenwoodSc(input.lat, input.lng, input.address);
     }
 
     // Sumter (Sumter / Rembert / Pinewood / Dalzell) before Berkeley/Charleston.
