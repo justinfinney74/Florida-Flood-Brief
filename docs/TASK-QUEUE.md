@@ -214,3 +214,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Northampton/Nash/Edgecombe NC via NC_County_Parcels_WFL1 PARVAL. Halifax WFL1 PARVAL truncated (~997 max) — skipped.
 - **2026-12-11** — Wired Henderson NC (TOTAL_PROP_VALUE/sale), Stanly NC (TotalFMVCurrent), Cherokee NC (TotalAsses). Pickens SC sale-only; Lee/Lincoln/Duplin still unresolved.
 - **2026-12-11** — Wired Chowan/Perquimans/Lenoir/Martin/Gates/Pamlico/Jones/Avery/Hyde NC via nJb Atlas AGOL. Greene values null; Tyrrell empty; Lee_Service is MS.
+- **2026-12-11** — Wired Granville (REALVALUE), Vance (TOTAL_FMV_CURRENT), Graham AGOL unblock (TOTAL_VALU), Polk (TOTAL_TAX_VALUE). Madison AGOL is OH — skipped.

@@ -3947,3 +3947,26 @@ Public AGOL FeatureServers under org `nJbIFHiSnaX0z0hS` (Atlas/county extracts).
 
 ### Still blocked
 Greene_Service values null/truncated; Tyrrell_parcels empty query; Lee_Service appears MS (Tupelo mall); Lancaster SC sale-only; Duplin/Dare/Beaufort/Lincoln still unresolved.
+
+## 2026-12-11 — Granville + Vance + Graham AGOL unblock + Polk NC
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGranvilleNc` REALVALUE + SALEPRICE |
+| `src/lib/data/parcel-tax.ts` | `lookupVanceNc` TOTAL_FMV_CURRENT (point; owner not on extract) |
+| `src/lib/data/parcel-tax.ts` | `lookupGrahamNc` GrahamAGOL TOTAL_VALU + SALEPRICE (unblocks Tax_View token) |
+| `src/lib/data/parcel-tax.ts` | `lookupPolkNc` TOTAL_TAX_VALUE |
+
+### Data-sourcing methods
+- Granville/Graham/Polk: address then point. Vance: point-only (PHYSICAL_LOCATION_ unusable).
+- Graham: public GrahamAGOL/15 replaces token-gated Tax_View.
+
+### Samples
+- Granville county parcel → REALVALUE 7654288.
+- Vance → TOTAL_FMV_CURRENT 49292499.
+- Graham hydro → TOTAL_VALU 62732700 / SALEPRICE 194967000.
+- Polk → TOTAL_TAX_VALUE 64007655 at `617 LAUREL LAKE DR`.
+
+### Still blocked
+Madison AGO_Parcels is Ohio Madison (not NC); Bladen/Columbus/Camden/Duplin hosts unresolved; Anderson SC down.
