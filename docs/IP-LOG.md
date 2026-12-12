@@ -4606,3 +4606,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline MRKT_VALUE; disclose city-only + owner N/A on extract.
+
+## 2026-12-11 — Town of Pendleton SC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPendletonSc` MRKT_VALUE + SALE_PRICE; Pendleton/29670 routing before City of Anderson |
+
+### Data-sourcing methods
+- Town PENDLETON_BASE2_gdb FeatureServer/2 (~4.7k) — PHYS_ADDR prefix-tolerant (subdivision-prefixed situs) then envelope/point; MRKT_VALUE + SALE_PRICE/SALE_YEAR + OWNER/PREV_OWNER + DBOOK/DPAGE. Orangeburg public tax map has owner only (no market) — skipped.
+- Smoke: 113 Queens Mill Ct, Pendleton SC → TAXMAP 621001071, MRKT_VALUE $204,480, SALE_PRICE $178,890 / 2020, owner SHERMAN, prior NVR INC. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline MRKT_VALUE; town footprint only.
