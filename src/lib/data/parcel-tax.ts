@@ -9552,6 +9552,202 @@ async function queryFranklinOhByAddress(
   return json.features?.[0]?.attributes ?? null;
 }
 
+/** Licking County OH Auditor Parcels — MarketTotalValue + Owner/Legal/T1Sale. */
+const LICKING_OH_PARCELS_URL =
+  "https://gis.lickingcounty.gov/server/rest/services/Auditor/Parcels/FeatureServer/0/query";
+const LICKING_OH_OUT_FIELDS =
+  "Parcel,OwnerName,SiteAddress,SiteAddressNumber,SiteStreet,SitePostalCity,SitePostalZip,LegalDescription,YearBuilt,MarketLandValue,MarketImpValue,MarketTotalValue,NetTotalValue,T1SaleAmount,T2SaleAmount,T3SaleAmount";
+
+async function queryLickingOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(LICKING_OH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SiteAddress) LIKE '${parts.num} %${stem}%' AND MarketTotalValue > 0`,
+  );
+  url.searchParams.set("outFields", LICKING_OH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MarketTotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupLickingOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Licking County OH Auditor Parcels (MarketTotalValue)";
+  try {
+    const attrs =
+      (await queryLickingOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        LICKING_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: LICKING_OH_OUT_FIELDS,
+          where: "MarketTotalValue > 0",
+          resultRecordCount: 5,
+          orderByFields: "MarketTotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LICKING_OH_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Licking County OH parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "MarketTotalValue"));
+    const land = num(readAttr(attrs, "MarketLandValue"));
+    const imps = num(readAttr(attrs, "MarketImpValue"));
+    const taxable = num(readAttr(attrs, "NetTotalValue"));
+    const sale =
+      num(readAttr(attrs, "T1SaleAmount")) ??
+      num(readAttr(attrs, "T2SaleAmount")) ??
+      num(readAttr(attrs, "T3SaleAmount"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const saleUsd = sale != null && sale > 100 ? Math.round(sale) : null;
+    const ownerRaw =
+      readAttr(attrs, "OwnerName") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw =
+      readAttr(attrs, "LegalDescription") ?? pickLegalDescription(attrs);
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 3
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid = readAttr(attrs, "Parcel");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "SiteAddress");
+    const city = readAttr(attrs, "SitePostalCity");
+    const zip = readAttr(attrs, "SitePostalZip");
+    const situs = [site, city, zip ? `OH ${zip}` : "OH"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "licking-oh-owner",
+        dateLabel: null,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Licking Auditor OwnerName",
+      });
+    }
+    if (saleUsd != null) {
+      priorSaleHistory.push({
+        id: "licking-oh-sale",
+        dateLabel: null,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Licking Auditor T1/T2/T3SaleAmount",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Licking",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd:
+          taxable != null && taxable > 0 ? Math.round(taxable) : marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Market total $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (Licking Auditor).`
+                : "Licking MarketTotalValue unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 && yearBuilt < 2100
+            ? Math.trunc(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.lickingcountyohioauditor.com/",
+        imapLabel: idStr ? `Licking ${idStr}` : "Licking County Auditor",
+        method:
+          "SiteAddress LIKE then envelope/point on Auditor/Parcels (MarketTotalValue + Owner/Legal/T1Sale).",
+        disclaimer:
+          "Licking County market values and transfer amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Licking County Auditor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Licking County OH parcel request failed",
+    };
+  }
+}
+
 async function lookupFranklinOh(
   lat: number,
   lng: number,
@@ -44683,6 +44879,212 @@ async function lookupRandolphNc(
   return lookupNcOneMapCounty({ county: "Randolph", lat, lng, address });
 }
 
+async function lookupClevelandNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Cleveland", lat, lng, address });
+}
+
+async function lookupHarnettNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Harnett", lat, lng, address });
+}
+
+async function lookupWayneNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Wayne", lat, lng, address });
+}
+
+/** Caldwell County NC TaxView — MarketValue + AcctName1/LegalDesc/tax_card_link. */
+const CALDWELL_NC_TAXVIEW_URL =
+  "https://gis.caldwellcountync.org/arcgis/rest/services/TaxViewPublic/TaxView/MapServer/0/query";
+const CALDWELL_NC_OUT_FIELDS =
+  "NCPIN,PRODNO,AcctNumber,AcctName1,AcctName2,FullPropAddress,MarketValue,AssessedValue,LandValue,BuildingValue,LegalDesc,PlatBook,PlatPage,tax_card_link,TotalCalcAcres";
+
+async function queryCaldwellNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW|NORTH|SOUTH|EAST|WEST)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CALDWELL_NC_TAXVIEW_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(FullPropAddress) LIKE '${parts.num} %${stem}%' AND MarketValue > 0`,
+  );
+  url.searchParams.set("outFields", CALDWELL_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MarketValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCaldwellNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Caldwell County NC TaxView (MarketValue)";
+  try {
+    const attrs =
+      (await queryCaldwellNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CALDWELL_NC_TAXVIEW_URL,
+        lat,
+        lng,
+        {
+          outFields: CALDWELL_NC_OUT_FIELDS,
+          where: "MarketValue > 0",
+          resultRecordCount: 5,
+          orderByFields: "MarketValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CALDWELL_NC_TAXVIEW_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Caldwell County NC parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "MarketValue"));
+    const assessed = num(readAttr(attrs, "AssessedValue"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const bldg = num(readAttr(attrs, "BuildingValue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const ownerRaw =
+      readAttr(attrs, "AcctName1") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw =
+      readAttr(attrs, "LegalDesc") ?? pickLegalDescription(attrs);
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 3
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pin = readAttr(attrs, "NCPIN") ?? readAttr(attrs, "AcctNumber");
+    const idStr = pin != null && String(pin).trim() ? String(pin).trim() : null;
+    const site = readAttr(attrs, "FullPropAddress");
+    const card = readAttr(attrs, "tax_card_link");
+    const book = readAttr(attrs, "PlatBook");
+    const page = readAttr(attrs, "PlatPage");
+    const ownershipHistory: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "caldwell-nc-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef:
+              book != null && page != null
+                ? `Plat ${String(book).trim()}/${String(page).trim()}`
+                : null,
+            source: "Caldwell TaxView AcctName1",
+          },
+        ]
+      : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Caldwell",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, NC`
+            : null,
+        assessedUsd: assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Market $${marketUsd.toLocaleString()} · assessed $${assessedUsd?.toLocaleString() ?? "—"} · land $${land?.toLocaleString() ?? "—"} · bldg $${bldg?.toLocaleString() ?? "—"} (Caldwell TaxView).`
+                : "Caldwell MarketValue unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "TotalCalcAcres")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl:
+          card != null && String(card).trim()
+            ? String(card).trim()
+            : "https://gis.caldwellcountync.org/itspublic/",
+        imapLabel: idStr ? `Caldwell ${idStr}` : "Caldwell County TaxView",
+        method:
+          "FullPropAddress LIKE then envelope/point on TaxViewPublic/TaxView (MarketValue + AcctName1/LegalDesc).",
+        disclaimer:
+          "Caldwell County market/assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Caldwell County NC TaxView request failed",
+    };
+  }
+}
+
 
 /**
  * After a county assessor adapter returns, auto-discover an official tax bill
@@ -50073,6 +50475,30 @@ async function lookupParcelTaxAdapters(input: {
     return lookupDelawareOh(input.lat, input.lng, input.address);
   }
 
+  // Licking (Newark / Heath / Pataskala) before Franklin — east of Columbus.
+  const lickingOhHint =
+    input.regionCode === "OH" &&
+    (county.includes("LICKING") ||
+      addr.includes("NEWARK") ||
+      addr.includes("PATASKALA") ||
+      addr.includes("HEATH") ||
+      addr.includes("GRANVILLE") ||
+      (addr.includes("JOHNSTOWN") && /\b430\d{2}\b/.test(addr)) ||
+      /\b4305[5-8]\b/.test(addr) ||
+      /\b4306[2]\b/.test(addr) ||
+      /\b4302[3]\b/.test(addr) ||
+      /\b4303[1]\b/.test(addr) ||
+      (input.lng >= -82.75 &&
+        input.lng <= -82.2 &&
+        input.lat >= 39.9 &&
+        input.lat <= 40.25 &&
+        !county.includes("FRANKLIN") &&
+        !addr.includes("COLUMBUS") &&
+        !addr.includes("WESTERVILLE")));
+  if (lickingOhHint) {
+    return lookupLickingOh(input.lat, input.lng, input.address);
+  }
+
   const franklinHint =
     input.regionCode === "OH" &&
     (county.includes("FRANKLIN") ||
@@ -50899,6 +51325,27 @@ async function lookupParcelTaxAdapters(input: {
     return lookupRowanNc(input.lat, input.lng, input.address);
   }
 
+  // Cleveland (Shelby / Kings Mountain) before Gaston — Charlotte far west.
+  const clevelandNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CLEVELAND") ||
+      addr.includes("SHELBY") ||
+      addr.includes("KINGS MOUNTAIN") ||
+      (addr.includes("BOILING SPRINGS") && /\b280\d{2}\b/.test(addr)) ||
+      /\b2815[0-2]\b/.test(addr) ||
+      /\b2808[6]\b/.test(addr) ||
+      /\b2807[3]\b/.test(addr) ||
+      (input.lng >= -81.75 &&
+        input.lng <= -81.35 &&
+        input.lat >= 35.15 &&
+        input.lat <= 35.45 &&
+        !county.includes("GASTON") &&
+        !county.includes("RUTHERFORD") &&
+        !addr.includes("GASTONIA")));
+  if (clevelandNcHint) {
+    return lookupClevelandNc(input.lat, input.lng, input.address);
+  }
+
   // Lincoln (Lincolnton / Denver NC) before Gaston/Meck — Charlotte NW.
   // Do not match Maiden (Catawba) via city name — ZIP/county only.
   const lincolnNcHint =
@@ -50947,6 +51394,30 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("CHARLOTTE")));
   if (gastonNcHint) {
     return lookupGastonNc(input.lat, input.lng, input.address);
+  }
+
+  // Caldwell (Lenoir / Hudson / Granite Falls) before Catawba — foothills west.
+  // NC-gated so TX Caldwell CAD is unaffected.
+  const caldwellNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CALDWELL") ||
+      addr.includes("LENOIR") ||
+      addr.includes("GRANITE FALLS") ||
+      (addr.includes("HUDSON") && /\b286\d{2}\b/.test(addr)) ||
+      (addr.includes("SAWMILLS") && /\b286\d{2}\b/.test(addr)) ||
+      /\b2864[5]\b/.test(addr) ||
+      /\b2863[0]\b/.test(addr) ||
+      /\b2863[8]\b/.test(addr) ||
+      /\b2866[7]\b/.test(addr) ||
+      (input.lng >= -81.7 &&
+        input.lng <= -81.35 &&
+        input.lat >= 35.75 &&
+        input.lat <= 36.05 &&
+        !county.includes("CATAWBA") &&
+        !county.includes("BURKE") &&
+        !addr.includes("HICKORY")));
+  if (caldwellNcHint) {
+    return lookupCaldwellNc(input.lat, input.lng, input.address);
   }
 
   // Catawba (Hickory / Newton / Conover) before Meck — northwest Piedmont.
@@ -51036,6 +51507,30 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMeckNc(input.lat, input.lng, input.address);
   }
 
+  // Harnett (Lillington / Dunn / Angier) before Cumberland/Wake — Cape Fear.
+  const harnettNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("HARNETT") ||
+      addr.includes("LILLINGTON") ||
+      addr.includes("DUNN") ||
+      (addr.includes("ANGIER") && /\b275\d{2}\b/.test(addr)) ||
+      (addr.includes("ERWIN") && /\b283\d{2}\b/.test(addr)) ||
+      /\b2754[6]\b/.test(addr) ||
+      /\b2833[4]\b/.test(addr) ||
+      /\b2750[1]\b/.test(addr) ||
+      /\b2833[9]\b/.test(addr) ||
+      (input.lng >= -79.0 &&
+        input.lng <= -78.55 &&
+        input.lat >= 35.2 &&
+        input.lat <= 35.5 &&
+        !county.includes("CUMBERLAND") &&
+        !county.includes("WAKE") &&
+        !addr.includes("FAYETTEVILLE") &&
+        !addr.includes("RALEIGH")));
+  if (harnettNcHint) {
+    return lookupHarnettNc(input.lat, input.lng, input.address);
+  }
+
   // Cumberland (Fayetteville / Hope Mills) before Wake — Sandhills.
   const cumberlandNcHint =
     input.regionCode === "NC" &&
@@ -51053,6 +51548,7 @@ async function lookupParcelTaxAdapters(input: {
         input.lat >= 34.95 &&
         input.lat <= 35.25 &&
         !county.includes("WAKE") &&
+        !county.includes("HARNETT") &&
         !addr.includes("RALEIGH")));
   if (cumberlandNcHint) {
     return lookupCumberlandNc(input.lat, input.lng, input.address);
@@ -51083,6 +51579,27 @@ async function lookupParcelTaxAdapters(input: {
     return lookupJohnstonNc(input.lat, input.lng, input.address);
   }
 
+  // Wayne (Goldsboro / Mount Olive) before Pitt — Coastal Plain west.
+  const wayneNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("WAYNE") ||
+      addr.includes("GOLDSBORO") ||
+      addr.includes("MOUNT OLIVE") ||
+      (addr.includes("PIKEVILLE") && /\b278\d{2}\b/.test(addr)) ||
+      /\b2753[0-4]\b/.test(addr) ||
+      /\b2786[3]\b/.test(addr) ||
+      /\b2836[5]\b/.test(addr) ||
+      (input.lng >= -78.15 &&
+        input.lng <= -77.8 &&
+        input.lat >= 35.25 &&
+        input.lat <= 35.55 &&
+        !county.includes("JOHNSTON") &&
+        !county.includes("PITT") &&
+        !county.includes("LENOIR")));
+  if (wayneNcHint) {
+    return lookupWayneNc(input.lat, input.lng, input.address);
+  }
+
   // Pitt (Greenville NC) before Wake/Onslow — Coastal Plain.
   const pittNcHint =
     input.regionCode === "NC" &&
@@ -51102,7 +51619,8 @@ async function lookupParcelTaxAdapters(input: {
         input.lat >= 35.45 &&
         input.lat <= 35.75 &&
         !county.includes("WAKE") &&
-        !county.includes("LENOIR")));
+        !county.includes("LENOIR") &&
+        !county.includes("WAYNE")));
   if (pittNcHint) {
     return lookupPittNc(input.lat, input.lng, input.address);
   }
