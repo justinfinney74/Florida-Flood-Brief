@@ -447,9 +447,14 @@ async function geocodeNominatim(address: string): Promise<GeocodeResult | null> 
 }
 
 async function geocodeCensus(address: string): Promise<GeocodeResult | null> {
-  const url = new URL("https://geocoding.geo.census.gov/geocoder/locations/onelineaddress");
+  // Prefer geographies so Counties.NAME populates countyHint for FL (and
+  // nationwide) parcel-tax routing — locations/onelineaddress omits county.
+  const url = new URL(
+    "https://geocoding.geo.census.gov/geocoder/geographies/onelineaddress",
+  );
   url.searchParams.set("address", address);
   url.searchParams.set("benchmark", "Public_AR_Current");
+  url.searchParams.set("vintage", "Current_Current");
   url.searchParams.set("format", "json");
   const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
   if (!res.ok) return null;
@@ -459,11 +464,19 @@ async function geocodeCensus(address: string): Promise<GeocodeResult | null> {
         matchedAddress: string;
         coordinates: { x: number; y: number };
         addressComponents: { zip?: string; city?: string; state?: string };
+        geographies?: {
+          Counties?: Array<{ NAME?: string }>;
+        };
       }>;
     };
   };
   const hit = json.result?.addressMatches?.[0];
   if (!hit) return null;
+  const countyRaw = hit.geographies?.Counties?.[0]?.NAME ?? null;
+  const county =
+    countyRaw != null
+      ? String(countyRaw).replace(/\s+County$/i, "").trim() || null
+      : null;
   return {
     address: hit.matchedAddress,
     lat: hit.coordinates.y,
@@ -471,6 +484,7 @@ async function geocodeCensus(address: string): Promise<GeocodeResult | null> {
     zip: hit.addressComponents.zip ?? null,
     city: hit.addressComponents.city ?? null,
     state: hit.addressComponents.state ?? nationalConfig.defaultStateCode,
+    county,
     provider: "census",
   };
 }

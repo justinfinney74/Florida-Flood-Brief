@@ -57,11 +57,14 @@ const cases = [
   { label: "MP Saipan", address: "Garapan, Saipan, Northern Mariana Islands", expectRegion: "MP" },
 ];
 
+const REPORT_TIMEOUT_MS = 180_000;
+
 async function post(path, body) {
   const res = await fetch(`${base}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
   });
   const json = await res.json().catch(() => ({}));
   return { ok: res.ok, status: res.status, json };
@@ -69,7 +72,15 @@ async function post(path, body) {
 
 let failed = 0;
 for (const c of cases) {
-  const report = await post("/api/report", { address: c.address });
+  let report;
+  try {
+    report = await post("/api/report", { address: c.address });
+  } catch (err) {
+    const msg = err?.cause?.code || err?.name || err?.message || String(err);
+    console.error(`FAIL ${c.label}: report fetch ${msg}`);
+    failed++;
+    continue;
+  }
   if (!report.ok) {
     console.error(`FAIL ${c.label}: report ${report.status}`, report.json.error || report.json);
     failed++;
