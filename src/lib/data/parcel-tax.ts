@@ -43456,6 +43456,741 @@ async function lookupCabarrusNc(
   }
 }
 
+
+/** Rowan County NC Tax Parcels — TOT_VAL + OWNNAME/PROP_ADDRESS/sale. */
+const ROWAN_NC_PARCELS_URL =
+  "https://gis.rowancountync.gov/arcgis/rest/services/Public/RowanTaxParcels/MapServer/0/query";
+const ROWAN_NC_OUT_FIELDS =
+  "PIN,PARCEL_ID,OWNNAME,PROP_ADDRESS,PHYSADDR,ST_NAME,TOT_VAL,LANDFMV,IMP_FMV,SALE_AMT,DATESOLD,DEEDBOOK,DEEDPAGE,LEG_DESC,TAX_YEAR,DEEDACRE";
+
+async function queryRowanNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ROWAN_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PROP_ADDRESS) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", ROWAN_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOT_VAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TOT_VAL"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRowanNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Rowan County NC Tax Parcels (TOT_VAL)";
+  try {
+    const attrs =
+      (await queryRowanNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ROWAN_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ROWAN_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOT_VAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ROWAN_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Rowan County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "PARCEL_ID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PROP_ADDRESS");
+    const situs =
+      site != null && String(site).trim()
+        ? `${String(site).replace(/\s+/g, " ").trim()}, NC`
+        : null;
+    const market = num(readAttr(attrs, "TOT_VAL"));
+    const land = num(readAttr(attrs, "LANDFMV"));
+    const imps = num(readAttr(attrs, "IMP_FMV"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const yearRaw = readAttr(attrs, "TAX_YEAR");
+    const valuationYear =
+      yearRaw != null && Number.isFinite(Number(yearRaw))
+        ? Number(yearRaw)
+        : null;
+    const salePrice = num(readAttr(attrs, "SALE_AMT"));
+    const saleUsd =
+      salePrice != null && salePrice > 100 ? Math.round(salePrice) : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DATESOLD"));
+    const deedBook = readAttr(attrs, "DEEDBOOK");
+    const deedPage = readAttr(attrs, "DEEDPAGE");
+    const deedRef =
+      deedBook != null && deedPage != null
+        ? `${String(deedBook).trim()}/${String(deedPage).trim()}`
+        : null;
+    const ownerRaw = readAttr(attrs, "OWNNAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LEG_DESC");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "DEEDACRE"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "rowan-nc-owner",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef,
+        source: "Rowan OWNNAME",
+      });
+    }
+    if (saleUsd != null || saleDate != null) {
+      priorSaleHistory.push({
+        id: "rowan-nc-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef,
+        source: "Rowan SALE_AMT/DATESOLD",
+      });
+    }
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Rowan",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear,
+        history: [
+          {
+            year: valuationYear,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Total $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (Rowan TOT_VAL).`
+                : "Rowan TOT_VAL unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: deedBook != null ? String(deedBook).trim() : null,
+        deedPage: deedPage != null ? String(deedPage).trim() : null,
+        imapUrl: "https://www.rowancountync.gov/297/Tax-Administration",
+        imapLabel: idStr ? `Rowan PIN ${idStr}` : "Rowan Tax",
+        method:
+          "PROP_ADDRESS LIKE then envelope/point on RowanTaxParcels (TOT_VAL + OWNNAME/legal/sale).",
+        disclaimer:
+          "Rowan County assessed/market values and sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Rowan Tax Administration.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Rowan County NC parcel request failed",
+    };
+  }
+}
+
+/** Union County NC Property_Tax_Live — Address join market_total. */
+const UNION_NC_PARCELS_URL =
+  "https://atlas.unioncountync.gov/server/rest/services/Property_Tax_Live/Parcels/MapServer/0/query";
+const UNION_NC_VALUE_URL =
+  "https://atlas.unioncountync.gov/server/rest/services/Property_Tax_Live/Assessed_Value/MapServer/2/query";
+const UNION_NC_PARCEL_FIELDS =
+  "parcel_number,Address,land_use,use_code_group,parcel_year";
+const UNION_NC_VALUE_FIELDS =
+  "parcel_number,market_total,market_land,market_building,assessment_category_desc,parcel_year";
+
+async function queryUnionNcByAddress(
+  address: string,
+): Promise<{
+  parcel: Record<string, unknown>;
+  value: Record<string, unknown> | null;
+} | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(UNION_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Address) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", UNION_NC_PARCEL_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const parcel = json.features?.[0]?.attributes;
+    if (!parcel) return null;
+    const pn = readAttr(parcel, "parcel_number");
+    let value: Record<string, unknown> | null = null;
+    if (pn != null && String(pn).trim()) {
+      const vUrl = new URL(UNION_NC_VALUE_URL);
+      vUrl.searchParams.set(
+        "where",
+        `parcel_number='${String(pn).replace(/'/g, "''")}'`,
+      );
+      vUrl.searchParams.set("outFields", UNION_NC_VALUE_FIELDS);
+      vUrl.searchParams.set("returnGeometry", "false");
+      vUrl.searchParams.set("resultRecordCount", "5");
+      vUrl.searchParams.set("orderByFields", "market_total DESC");
+      vUrl.searchParams.set("f", "json");
+      const vRes = await fetch(vUrl.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (vRes.ok) {
+        const vJson = (await vRes.json()) as {
+          features?: Array<{ attributes: Record<string, unknown> }>;
+        };
+        value = vJson.features?.[0]?.attributes ?? null;
+      }
+    }
+    return { parcel, value };
+  } catch {
+    return null;
+  }
+}
+
+async function lookupUnionNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Union County NC Property_Tax_Live (market_total)";
+  try {
+    let parcel: Record<string, unknown> | null = null;
+    let value: Record<string, unknown> | null = null;
+    const hit = await queryUnionNcByAddress(address);
+    if (hit) {
+      parcel = hit.parcel;
+      value = hit.value;
+    } else {
+      parcel =
+        (await queryArcGisEnvelope<Record<string, unknown>>(
+          UNION_NC_PARCELS_URL,
+          lat,
+          lng,
+          {
+            outFields: UNION_NC_PARCEL_FIELDS,
+            resultRecordCount: 3,
+            timeoutMs: 15000,
+          },
+        )) ||
+        (await queryArcGisPoint<Record<string, unknown>>(
+          UNION_NC_PARCELS_URL,
+          lat,
+          lng,
+        ));
+      const pn = parcel ? readAttr(parcel, "parcel_number") : null;
+      if (pn != null && String(pn).trim()) {
+        const vUrl = new URL(UNION_NC_VALUE_URL);
+        vUrl.searchParams.set(
+          "where",
+          `parcel_number='${String(pn).replace(/'/g, "''")}'`,
+        );
+        vUrl.searchParams.set("outFields", UNION_NC_VALUE_FIELDS);
+        vUrl.searchParams.set("returnGeometry", "false");
+        vUrl.searchParams.set("resultRecordCount", "3");
+        vUrl.searchParams.set("orderByFields", "market_total DESC");
+        vUrl.searchParams.set("f", "json");
+        const vRes = await fetch(vUrl.toString(), {
+          next: { revalidate: 86400 },
+          signal: AbortSignal.timeout(12000),
+        });
+        if (vRes.ok) {
+          const vJson = (await vRes.json()) as {
+            features?: Array<{ attributes: Record<string, unknown> }>;
+          };
+          value = vJson.features?.[0]?.attributes ?? null;
+        }
+      }
+    }
+    if (!parcel) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Union County NC parcel matched this address/point.",
+      };
+    }
+    const pn = readAttr(parcel, "parcel_number");
+    const idStr = pn != null ? String(pn).trim() : null;
+    const site = readAttr(parcel, "Address");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const market = value ? num(readAttr(value, "market_total")) : null;
+    const land = value ? num(readAttr(value, "market_land")) : null;
+    const imps = value ? num(readAttr(value, "market_building")) : null;
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const yearRaw =
+      (value ? readAttr(value, "parcel_year") : null) ??
+      readAttr(parcel, "parcel_year");
+    const valuationYear =
+      yearRaw != null && Number.isFinite(Number(yearRaw))
+        ? Number(yearRaw)
+        : null;
+    const landUse =
+      readAttr(parcel, "use_code_group") ?? readAttr(parcel, "land_use");
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Union",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear,
+        history: [
+          {
+            year: valuationYear,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Market $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · bldg $${imps?.toLocaleString() ?? "—"} (Union market_total). Owner name not on public Property_Tax_Live join.`
+                : "Union market_total unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse:
+          landUse != null && String(landUse).trim()
+            ? String(landUse).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.unioncountync.gov/government/departments-a-d/assessment",
+        imapLabel: idStr ? `Union ${idStr}` : "Union Assessment",
+        method:
+          "Address LIKE on Property_Tax_Live/Parcels then market_total join on Assessed_Value/2 by parcel_number.",
+        disclaimer:
+          "Union County market values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Union County Assessment. Public layer omits owner name.",
+        ownerName: null,
+        legalDescription: null,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Union County NC parcel request failed",
+    };
+  }
+}
+
+/** Washington County UT AGRC LIR — TOTAL_MKT_VALUE (St. George). */
+const WASHINGTON_UT_LIR_URL =
+  "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_Washington_LIR/FeatureServer/0/query";
+const WASHINGTON_UT_LIR_FIELDS =
+  "PARCEL_ID,PARCEL_ADD,PARCEL_CITY,TOTAL_MKT_VALUE,LAND_MKT_VALUE,PARCEL_ACRES,PROP_CLASS,TAXEXEMPT_TYPE";
+
+async function queryWashingtonUtLirByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WASHINGTON_UT_LIR_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PARCEL_ADD) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", WASHINGTON_UT_LIR_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_MKT_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TOTAL_MKT_VALUE"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWashingtonUt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Washington County UT AGRC LIR (TOTAL_MKT_VALUE)";
+  try {
+    const attrs =
+      (await queryWashingtonUtLirByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WASHINGTON_UT_LIR_URL,
+        lat,
+        lng,
+        {
+          outFields: WASHINGTON_UT_LIR_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_MKT_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WASHINGTON_UT_LIR_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Washington County UT parcel matched this address/point.",
+      };
+    }
+    const pid = readAttr(attrs, "PARCEL_ID");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const site = readAttr(attrs, "PARCEL_ADD");
+    const city = readAttr(attrs, "PARCEL_CITY");
+    const situs = [site, city, "UT"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TOTAL_MKT_VALUE"));
+    const land = num(readAttr(attrs, "LAND_MKT_VALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const acres = num(readAttr(attrs, "PARCEL_ACRES"));
+    const landUse = readAttr(attrs, "PROP_CLASS");
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Washington",
+        regionCode: "UT",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Market $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} (Washington LIR TOTAL_MKT_VALUE). Owner not on public LIR extract.`
+                : "Washington LIR TOTAL_MKT_VALUE unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUse != null && String(landUse).trim()
+            ? String(landUse).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.washco.utah.gov/departments/assessor/",
+        imapLabel: idStr ? `Washington ${idStr}` : "Washington County Assessor",
+        method:
+          "PARCEL_ADD LIKE then envelope/point on Parcels_Washington_LIR (TOTAL_MKT_VALUE).",
+        disclaimer:
+          "Washington County LIR market values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Washington County Assessor.",
+        ownerName: null,
+        legalDescription: null,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Washington County UT parcel request failed",
+    };
+  }
+}
+
+/** Davis County UT AGRC LIR — TOTAL_MKT_VALUE (Layton / Bountiful). */
+const DAVIS_UT_LIR_URL =
+  "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/Parcels_Davis_LIR/FeatureServer/0/query";
+const DAVIS_UT_LIR_FIELDS =
+  "PARCEL_ID,PARCEL_ADD,PARCEL_CITY,TOTAL_MKT_VALUE,LAND_MKT_VALUE,PARCEL_ACRES,PROP_CLASS,TAXEXEMPT_TYPE";
+
+async function queryDavisUtLirByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(DAVIS_UT_LIR_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PARCEL_ADD) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", DAVIS_UT_LIR_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_MKT_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TOTAL_MKT_VALUE"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDavisUt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Davis County UT AGRC LIR (TOTAL_MKT_VALUE)";
+  try {
+    const attrs =
+      (await queryDavisUtLirByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DAVIS_UT_LIR_URL,
+        lat,
+        lng,
+        {
+          outFields: DAVIS_UT_LIR_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_MKT_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DAVIS_UT_LIR_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Davis County UT parcel matched this address/point.",
+      };
+    }
+    const pid = readAttr(attrs, "PARCEL_ID");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const site = readAttr(attrs, "PARCEL_ADD");
+    const city = readAttr(attrs, "PARCEL_CITY");
+    const situs = [site, city, "UT"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TOTAL_MKT_VALUE"));
+    const land = num(readAttr(attrs, "LAND_MKT_VALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const acres = num(readAttr(attrs, "PARCEL_ACRES"));
+    const landUse = readAttr(attrs, "PROP_CLASS");
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Davis",
+        regionCode: "UT",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Market $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} (Davis LIR TOTAL_MKT_VALUE). Owner not on public LIR extract.`
+                : "Davis LIR TOTAL_MKT_VALUE unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUse != null && String(landUse).trim()
+            ? String(landUse).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.daviscountyutah.gov/assessor",
+        imapLabel: idStr ? `Davis ${idStr}` : "Davis County Assessor",
+        method:
+          "PARCEL_ADD LIKE then envelope/point on Parcels_Davis_LIR (TOTAL_MKT_VALUE).",
+        disclaimer:
+          "Davis County LIR market values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Davis County Assessor.",
+        ownerName: null,
+        legalDescription: null,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Davis County UT parcel request failed",
+    };
+  }
+}
+
+
 /**
  * After a county assessor adapter returns, auto-discover an official tax bill
  * when the GIS layer did not publish one. Fresh on every lookup.
@@ -44477,6 +45212,49 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("WASATCH"));
     if (utahCountyUtHint) {
       return lookupUtahCountyUt(input.lat, input.lng, input.address);
+    }
+    // Davis (Layton / Bountiful / Clearfield) before statewide LIR — between Weber and Salt Lake.
+    const davisUtHint =
+      county.includes("DAVIS") ||
+      addr.includes("LAYTON") ||
+      addr.includes("BOUNTIFUL") ||
+      addr.includes("CLEARFIELD") ||
+      addr.includes("FARMINGTON") ||
+      addr.includes("KAYSVILLE") ||
+      (addr.includes("SYRACUSE") && /\b840\d{2}\b/.test(addr)) ||
+      /\b8401[045]\b/.test(addr) ||
+      /\b8402[5]\b/.test(addr) ||
+      /\b8403[7]\b/.test(addr) ||
+      /\b8404[0]\b/.test(addr) ||
+      /\b8405[4]\b/.test(addr) ||
+      /\b8407[5]\b/.test(addr) ||
+      (input.lng >= -112.1 &&
+        input.lng <= -111.8 &&
+        input.lat >= 40.85 &&
+        input.lat <= 41.15 &&
+        !county.includes("WEBER") &&
+        !county.includes("SALT LAKE"));
+    if (davisUtHint) {
+      return lookupDavisUt(input.lat, input.lng, input.address);
+    }
+    // Washington (St. George / Hurricane) before statewide LIR — southwest corner.
+    const washingtonUtHint =
+      county.includes("WASHINGTON") ||
+      addr.includes("ST GEORGE") ||
+      addr.includes("SAINT GEORGE") ||
+      addr.includes("HURRICANE") ||
+      addr.includes("IVINS") ||
+      (addr.includes("SANTA CLARA") && /\b847\d{2}\b/.test(addr)) ||
+      (addr.includes("WASHINGTON") && /\b847\d{2}\b/.test(addr)) ||
+      /\b8477[0-9]\b/.test(addr) ||
+      /\b8478[0-4]\b/.test(addr) ||
+      /\b8473[7]\b/.test(addr) ||
+      (input.lng >= -113.75 &&
+        input.lng <= -113.35 &&
+        input.lat >= 37.0 &&
+        input.lat <= 37.35);
+    if (washingtonUtHint) {
+      return lookupWashingtonUt(input.lat, input.lng, input.address);
     }
     return lookupUtahLirByCounty(input.lat, input.lng, input.address, county);
   }
@@ -49529,6 +50307,31 @@ async function lookupParcelTaxAdapters(input: {
     return lookupDurhamNc(input.lat, input.lng, input.address);
   }
 
+  // Rowan (Salisbury / China Grove / Spencer) before Cabarrus/Meck — Piedmont mid.
+  const rowanNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ROWAN") ||
+      addr.includes("SALISBURY") ||
+      addr.includes("CHINA GROVE") ||
+      (addr.includes("SPENCER") && /\b281\d{2}\b/.test(addr)) ||
+      addr.includes("LANDIS") ||
+      addr.includes("ROCKWELL") ||
+      /\b2814[4-7]\b/.test(addr) ||
+      /\b2802[3]\b/.test(addr) ||
+      /\b2815[9]\b/.test(addr) ||
+      /\b2813[8]\b/.test(addr) ||
+      (input.lng >= -80.7 &&
+        input.lng <= -80.35 &&
+        input.lat >= 35.55 &&
+        input.lat <= 35.85 &&
+        !county.includes("CABARRUS") &&
+        !county.includes("MECKLENBURG") &&
+        !addr.includes("CONCORD") &&
+        !addr.includes("CHARLOTTE")));
+  if (rowanNcHint) {
+    return lookupRowanNc(input.lat, input.lng, input.address);
+  }
+
   // Cabarrus (Concord / Kannapolis / Harrisburg) before Mecklenburg — Charlotte east.
   const cabarrusNcHint =
     input.regionCode === "NC" &&
@@ -49549,6 +50352,30 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("CHARLOTTE")));
   if (cabarrusNcHint) {
     return lookupCabarrusNc(input.lat, input.lng, input.address);
+  }
+
+  // Union (Monroe / Indian Trail / Waxhaw) before Mecklenburg — Charlotte SE.
+  const unionNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("UNION") ||
+      (addr.includes("MONROE") && /\b281\d{2}\b/.test(addr)) ||
+      addr.includes("INDIAN TRAIL") ||
+      addr.includes("WAXHAW") ||
+      addr.includes("WEDDINGTON") ||
+      addr.includes("MARVIN") ||
+      /\b2811[0-2]\b/.test(addr) ||
+      /\b2817[3]\b/.test(addr) ||
+      /\b2807[9]\b/.test(addr) ||
+      /\b2810[4]\b/.test(addr) ||
+      (input.lng >= -80.75 &&
+        input.lng <= -80.4 &&
+        input.lat >= 34.85 &&
+        input.lat <= 35.2 &&
+        !county.includes("MECKLENBURG") &&
+        !county.includes("CABARRUS") &&
+        !addr.includes("CHARLOTTE")));
+  if (unionNcHint) {
+    return lookupUnionNc(input.lat, input.lng, input.address);
   }
 
   // Charlotte / Mecklenburg before Wake — both NC

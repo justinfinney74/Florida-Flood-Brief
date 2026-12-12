@@ -3769,3 +3769,23 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave7: Rowan/Union NC + Washington/Davis UT
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Four NEW public GIS assessor adapters + neighbor-safe ZIP/bbox routing (Rowan→Cabarrus/Meck; Union→Meck; Davis+Washington→Utah LIR) |
+
+### Data-sourcing methods
+- **Rowan NC** `gis.rowancountync.gov` Public/RowanTaxParcels/0 — PROP_ADDRESS LIKE → TOT_VAL/LANDFMV/IMP_FMV + OWNNAME + LEG_DESC + SALE_AMT/DATESOLD + deed.
+- **Union NC** `atlas.unioncountync.gov` Property_Tax_Live/Parcels Address → Assessed_Value/2 market_total join by parcel_number (owner not on public join).
+- **Washington UT** AGRC `Parcels_Washington_LIR` — PARCEL_ADD LIKE → TOTAL_MKT_VALUE (St. George; before generic LIR).
+- **Davis UT** AGRC `Parcels_Davis_LIR` — PARCEL_ADD LIKE → TOTAL_MKT_VALUE (Layton/Bountiful; before generic LIR).
+- Smokes: Salisbury 100 N Main → $4.24M owner Landmark; Monroe 100 N Main → $744k market; St George Medical Center → $526M; Layton Pkwy → $197M.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
