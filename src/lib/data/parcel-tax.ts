@@ -22040,6 +22040,258 @@ async function lookupNashNc(
   }
 }
 
+/**
+ * Sampson County NC (Clinton / Roseboro / Salemburg) — AGOL Parcels
+ * (ASSESSED_V + SALE_PRICE).
+ */
+const SAMPSON_NC_PARCELS_URL =
+  "https://services3.arcgis.com/fM4kjZmPOS4ay2Ff/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const SAMPSON_NC_OUT_FIELDS =
+  "PIN,GEO_PIN,CURRENT_OW,CURRENT_AD,CURRENT_CI,CURRENT_ST,CURRENT_ZI,PARCEL_ADD,ASSESSED_V,APPRAISED,TOTAL_TAX_,SALE_PRICE,DATE_RECOR,DEED,YEAR_BUILT,LIVING_ARE,ACREAGE,USE_DESC,PARCEL_CLA";
+
+async function querySampsonNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(SAMPSON_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PARCEL_ADD) LIKE '${parts.num} %${stem}%' AND ASSESSED_V>0`,
+  );
+  url.searchParams.set("outFields", SAMPSON_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ASSESSED_V DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.PARCEL_ADD ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        if (dir) {
+          if (
+            site.includes(` ${dir} `) ||
+            site.startsWith(`${parts.num} ${dir} `)
+          ) {
+            score += 5;
+          }
+        }
+        const tot = num(f.attributes.ASSESSED_V) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSampsonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Sampson County NC Parcels (ASSESSED_V + SALE_PRICE)";
+  try {
+    const attrs =
+      (await querySampsonNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SAMPSON_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SAMPSON_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "ASSESSED_V DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SAMPSON_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "ASSESSED_V")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Sampson County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "GEO_PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PARCEL_ADD");
+    const city = readAttr(attrs, "CURRENT_CI");
+    const st = readAttr(attrs, "CURRENT_ST");
+    const zip = readAttr(attrs, "CURRENT_ZI");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "ASSESSED_V"));
+    const appraised = num(readAttr(attrs, "APPRAISED"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd =
+      appraised != null && appraised > 0
+        ? Math.round(appraised)
+        : assessedUsd;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 100 &&
+      sale < 50_000_000 &&
+      (assessedUsd == null || sale < assessedUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DATE_RECOR"));
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const living = num(readAttr(attrs, "LIVING_ARE"));
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const landUseRaw =
+      readAttr(attrs, "USE_DESC") ?? readAttr(attrs, "PARCEL_CLA");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const ownerRaw = readAttr(attrs, "CURRENT_OW");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const deedRaw = readAttr(attrs, "DEED");
+    // DEED often concatenated book+page digits (e.g. 21490594 → 2149/0594).
+    let deedBook: string | null = null;
+    let deedPage: string | null = null;
+    let deedRef: string | null = null;
+    if (deedRaw != null && String(deedRaw).trim()) {
+      const d = String(deedRaw).trim();
+      if (/^\d{7,8}$/.test(d)) {
+        deedBook = d.slice(0, -4).replace(/^0+/, "") || d.slice(0, -4);
+        deedPage = d.slice(-4).replace(/^0+/, "") || d.slice(-4);
+        deedRef = `Book ${deedBook} / Page ${deedPage}`;
+      } else {
+        deedRef = d;
+      }
+    }
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "sampson-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Sampson SALE_PRICE / CURRENT_OW",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Sampson",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Sampson ASSESSED_V${appraised != null && appraised > 0 ? ` · APPRAISED $${Math.round(appraised).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Sampson parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt >= 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft:
+          living != null && living > 100 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.sampsonnc.com/tax/",
+        imapLabel: idStr
+          ? `Sampson County parcel ${idStr}`
+          : "Sampson County Tax",
+        method:
+          "PARCEL_ADD then envelope/point on SampsonCountyGIS Parcels FeatureServer/0; ASSESSED_V + SALE_PRICE + DATE_RECOR + CURRENT_OW + YEAR_BUILT. DEED often concatenated book/page digits. CURRENT_CI may be mailing.",
+        disclaimer:
+          "Sampson County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. City may be mailing. Confirm with Sampson County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Sampson County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -54565,6 +54817,43 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("FAYETTEVILLE")));
   if (mooreNcHint) {
     return lookupMooreNc(input.lat, input.lng, input.address);
+  }
+
+  // Sampson (Clinton / Roseboro / Salemburg) — SE coastal plain; before Harnett.
+  const sampsonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("SAMPSON") ||
+      addr.includes("CLINTON, NC") ||
+      addr.includes("CLINTON NC") ||
+      (addr.includes("CLINTON") && /\b28328\b/.test(addr)) ||
+      addr.includes("ROSEBORO") ||
+      addr.includes("SALEMBURG") ||
+      addr.includes("NEWTON GROVE") ||
+      addr.includes("GARLAND, NC") ||
+      addr.includes("GARLAND NC") ||
+      (addr.includes("GARLAND") && /\b28441\b/.test(addr)) ||
+      addr.includes("AUTRYVILLE") ||
+      addr.includes("TURKEY, NC") ||
+      addr.includes("TURKEY NC") ||
+      /\b28328\b/.test(addr) ||
+      /\b28382\b/.test(addr) ||
+      /\b28385\b/.test(addr) ||
+      /\b28366\b/.test(addr) ||
+      /\b28441\b/.test(addr) ||
+      /\b28318\b/.test(addr) ||
+      (input.lng >= -78.6 &&
+        input.lng <= -78.15 &&
+        input.lat >= 34.75 &&
+        input.lat <= 35.3 &&
+        !county.includes("CUMBERLAND") &&
+        !county.includes("DUPLIN") &&
+        !county.includes("HARNETT") &&
+        !county.includes("JOHNSTON") &&
+        !addr.includes("FAYETTEVILLE") &&
+        !addr.includes("DUNN") &&
+        !addr.includes("WARSAW")));
+  if (sampsonNcHint) {
+    return lookupSampsonNc(input.lat, input.lng, input.address);
   }
 
   // Harnett (Lillington / Dunn / Angier / Erwin) — S of Wake, before Wake catch-all.

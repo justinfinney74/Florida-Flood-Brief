@@ -4418,3 +4418,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Nashville NC gated by regionCode/ZIP vs Nashville TN; Rocky Mount shared with Edgecombe via county/ZIP.
+
+## 2026-12-11 — Sampson County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSampsonNc` ASSESSED_V + SALE_PRICE; concatenated DEED book/page parse; Clinton/Roseboro/Salemburg routing before Harnett |
+
+### Data-sourcing methods
+- AGOL SampsonCountyGIS Parcels FeatureServer/0 — PARCEL_ADD then envelope/point; ASSESSED_V + SALE_PRICE/DATE_RECOR + CURRENT_OW + YEAR_BUILT/LIVING_ARE. DEED often 8-digit book+page.
+- Smoke: 2699 W Main St, Clinton → PIN 15020974001, ASSESSED_V $253,472, SALE_PRICE $200,000 / 2022-10-11, deed 2149/594, owner MIGUEL, built 2021. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
