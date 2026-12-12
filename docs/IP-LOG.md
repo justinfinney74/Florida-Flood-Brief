@@ -3826,3 +3826,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer envelope + attribute; Missoula before MT statewide; Benton before Marion Salem cluster.
+
+## 2026-12-12 — Plains/metro deepen XI: Josephine OR + Lake IL
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJosephineOr` RMV+ASSD+sale; `lookupLakeIl` assess_total_assyr (+ sale_amt*); Lake address parser preserves NORTH/SOUTH street names; routing before Marion/Cook clusters |
+
+### Data-sourcing methods
+- Josephine County OR Assessor_Taxlots FeatureServer — SITUS then envelope; RMV/APPR_VALUE/ASSD_VALUE/LAND_MKT/IMP_VALUE + SALE_PRICE/SALE_DATE + NAME + Taxes.
+- Lake County IL GISMapping/WABParcels MapServer/12 — situs_addr_line_1 then envelope; assess_total/land/bldg_assyr (+ taxyr) + sale_amt1/2 + sale_date1/2 + taxpayer_name. IL assessed ≈ 1/3 market (disclosed). Prefer before Cook northern bbox.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Josephine southern OR; Lake IL before Cook.

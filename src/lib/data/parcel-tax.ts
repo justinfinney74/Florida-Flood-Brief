@@ -24302,6 +24302,423 @@ async function lookupBentonOr(
   }
 }
 
+/** Josephine County OR Assessor Taxlots — RMV + assessed + sale. */
+const JOSEPHINE_OR_TAXLOTS_URL =
+  "https://gis.co.josephine.or.us/arcgis/rest/services/Assessor/Assessor_Taxlots/FeatureServer/0/query";
+const JOSEPHINE_OR_OUT_FIELDS =
+  "ACCOUNT,TAXLOT,NAME,SITUS,SITUS_CITY,SITUS_ZIP,ST_NAME,SITUS_PREF,RMV,ASSD_VALUE,APPR_VALUE,LAND_MKT,IMP_VALUE,SALE_PRICE,SALE_DATE,LEGAL_ACRE,PROP_CLASS,Taxes";
+
+async function queryJosephineOrByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(JOSEPHINE_OR_TAXLOTS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITUS) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", JOSEPHINE_OR_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "RMV DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v =
+        num(readAttr(f.attributes, "RMV")) ??
+        num(readAttr(f.attributes, "ASSD_VALUE"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupJosephineOr(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Josephine County OR Assessor Taxlots (RMV)";
+  try {
+    const attrs =
+      (await queryJosephineOrByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        JOSEPHINE_OR_TAXLOTS_URL,
+        lat,
+        lng,
+        {
+          outFields: JOSEPHINE_OR_OUT_FIELDS,
+          where: "RMV>0",
+          resultRecordCount: 5,
+          orderByFields: "RMV DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JOSEPHINE_OR_TAXLOTS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Josephine County OR taxlot matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "ACCOUNT") ?? readAttr(attrs, "TAXLOT");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITUS");
+    const city = readAttr(attrs, "SITUS_CITY");
+    const zip = readAttr(attrs, "SITUS_ZIP");
+    const situs = [site, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const rmv = num(readAttr(attrs, "RMV")) ?? num(readAttr(attrs, "APPR_VALUE"));
+    const assessed = num(readAttr(attrs, "ASSD_VALUE"));
+    const land = num(readAttr(attrs, "LAND_MKT"));
+    const bldg = num(readAttr(attrs, "IMP_VALUE"));
+    const taxes = num(readAttr(attrs, "Taxes"));
+    const marketUsd = rmv != null && rmv > 0 ? Math.round(rmv) : null;
+    const salePrice = num(readAttr(attrs, "SALE_PRICE"));
+    const saleRaw = readAttr(attrs, "SALE_DATE");
+    const lastSaleDate =
+      saleRaw == null
+        ? null
+        : typeof saleRaw === "number"
+          ? new Date(saleRaw).toISOString().slice(0, 10)
+          : String(saleRaw).slice(0, 10);
+    const lastSalePriceUsd =
+      salePrice != null && salePrice > 0 ? Math.round(salePrice) : null;
+    const acres = num(readAttr(attrs, "LEGAL_ACRE"));
+    const use = readAttr(attrs, "PROP_CLASS");
+    const ownerRaw = readAttr(attrs, "NAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const transfers: ParcelTransferRow[] = [];
+    if (lastSalePriceUsd != null || lastSaleDate) {
+      transfers.push({
+        id: `josephine-or-sale-${lastSaleDate ?? "na"}-${lastSalePriceUsd ?? 0}`,
+        dateLabel: lastSaleDate,
+        amountUsd: lastSalePriceUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Josephine SALE_PRICE/SALE_DATE",
+      });
+    } else if (owner) {
+      transfers.push({
+        id: "josephine-or-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Josephine NAME",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Josephine",
+        regionCode: "OR",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd:
+          assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd,
+        taxableUsd:
+          assessed != null && assessed > 0 ? Math.round(assessed) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: taxes != null && taxes > 0 ? Math.round(taxes) : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0
+                ? Math.round(assessed)
+                : marketUsd,
+            taxableUsd:
+              assessed != null && assessed > 0 ? Math.round(assessed) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: taxes != null && taxes > 0 ? Math.round(taxes) : null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} (Josephine RMV).`
+                : "Josephine County RMV — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd,
+        lastSaleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.josephinecounty.gov/departments/assessor",
+        imapLabel: idStr
+          ? `Josephine account ${idStr}`
+          : "Josephine County Assessor",
+        method:
+          "SITUS then envelope on Josephine Assessor_Taxlots (RMV/ASSD_VALUE/LAND_MKT/IMP_VALUE + SALE_*).",
+        disclaimer:
+          "Josephine County RMV/assessed values and sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Josephine County Assessor.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: transfers,
+        priorSaleHistory: transfers.filter((t) => t.amountUsd != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Josephine County OR parcel request failed",
+    };
+  }
+}
+
+/** Lake County IL WABParcels Tax Parcel Information — assess_*_assyr (+ sales). */
+const LAKE_IL_PARCELS_URL =
+  "https://maps.lakecountyil.gov/arcgis/rest/services/GISMapping/WABParcels/MapServer/12/query";
+const LAKE_IL_OUT_FIELDS =
+  "PIN,situs_addr_line_1,situs_addr_city,situs_addr_zip_legdat,taxpayer_name,assess_total_assyr,assess_land_assyr,assess_bldg_assyr,assess_total_taxyr,assess_land_taxyr,assess_bldg_taxyr,sale_amt1,sale_date1,sale_amt2,sale_date2";
+
+async function queryLakeIlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  // Do not use parseStreetParts here — it collapses NORTH/SOUTH street names to N/S.
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street) return null;
+  const m = street.match(/^(\d+)\s+(.+)$/);
+  if (!m) return null;
+  const tokens = m[2]
+    .replace(/\b(STREET|AVENUE|BOULEVARD|DRIVE|LANE|ROAD|COURT|PLACE)\b/g, "")
+    .trim()
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(LAKE_IL_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(situs_addr_line_1) LIKE '${m[1]} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", LAKE_IL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "assess_total_assyr DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "assess_total_assyr"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupLakeIl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lake County IL WABParcels (assess_total_assyr)";
+  try {
+    const attrs =
+      (await queryLakeIlByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        LAKE_IL_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: LAKE_IL_OUT_FIELDS,
+          where: "assess_total_assyr>0",
+          resultRecordCount: 5,
+          orderByFields: "assess_total_assyr DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LAKE_IL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lake County IL parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "situs_addr_line_1");
+    const city = readAttr(attrs, "situs_addr_city");
+    const zip = readAttr(attrs, "situs_addr_zip_legdat");
+    const situs = [site, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "assess_total_assyr"));
+    const land = num(readAttr(attrs, "assess_land_assyr"));
+    const bldg = num(readAttr(attrs, "assess_bldg_assyr"));
+    const taxable = num(readAttr(attrs, "assess_total_taxyr"));
+    // Illinois assessed figures are typically ~1/3 of estimated market; publish as assessed.
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const ownerRaw = readAttr(attrs, "taxpayer_name");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const transfers: ParcelTransferRow[] = [];
+    for (const [amtKey, dateKey, idx] of [
+      ["sale_amt1", "sale_date1", 1],
+      ["sale_amt2", "sale_date2", 2],
+    ] as const) {
+      const amt = num(readAttr(attrs, amtKey));
+      const rawDate = readAttr(attrs, dateKey);
+      const dateLabel =
+        rawDate == null
+          ? null
+          : typeof rawDate === "number"
+            ? new Date(rawDate).toISOString().slice(0, 10)
+            : String(rawDate).slice(0, 10);
+      if ((amt == null || amt <= 0) && !dateLabel) continue;
+      transfers.push({
+        id: `lake-il-sale-${idx}-${dateLabel ?? "na"}-${amt ?? 0}`,
+        dateLabel,
+        amountUsd: amt != null && amt > 0 ? Math.round(amt) : null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: `Lake IL ${amtKey}`,
+      });
+    }
+    const ownership =
+      transfers.length > 0
+        ? transfers
+        : owner
+          ? [
+              {
+                id: "lake-il-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Lake IL taxpayer_name",
+              },
+            ]
+          : [];
+    const latest = transfers[0] ?? null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lake",
+        regionCode: "IL",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Lake IL assess_*_assyr; IL assessed ≈ 1/3 market).`
+                : "Lake County IL assessed total — educational (IL assessed typically ~1/3 market), not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: latest?.amountUsd ?? null,
+        lastSaleDate: latest?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://maps.lakecountyil.gov/viewer/",
+        imapLabel: idStr ? `Lake IL PIN ${idStr}` : "Lake County IL parcels",
+        method:
+          "situs_addr_line_1 then envelope on Lake County WABParcels Tax Parcel Information (assess_total_assyr + sale_amt*/sale_date*).",
+        disclaimer:
+          "Lake County IL assessed values and sales are educational public records — Illinois assessed values are typically about one-third of estimated market and are not a listing price, appraisal quote, or insurance quote. Confirm with the Chief County Assessment Office.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: ownership,
+        priorSaleHistory: transfers.filter((t) => t.amountUsd != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Lake County IL parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -45688,6 +46105,33 @@ async function lookupParcelTaxAdapters(input: {
     if (peoriaIlHint) {
       return lookupPeoriaIl(input.lat, input.lng, input.address);
     }
+    // Lake County IL (Waukegan / Libertyville) before Cook northern bbox.
+    const lakeIlHint =
+      county.includes("LAKE") ||
+      addr.includes("WAUKEGAN") ||
+      addr.includes("LIBERTYVILLE") ||
+      addr.includes("MUNDELEIN") ||
+      addr.includes("VERNON HILLS") ||
+      addr.includes("GURNEE") ||
+      addr.includes("HIGHLAND PARK") ||
+      addr.includes("LAKE FOREST") ||
+      addr.includes("BUFFALO GROVE") ||
+      addr.includes("ROUND LAKE") ||
+      addr.includes("ZION") ||
+      addr.includes("NORTH CHICAGO") ||
+      /\b600[3-4]\d\b/.test(addr) ||
+      /\b6006[0-9]\b/.test(addr) ||
+      /\b6004[4-8]\b/.test(addr) ||
+      /\b6003[0-5]\b/.test(addr) ||
+      /\b6008[9]\b/.test(addr) ||
+      /\b6009[9]\b/.test(addr) ||
+      (input.lng >= -88.2 &&
+        input.lng <= -87.7 &&
+        input.lat >= 42.15 &&
+        input.lat <= 42.5);
+    if (lakeIlHint) {
+      return lookupLakeIl(input.lat, input.lng, input.address);
+    }
     // DuPage before Cook — Cook bbox previously swallowed Bloomingdale/Naperville.
     const dupageHint =
       county.includes("DUPAGE") ||
@@ -49971,6 +50415,26 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 44.75));
   if (bentonOrHint) {
     return lookupBentonOr(input.lat, input.lng, input.address);
+  }
+
+  // Josephine (Grants Pass / Cave Junction) — southern OR.
+  const josephineOrHint =
+    input.regionCode === "OR" &&
+    (county.includes("JOSEPHINE") ||
+      addr.includes("GRANTS PASS") ||
+      addr.includes("CAVE JUNCTION") ||
+      addr.includes("MERLIN") ||
+      addr.includes("WILDERVILLE") ||
+      addr.includes("WILLIAMS") ||
+      /\b9752[6-8]\b/.test(addr) ||
+      /\b9752[3]\b/.test(addr) ||
+      /\b9753[2]\b/.test(addr) ||
+      (input.lng >= -123.75 &&
+        input.lng <= -123.2 &&
+        input.lat >= 42.0 &&
+        input.lat <= 42.65));
+  if (josephineOrHint) {
+    return lookupJosephineOr(input.lat, input.lng, input.address);
   }
 
   const marionOrHint =
