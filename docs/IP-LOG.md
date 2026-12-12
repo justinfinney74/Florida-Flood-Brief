@@ -3904,3 +3904,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Harnett County NC Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHarnettNc` TotalMarketValue + SalePrice + Owners; Lillington/Dunn/Angier routing S of Wake |
+
+### Data-sourcing methods
+- Harnett `gis.harnett.org` Tax/Parcels MapServer/0 — HouseNumber+StreetName / PhysicalAddress then envelope/point; TotalMarketValue + TotalAssessedValue + SalePrice + DeedDate + Owners + PropertyDescription + heated area. Tax bill $ not on extract.
+- Smoke: 43 Lancaster Ct, Spring Lake → PIN 0503-49-6791.000, market/assessed $351,750, sale $316,000 / 2021-12-16, owners SHEEHAN & PATRICK, 3,132 sqft. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

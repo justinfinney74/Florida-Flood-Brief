@@ -14438,6 +14438,303 @@ async function lookupOnslowNc(
   }
 }
 
+/**
+ * Harnett County NC — Tax/Parcels (TotalMarketValue + SalePrice + Owners).
+ */
+const HARNETT_NC_PARCELS_URL =
+  "https://gis.harnett.org/arcgis/rest/services/Tax/Parcels/MapServer/0/query";
+const HARNETT_NC_OUT_FIELDS =
+  "PIN,PID,ParcelID,PhysicalAddress,ParAddress,ParCity,ParZipCode,Owners,Owner1,Owner2,TotalMarketValue,TotalAssessedValue,ParcelLandValue,ParcelBuildingValue,SalePrice,SaleYear,SaleMonth,DeedDate,DeedBook,DeedPage,PropertyDescription,ActualYearBuilt,TotalAcutalAreaHeated,CalculatedLandArea,HouseNumber,StreetName,StreetType,ParcelType";
+
+async function queryHarnettNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(HARNETT_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `HouseNumber='${parts.num}' AND UPPER(StreetName) LIKE '${stem}%' AND TotalMarketValue>0`,
+  );
+  url.searchParams.set("outFields", HARNETT_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalMarketValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error || !(json.features && json.features.length)) {
+      // Fallback: PhysicalAddress LIKE (HouseNumber is string; some queries flake).
+      const url2 = new URL(HARNETT_NC_PARCELS_URL);
+      url2.searchParams.set(
+        "where",
+        `UPPER(PhysicalAddress) LIKE '${parts.num} %${stem}%' AND TotalMarketValue>0`,
+      );
+      url2.searchParams.set("outFields", HARNETT_NC_OUT_FIELDS);
+      url2.searchParams.set("returnGeometry", "false");
+      url2.searchParams.set("resultRecordCount", "8");
+      url2.searchParams.set("orderByFields", "TotalMarketValue DESC");
+      url2.searchParams.set("f", "json");
+      const res2 = await fetch(url2.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res2.ok) return null;
+      const json2 = (await res2.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+        error?: unknown;
+      };
+      if (json2.error) return null;
+      const feats2 = json2.features ?? [];
+      if (feats2.length === 0) return null;
+      return feats2[0].attributes;
+    }
+    const feats = json.features ?? [];
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const sn = String(f.attributes.StreetName ?? "")
+          .toUpperCase()
+          .trim();
+        const site = String(f.attributes.PhysicalAddress ?? "")
+          .toUpperCase()
+          .trim();
+        let score = 0;
+        if (sn === stemU || sn.startsWith(stemU)) score += 4;
+        if (site.includes(stemU)) score += 2;
+        return { f, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHarnettNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Harnett County NC Tax Parcels (TotalMarketValue + SalePrice)";
+  try {
+    const attrs =
+      (await queryHarnettNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        HARNETT_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: HARNETT_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TotalMarketValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HARNETT_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TotalMarketValue")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Harnett County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "PID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const hn = readAttr(attrs, "HouseNumber");
+    const sn = readAttr(attrs, "StreetName");
+    const st = readAttr(attrs, "StreetType");
+    const streetBuilt = [hn, sn, st]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).trim())
+      .join(" ");
+    const site =
+      streetBuilt ||
+      readAttr(attrs, "PhysicalAddress") ||
+      readAttr(attrs, "ParAddress");
+    const city = readAttr(attrs, "ParCity");
+    const zip = readAttr(attrs, "ParZipCode");
+    const situs = [
+      site != null
+        ? String(site)
+            .replace(/\s+/g, " ")
+            .replace(/,\s*NC\b.*/i, "")
+            .replace(/\s+(SPRING LAKE|LILLINGTON|DUNN|ANGIER|ERWIN|COATS)\b.*$/i, "")
+            .trim()
+        : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TotalMarketValue"));
+    const assessed = num(readAttr(attrs, "TotalAssessedValue"));
+    const land = num(readAttr(attrs, "ParcelLandValue"));
+    const bldg = num(readAttr(attrs, "ParcelBuildingValue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "DeedDate")) ||
+      (() => {
+        const y = num(readAttr(attrs, "SaleYear"));
+        const m = num(readAttr(attrs, "SaleMonth"));
+        if (y == null || y < 1900) return null;
+        const mm =
+          m != null && m >= 1 && m <= 12
+            ? String(Math.round(m)).padStart(2, "0")
+            : "01";
+        return `${Math.round(y)}-${mm}-01`;
+      })();
+    const yearBuilt = num(readAttr(attrs, "ActualYearBuilt"));
+    const sqft = num(readAttr(attrs, "TotalAcutalAreaHeated"));
+    const acres = num(readAttr(attrs, "CalculatedLandArea"));
+    const landUseRaw = readAttr(attrs, "ParcelType");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const owners = readAttr(attrs, "Owners");
+    const o1 = readAttr(attrs, "Owner1");
+    const o2 = readAttr(attrs, "Owner2");
+    const owner =
+      owners != null && String(owners).trim().length >= 2
+        ? String(owners).replace(/\s+/g, " ").trim()
+        : [o1, o2]
+              .filter((x) => x != null && String(x).trim())
+              .map((x) => String(x).replace(/\s+/g, " ").trim())
+              .join(" / ") || pickOwnerName(attrs);
+    const deedBook = readAttr(attrs, "DeedBook");
+    const deedPage = readAttr(attrs, "DeedPage");
+    const deedRef =
+      deedBook != null &&
+      String(deedBook).trim() &&
+      deedPage != null &&
+      String(deedPage).trim()
+        ? `Book ${String(deedBook).trim()} / Page ${String(deedPage).trim()}`
+        : null;
+    const legalRaw = readAttr(attrs, "PropertyDescription");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "harnett-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Harnett SalePrice / Owners",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Harnett",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Harnett TotalMarketValue${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · bldg $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Harnett parcel matched; market unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook:
+          deedBook != null && String(deedBook).trim()
+            ? String(deedBook).trim()
+            : null,
+        deedPage:
+          deedPage != null && String(deedPage).trim()
+            ? String(deedPage).trim()
+            : null,
+        imapUrl: "https://www.harnett.org/tax/",
+        imapLabel: idStr
+          ? `Harnett County parcel ${idStr}`
+          : "Harnett County Tax",
+        method:
+          "HouseNumber+StreetName / PhysicalAddress then envelope/point on Tax/Parcels MapServer/0; TotalMarketValue + TotalAssessedValue + SalePrice + Owners + PropertyDescription. Tax bill $ not on this extract.",
+        disclaimer:
+          "Harnett County market/assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Harnett County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Harnett County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -46419,6 +46716,35 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.9));
   if (onslowNcHint) {
     return lookupOnslowNc(input.lat, input.lng, input.address);
+  }
+
+  // Harnett (Lillington / Dunn / Angier / Erwin) — S of Wake, before Wake catch-all.
+  const harnettNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("HARNETT") ||
+      addr.includes("LILLINGTON") ||
+      addr.includes("DUNN, NC") ||
+      addr.includes("DUNN NC") ||
+      (addr.includes("DUNN") && /\b2833[4]\b/.test(addr)) ||
+      addr.includes("ANGIER") ||
+      addr.includes("ERWIN") ||
+      addr.includes("COATS") ||
+      addr.includes("BUIES CREEK") ||
+      (addr.includes("SPRING LAKE") && /\b2839[0]\b/.test(addr)) ||
+      /\b2750[1]\b/.test(addr) ||
+      /\b2752[16]\b/.test(addr) ||
+      /\b2833[49]\b/.test(addr) ||
+      /\b2839[0]\b/.test(addr) ||
+      (input.lng >= -79.15 &&
+        input.lng <= -78.55 &&
+        input.lat >= 35.15 &&
+        input.lat <= 35.55 &&
+        !county.includes("WAKE") &&
+        !county.includes("CUMBERLAND") &&
+        !addr.includes("FAYETTEVILLE") &&
+        !addr.includes("RALEIGH")));
+  if (harnettNcHint) {
+    return lookupHarnettNc(input.lat, input.lng, input.address);
   }
 
   // Rowan (Salisbury / Spencer / China Grove) — before Mecklenburg catch-all.
