@@ -3951,3 +3951,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Bear Lake before Ada ID fallback.
+
+## 2026-12-12 — Plains/metro deepen XVIII: Madison/Glacier/Hill/Deer Lodge MT + Lincoln ID
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMadisonMt` (25), `lookupGlacierMt` (38), `lookupHillMt` (12), `lookupDeerLodgeMt` (30); `lookupLincolnId` via Idaho Public; MT + ID routing |
+
+### Data-sourcing methods
+- Madison (Ennis), Glacier (Cut Bank), Hill (Havre), Deer Lodge (Anaconda) — DNRC DNRALL/Cadastral COUNTYCD filters + AddressLine1/envelope; TotalValue + OwnerName.
+- Lincoln County ID (Shoshone / Dietrich / Richfield) — Idaho Public_Idaho_Parcels_ County='Lincoln' VAL_TOTAL.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- County-filtered DNRC/Idaho Public before statewide fallbacks.

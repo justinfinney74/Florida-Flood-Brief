@@ -25638,6 +25638,58 @@ async function lookupLakeMt(
   });
 }
 
+async function lookupMadisonMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMontanaDnrcCounty(lat, lng, address, {
+    countyCd: 25,
+    countyName: "Madison",
+    source: "Madison County MT DNRC cadastral (TotalValue)",
+    imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+  });
+}
+
+async function lookupGlacierMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMontanaDnrcCounty(lat, lng, address, {
+    countyCd: 38,
+    countyName: "Glacier",
+    source: "Glacier County MT DNRC cadastral (TotalValue)",
+    imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+  });
+}
+
+async function lookupHillMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMontanaDnrcCounty(lat, lng, address, {
+    countyCd: 12,
+    countyName: "Hill",
+    source: "Hill County MT DNRC cadastral (TotalValue)",
+    imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+  });
+}
+
+async function lookupDeerLodgeMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMontanaDnrcCounty(lat, lng, address, {
+    countyCd: 30,
+    countyName: "Deer Lodge",
+    source: "Deer Lodge County MT DNRC cadastral (TotalValue)",
+    imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+  });
+}
+
 /** Shared Idaho Public Parcels county filter (VAL_TOTAL). */
 async function queryIdahoPublicCountyByAddress(
   countyName: string,
@@ -25870,6 +25922,18 @@ async function lookupBearLakeId(
     countyName: "Bear Lake",
     source: "Bear Lake County ID Public Parcels (VAL_TOTAL)",
     imapUrl: "https://www.bearlakecounty.info/assessor",
+  });
+}
+
+async function lookupLincolnId(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIdahoPublicCounty(lat, lng, address, {
+    countyName: "Lincoln",
+    source: "Lincoln County ID Public Parcels (VAL_TOTAL)",
+    imapUrl: "https://www.lincolncountyid.us/assessor",
   });
 }
 
@@ -47629,6 +47693,21 @@ async function lookupParcelTaxAdapters(input: {
     if (bearLakeIdHint) {
       return lookupBearLakeId(input.lat, input.lng, input.address);
     }
+    const lincolnIdHint =
+      county.includes("LINCOLN") ||
+      addr.includes("SHOSHONE") ||
+      addr.includes("DIETRICH") ||
+      addr.includes("RICHFIELD") ||
+      /\b8335[2]\b/.test(addr) ||
+      /\b8332[4]\b/.test(addr) ||
+      /\b8334[9]\b/.test(addr) ||
+      (input.lng >= -114.55 &&
+        input.lng <= -114.2 &&
+        input.lat >= 42.85 &&
+        input.lat <= 43.1);
+    if (lincolnIdHint) {
+      return lookupLincolnId(input.lat, input.lng, input.address);
+    }
     return lookupAdaId(input.lat, input.lng, input.address);
   }
 
@@ -48045,6 +48124,64 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 47.75);
     if (lakeMtHint) {
       return lookupLakeMt(input.lat, input.lng, input.address);
+    }
+    const madisonMtHint =
+      county.includes("MADISON") ||
+      addr.includes("ENNIS") ||
+      addr.includes("VIRGINIA CITY") ||
+      addr.includes("SHERIDAN") ||
+      addr.includes("TWIN BRIDGES") ||
+      /\b5972[9]\b/.test(addr) ||
+      /\b5975[5]\b/.test(addr) ||
+      /\b5974[9]\b/.test(addr) ||
+      /\b5975[4]\b/.test(addr) ||
+      (input.lng >= -111.8 &&
+        input.lng <= -111.6 &&
+        input.lat >= 45.3 &&
+        input.lat <= 45.4);
+    if (madisonMtHint) {
+      return lookupMadisonMt(input.lat, input.lng, input.address);
+    }
+    const glacierMtHint =
+      county.includes("GLACIER") ||
+      addr.includes("CUT BANK") ||
+      addr.includes("BROWNING") ||
+      addr.includes("EAST GLACIER") ||
+      /\b5942[7]\b/.test(addr) ||
+      /\b5941[7]\b/.test(addr) ||
+      /\b5943[4]\b/.test(addr) ||
+      (input.lng >= -112.4 &&
+        input.lng <= -112.2 &&
+        input.lat >= 48.6 &&
+        input.lat <= 48.7);
+    if (glacierMtHint) {
+      return lookupGlacierMt(input.lat, input.lng, input.address);
+    }
+    const hillMtHint =
+      county.includes("HILL") ||
+      addr.includes("HAVRE") ||
+      addr.includes("HINGHAM") ||
+      addr.includes("RUDYARD") ||
+      /\b5950[1]\b/.test(addr) ||
+      (input.lng >= -109.75 &&
+        input.lng <= -109.6 &&
+        input.lat >= 48.5 &&
+        input.lat <= 48.6);
+    if (hillMtHint) {
+      return lookupHillMt(input.lat, input.lng, input.address);
+    }
+    const deerLodgeMtHint =
+      county.includes("DEER LODGE") ||
+      county.includes("DEERLODGE") ||
+      addr.includes("ANACONDA") ||
+      addr.includes("OPPORTUNITY") ||
+      /\b5971[1]\b/.test(addr) ||
+      (input.lng >= -113.0 &&
+        input.lng <= -112.85 &&
+        input.lat >= 46.1 &&
+        input.lat <= 46.2);
+    if (deerLodgeMtHint) {
+      return lookupDeerLodgeMt(input.lat, input.lng, input.address);
     }
     const missoulaMtHint =
       county.includes("MISSOULA") ||
