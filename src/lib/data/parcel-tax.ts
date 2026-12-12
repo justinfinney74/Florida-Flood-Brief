@@ -21860,6 +21860,57 @@ async function lookupJohnsonNe(
   );
 }
 
+async function lookupPolkNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Polk",
+      countyId: "143",
+      imapUrl: "https://www.polkcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupNanceNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Nance",
+      countyId: "125",
+      imapUrl: "https://www.nancecounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupHowardNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Howard",
+      countyId: "093",
+      imapUrl: "https://www.howardcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -54457,6 +54508,52 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.39);
     if (johnsonNeHint) {
       return lookupJohnsonNe(input.lat, input.lng, input.address);
+    }
+    const polkNeHint =
+      county.includes("POLK") ||
+      addr.includes("OSCEOLA") ||
+      addr.includes("STROMBURG") ||
+      addr.includes("SHELBY") ||
+      /\b6865[1]\b/.test(addr) ||
+      /\b6866[6]\b/.test(addr) ||
+      /\b6866[2]\b/.test(addr) ||
+      (input.lng >= -97.55 &&
+        input.lng <= -97.54 &&
+        input.lat >= 41.17 &&
+        input.lat <= 41.19);
+    if (polkNeHint) {
+      return lookupPolkNe(input.lat, input.lng, input.address);
+    }
+    const nanceNeHint =
+      county.includes("NANCE") ||
+      addr.includes("FULLERTON") ||
+      addr.includes("GENOA") ||
+      addr.includes("BELGRADE") ||
+      /\b6863[8]\b/.test(addr) ||
+      /\b6864[0]\b/.test(addr) ||
+      /\b6862[3]\b/.test(addr) ||
+      (input.lng >= -97.99 &&
+        input.lng <= -97.97 &&
+        input.lat >= 41.45 &&
+        input.lat <= 41.47);
+    if (nanceNeHint) {
+      return lookupNanceNe(input.lat, input.lng, input.address);
+    }
+    const howardNeHint =
+      county.includes("HOWARD") ||
+      addr.includes("ST PAUL") ||
+      addr.includes("ST. PAUL") ||
+      addr.includes("ELBA") ||
+      addr.includes("DANNEBROG") ||
+      /\b6887[3]\b/.test(addr) ||
+      /\b6883[5]\b/.test(addr) ||
+      /\b6883[1]\b/.test(addr) ||
+      (input.lng >= -98.46 &&
+        input.lng <= -98.45 &&
+        input.lat >= 41.21 &&
+        input.lat <= 41.22);
+    if (howardNeHint) {
+      return lookupHowardNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }

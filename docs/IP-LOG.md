@@ -4436,3 +4436,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLIV: Polk / Nance / Howard NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPolkNe` 143; `lookupNanceNe` 125; `lookupHowardNe` 093 via shared statewide helper |
+
+### Data-sourcing methods
+- Polk County NE (Osceola) — StatewideParcelsExternal County_ID=143.
+- Nance County NE (Fullerton) — StatewideParcelsExternal County_ID=125.
+- Howard County NE (St Paul) — StatewideParcelsExternal County_ID=093.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
