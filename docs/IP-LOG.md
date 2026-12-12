@@ -3880,3 +3880,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer envelope + attribute; Jackson before Josephine; Gallatin/Flathead before Missoula statewide fallback.
+
+## 2026-12-12 — Plains/metro deepen XIV: Cascade MT + Gooding ID
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCascadeMt` DNRC COUNTYCD=2; `lookupGoodingId` Idaho Public VAL_TOTAL; MT Cascade + ID Gooding routing |
+
+### Data-sourcing methods
+- Cascade County MT (Great Falls) — DNRC DNRALL/Cadastral COUNTYCD=2 AddressLine1 then envelope; TotalValue + OwnerName (reuses shared Montana DNRC helper).
+- Gooding County ID (Wendell / Hagerman / Bliss) — Idaho Public_Idaho_Parcels_ County='Gooding' VAL_TOTAL; Twin Falls dedicated FS unavailable so Magic Valley coverage via Gooding.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Cascade before Missoula/statewide MT; Gooding before Ada ID fallback.

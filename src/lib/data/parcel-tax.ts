@@ -25560,6 +25560,199 @@ async function lookupFlatheadMt(
   });
 }
 
+async function lookupCascadeMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMontanaDnrcCounty(lat, lng, address, {
+    countyCd: 2,
+    countyName: "Cascade",
+    source: "Cascade County MT DNRC cadastral (TotalValue)",
+    imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+  });
+}
+
+/** Gooding County ID via State of Idaho Public Parcels (VAL_TOTAL). */
+async function queryGoodingIdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(IDAHO_PUBLIC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `County='Gooding' AND UPPER(SITE_ADD) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", IDAHO_PUBLIC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "VAL_TOTAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "VAL_TOTAL"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupGoodingId(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Gooding County ID Public Parcels (VAL_TOTAL)";
+  try {
+    const attrs =
+      (await queryGoodingIdByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        IDAHO_PUBLIC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: IDAHO_PUBLIC_OUT_FIELDS,
+          where: "County='Gooding' AND VAL_TOTAL>0",
+          resultRecordCount: 5,
+          orderByFields: "VAL_TOTAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        IDAHO_PUBLIC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Gooding County ID parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCEL_ID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITE_ADD");
+    const city = readAttr(attrs, "SITE_CITY");
+    const zip = readAttr(attrs, "SITE_ZIP");
+    const situs = [site, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const total = num(readAttr(attrs, "VAL_TOTAL"));
+    const land = num(readAttr(attrs, "VAL_LAND"));
+    const bldg = num(readAttr(attrs, "VAL_IMPVTS"));
+    const marketUsd = total != null && total > 0 ? Math.round(total) : null;
+    const acres = num(readAttr(attrs, "ASR_ACRES"));
+    const legalRaw = readAttr(attrs, "LGL_DESCR");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const ownerRaw =
+      readAttr(attrs, "OWNER1") ?? readAttr(attrs, "OWNER2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const website = readAttr(attrs, "WEBSITE");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "gooding-id-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Idaho Public Parcels OWNER1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Gooding",
+        regionCode: "ID",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} (Idaho Public VAL_*). Sale $ not on extract.`
+                : "Gooding VAL_TOTAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          website != null && String(website).startsWith("http")
+            ? String(website)
+            : "https://www.goodingcounty.org/assessor",
+        imapLabel: idStr
+          ? `Gooding parcel ${idStr}`
+          : "Gooding County Assessor",
+        method:
+          "SITE_ADD then envelope on State of Idaho Public_Idaho_Parcels_ (County='Gooding', VAL_TOTAL). Sale $ not on extract.",
+        disclaimer:
+          "Gooding / Idaho Public Parcel values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Gooding County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Gooding County ID parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -47053,6 +47246,22 @@ async function lookupParcelTaxAdapters(input: {
     if (nezPerceIdHint) {
       return lookupNezPerceId(input.lat, input.lng, input.address);
     }
+    const goodingIdHint =
+      county.includes("GOODING") ||
+      addr.includes("GOODING") ||
+      addr.includes("WENDELL") ||
+      addr.includes("HAGERMAN") ||
+      addr.includes("BLISS") ||
+      /\b8333[02]\b/.test(addr) ||
+      /\b8333[2]\b/.test(addr) ||
+      /\b8331[4]\b/.test(addr) ||
+      (input.lng >= -115.1 &&
+        input.lng <= -114.55 &&
+        input.lat >= 42.7 &&
+        input.lat <= 43.1);
+    if (goodingIdHint) {
+      return lookupGoodingId(input.lat, input.lng, input.address);
+    }
     return lookupAdaId(input.lat, input.lng, input.address);
   }
 
@@ -47370,6 +47579,23 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 48.55);
     if (flatheadMtHint) {
       return lookupFlatheadMt(input.lat, input.lng, input.address);
+    }
+    const cascadeMtHint =
+      county.includes("CASCADE") ||
+      addr.includes("GREAT FALLS") ||
+      addr.includes("CASCADE") ||
+      addr.includes("BELT") ||
+      addr.includes("VAUGHN") ||
+      addr.includes("BLACK EAGLE") ||
+      /\b5940[1-5]\b/.test(addr) ||
+      /\b5941[2]\b/.test(addr) ||
+      /\b5942[1]\b/.test(addr) ||
+      (input.lng >= -111.55 &&
+        input.lng <= -111.05 &&
+        input.lat >= 47.4 &&
+        input.lat <= 47.6);
+    if (cascadeMtHint) {
+      return lookupCascadeMt(input.lat, input.lng, input.address);
     }
     const missoulaMtHint =
       county.includes("MISSOULA") ||
