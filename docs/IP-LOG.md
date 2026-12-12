@@ -4218,3 +4218,24 @@ Camden/Alleghany NC; Knox TN; Sacramento city/county assessed REST; Anderson SC 
 
 ### Still blocked
 Camden/Alleghany NC; Knox TN; Sacramento assessed REST; Anderson SC 500.
+
+## 2026-12-11 — Placer + Calaveras CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPlacerCa` AGOL Placer_County_Parcels LandValue+Structure |
+| `src/lib/data/parcel-tax.ts` | `lookupCalaverasCa` AGOL Calaveras_County_Parcels NETVALUE |
+| `src/lib/data/parcel-tax.ts` | Routing: Placer after El Dorado; Calaveras before Tuolumne (Arnold) |
+
+### Data-sourcing methods
+- **Placer:** StreetNum+StreetName then point; ~178k LandValue>0; Structure + StructureSF + EffectiveYr; owner/sale absent.
+- **Calaveras:** STRNUM+STREET then point; ~39k NETVALUE; LANDVALUE/STRCTVALUE; SITUS1/2; TAXYEAR on extract may lag; owner/sale absent.
+- Gap hunt: Butte public parcels situs-only; Shasta AGOL token/ASMT-only; Lassen/Glenn/Inyo/Mono LAND_VAL null; Amador no assessed; Camden/Alleghany/Knox/Sac unchanged.
+
+### Samples
+- Placer `3101 LAKE FOREST RD` → Land 81001 + Structure 166640.
+- Calaveras `1030 POKER FLAT RD` → NETVALUE 681000.
+
+### Still blocked
+Camden/Alleghany NC; Knox TN; Sacramento assessed REST; Anderson SC 500.

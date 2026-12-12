@@ -42748,6 +42748,351 @@ async function lookupTuolumneCa(
   }
 }
 
+/** Placer County CA — AGOL Placer_County_Parcels (LandValue + Structure). Owner not on extract. */
+const PLACER_CA_PARCELS_URL =
+  "https://services9.arcgis.com/ETP7IuCigkUz7iI9/arcgis/rest/services/Placer_County_Parcels/FeatureServer/0/query";
+const PLACER_CA_OUT_FIELDS =
+  "APN,StreetNum,StreetName,StreetDir,StreetType,FormattedSitus1,FormattedSitus2,SitusAddressFull,SitusZip,LandValue,Structure,StructureSF,EffectiveYr,Use_Cd_N,GIS_Acres,Acres,Asmt_Desc";
+
+async function queryPlacerCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `StreetNum LIKE '${numStr}%' AND UPPER(StreetName) LIKE '%${stem}%'`;
+  const url = new URL(PLACER_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", PLACER_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "LandValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (!feats.length) return null;
+    let best = feats[0]?.attributes ?? null;
+    let bestVal =
+      (num(readAttr(best ?? {}, "LandValue")) ?? 0) +
+      (num(readAttr(best ?? {}, "Structure")) ?? 0);
+    for (const f of feats.slice(1)) {
+      const attrs = f.attributes;
+      if (!attrs) continue;
+      const v =
+        (num(readAttr(attrs, "LandValue")) ?? 0) +
+        (num(readAttr(attrs, "Structure")) ?? 0);
+      if (v > bestVal) {
+        best = attrs;
+        bestVal = v;
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPlacerCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Placer County CA Parcels (AGOL Placer_County_Parcels LandValue+Structure)";
+  try {
+    const attrs =
+      (await queryPlacerCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PLACER_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Placer County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LandValue"));
+    const impr = num(readAttr(attrs, "Structure"));
+    const market =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const assessedUsd = market != null && market > 0 ? market : null;
+    const full = readAttr(attrs, "SitusAddressFull");
+    const situs =
+      full != null && String(full).trim()
+        ? String(full).replace(/\s+/g, " ").trim()
+        : [
+            readAttr(attrs, "FormattedSitus1"),
+            readAttr(attrs, "FormattedSitus2"),
+          ]
+            .map((x) => (x != null ? String(x).trim() : ""))
+            .filter(Boolean)
+            .join(", ")
+            .replace(/\s+/g, " ")
+            .trim() || null;
+    const acres =
+      num(readAttr(attrs, "GIS_Acres")) ?? num(readAttr(attrs, "Acres"));
+    const yearBuilt = num(readAttr(attrs, "EffectiveYr"));
+    const sqft = num(readAttr(attrs, "StructureSF"));
+    const landUseRaw = readAttr(attrs, "Use_Cd_N");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    const legalRaw = readAttr(attrs, "Asmt_Desc");
+    const legal =
+      pickLegalDescription(attrs) ||
+      (legalRaw != null && String(legalRaw).trim()
+        ? String(legalRaw).trim()
+        : null);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Placer",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Placer assessed / Prop 13).`
+                : "Placer LandValue+Structure — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.placer.ca.gov/1404/Assessor",
+        imapLabel: parcelId
+          ? `Placer APN ${parcelId}`
+          : "Placer County Assessor",
+        method:
+          "StreetNum+StreetName then point on Placer_County_Parcels — LandValue+Structure. Owner/sale $ not on extract.",
+        disclaimer:
+          "Placer LandValue/Structure are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: null,
+        legalDescription: legal,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Placer County CA parcel request failed",
+    };
+  }
+}
+
+/** Calaveras County CA — AGOL Calaveras_County_Parcels (NETVALUE). Owner not on extract. */
+const CALAVERAS_CA_PARCELS_URL =
+  "https://services.arcgis.com/mXosPCpkF9n8TYTE/arcgis/rest/services/Calaveras_County_Parcels/FeatureServer/0/query";
+const CALAVERAS_CA_OUT_FIELDS =
+  "APN,STRNUM,STREET,STRDIRECT,SITUS1,SITUS2,LANDVALUE,STRCTVALUE,NETVALUE,TAXYEAR,ASMTDESC,LANDUSE1,APPR_ACRES,ACREAGE";
+
+async function queryCalaverasCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `STRNUM LIKE '${numStr}%' AND UPPER(STREET) LIKE '%${stem}%'`;
+  const url = new URL(CALAVERAS_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CALAVERAS_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "NETVALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCalaverasCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Calaveras County CA Parcels (AGOL Calaveras_County_Parcels NETVALUE)";
+  try {
+    const attrs =
+      (await queryCalaverasCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CALAVERAS_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Calaveras County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LANDVALUE"));
+    const impr = num(readAttr(attrs, "STRCTVALUE"));
+    const net = num(readAttr(attrs, "NETVALUE"));
+    const assessed =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const assessedUsd = assessed != null && assessed > 0 ? assessed : null;
+    const situs =
+      [
+        readAttr(attrs, "SITUS1"),
+        readAttr(attrs, "SITUS2"),
+      ]
+        .map((x) => (x != null ? String(x).trim() : ""))
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const acres =
+      num(readAttr(attrs, "APPR_ACRES")) ?? num(readAttr(attrs, "ACREAGE"));
+    const taxYear = num(readAttr(attrs, "TAXYEAR"));
+    const landUseRaw = readAttr(attrs, "LANDUSE1");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    const legalRaw = readAttr(attrs, "ASMTDESC");
+    const legal =
+      pickLegalDescription(attrs) ||
+      (legalRaw != null && String(legalRaw).trim()
+        ? String(legalRaw).trim()
+        : null);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Calaveras",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1900
+                ? Math.round(taxYear)
+                : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (Calaveras NETVALUE / Prop 13 assessed).`
+                : "Calaveras NETVALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://assessor.calaverasgov.us/",
+        imapLabel: parcelId
+          ? `Calaveras APN ${parcelId}`
+          : "Calaveras County Assessor",
+        method:
+          "STRNUM+STREET then point on Calaveras_County_Parcels — NETVALUE/LANDVALUE/STRCTVALUE. Owner/sale $ not on extract.",
+        disclaimer:
+          "Calaveras NETVALUE is a Prop 13 assessed amount for tax education — not a listing price or insurance quote. Roll year on this extract may lag the current tax year.",
+        ownerName: null,
+        legalDescription: legal,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Calaveras County CA parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -52314,6 +52659,60 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 39.1));
   if (elDoradoCaHint) {
     return lookupElDoradoCa(input.lat, input.lng, input.address);
+  }
+
+  // Placer after El Dorado: Roseville/Auburn/Tahoe City — not El Dorado Hills 95762.
+  const placerCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("PLACER") ||
+      addr.includes("ROSEVILLE") ||
+      addr.includes("ROCKLIN") ||
+      addr.includes("AUBURN") ||
+      addr.includes("LINCOLN") ||
+      addr.includes("LOOMIS") ||
+      addr.includes("GRANITE BAY") ||
+      addr.includes("COLFAX") ||
+      addr.includes("TAHOE CITY") ||
+      addr.includes("KINGS BEACH") ||
+      addr.includes("OLYMPIC VALLEY") ||
+      addr.includes("SQUAW VALLEY") ||
+      /\b9560[23]\b/.test(addr) ||
+      /\b9564[8]\b/.test(addr) ||
+      /\b9565[0]\b/.test(addr) ||
+      /\b9566[13]\b/.test(addr) ||
+      /\b9567[78]\b/.test(addr) ||
+      /\b9571[3]\b/.test(addr) ||
+      /\b9574[67]\b/.test(addr) ||
+      /\b9614[0-6]\b/.test(addr) ||
+      /\b9614[8]\b/.test(addr) ||
+      (input.lng >= -121.55 &&
+        input.lng <= -120.0 &&
+        input.lat >= 38.7 &&
+        input.lat <= 39.35));
+  if (placerCaHint) {
+    return lookupPlacerCa(input.lat, input.lng, input.address);
+  }
+
+  // Calaveras before Tuolumne: Arnold/Copperopolis must not hit Tuolumne commercial cross-lists.
+  const calaverasCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("CALAVERAS") ||
+      addr.includes("ANGELS CAMP") ||
+      addr.includes("SAN ANDREAS") ||
+      addr.includes("COPPEROPOLIS") ||
+      addr.includes("ARNOLD") ||
+      addr.includes("MURPHYS") ||
+      addr.includes("VALLEY SPRINGS") ||
+      /\b9522[128]\b/.test(addr) ||
+      /\b9524[5-9]\b/.test(addr) ||
+      /\b9525[12]\b/.test(addr) ||
+      /\b9523[0]\b/.test(addr) ||
+      (input.lng >= -120.9 &&
+        input.lng <= -120.0 &&
+        input.lat >= 37.85 &&
+        input.lat <= 38.55));
+  if (calaverasCaHint) {
+    return lookupCalaverasCa(input.lat, input.lng, input.address);
   }
 
   const tuolumneCaHint =
