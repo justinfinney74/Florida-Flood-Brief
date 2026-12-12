@@ -4308,3 +4308,21 @@ Camden/Alleghany NC assessed; Knox TN; Sacramento assessed REST; Anderson SC 500
 
 ### Still blocked
 Camden/Alleghany NC assessed; Knox TN; Sacramento assessed REST; Anderson SC 500.
+
+## 2026-12-11 — Pickens SC ACTUALVAL unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPickensSc` Energov_AGOL/7 ACTUALVAL + LOCADD + NAME1 |
+| `src/lib/data/parcel-tax.ts` | Routing: Pickens before Greenville (Clemson/Easley zips) |
+
+### Data-sourcing methods
+- **Pickens:** LOCADD then valued-point guard; ~67k parcels / ~12k ACTUALVAL>0; NAME1 owner; SALEP usually 0; ACTUALVAL stored as string.
+- Gap hunt: Merced Assessment_Parcels APN-only (Assessor folder token); Rutherford TN already live; Dorchester already live (sale/owner); Elizabeth NJ misindexed as Elizabeth City; Camden/Alleghany/Knox/Sac unchanged.
+
+### Samples
+- Pickens `202 ADDIS ST` Easley → ACTUALVAL 99800.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN; Sacramento assessed REST; Anderson SC 500; Merced assessed $.
