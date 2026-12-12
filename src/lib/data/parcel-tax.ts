@@ -48907,6 +48907,234 @@ async function lookupSumterSc(
   }
 }
 
+/**
+ * Pickens County SC (Easley / Pickens / Six Mile / Liberty / Clemson area) —
+ * Energov_AGOL Parcels (ACTUALVAL + SALEP).
+ */
+const PICKENS_SC_PARCELS_URL =
+  "https://services1.arcgis.com/59960rq18IxUcAVI/arcgis/rest/services/Energov_AGOL/FeatureServer/7/query";
+const PICKENS_SC_OUT_FIELDS =
+  "PIN,PINEXT,NAME1,NAME2,LOCADD,LOCCITY,LOCZIP,ADD1,CITY,STATE,ZIP,ACTUALVAL,SALEP,SALEDT,ACRES,ACCTNO,IMPVAC";
+
+async function queryPickensScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(PICKENS_SC_PARCELS_URL);
+  // ACTUALVAL is a string field — filter non-empty rather than numeric compare.
+  url.searchParams.set(
+    "where",
+    `UPPER(LOCADD) LIKE '${parts.num} %${stem}%' AND ACTUALVAL IS NOT NULL AND ACTUALVAL<>'' AND ACTUALVAL<>'0'`,
+  );
+  url.searchParams.set("outFields", PICKENS_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.LOCADD ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        if (dir) {
+          if (
+            site.startsWith(`${parts.num} ${dir} `) ||
+            site.includes(` ${dir} `)
+          ) {
+            score += 5;
+          }
+        }
+        const tot = num(f.attributes.ACTUALVAL) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPickensSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Pickens County SC Parcels (ACTUALVAL + SALEP)";
+  try {
+    const attrs =
+      (await queryPickensScByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        PICKENS_SC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: PICKENS_SC_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PICKENS_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const market = num(readAttr(attrs ?? {}, "ACTUALVAL"));
+    if (!attrs || market == null || market <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Pickens County SC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "LOCADD");
+    const city = readAttr(attrs, "LOCCITY");
+    const zip = readAttr(attrs, "LOCZIP");
+    const siteStr =
+      site != null
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const cityStr =
+      city != null
+        ? String(city).replace(/\s+/g, " ").trim()
+        : null;
+    const zipRaw = zip != null ? String(zip).replace(/\.0$/, "") : null;
+    const zipStr =
+      zipRaw != null
+        ? zipRaw.length > 5
+          ? zipRaw.slice(0, 5)
+          : zipRaw
+        : null;
+    const situs = [siteStr, cityStr, "SC", zipStr]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const marketUsd = Math.round(market);
+    // ACTUALVAL is market/appraisal-style; no separate fractional assessed on extract.
+    const assessedUsd = marketUsd;
+    const sale = num(readAttr(attrs, "SALEP"));
+    const lastSale =
+      sale != null &&
+      sale > 100 &&
+      sale < 50_000_000 &&
+      sale < marketUsd * 40
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SALEDT"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const n1 = readAttr(attrs, "NAME1");
+    const n2 = readAttr(attrs, "NAME2");
+    const ownerFromParts = [n1, n2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "pickens-sc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Pickens SALEP / NAME1",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Pickens",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress: situs || siteStr,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: `Pickens ACTUALVAL $${marketUsd.toLocaleString()}${lastSale != null ? ` · SALEP $${lastSale.toLocaleString()}` : ""} — educational, not a listing price. Fractional assessed not published on this extract.`,
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.pickens.sc.us/departments/assessor/index.php",
+        imapLabel: idStr
+          ? `Pickens County parcel ${idStr}`
+          : "Pickens County Assessor",
+        method:
+          "LOCADD then envelope/point on Pickens Energov_AGOL FeatureServer/7; ACTUALVAL (string) + SALEP/SALEDT. CITY/ZIP fields may be mailing.",
+        disclaimer:
+          "Pickens County ACTUALVAL and sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Pickens County Assessor / ROD.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Pickens County SC parcel request failed",
+    };
+  }
+}
+
 const EBR_TAX_PARCELS_URL =
   "https://services.arcgis.com/KYvXadMcgf0K1EzK/arcgis/rest/services/Tax_Parcels_2026/FeatureServer/0/query";
 const EBR_OUT_FIELDS =
@@ -51275,6 +51503,42 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("CHARLESTON"));
     if (horryScHint) {
       return lookupHorrySc(input.lat, input.lng, input.address);
+    }
+
+    // Pickens (Easley / Pickens / Six Mile / Liberty) before Sumter/Berkeley/Charleston.
+    const pickensScHint =
+      county.includes("PICKENS") ||
+      addr.includes("EASLEY") ||
+      addr.includes("SIX MILE") ||
+      addr.includes("LIBERTY, SC") ||
+      addr.includes("LIBERTY SC") ||
+      (addr.includes("LIBERTY") && /\b29657\b/.test(addr)) ||
+      addr.includes("PICKENS, SC") ||
+      addr.includes("PICKENS SC") ||
+      (addr.includes("PICKENS") &&
+        (/\b29671\b/.test(addr) || county.includes("PICKENS"))) ||
+      addr.includes("CENTRAL, SC") ||
+      (addr.includes("CENTRAL") && /\b29630\b/.test(addr)) ||
+      addr.includes("NORRIS, SC") ||
+      /\b2964[02]\b/.test(addr) ||
+      /\b29671\b/.test(addr) ||
+      /\b29657\b/.test(addr) ||
+      /\b29682\b/.test(addr) ||
+      /\b29630\b/.test(addr) ||
+      /\b29667\b/.test(addr) ||
+      /\b29611\b/.test(addr) ||
+      (input.lng >= -82.95 &&
+        input.lng <= -82.45 &&
+        input.lat >= 34.7 &&
+        input.lat <= 35.05 &&
+        !county.includes("GREENVILLE") &&
+        !county.includes("OCONEE") &&
+        !county.includes("ANDERSON") &&
+        !addr.includes("GREENVILLE") &&
+        !addr.includes("ANDERSON") &&
+        !addr.includes("SENECA"));
+    if (pickensScHint) {
+      return lookupPickensSc(input.lat, input.lng, input.address);
     }
 
     // Sumter (Sumter / Rembert / Pinewood / Dalzell) before Berkeley/Charleston.

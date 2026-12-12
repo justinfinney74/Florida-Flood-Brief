@@ -4538,3 +4538,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline market_value_total; disclose fractional assessed + sale $ N/A.
+
+## 2026-12-11 — Pickens County SC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPickensSc` ACTUALVAL + SALEP; Easley/Pickens/Six Mile routing before Sumter/Berkeley/Charleston |
+
+### Data-sourcing methods
+- Pickens Energov_AGOL FeatureServer/7 — LOCADD then envelope/point; ACTUALVAL (string market) + SALEP/SALEDT. CITY/ZIP may be mailing. Spartanburg AGOL layer only 1 feature — skipped. SCDOT SC_Parcels token-gated — skipped.
+- Smoke: 537 N Main St, Six Mile SC → PIN 4058-07-58-2899, ACTUALVAL $220,700, owner BANKS SHEILA A. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ACTUALVAL; fractional assessed N/A on extract.
