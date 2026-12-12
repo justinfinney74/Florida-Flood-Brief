@@ -12711,9 +12711,10 @@ async function deepenSalesFromFlHealth(
 }
 
 function fdorOutFieldsForUrl(queryUrl: string): string {
-  return queryUrl.includes("/FL_Parcels/")
-    ? FL_PARCELS_OUT_FIELDS
-    : FDOR_CADASTRAL_OUT_FIELDS;
+  // FL_Parcels: PARCEL_ID only (PARCELNO 400s) + CountyName.
+  // Florida_Statewide_Cadastral: has PARCELNO, no CountyName (CountyName 400s).
+  if (queryUrl.includes("/FL_Parcels/")) return FL_PARCELS_OUT_FIELDS;
+  return FDOR_CADASTRAL_OUT_FIELDS;
 }
 
 function fdorSaleDate(year: unknown, month: unknown): string | null {
@@ -12911,6 +12912,8 @@ async function lookupFdorCadastralCounty(input: {
   countyName?: string | null;
   preferPoint?: boolean;
   preferEnvelope?: boolean;
+  /** Skip envelope/point — statewide FDOR spatial often times out; use CO_NO+PHY_ADDR1 only. */
+  addressOnly?: boolean;
   addressTimeoutMs?: number;
 }): Promise<SourceResult<ParcelTaxRecord>> {
   try {
@@ -12937,8 +12940,13 @@ async function lookupFdorCadastralCounty(input: {
         input.lng,
       ).catch(() => null);
     const usesFlParcels = input.queryUrl.includes("/FL_Parcels/");
+    const usesStatewide =
+      input.queryUrl.includes("/Florida_Statewide_Cadastral/") ||
+      input.addressOnly === true;
     let attrs: Record<string, unknown> | null = null;
-    if (input.preferEnvelope && !usesFlParcels) {
+    if (usesStatewide) {
+      attrs = await byAddress();
+    } else if (input.preferEnvelope && !usesFlParcels) {
       // Rural Health extracts often blank PHY_ADDR1 on sold parcels — spatial first.
       attrs = (await byEnvelope()) || (await byPoint()) || (await byAddress());
     } else if (input.preferPoint && !usesFlParcels) {
@@ -18366,6 +18374,25 @@ async function lookupSuwanneeFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
+  // Health EHWATER/60 is ~2010 with blank PHY_ADDR1 / SALE_PRC1=0 on most rows.
+  // FDOR statewide CO_NO=71 answers PHY_ADDR1 + SALE_PRC (attr query; spatial often times out).
+  const fdor = await lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Suwannee",
+    queryUrl: FDOR_STATEWIDE_CADASTRAL_URL,
+    coNo: 71,
+    countyName: null,
+    preferPoint: false,
+    preferEnvelope: false,
+    addressOnly: true,
+    addressTimeoutMs: 55_000,
+    source: "Suwannee County via FDOR Florida Statewide Cadastral (CO_NO=71)",
+    imapUrl: "https://www.suwanneepa.com/",
+    imapLabel: "Suwannee County Property Appraiser",
+  });
+  if (fdor.status === "ok") return fdor;
   return lookupFlHealthCounty({
     lat,
     lng,
@@ -18385,6 +18412,24 @@ async function lookupTaylorFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
+  // Same pattern as Suwannee — Health/61 thin; FDOR CO_NO=72 has live SALE_PRC.
+  const fdor = await lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Taylor",
+    queryUrl: FDOR_STATEWIDE_CADASTRAL_URL,
+    coNo: 72,
+    countyName: null,
+    preferPoint: false,
+    preferEnvelope: false,
+    addressOnly: true,
+    addressTimeoutMs: 55_000,
+    source: "Taylor County via FDOR Florida Statewide Cadastral (CO_NO=72)",
+    imapUrl: "https://www.taylorpa.com/",
+    imapLabel: "Taylor County Property Appraiser",
+  });
+  if (fdor.status === "ok") return fdor;
   return lookupFlHealthCounty({
     lat,
     lng,

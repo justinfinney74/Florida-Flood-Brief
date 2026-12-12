@@ -3386,3 +3386,16 @@ No formula change.
 - Lafayette/Bradford/Madison/Hamilton/Columbia/Gulf/Walton/Washington: `https://gis14.cama.io/arcgis/rest/services/{County}/{County}County_Basemap/MapServer/0` — `owner_addr`/`site_addr`/`situs_addr` LIKE (street stem strips cardinals) then 4326 envelope; `tax_val`/`tax`/`price`/`adj_price`/`dos`; Health extract fallback for legal + SALE when CAMA thin.
 - Lafayette Health EHWATER/32 is ~2011 with blank/house#-only `PHY_ADDR1` — not used as primary.
 - Suwannee/Taylor: still Health EHWATER/60–61 with `preferEnvelope` (no gis14 folder); statewide FDOR/FL_Parcels deepen often times out from this host.
+
+## 2026-12-11 — Suwannee/Taylor FDOR statewide prior-sale
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Suwannee/Taylor prefer `Florida_Statewide_Cadastral` CO_NO=71/72 address-only (skip spatial timeouts); Health envelope fallback; `addressOnly` on `lookupFdorCadastralCounty`; keep FDOR outFields without `CountyName` (400s statewide) |
+| `scripts/smoke-fl-suw-tay-fdor.mjs` | Residential sale $ smoke |
+
+### Data-sourcing methods
+- Suwannee: `services9…/Florida_Statewide_Cadastral/FeatureServer/0` `CO_NO=71 AND PHY_ADDR1 LIKE` — live SALE_PRC (e.g. 21870 71st Ln **$500,700**).
+- Taylor: same layer `CO_NO=72` (e.g. 2437 Mary Esther **$100k**, 6715 US 19 S **$260k**).
+- Health EHWATER/60–61 retained as fallback only (stale/blank situs).
