@@ -3716,3 +3716,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer envelope + attribute; Johnson before Sedgwick/Shawnee KS fallback; Lancaster before Douglas; Pennington before Minnehaha SD catch-all.
+
+## 2026-12-11 — Plains/metro deepen V: Washington OR + Weber UT
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWashingtonOr` TOTALVAL+SALEPRICE; `lookupWeberUt` TOT_MARKET; routing before Multnomah/Clackamas and Salt Lake/LIR |
+
+### Data-sourcing methods
+- Washington County OR Urban_Services_Framework Taxlots FeatureServer/151 — SITESTRNO+SITEADDR then envelope; TOTALVAL/LANDVAL/BLDGVAL + SALEPRICE/SALEDATE + OWNERNAME + LEGAL_DESCRIPTION.
+- Weber County UT Assessor Assessed_Values_Map_2026 FeatureServer — PROP_STREET then envelope; TOT_MARKET/TOT_TAXABLE + NAME_ONE (sale $ not on extract). Prefer before Utah AGRC LIR fallback.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Washington OR west-metro before Multnomah catch; Weber deepen before statewide UT LIR.

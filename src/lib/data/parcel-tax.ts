@@ -21030,6 +21030,389 @@ async function lookupPenningtonSd(
 }
 
 
+
+/** Washington County OR Urban Services Taxlots — TOTALVAL + SALEPRICE + OWNERNAME. */
+const WASHINGTON_OR_PARCELS_URL =
+  "https://gispub.co.washington.or.us/server/rest/services/Urban_Services_Plan_Framework/Urban_Services_Framework/FeatureServer/151/query";
+const WASHINGTON_OR_OUT_FIELDS =
+  "TLNO,TLID,ACCOUNT,SITESTRNO,SITEADDR,SITECITY,OWNERNAME,LANDVAL,BLDGVAL,TOTALVAL,M50ASSVAL,SALEPRICE,SALEDATE,YEARBUILT,BLDGSQFT,A_T_ACRES,LEGAL_DESCRIPTION";
+
+async function queryWashingtonOrByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WASHINGTON_OR_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `SITESTRNO=${parts.num} AND UPPER(SITEADDR) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", WASHINGTON_OR_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTALVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TOTALVAL"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWashingtonOr(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Washington County OR Taxlots (TOTALVAL + SALEPRICE)";
+  try {
+    const attrs =
+      (await queryWashingtonOrByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WASHINGTON_OR_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WASHINGTON_OR_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTALVAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WASHINGTON_OR_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Washington County OR taxlot matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "TLNO") ?? readAttr(attrs, "TLID") ?? readAttr(attrs, "ACCOUNT");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADDR");
+    const city = readAttr(attrs, "SITECITY");
+    const situs = [site, city, "OR"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TOTALVAL"));
+    const assessed = num(readAttr(attrs, "M50ASSVAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const bldg = num(readAttr(attrs, "BLDGVAL"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "SALEPRICE"));
+    const saleDateRaw = readAttr(attrs, "SALEDATE");
+    const saleDate =
+      saleDateRaw != null && String(saleDateRaw).trim()
+        ? String(saleDateRaw).trim()
+        : null;
+    const ownerRaw = readAttr(attrs, "OWNERNAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LEGAL_DESCRIPTION");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const yearBuilt = num(readAttr(attrs, "YEARBUILT"));
+    const sqft = num(readAttr(attrs, "BLDGSQFT"));
+    const acres = num(readAttr(attrs, "A_T_ACRES"));
+    const saleUsd = sale != null && sale > 100 ? Math.round(sale) : null;
+    const sales: ParcelTransferRow[] = [];
+    if (saleUsd != null || saleDate) {
+      sales.push({
+        id: "washington-or-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Washington OR SALEPRICE/SALEDATE",
+      });
+    } else if (owner != null) {
+      sales.push({
+        id: "washington-or-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Washington OR OWNERNAME",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Washington",
+        regionCode: "OR",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd:
+          assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd,
+        taxableUsd:
+          assessed != null && assessed > 0 ? Math.round(assessed) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0
+                ? Math.round(assessed)
+                : marketUsd,
+            taxableUsd:
+              assessed != null && assessed > 0 ? Math.round(assessed) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Washington OR TOTALVAL).`
+                : "Washington County OR market values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.washingtoncountyor.gov/assessment-taxation",
+        imapLabel: idStr
+          ? `Washington OR taxlot ${idStr}`
+          : "Washington County OR Assessment & Taxation",
+        method:
+          "SITESTRNO+SITEADDR then envelope/point on Urban Services Taxlots (TOTALVAL + SALEPRICE).",
+        disclaimer:
+          "Washington County OR TOTALVAL/SALEPRICE are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Washington County Assessment & Taxation.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Washington County OR parcel request failed",
+    };
+  }
+}
+
+/** Weber County UT Assessor Assessed_Values_Map_2026 — TOT_MARKET + NAME_ONE. */
+const WEBER_UT_PARCELS_URL =
+  "https://maps.webercountyutah.gov/arcgis/rest/services/assessor/Assessed_Values_Map_2026/FeatureServer/0/query";
+const WEBER_UT_OUT_FIELDS =
+  "PARCEL_ID,NAME_ONE,PROP_STREET,PROP_CITY,PROP_ZIP,TOT_MARKET,TOT_TAXABLE,ASSESSED_YR,TaxYear,PROP_TYPE,PROP_DESC";
+
+async function queryWeberUtByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 1) return null;
+  const url = new URL(WEBER_UT_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PROP_STREET) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", WEBER_UT_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOT_MARKET DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TOT_MARKET"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWeberUt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Weber County UT Assessor AssessedValues26 (TOT_MARKET)";
+  try {
+    const attrs =
+      (await queryWeberUtByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WEBER_UT_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WEBER_UT_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOT_MARKET DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WEBER_UT_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Weber County UT parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCEL_ID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PROP_STREET");
+    const city = readAttr(attrs, "PROP_CITY");
+    const zip = readAttr(attrs, "PROP_ZIP");
+    const situs = [site, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TOT_MARKET"));
+    const taxable = num(readAttr(attrs, "TOT_TAXABLE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const year =
+      num(readAttr(attrs, "ASSESSED_YR")) ?? num(readAttr(attrs, "TaxYear"));
+    const ownerRaw = readAttr(attrs, "NAME_ONE");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const use =
+      readAttr(attrs, "PROP_DESC") ?? readAttr(attrs, "PROP_TYPE");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "weber-ut-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Weber NAME_ONE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Weber",
+        regionCode: "UT",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1990 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1990 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Weber TOT_MARKET $${marketUsd.toLocaleString()} (taxable $${taxable?.toLocaleString() ?? "—"}). Sale $ not on extract.`
+                : "Weber County market values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.webercountyutah.gov/Assessor/",
+        imapLabel: idStr
+          ? `Weber parcel ${idStr}`
+          : "Weber County Assessor",
+        method:
+          "PROP_STREET then envelope/point on Weber Assessed_Values_Map_2026 (TOT_MARKET). Sale $ not on extract.",
+        disclaimer:
+          "Weber County market/taxable values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Weber County Assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Weber County UT parcel request failed",
+    };
+  }
+}
+
+
 /** Whatcom County WA Public Tax Parcels — market + appraised_val_total. */
 const WHATCOM_WA_PARCELS_URL =
   "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
@@ -42492,6 +42875,24 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "UT") {
+    const weberUtHint =
+      county.includes("WEBER") ||
+      addr.includes("OGDEN") ||
+      addr.includes("ROY") ||
+      addr.includes("SOUTH OGDEN") ||
+      addr.includes("NORTH OGDEN") ||
+      addr.includes("WASHINGTON TERRACE") ||
+      addr.includes("RIVERDALE") ||
+      addr.includes("HOOPER") ||
+      /\b8440[0-9]\b/.test(addr) ||
+      /\b8441[0-5]\b/.test(addr) ||
+      (input.lng >= -112.15 &&
+        input.lng <= -111.85 &&
+        input.lat >= 41.15 &&
+        input.lat <= 41.35);
+    if (weberUtHint) {
+      return lookupWeberUt(input.lat, input.lng, input.address);
+    }
     const saltLakeHint =
       county.includes("SALT LAKE") ||
       addr.includes("SALT LAKE") ||
@@ -46587,6 +46988,30 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   // Marion OR (Salem) — distinct from Marion IN (Indianapolis); Metro RLIS does not cover Salem
+  // Washington (Beaverton / Hillsboro / Tigard) before Multnomah/Clackamas.
+  const washingtonOrHint =
+    input.regionCode === "OR" &&
+    (county.includes("WASHINGTON") ||
+      addr.includes("BEAVERTON") ||
+      addr.includes("HILLSBORO") ||
+      addr.includes("TIGARD") ||
+      addr.includes("TUALATIN") ||
+      addr.includes("FOREST GROVE") ||
+      addr.includes("CORNELIUS") ||
+      addr.includes("SHERWOOD") ||
+      addr.includes("ALOHA") ||
+      /\b9700[5-8]\b/.test(addr) ||
+      /\b9707[58]\b/.test(addr) ||
+      /\b9712[3-4]\b/.test(addr) ||
+      /\b9722[3-4]\b/.test(addr) ||
+      (input.lng >= -123.2 &&
+        input.lng <= -122.75 &&
+        input.lat >= 45.35 &&
+        input.lat <= 45.65));
+  if (washingtonOrHint) {
+    return lookupWashingtonOr(input.lat, input.lng, input.address);
+  }
+
   const marionOrHint =
     input.regionCode === "OR" &&
     (county.includes("MARION") ||
