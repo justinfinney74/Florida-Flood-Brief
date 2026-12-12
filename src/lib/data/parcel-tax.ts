@@ -18713,6 +18713,376 @@ async function lookupWilsonNc(
   }
 }
 
+/**
+ * Cabarrus County NC (Concord / Kannapolis / Harrisburg) — OpenData Tax_Parcel
+ * (AssessedValue + SalePrice; mailing address when situs absent).
+ */
+const CABARRUS_NC_PARCELS_URL =
+  "https://location.cabarruscounty.us/arcgisservices/rest/services/OpenData/Tax_Parcel/MapServer/0/query";
+const CABARRUS_NC_ADDRESSES_URL =
+  "https://location.cabarruscounty.us/arcgisservices/rest/services/OpenData/Addresses/MapServer/0/query";
+const CABARRUS_NC_OUT_FIELDS =
+  "PIN,PIN14,ParcelNum,MarketValue,AssessedValue,LandValue,BuildingValue,SalePrice,SaleYear,SaleMonth,DeedBook,DeedPage,AcctName1,AcctName2,MailAddr1,MailCity,MailState,MailZipCode,LegalDesc,CALCULATED_ACREAGE,NBH_NAME";
+
+function parseCabarrusNcMoney(raw: unknown): number | null {
+  const n = num(raw);
+  return n != null && Number.isFinite(n) ? n : null;
+}
+
+function formatCabarrusNcPin(raw: unknown): string | null {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  // ArcGIS often returns PIN as "4579994402.00000000"
+  if (/^\d+\.0+$/.test(s)) return s.split(".")[0];
+  const asNum = Number(s);
+  if (Number.isFinite(asNum) && Number.isInteger(asNum)) return String(asNum);
+  return s.replace(/\.0+$/, "");
+}
+
+function formatCabarrusNcSaleDate(
+  year: unknown,
+  month: unknown,
+): string | null {
+  const y = num(year);
+  const m = num(month);
+  if (y == null || y < 1900 || y > 2100) return null;
+  if (m != null && m >= 1 && m <= 12) {
+    return `${Math.round(y)}-${String(Math.round(m)).padStart(2, "0")}-01`;
+  }
+  return `${Math.round(y)}-01-01`;
+}
+
+async function queryCabarrusNcByMailAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CABARRUS_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(MailAddr1) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", CABARRUS_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.MailAddr1 ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        const assessed = parseCabarrusNcMoney(f.attributes.AssessedValue) ?? 0;
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        if (assessed > 0) score += 2;
+        return { f, score: score * 1_000_000 + assessed };
+      })
+      .sort((a, b) => b.score - a.score);
+    const best = scored[0]?.f.attributes;
+    if (!best || (parseCabarrusNcMoney(best.AssessedValue) ?? 0) <= 0) {
+      return null;
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+async function queryCabarrusNcBySiteAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CABARRUS_NC_ADDRESSES_URL);
+  url.searchParams.set(
+    "where",
+    `addressnum=${parts.num} AND UPPER(road_name) LIKE '${stem}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "FullHouse,FullStreetName,addressnum,road_name,road_type,City,Zip",
+  );
+  url.searchParams.set("returnGeometry", "true");
+  url.searchParams.set("outSR", "4326");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{
+        attributes: Record<string, unknown>;
+        geometry?: { x?: number; y?: number };
+      }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feat = json.features?.[0];
+    const x = feat?.geometry?.x;
+    const y = feat?.geometry?.y;
+    if (typeof x !== "number" || typeof y !== "number") return null;
+    const parcel =
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CABARRUS_NC_PARCELS_URL,
+        y,
+        x,
+      )) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CABARRUS_NC_PARCELS_URL,
+        y,
+        x,
+        {
+          outFields: CABARRUS_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      ));
+    if (!parcel || (parseCabarrusNcMoney(parcel.AssessedValue) ?? 0) <= 0) {
+      return null;
+    }
+    // Prefer situs label from address point when mailing differs.
+    const fullHouse = feat?.attributes?.FullHouse;
+    const fullStreet = feat?.attributes?.FullStreetName;
+    const city = feat?.attributes?.City;
+    const zip = feat?.attributes?.Zip;
+    const situsParts = [
+      fullHouse != null && fullStreet != null
+        ? `${String(fullHouse).trim()} ${String(fullStreet).trim()}`
+        : null,
+      city != null ? String(city).trim() : null,
+      "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ].filter((x) => x != null && String(x).trim());
+    if (situsParts.length >= 2) {
+      return { ...parcel, __cabarrusSitus: situsParts.join(", ") };
+    }
+    return parcel;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCabarrusNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Cabarrus County NC Tax_Parcel (AssessedValue + SalePrice; mailing when needed)";
+  try {
+    const attrs =
+      (await queryCabarrusNcBySiteAddress(address)) ||
+      (await queryCabarrusNcByMailAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CABARRUS_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CABARRUS_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CABARRUS_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const assessed = attrs
+      ? parseCabarrusNcMoney(readAttr(attrs, "AssessedValue"))
+      : null;
+    if (!attrs || assessed == null || assessed <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cabarrus County NC parcel matched this address/point.",
+      };
+    }
+    const idStr =
+      formatCabarrusNcPin(readAttr(attrs, "PIN")) ||
+      formatCabarrusNcPin(readAttr(attrs, "PIN14"));
+    const situsFromPoint =
+      attrs.__cabarrusSitus != null
+        ? String(attrs.__cabarrusSitus)
+        : null;
+    const mail = readAttr(attrs, "MailAddr1");
+    const mailCity = readAttr(attrs, "MailCity");
+    const mailSt = readAttr(attrs, "MailState");
+    const mailZip = readAttr(attrs, "MailZipCode");
+    const mailing = [
+      mail != null ? String(mail).replace(/\s+/g, " ").trim() : null,
+      mailCity != null ? String(mailCity).replace(/\s+/g, " ").trim() : null,
+      mailSt != null && String(mailSt).trim() ? String(mailSt).trim() : "NC",
+      mailZip != null ? String(mailZip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const situs = situsFromPoint || mailing || null;
+    const usedMailingOnly = !situsFromPoint && Boolean(mailing);
+    const market = parseCabarrusNcMoney(readAttr(attrs, "MarketValue"));
+    const land = parseCabarrusNcMoney(readAttr(attrs, "LandValue"));
+    const bldg = parseCabarrusNcMoney(readAttr(attrs, "BuildingValue"));
+    const assessedUsd = Math.round(assessed);
+    const marketUsd =
+      market != null && market > 0 ? Math.round(market) : assessedUsd;
+    const saleRaw = parseCabarrusNcMoney(readAttr(attrs, "SalePrice"));
+    const lastSale =
+      saleRaw != null &&
+      saleRaw > 1 &&
+      saleRaw < 50_000_000 &&
+      (marketUsd == null || saleRaw < marketUsd * 40)
+        ? Math.round(saleRaw)
+        : null;
+    const saleDate = formatCabarrusNcSaleDate(
+      readAttr(attrs, "SaleYear"),
+      readAttr(attrs, "SaleMonth"),
+    );
+    const acres = num(readAttr(attrs, "CALCULATED_ACREAGE"));
+    const o1 = readAttr(attrs, "AcctName1");
+    const o2 = readAttr(attrs, "AcctName2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DeedBook");
+    const deedPageRaw = readAttr(attrs, "DeedPage");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const legalRaw = readAttr(attrs, "LegalDesc");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "cabarrus-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Cabarrus SalePrice/SaleYear / AcctName",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cabarrus",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              `Cabarrus AssessedValue${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · building $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.${usedMailingOnly ? " Address field is mailing when situs point unavailable." : ""}`,
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.cabarruscounty.us/tax",
+        imapLabel: idStr
+          ? `Cabarrus County parcel ${idStr}`
+          : "Cabarrus County Tax",
+        method:
+          "OpenData Addresses point → Tax_Parcel, else MailAddr1, else envelope/point on OpenData/Tax_Parcel MapServer/0; AssessedValue/MarketValue + SalePrice/SaleYear/Month + AcctName + DeedBook/Page.",
+        disclaimer:
+          "Cabarrus County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. When matched by mailing address only, situs may differ. Confirm with Cabarrus County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Cabarrus County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -51526,6 +51896,41 @@ async function lookupParcelTaxAdapters(input: {
     return lookupRowanNc(input.lat, input.lng, input.address);
   }
 
+  // Cabarrus (Concord / Kannapolis / Harrisburg) — before Meck Charlotte steal.
+  const cabarrusNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CABARRUS") ||
+      addr.includes("CONCORD, NC") ||
+      addr.includes("CONCORD NC") ||
+      (addr.includes("CONCORD") &&
+        (/\b2802[57]\b/.test(addr) || county.includes("CABARRUS"))) ||
+      addr.includes("KANNAPOLIS") ||
+      addr.includes("HARRISBURG, NC") ||
+      addr.includes("HARRISBURG NC") ||
+      (addr.includes("HARRISBURG") && /\b2807[5]\b/.test(addr)) ||
+      addr.includes("MIDLAND, NC") ||
+      addr.includes("MOUNT PLEASANT, NC") ||
+      addr.includes("MT PLEASANT, NC") ||
+      addr.includes("LOCUST, NC") ||
+      /\b2802[57]\b/.test(addr) ||
+      /\b2808[13]\b/.test(addr) ||
+      /\b2807[5]\b/.test(addr) ||
+      /\b2812[4]\b/.test(addr) ||
+      /\b2807[9]\b/.test(addr) ||
+      (input.lng >= -80.85 &&
+        input.lng <= -80.45 &&
+        input.lat >= 35.2 &&
+        input.lat <= 35.55 &&
+        !county.includes("MECKLENBURG") &&
+        !county.includes("ROWAN") &&
+        !county.includes("STANLY") &&
+        !addr.includes("CHARLOTTE") &&
+        !addr.includes("SALISBURY") &&
+        !addr.includes("ALBEMARLE")));
+  if (cabarrusNcHint) {
+    return lookupCabarrusNc(input.lat, input.lng, input.address);
+  }
+
   // Charlotte / Mecklenburg before Wake — both NC
   const meckHint =
     input.regionCode === "NC" &&
@@ -51542,8 +51947,12 @@ async function lookupParcelTaxAdapters(input: {
         input.lat >= 35.0 &&
         input.lat <= 35.5 &&
         !county.includes("IREDELL") &&
+        !county.includes("CABARRUS") &&
         !addr.includes("MOORESVILLE") &&
-        !addr.includes("STATESVILLE")));
+        !addr.includes("STATESVILLE") &&
+        !addr.includes("CONCORD") &&
+        !addr.includes("KANNAPOLIS") &&
+        !addr.includes("HARRISBURG")));
   if (meckHint) {
     return lookupMeckNc(input.lat, input.lng, input.address);
   }

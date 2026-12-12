@@ -4212,3 +4212,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Cabarrus County NC Tax_Parcel adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCabarrusNc` AssessedValue + SalePrice; OpenData Addresses→parcel then MailAddr1; Cabarrus-before-Meck routing |
+
+### Data-sourcing methods
+- Cabarrus `location.cabarruscounty.us` OpenData/Addresses MapServer/0 → OpenData/Tax_Parcel MapServer/0; fallback MailAddr1 then envelope/point.
+- Fields: AssessedValue/MarketValue + Land/Building + SalePrice/SaleYear/Month + AcctName + DeedBook/Page + LegalDesc.
+- Smoke: 4147 Kalispell Ln, Concord → PIN 4579994402, AssessedValue $664,040, sale $346,000 / 2007-09, owners ROSALINO. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
