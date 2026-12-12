@@ -21604,6 +21604,57 @@ async function lookupHamiltonNe(
   );
 }
 
+async function lookupMerrickNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Merrick",
+      countyId: "121",
+      imapUrl: "https://www.merrickcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupPierceNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Pierce",
+      countyId: "139",
+      imapUrl: "https://www.piercecounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupDixonNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Dixon",
+      countyId: "051",
+      imapUrl: "https://www.dixoncounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -53977,6 +54028,51 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.87);
     if (hamiltonNeHint) {
       return lookupHamiltonNe(input.lat, input.lng, input.address);
+    }
+    const merrickNeHint =
+      county.includes("MERRICK") ||
+      addr.includes("CENTRAL CITY") ||
+      addr.includes("CHAPMAN") ||
+      addr.includes("CLARKS") ||
+      /\b6882[6]\b/.test(addr) ||
+      /\b6882[7]\b/.test(addr) ||
+      /\b6862[8]\b/.test(addr) ||
+      (input.lng >= -97.99 &&
+        input.lng <= -97.98 &&
+        input.lat >= 41.11 &&
+        input.lat <= 41.12);
+    if (merrickNeHint) {
+      return lookupMerrickNe(input.lat, input.lng, input.address);
+    }
+    const pierceNeHint =
+      county.includes("PIERCE") ||
+      (addr.includes("PIERCE") && addr.includes(", NE")) ||
+      addr.includes("OSMOND") ||
+      addr.includes("PLAINVIEW") ||
+      /\b6876[7]\b/.test(addr) ||
+      /\b6876[5]\b/.test(addr) ||
+      /\b6876[9]\b/.test(addr) ||
+      (input.lng >= -97.54 &&
+        input.lng <= -97.53 &&
+        input.lat >= 42.19 &&
+        input.lat <= 42.20);
+    if (pierceNeHint) {
+      return lookupPierceNe(input.lat, input.lng, input.address);
+    }
+    const dixonNeHint =
+      county.includes("DIXON") ||
+      addr.includes("PONCA") ||
+      addr.includes("WAKEFIELD") ||
+      addr.includes("ALLEN") ||
+      /\b6877[0]\b/.test(addr) ||
+      /\b6878[4]\b/.test(addr) ||
+      /\b6871[0]\b/.test(addr) ||
+      (input.lng >= -96.75 &&
+        input.lng <= -96.74 &&
+        input.lat >= 42.58 &&
+        input.lat <= 42.59);
+    if (dixonNeHint) {
+      return lookupDixonNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }

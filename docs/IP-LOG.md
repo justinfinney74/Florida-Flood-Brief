@@ -4340,3 +4340,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXIX: Merrick / Pierce / Dixon NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMerrickNe` 121; `lookupPierceNe` 139; `lookupDixonNe` 051 via shared statewide helper |
+
+### Data-sourcing methods
+- Merrick County NE (Central City) — StatewideParcelsExternal County_ID=121.
+- Pierce County NE (Pierce) — StatewideParcelsExternal County_ID=139.
+- Dixon County NE (Ponca) — StatewideParcelsExternal County_ID=051.
+- SD/KS GIS hosts still egress-blocked; continue NE statewide.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
