@@ -4503,3 +4503,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline MarketProp; disclose fractional AssessedProp + sale $ N/A.
+
+## 2026-12-11 — York County SC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupYorkSc` AprTotVal + SalePrice; Rock Hill/Fort Mill routing before Horry/Berkeley/Charleston |
+
+### Data-sourcing methods
+- AGOL yorkcountysc_gisonline Parcels FeatureServer/0 — PropertyAddress then envelope/point; AprTotVal/AsdTotVal + SalePrice/DateSold + TransferBook/Page + YearBuilt. SC AsdTotVal often fractional vs AprTotVal.
+- Smoke: 515 Main St E, Rock Hill → ParcelID 6270802045, AprTotVal $442,800, AsdTotVal $15,408, SalePrice $345,000 / 2022-04-12, deed 20111/471, owners ICARD, built 2022. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline AprTotVal; disclose fractional AsdTotVal.

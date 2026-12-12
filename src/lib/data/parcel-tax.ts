@@ -48389,6 +48389,262 @@ async function lookupHorrySc(
   }
 }
 
+/**
+ * York County SC (Rock Hill / Fort Mill / York / Clover) — AGOL Parcels
+ * (AprTotVal + SalePrice; AsdTotVal fractional).
+ */
+const YORK_SC_PARCELS_URL =
+  "https://services1.arcgis.com/2AGLxyiJoNiVHKwq/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const YORK_SC_OUT_FIELDS =
+  "ParcelID,TAXMAPID,Owner1,Owner2,Owner3,PropertyAddress,MailCity,MailState,MailZip,AprTotVal,AsdTotVal,AprLandVal,AprBldgVal,SalePrice,DateSold,TransferBook,TransferPage,YearBuilt,FinishedSQFT,GISSizeAC,LandUseDesc,PreviousOwner";
+
+async function queryYorkScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(YORK_SC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%' AND AprTotVal>0`,
+  );
+  url.searchParams.set("outFields", YORK_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "AprTotVal DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.PropertyAddress ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        if (dir) {
+          // York often puts direction after street: "515 MAIN ST E"
+          if (site.endsWith(` ${dir}`) || site.includes(` ${dir} `)) {
+            score += 5;
+          }
+        }
+        const tot = num(f.attributes.AprTotVal) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupYorkSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "York County SC Parcels (AprTotVal + SalePrice)";
+  try {
+    const attrs =
+      (await queryYorkScByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        YORK_SC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: YORK_SC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "AprTotVal DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        YORK_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "AprTotVal")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No York County SC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "ParcelID") ?? readAttr(attrs, "TAXMAPID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PropertyAddress");
+    const city = readAttr(attrs, "MailCity");
+    const st = readAttr(attrs, "MailState");
+    const zip = readAttr(attrs, "MailZip");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "SC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "AprTotVal"));
+    const assessed = num(readAttr(attrs, "AsdTotVal"));
+    const land = num(readAttr(attrs, "AprLandVal"));
+    const bldg = num(readAttr(attrs, "AprBldgVal"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const lastSale =
+      sale != null &&
+      sale > 100 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DateSold"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const living = num(readAttr(attrs, "FinishedSQFT"));
+    const acres = num(readAttr(attrs, "GISSizeAC"));
+    const landUseRaw = readAttr(attrs, "LandUseDesc");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const o1 = readAttr(attrs, "Owner1");
+    const o2 = readAttr(attrs, "Owner2");
+    const o3 = readAttr(attrs, "Owner3");
+    const ownerFromParts = [o1, o2, o3]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "TransferBook");
+    const deedPageRaw = readAttr(attrs, "TransferPage");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const prior = readAttr(attrs, "PreviousOwner");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "york-sc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor:
+                prior != null && String(prior).trim()
+                  ? String(prior).replace(/\s+/g, " ").trim()
+                  : null,
+              grantee: owner,
+              deedRef,
+              source: "York SalePrice / Owner1",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "York",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `York AprTotVal $${marketUsd.toLocaleString()}${assessedUsd != null && assessedUsd !== marketUsd ? ` · AsdTotVal $${assessedUsd.toLocaleString()}` : ""}${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · bldg $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price. SC assessed often fractional vs appraisal.`
+                : "York parcel matched; appraisal unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt >= 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft:
+          living != null && living > 100 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.yorkcountygov.com/156/Assessor",
+        imapLabel: idStr
+          ? `York County parcel ${idStr}`
+          : "York County Assessor",
+        method:
+          "PropertyAddress then envelope/point on York Parcels FeatureServer/0; AprTotVal + AsdTotVal + SalePrice/DateSold + TransferBook/Page + YearBuilt. MailCity may be mailing.",
+        disclaimer:
+          "York County appraisal/assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. SC assessed value is often a fraction of appraisal. Confirm with York County Assessor / ROD.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "York County SC parcel request failed",
+    };
+  }
+}
+
 const EBR_TAX_PARCELS_URL =
   "https://services.arcgis.com/KYvXadMcgf0K1EzK/arcgis/rest/services/Tax_Parcels_2026/FeatureServer/0/query";
 const EBR_OUT_FIELDS =
@@ -50686,6 +50942,39 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "SC") {
+    // York (Rock Hill / Fort Mill / York / Clover) before Horry/Berkeley/Charleston.
+    const yorkScHint =
+      county.includes("YORK") ||
+      addr.includes("ROCK HILL") ||
+      addr.includes("FORT MILL") ||
+      addr.includes("TEGA CAY") ||
+      addr.includes("CLOVER, SC") ||
+      addr.includes("CLOVER SC") ||
+      (addr.includes("CLOVER") && /\b29710\b/.test(addr)) ||
+      addr.includes("YORK, SC") ||
+      addr.includes("YORK SC") ||
+      (addr.includes("YORK") &&
+        (/\b29745\b/.test(addr) || county.includes("YORK"))) ||
+      addr.includes("LAKE WYLIE") ||
+      /\b2973[0-2]\b/.test(addr) ||
+      /\b2971[5]\b/.test(addr) ||
+      /\b2970[8]\b/.test(addr) ||
+      /\b2974[5]\b/.test(addr) ||
+      /\b2971[0]\b/.test(addr) ||
+      /\b2973[3]\b/.test(addr) ||
+      (input.lng >= -81.35 &&
+        input.lng <= -80.85 &&
+        input.lat >= 34.85 &&
+        input.lat <= 35.2 &&
+        !county.includes("CHESTER") &&
+        !county.includes("LANCASTER") &&
+        !county.includes("CHEROKEE") &&
+        !addr.includes("CHARLOTTE") &&
+        !addr.includes("GASTONIA"));
+    if (yorkScHint) {
+      return lookupYorkSc(input.lat, input.lng, input.address);
+    }
+
     // Horry (Myrtle Beach / Conway / North Myrtle Beach) before Berkeley/Charleston.
     const horryScHint =
       county.includes("HORRY") ||
