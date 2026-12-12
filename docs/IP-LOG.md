@@ -3789,3 +3789,22 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer envelope + attribute; Cache before Utah County/Weber; Yakima before statewide WA fallback.
+
+## 2026-12-12 — Plains/metro deepen IX: Canyon ID + Snohomish WA + Cass ND
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCanyonId` FCVTotal (address-primary State Plane); `lookupSnohomishWa` MKTTL before King; `lookupCassNd` CassNDParcels + CassSales Assessed_Val/AdjSale_Amnt before City of Fargo |
+
+### Data-sourcing methods
+- Canyon County ID Horrocks ROE Parcels FeatureServer/2 — SiteNum+SiteStreet / SiteAddres (WGS84 envelope unreliable on Idaho State Plane); Parcel_Admin_FCVLand+FCVImp+FCVTotal + OwnerName + Legal (sale $ not on extract). Prefer before Ada County.
+- Snohomish County WA Tax_Parcels MapServer — SITUSHOUSE+SITUSSTRT then envelope (STATUS=A); MKTTL/MKLND/MKIMP + TVR + TAXPRNAME (sale $ not on extract). Routed before King County (northern bbox overlap).
+- Cass County ND CassNDParcels FeatureServer + Public/CassSales MapServer — PropertyAddress prefix (preserves N/S/E/W grids) then envelope; Assessed_Val + AdjSale_Amnt/Sale_Date/Grantor/Grantee by PARCELID. Prefer for West Fargo/county remainder; City of Fargo layer remains for Fargo city.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Canyon address-primary; Snohomish before King; Cass before Fargo city.
