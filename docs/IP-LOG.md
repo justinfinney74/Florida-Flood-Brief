@@ -3448,3 +3448,14 @@ No formula change.
 
 ### Original design / UI decisions
 - Lancaster NE path unchanged. Prior-sale only when published (Underwood has sale date, $0 consideration).
+
+## 2026-12-11 — Glades/Hamilton/Taylor before Hendry/St Johns/Dixie
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Glades Moore Haven before Hendry (south edge ≥26.82; exclude Clewiston/33440); Hamilton White Springs 32096 before St Johns; Taylor Steinhatchee before Dixie |
+| `scripts/smoke-pr2-gaps.ts` | Moore Haven / White Springs / Steinhatchee soft-bar cases |
+
+### Data-sourcing methods
+- Glades / Hamilton / Taylor via Florida Health EHWATER MapServer layers 20 / 22 / 61 (owner + legal + IMAP).

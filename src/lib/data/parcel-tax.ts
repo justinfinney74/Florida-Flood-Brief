@@ -32422,8 +32422,24 @@ async function lookupParcelTaxAdapters(input: {
     return lookupHillsborough(input.lat, input.lng, input.address);
   }
 
-  // Hendry / Glades before Palm Beach — Clewiston 33440 / Moore Haven 33471 were
-  // stolen by broad Palm Beach 334xx.
+  // Glades before Hendry / Palm Beach — Moore Haven sat inside Hendry's north bbox.
+  // Keep south edge ≥26.82 so Clewiston (~26.75 / 33440) stays with Hendry.
+  const gladesBeforeHendryHint =
+    input.regionCode === "FL" &&
+    !addr.includes("CLEWISTON") &&
+    !/\b33440\b/.test(addr) &&
+    (county.includes("GLADES") ||
+      addr.includes("MOORE HAVEN") ||
+      /\b33471\b/.test(addr) ||
+      (input.lng >= -81.35 &&
+        input.lng <= -80.85 &&
+        input.lat >= 26.82 &&
+        input.lat <= 27.05));
+  if (gladesBeforeHendryHint) {
+    return lookupGladesFl(input.lat, input.lng, input.address);
+  }
+
+  // Hendry before Palm Beach — Clewiston 33440 was stolen by broad Palm Beach 334xx.
   const hendryBeforePalmBeachHint =
     input.regionCode === "FL" &&
     (county.includes("HENDRY") ||
@@ -32431,24 +32447,13 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("LABELLE") ||
       /\b33440\b/.test(addr) ||
       /\b33935\b/.test(addr) ||
+      // North edge stops short of Moore Haven / Glades (~26.82)
       (input.lng >= -81.55 &&
         input.lng <= -80.85 &&
         input.lat >= 26.4 &&
-        input.lat <= 26.85));
+        input.lat < 26.82));
   if (hendryBeforePalmBeachHint) {
     return lookupHendryFl(input.lat, input.lng, input.address);
-  }
-  const gladesBeforePalmBeachHint =
-    input.regionCode === "FL" &&
-    (county.includes("GLADES") ||
-      addr.includes("MOORE HAVEN") ||
-      /\b33471\b/.test(addr) ||
-      (input.lng >= -81.35 &&
-        input.lng <= -80.85 &&
-        input.lat >= 26.65 &&
-        input.lat <= 27.05));
-  if (gladesBeforePalmBeachHint) {
-    return lookupGladesFl(input.lat, input.lng, input.address);
   }
 
   const palmBeachHint =
@@ -33352,6 +33357,25 @@ async function lookupParcelTaxAdapters(input: {
     return lookupNassauFl(input.lat, input.lng, input.address);
   }
 
+  // Hamilton before St. Johns — White Springs 32096 was stolen by St. Johns 3209x.
+  const hamiltonBeforeStJohnsHint =
+    input.regionCode === "FL" &&
+    (county.includes("HAMILTON") ||
+      addr.includes("JASPER") ||
+      addr.includes("JENNINGS") ||
+      addr.includes("WHITE SPRINGS") ||
+      /\b32052\b/.test(addr) ||
+      /\b32053\b/.test(addr) ||
+      /\b32096\b/.test(addr) ||
+      (input.lng >= -83.1 &&
+        input.lng <= -82.7 &&
+        // White Springs ~30.33 sits just south of a 30.35 floor
+        input.lat >= 30.3 &&
+        input.lat <= 30.65));
+  if (hamiltonBeforeStJohnsHint) {
+    return lookupHamiltonFl(input.lat, input.lng, input.address);
+  }
+
   // St. Johns before Duval — Ponte Vedra / north St. Johns touch Jacksonville bbox.
   const stJohnsBeforeDuvalHint =
     input.regionCode === "FL" &&
@@ -33362,8 +33386,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("SAINT AUGUSTINE") ||
       addr.includes("PONTE VEDRA") ||
       /\b3208[0-9]\b/.test(addr) ||
-      // St. Johns 3209x only — exclude Bradford 32091 + Nassau Yulee 32097
-      /\b3209([0234568]|0)\b/.test(addr) ||
+      // St. Johns 3209x only — exclude Bradford 32091, Hamilton 32096, Nassau 32097
+      /\b3209([023458]|0)\b/.test(addr) ||
       (input.lng >= -81.55 &&
         input.lng <= -81.2 &&
         input.lat >= 29.7 &&
@@ -34160,11 +34184,27 @@ async function lookupParcelTaxAdapters(input: {
     return lookupDeSotoFl(input.lat, input.lng, input.address);
   }
 
+  // Taylor before Dixie — Steinhatchee sits inside a naive Dixie coastal bbox.
+  const taylorBeforeDixieHint =
+    input.regionCode === "FL" &&
+    (county.includes("TAYLOR") ||
+      addr.includes("PERRY") ||
+      addr.includes("STEINHATCHEE") ||
+      /\b3234[7-8]\b/.test(addr) ||
+      /\b32359\b/.test(addr) ||
+      (input.lng >= -83.85 &&
+        input.lng <= -83.35 &&
+        input.lat >= 29.65 &&
+        input.lat <= 30.3));
+  if (taylorBeforeDixieHint) {
+    return lookupTaylorFl(input.lat, input.lng, input.address);
+  }
+
   const dixieFlHint =
     input.regionCode === "FL" &&
     (county.includes("DIXIE") ||
       addr.includes("CROSS CITY") ||
-      /\b3262[8]\b/.test(addr) ||
+      /\b32628\b/.test(addr) ||
       (input.lng >= -83.5 &&
         input.lng <= -82.95 &&
         input.lat >= 29.4 &&
@@ -34224,12 +34264,14 @@ async function lookupParcelTaxAdapters(input: {
 
   const gladesFlHint =
     input.regionCode === "FL" &&
+    !addr.includes("CLEWISTON") &&
+    !/\b33440\b/.test(addr) &&
     (county.includes("GLADES") ||
       addr.includes("MOORE HAVEN") ||
       /\b3347[1]\b/.test(addr) ||
       (input.lng >= -81.35 &&
         input.lng <= -80.85 &&
-        input.lat >= 26.65 &&
+        input.lat >= 26.82 &&
         input.lat <= 27.05));
   if (gladesFlHint) {
     return lookupGladesFl(input.lat, input.lng, input.address);
@@ -34262,7 +34304,7 @@ async function lookupParcelTaxAdapters(input: {
       /\b3209[6]\b/.test(addr) ||
       (input.lng >= -83.1 &&
         input.lng <= -82.7 &&
-        input.lat >= 30.35 &&
+        input.lat >= 30.3 &&
         input.lat <= 30.65));
   if (hamiltonFlHint) {
     return lookupHamiltonFl(input.lat, input.lng, input.address);

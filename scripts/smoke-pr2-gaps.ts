@@ -169,9 +169,24 @@ const CASES = [
     expectCounty: /liberty/i,
   },
   {
-    label: "Hendry Clewiston (not Palm Beach 334xx)",
+    label: "Hendry Clewiston (not Palm Beach 334xx / not Glades)",
     address: "115 W Ventura Ave, Clewiston, FL 33440",
     expectCounty: /hendry/i,
+  },
+  {
+    label: "Glades Moore Haven (not Hendry north bbox)",
+    address: "500 Avenue J, Moore Haven, FL 33471",
+    expectCounty: /glades/i,
+  },
+  {
+    label: "Hamilton White Springs (not St Johns 3209x)",
+    address: "16510 Spring St, White Springs, FL 32096",
+    expectCounty: /hamilton/i,
+  },
+  {
+    label: "Taylor Steinhatchee (not Dixie coastal bbox)",
+    address: "1209 1st Ave SW, Steinhatchee, FL 32359",
+    expectCounty: /taylor/i,
   },
   {
     label: "Nassau Yulee (not St Johns 3209x)",
