@@ -4452,3 +4452,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Disclose sale $ N/A.
+
+## 2026-12-11 — Lenoir County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLenoirNc` TotalFMVCu + SalesAmt; Kinston/La Grange routing before Carteret/Craven; mailing-city ZIP gate (285xx) |
+
+### Data-sourcing methods
+- AGOL LenoirNC_Parcels_Zoning_Addressing FeatureServer/6 — PhysStrAdd then envelope/point; TotalFMVCu + SalesAmt/DateSold + Name1/2 + DeedBook/Page + YearBuilt. City/ZIP only when 285xx.
+- Smoke: 3431 Lakeview Trail, Kinston → NC_PIN 4505-89-9021, TotalFMVCu $393,231, SalesAmt $397,000 / 2016-12-20, deed 1790/709, owners WILDER, built 1994. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

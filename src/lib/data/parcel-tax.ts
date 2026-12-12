@@ -22532,6 +22532,268 @@ async function lookupScotlandNc(
   }
 }
 
+/**
+ * Lenoir County NC (Kinston / La Grange / Pink Hill) — AGOL
+ * LenoirNC_Parcels_Zoning_Addressing Parcels (TotalFMVCu + SalesAmt).
+ */
+const LENOIR_NC_PARCELS_URL =
+  "https://services3.arcgis.com/nJbIFHiSnaX0z0hS/arcgis/rest/services/LenoirNC_Parcels_Zoning_Addressing/FeatureServer/6/query";
+const LENOIR_NC_OUT_FIELDS =
+  "NC_PIN,NCPIN,ParcelNum,Name1,Name2,PhysStrAdd,City,State,Zip,TotalFMVCu,LandFMVCur,ImproveFMV,SalesAmt,DateSold,DeedBook,DeedPage,DeedYear,YearBuilt,FinishedAr,GIS_ACRE,LandUseCur";
+
+async function queryLenoirNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|AV|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY|TL|TRL|TRAIL)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(LENOIR_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PhysStrAdd) LIKE '${parts.num} %${stem}%' AND TotalFMVCu>0`,
+  );
+  url.searchParams.set("outFields", LENOIR_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalFMVCu DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.PhysStrAdd ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        const tot = num(f.attributes.TotalFMVCu) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupLenoirNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Lenoir County NC Parcels (TotalFMVCu + SalesAmt)";
+  try {
+    const attrs =
+      (await queryLenoirNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        LENOIR_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: LENOIR_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TotalFMVCu DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LENOIR_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TotalFMVCu")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lenoir County NC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "NC_PIN") ??
+      readAttr(attrs, "NCPIN") ??
+      readAttr(attrs, "ParcelNum");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PhysStrAdd");
+    const cityRaw = readAttr(attrs, "City");
+    const zipRaw = readAttr(attrs, "Zip");
+    const zip =
+      zipRaw != null
+        ? String(zipRaw).replace(/\D/g, "").slice(0, 5) || null
+        : null;
+    // City/Zip often mailing; only surface when ZIP looks local (285xx).
+    const city =
+      cityRaw != null &&
+      String(cityRaw).trim() &&
+      zip != null &&
+      zip.startsWith("285")
+        ? String(cityRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city,
+      "NC",
+      zip != null && zip.startsWith("285") ? zip : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "TotalFMVCu"));
+    const land = num(readAttr(attrs, "LandFMVCur"));
+    const bldg = num(readAttr(attrs, "ImproveFMV"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const sale = num(readAttr(attrs, "SalesAmt"));
+    const lastSale =
+      sale != null &&
+      sale > 100 &&
+      sale < 50_000_000 &&
+      (assessedUsd == null || sale < assessedUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "DateSold")) ||
+      (() => {
+        const y = num(readAttr(attrs, "DeedYear"));
+        return y != null && y >= 1950 && y <= 2100
+          ? `${Math.round(y)}-01-01`
+          : null;
+      })();
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const living = num(readAttr(attrs, "FinishedAr"));
+    const acres = num(readAttr(attrs, "GIS_ACRE"));
+    const landUseRaw = readAttr(attrs, "LandUseCur");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const o1 = readAttr(attrs, "Name1");
+    const o2 = readAttr(attrs, "Name2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DeedBook");
+    const deedPageRaw = readAttr(attrs, "DeedPage");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "lenoir-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Lenoir SalesAmt / Name1",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lenoir",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Lenoir TotalFMVCu${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · improve $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Lenoir parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt >= 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft:
+          living != null && living > 100 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.co.lenoir.nc.us/tax",
+        imapLabel: idStr
+          ? `Lenoir County parcel ${idStr}`
+          : "Lenoir County Tax",
+        method:
+          "PhysStrAdd then envelope/point on LenoirNC_Parcels FeatureServer/6; TotalFMVCu + SalesAmt + DateSold + Name1/2 + DeedBook/Page + YearBuilt. City/ZIP only shown when ZIP is 285xx (often mailing).",
+        disclaimer:
+          "Lenoir County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. City may be mailing; out-of-area mailing city omitted. Confirm with Lenoir County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Lenoir County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -54798,6 +55060,34 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("TAYLORSVILLE")));
   if (iredellNcHint) {
     return lookupIredellNc(input.lat, input.lng, input.address);
+  }
+
+  // Lenoir (Kinston / La Grange / Pink Hill) — before Craven/Carteret coastal.
+  const lenoirNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("LENOIR") ||
+      addr.includes("KINSTON") ||
+      addr.includes("LA GRANGE") ||
+      addr.includes("LAGRANGE, NC") ||
+      addr.includes("LAGRANGE NC") ||
+      (addr.includes("LAGRANGE") && /\b28551\b/.test(addr)) ||
+      addr.includes("PINK HILL") ||
+      /\b2850[1-4]\b/.test(addr) ||
+      /\b28551\b/.test(addr) ||
+      /\b28572\b/.test(addr) ||
+      (input.lng >= -77.85 &&
+        input.lng <= -77.4 &&
+        input.lat >= 35.1 &&
+        input.lat <= 35.4 &&
+        !county.includes("CRAVEN") &&
+        !county.includes("WAYNE") &&
+        !county.includes("GREENE") &&
+        !county.includes("DUPLIN") &&
+        !addr.includes("GOLDSBORO") &&
+        !addr.includes("NEW BERN") &&
+        !addr.includes("HAVELOCK")));
+  if (lenoirNcHint) {
+    return lookupLenoirNc(input.lat, input.lng, input.address);
   }
 
   // Carteret (Morehead City / Beaufort / Atlantic Beach) — before Craven/Onslow.
