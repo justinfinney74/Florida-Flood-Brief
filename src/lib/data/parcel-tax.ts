@@ -21485,6 +21485,297 @@ async function lookupAveryNc(
   }
 }
 
+/**
+ * Carteret County NC (Morehead City / Beaufort / Atlantic Beach) —
+ * Layers/Parceldata (Total_EMV + SALE_PRICE).
+ */
+const CARTERET_NC_PARCELS_URL =
+  "https://arcgisweb.carteretcountync.gov/arcgis/rest/services/Layers/Parceldata/FeatureServer/0/query";
+const CARTERET_NC_OUT_FIELDS =
+  "PIN15,GISPIN,OWNER,OWNER2,PropertyAddress,SITE_HOUSE,SITE_DIR,SITE_ST,SITE_STTYP,SITE_CITY,Total_EMV,LAND_VALUE,STRUC_VAL,OTHER_VAL,SALE_PRICE,SaleDate,DBOOK,DPAGE,Y_BLT_HOUSE,HtdSqFt,GISacres,LEGAL_DESC";
+
+async function queryCarteretNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const padded = parts.num.padStart(6, "0");
+  const url = new URL(CARTERET_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(SITE_HOUSE='${padded}' OR SITE_HOUSE='${parts.num}' OR UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%') AND UPPER(SITE_ST) LIKE '%${stem}%' AND Total_EMV>0`,
+  );
+  url.searchParams.set("outFields", CARTERET_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Total_EMV DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) {
+      const url2 = new URL(CARTERET_NC_PARCELS_URL);
+      url2.searchParams.set(
+        "where",
+        `UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%' AND Total_EMV>0`,
+      );
+      url2.searchParams.set("outFields", CARTERET_NC_OUT_FIELDS);
+      url2.searchParams.set("returnGeometry", "false");
+      url2.searchParams.set("resultRecordCount", "8");
+      url2.searchParams.set("orderByFields", "Total_EMV DESC");
+      url2.searchParams.set("f", "json");
+      const res2 = await fetch(url2.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res2.ok) return null;
+      const json2 = (await res2.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+        error?: unknown;
+      };
+      if (json2.error) return null;
+      const feats2 = json2.features ?? [];
+      if (feats2.length === 0) return null;
+      return feats2[0]?.attributes ?? null;
+    }
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.PropertyAddress ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        const house = String(f.attributes.SITE_HOUSE ?? "")
+          .replace(/^0+/, "")
+          .trim();
+        const street = String(f.attributes.SITE_ST ?? "")
+          .toUpperCase()
+          .trim();
+        let score = 0;
+        if (house === parts.num || String(f.attributes.SITE_HOUSE ?? "") === padded) {
+          score += 3;
+        }
+        if (street.includes(stemU) || site.includes(stemU)) score += 4;
+        const tot = num(f.attributes.Total_EMV) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCarteretNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Carteret County NC Parceldata (Total_EMV + SALE_PRICE)";
+  try {
+    const attrs =
+      (await queryCarteretNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CARTERET_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CARTERET_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "Total_EMV DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CARTERET_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "Total_EMV")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Carteret County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN15") ?? readAttr(attrs, "GISPIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PropertyAddress");
+    const city = readAttr(attrs, "SITE_CITY");
+    // PropertyAddress often already includes city/state/ZIP.
+    const situsFromParts = (() => {
+      if (site != null && String(site).trim()) {
+        return String(site).replace(/\s+/g, " ").trim();
+      }
+      const house = readAttr(attrs, "SITE_HOUSE");
+      const dir = readAttr(attrs, "SITE_DIR");
+      const st = readAttr(attrs, "SITE_ST");
+      const typ = readAttr(attrs, "SITE_STTYP");
+      const line = [
+        house != null
+          ? String(house).replace(/^0+/, "") || String(house)
+          : null,
+        dir != null && String(dir).trim() ? String(dir).trim() : null,
+        st != null ? String(st).trim() : null,
+        typ != null ? String(typ).trim() : null,
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .join(" ");
+      return [
+        line || null,
+        city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+        "NC",
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .join(", ");
+    })();
+    const assessed = num(readAttr(attrs, "Total_EMV"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "STRUC_VAL"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 100 &&
+      sale < 50_000_000 &&
+      (assessedUsd == null || sale < assessedUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SaleDate"));
+    const yearBuilt = num(readAttr(attrs, "Y_BLT_HOUSE"));
+    const living = num(readAttr(attrs, "HtdSqFt"));
+    const acres = num(readAttr(attrs, "GISacres"));
+    const o1 = readAttr(attrs, "OWNER");
+    const o2 = readAttr(attrs, "OWNER2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DBOOK");
+    const deedPageRaw = readAttr(attrs, "DPAGE");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const legalRaw = readAttr(attrs, "LEGAL_DESC");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "carteret-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Carteret SALE_PRICE / OWNER",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Carteret",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situsFromParts || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Carteret Total_EMV${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · structure $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Carteret parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt >= 1700 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft:
+          living != null && living > 100 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.carteretcountync.gov/257/Tax",
+        imapLabel: idStr
+          ? `Carteret County parcel ${idStr}`
+          : "Carteret County Tax",
+        method:
+          "Zero-padded SITE_HOUSE+SITE_ST / PropertyAddress then envelope/point on Layers/Parceldata FeatureServer/0; Total_EMV + SALE_PRICE + SaleDate + DBOOK/DPAGE + Y_BLT_HOUSE.",
+        disclaimer:
+          "Carteret County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Carteret County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Carteret County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -53753,6 +54044,58 @@ async function lookupParcelTaxAdapters(input: {
     return lookupIredellNc(input.lat, input.lng, input.address);
   }
 
+  // Carteret (Morehead City / Beaufort / Atlantic Beach) — before Craven/Onslow.
+  // ZIP 28584 spans Carteret (Cedar Point) and Onslow (Swansboro) — prefer city tokens.
+  const carteretNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CARTERET") ||
+      addr.includes("MOREHEAD CITY") ||
+      addr.includes("MOREHEAD, NC") ||
+      (addr.includes("BEAUFORT") &&
+        (/\b28516\b/.test(addr) ||
+          addr.includes("BEAUFORT, NC") ||
+          addr.includes("BEAUFORT NC") ||
+          county.includes("CARTERET"))) ||
+      addr.includes("ATLANTIC BEACH") ||
+      addr.includes("EMERALD ISLE") ||
+      addr.includes("PINE KNOLL") ||
+      addr.includes("INDIAN BEACH") ||
+      addr.includes("CAPE CARTERET") ||
+      addr.includes("CEDAR POINT") ||
+      addr.includes("NEWPORT, NC") ||
+      addr.includes("NEWPORT NC") ||
+      (addr.includes("NEWPORT") && /\b2857[0]\b/.test(addr)) ||
+      addr.includes("STELLA, NC") ||
+      addr.includes("STELLA NC") ||
+      (addr.includes("STELLA") && /\b28582\b/.test(addr)) ||
+      addr.includes("BOGUE, NC") ||
+      addr.includes("HARKERS ISLAND") ||
+      /\b28557\b/.test(addr) ||
+      /\b28516\b/.test(addr) ||
+      /\b28512\b/.test(addr) ||
+      /\b28594\b/.test(addr) ||
+      /\b2857[0]\b/.test(addr) ||
+      /\b28582\b/.test(addr) ||
+      (/\b28584\b/.test(addr) &&
+        (addr.includes("CEDAR POINT") ||
+          addr.includes("CAPE CARTERET") ||
+          addr.includes("BOGUE") ||
+          county.includes("CARTERET"))) ||
+      (input.lng >= -77.2 &&
+        input.lng <= -76.4 &&
+        input.lat >= 34.55 &&
+        input.lat <= 35.05 &&
+        !county.includes("CRAVEN") &&
+        !county.includes("ONSLOW") &&
+        !county.includes("PAMLICO") &&
+        !addr.includes("NEW BERN") &&
+        !addr.includes("HAVELOCK") &&
+        !addr.includes("JACKSONVILLE") &&
+        !addr.includes("SWANSBORO")));
+  if (carteretNcHint) {
+    return lookupCarteretNc(input.lat, input.lng, input.address);
+  }
+
   // Craven (New Bern / Havelock) — coastal plain, before Wake catch-all.
   const cravenNcHint =
     input.regionCode === "NC" &&
@@ -53769,7 +54112,11 @@ async function lookupParcelTaxAdapters(input: {
       (input.lng >= -77.35 &&
         input.lng <= -76.7 &&
         input.lat >= 34.85 &&
-        input.lat <= 35.35));
+        input.lat <= 35.35 &&
+        !county.includes("CARTERET") &&
+        !addr.includes("MOREHEAD") &&
+        !addr.includes("BEAUFORT, NC") &&
+        !addr.includes("ATLANTIC BEACH")));
   if (cravenNcHint) {
     return lookupCravenNc(input.lat, input.lng, input.address);
   }
@@ -53828,6 +54175,7 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   // Onslow (Jacksonville / Swansboro / Sneads Ferry) — SE coast, N of New Hanover.
+  // ZIP 28584 shared with Carteret Cedar Point — exclude Carteret city tokens.
   const onslowNcHint =
     input.regionCode === "NC" &&
     (county.includes("ONSLOW") ||
@@ -53841,13 +54189,21 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("CAMP LEJEUNE") ||
       /\b2854[06]\b/.test(addr) ||
       /\b2857[4]\b/.test(addr) ||
-      /\b2858[4]\b/.test(addr) ||
+      (/\b2858[4]\b/.test(addr) &&
+        !addr.includes("CEDAR POINT") &&
+        !addr.includes("CAPE CARTERET") &&
+        !addr.includes("BOGUE") &&
+        !county.includes("CARTERET")) ||
       /\b2844[5]\b/.test(addr) ||
       /\b2846[0]\b/.test(addr) ||
       (input.lng >= -77.7 &&
         input.lng <= -77.2 &&
         input.lat >= 34.4 &&
-        input.lat <= 34.9));
+        input.lat <= 34.9 &&
+        !county.includes("CARTERET") &&
+        !addr.includes("CEDAR POINT") &&
+        !addr.includes("CAPE CARTERET") &&
+        !addr.includes("MOREHEAD")));
   if (onslowNcHint) {
     return lookupOnslowNc(input.lat, input.lng, input.address);
   }

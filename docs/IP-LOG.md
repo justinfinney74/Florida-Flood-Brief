@@ -4384,3 +4384,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Disclose mailing-city omission for non-286 ZIPs.
+
+## 2026-12-11 — Carteret County NC Parceldata adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCarteretNc` Total_EMV + SALE_PRICE; zero-padded SITE_HOUSE; Morehead/Beaufort/Atlantic Beach routing before Craven/Onslow; 28584 city-token split with Onslow |
+
+### Data-sourcing methods
+- Carteret `arcgisweb.carteretcountync.gov` Layers/Parceldata FeatureServer/0 — SITE_HOUSE+SITE_ST / PropertyAddress then envelope/point; Total_EMV + LAND/STRUC + SALE_PRICE/SaleDate + DBOOK/DPAGE + Y_BLT_HOUSE/HtdSqFt.
+- Smoke: 1602 Wedgewood Ct, Morehead City → PIN15 637720906461000, Total_EMV $449,916, SALE_PRICE $245,000 / 2015-10-08, owner MCGUIRE, built 1992. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. ZIP 28584 shared with Onslow — route by city tokens.
