@@ -21349,6 +21349,57 @@ async function lookupSaundersNe(
   );
 }
 
+async function lookupPhelpsNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Phelps",
+      countyId: "137",
+      imapUrl: "https://www.phelpscounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupCusterNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Custer",
+      countyId: "041",
+      imapUrl: "https://www.custercounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupHoltNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Holt",
+      countyId: "089",
+      imapUrl: "https://www.co.holt.ne.us/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -53497,6 +53548,52 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.24);
     if (saundersNeHint) {
       return lookupSaundersNe(input.lat, input.lng, input.address);
+    }
+    const phelpsNeHint =
+      county.includes("PHELPS") ||
+      addr.includes("HOLDREGE") ||
+      addr.includes("ATLANTA") ||
+      addr.includes("FUNK") ||
+      /\b6894[9]\b/.test(addr) ||
+      /\b6892[3]\b/.test(addr) ||
+      /\b6894[0]\b/.test(addr) ||
+      (input.lng >= -99.34 &&
+        input.lng <= -99.32 &&
+        input.lat >= 40.5 &&
+        input.lat <= 40.52);
+    if (phelpsNeHint) {
+      return lookupPhelpsNe(input.lat, input.lng, input.address);
+    }
+    const custerNeHint =
+      county.includes("CUSTER") ||
+      addr.includes("BROKEN BOW") ||
+      addr.includes("ARNOLD") ||
+      addr.includes("CALLAWAY") ||
+      /\b6882[2]\b/.test(addr) ||
+      /\b6912[0]\b/.test(addr) ||
+      /\b6882[5]\b/.test(addr) ||
+      (input.lng >= -99.65 &&
+        input.lng <= -99.63 &&
+        input.lat >= 41.4 &&
+        input.lat <= 41.41);
+    if (custerNeHint) {
+      return lookupCusterNe(input.lat, input.lng, input.address);
+    }
+    const holtNeHint =
+      county.includes("HOLT") ||
+      addr.includes("O'NEILL") ||
+      addr.includes("ONEILL") ||
+      addr.includes("ATKINSON") ||
+      addr.includes("STUART") ||
+      /\b6876[3]\b/.test(addr) ||
+      /\b6871[3]\b/.test(addr) ||
+      /\b6878[0]\b/.test(addr) ||
+      (input.lng >= -98.66 &&
+        input.lng <= -98.64 &&
+        input.lat >= 42.45 &&
+        input.lat <= 42.46);
+    if (holtNeHint) {
+      return lookupHoltNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }

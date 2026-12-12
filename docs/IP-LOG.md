@@ -4248,3 +4248,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXIV: Phelps / Custer / Holt NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPhelpsNe` 137; `lookupCusterNe` 041; `lookupHoltNe` 089 via shared statewide helper |
+
+### Data-sourcing methods
+- Phelps County NE (Holdrege) — StatewideParcelsExternal County_ID=137.
+- Custer County NE (Broken Bow) — StatewideParcelsExternal County_ID=041.
+- Holt County NE (O'Neill) — StatewideParcelsExternal County_ID=089.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
