@@ -11117,8 +11117,14 @@ async function queryPalmBeachByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `STREET_NUMBER='${parts.num}' AND UPPER(STREET_NAME) LIKE '%${stem}%'`;
+  // Skip leading N/S/E/W so "301 S Lake Ave" stems on LAKE, not S.
+  const tokens = parts.name.split(/\s+/).filter(Boolean);
+  const stem = (
+    tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? ""
+  ).replace(/'/g, "''");
+  if (!stem) return null;
+  // Prefer street name that starts with the stem (avoid LAKE matching LAKE MONTEREY).
+  const where = `STREET_NUMBER='${parts.num}' AND (UPPER(STREET_NAME)='${stem}' OR UPPER(STREET_NAME) LIKE '${stem} %' OR UPPER(SITE_ADDR_STR) LIKE '${parts.num} ${stem} %')`;
   const url = new URL(PALM_BEACH_PARCEL_INFO_URL);
   url.searchParams.set("where", where);
   url.searchParams.set("outFields", PALM_BEACH_OUT_FIELDS);
@@ -11141,7 +11147,13 @@ async function queryPalmBeachByAddress(
     const sb = String(b.attributes.SITE_ADDR_STR ?? "")
       .toUpperCase()
       .replace(/\s+/g, " ");
-    return (sa.startsWith(want) ? 0 : 1) - (sb.startsWith(want) ? 0 : 1);
+    const score = (s: string) =>
+      s.startsWith(want + " ") || s === want
+        ? 0
+        : s.includes(` ${stem} `) || s.endsWith(` ${stem}`)
+          ? 1
+          : 2;
+    return score(sa) - score(sb);
   });
   return ranked[0]?.attributes ?? null;
 }
@@ -11202,13 +11214,29 @@ async function lookupPalmBeach(
         .filter(Boolean)
         .join("; ") ||
       null;
-    const legal =
+    let legal =
       pickLegalDescription(attrs) ||
       [readAttr(attrs, "LEGAL1"), readAttr(attrs, "LEGAL2"), readAttr(attrs, "LEGAL3")]
         .map((x) => (x != null ? String(x).trim() : ""))
         .filter(Boolean)
         .join(" ") ||
       null;
+    // PAPA LEGAL1–3 are often null; deepen from Florida Health Palm Beach FDOR S_LEGAL.
+    if (!legal || legal.length < 4) {
+      try {
+        const healthAttrs = await queryArcGisPoint<Record<string, unknown>>(
+          flHealthParcelsQueryUrl(49),
+          lat,
+          lng,
+        );
+        const healthLegal = pickLegalDescription(healthAttrs);
+        if (healthLegal && healthLegal.length >= 4) {
+          legal = healthLegal;
+        }
+      } catch {
+        /* keep PAPA null legal */
+      }
+    }
     const localTransfer =
       owner || sale || saleDate
         ? [
@@ -12553,16 +12581,34 @@ async function lookupFdorCadastralCounty(input: {
       ).catch(() => null);
     // FL_Parcels: envelope/point-first (attribute WHERE often times out).
     const preferSpatial = input.preferPoint || isFlParcels;
-    const attrs = preferSpatial
+    const isUsableFdorHit = (a: Record<string, unknown> | null) => {
+      if (!a) return false;
+      const phy = readAttr(a, "PHY_ADDR1");
+      const own = readAttr(a, "OWN_NAME") ?? pickOwnerName(a);
+      const jv = num(readAttr(a, "JV"));
+      const legal = pickLegalDescription(a);
+      const hasPhy = phy != null && String(phy).trim().length > 1;
+      const hasOwn = own != null && String(own).trim().length > 1;
+      const hasJv = jv != null && jv > 0;
+      const hasLegal = legal != null && legal.length >= 4;
+      return hasPhy || hasOwn || hasJv || hasLegal;
+    };
+    let attrs = preferSpatial
       ? (await bySpatial()) || (await byAddress())
       : (await byAddress()) || (await bySpatial());
-    if (!attrs) {
+    if (!isUsableFdorHit(attrs)) {
+      const alt = preferSpatial ? await byAddress() : await bySpatial();
+      if (isUsableFdorHit(alt)) attrs = alt;
+    }
+    if (!isUsableFdorHit(attrs)) {
       return {
         status: "unavailable",
         source: input.source,
         note: `No ${input.county} cadastral parcel matched this address/point.`,
       };
     }
+    // Narrow for TypeScript after usable-hit guard.
+    attrs = attrs as Record<string, unknown>;
     // Optional CO_NO / CountyName guard when point-fallback lands outside the target county.
     if (input.coNo != null) {
       const got = num(readAttr(attrs, "CO_NO"));
@@ -14005,9 +14051,6 @@ async function lookupWilliamsonTx(
   }
 }
 
-const NASSAU_PARCELS_URL =
-  "https://services3.arcgis.com/ImYoiBnIj5kSaAsi/arcgis/rest/services/Nassau_FL_Parcels/FeatureServer/0/query";
-
 /** Polk County FL PA extract hosted as ArcGIS Online "Ownership" (layer name polk_parcel). */
 const POLK_PARCELS_URL =
   "https://services.arcgis.com/4qIOeADCgonipFEW/arcgis/rest/services/Ownership/FeatureServer/0/query";
@@ -14017,14 +14060,18 @@ async function lookupNassauFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
+  // AGO Nassau_FL_Parcels often misses Fernandina street-center points; Health
+  // county extract answers PHY_ADDR1 + envelope reliably (same FDOR schema).
   return lookupFdorCadastralCounty({
     lat,
     lng,
     address,
     county: "Nassau",
-    queryUrl: NASSAU_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(44),
     coNo: null,
-    source: "Nassau County FL Parcels (public ArcGIS Online cadastral)",
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Nassau County parcels (Florida Health EHWATER MapServer/44)",
     imapUrl: "https://www.nassauflpa.com/",
     imapLabel: "Nassau County Property Appraiser",
   });

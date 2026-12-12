@@ -98,6 +98,16 @@ const CASES = [
     address: "4100 S Nova Rd, Port Orange, FL 32127",
     expectCounty: /volusia/i,
   },
+  {
+    label: "Nassau Fernandina Courson",
+    address: "924 Courson Rd, Fernandina Beach, FL 32034",
+    expectCounty: /nassau/i,
+  },
+  {
+    label: "Palm Beach Lake Worth legal deepen",
+    address: "319 Lake Ave, Lake Worth Beach, FL 33460",
+    expectCounty: /palm beach/i,
+  },
 ] as const;
 
 async function main() {

@@ -3372,6 +3372,19 @@ No formula change.
 - Geocode cities `ORANGE CITY` and `PORT ORANGE` also contain `"ORANGE"` and were stolen into OCPA before the later Volusia hint ran.
 - Broad Volusia `321xx` also stole Putnam Palatka (`32177`); Putnam now routes first and Volusia ZIP band excludes `3214x–3217x`.
 
+## 2026-12-11 — Nassau Health migrate + Palm Beach legal deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Nassau → Florida Health EHWATER MapServer/44; reject blank FDOR spatial hits; Palm Beach street-stem match + Health/49 `S_LEGAL` when PAPA LEGAL1–3 null |
+| `src/lib/data/arcgis.ts` | Envelope fallback after point/distance; skip blank ROW polygons |
+| `scripts/smoke-pr2-gaps.ts` | Nassau Fernandina + Palm Beach Lake Worth soft-bar cases |
+
+### Data-sourcing
+- Nassau: `maps.floridahealth.gov/.../EHWATER/Parcels/MapServer/44` (FDOR schema) preferred over AGO `Nassau_FL_Parcels` street-center misses.
+- Palm Beach legal deepen: Health layer 49 `S_LEGAL` when `gis.pbcgov.org` PARCEL_INFO LEGAL1–3 empty.
+
 ## 2026-12-11 — Douglas Underwood Parcels_public deepen (PR #2)
 
 ### Original code
