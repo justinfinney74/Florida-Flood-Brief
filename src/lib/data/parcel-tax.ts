@@ -21962,6 +21962,57 @@ async function lookupGarfieldNe(
   );
 }
 
+async function lookupBoydNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Boyd",
+      countyId: "015",
+      imapUrl: "https://www.boydcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupCherryNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Cherry",
+      countyId: "031",
+      imapUrl: "https://www.cherrycounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupKeyaPahaNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Keya Paha",
+      countyId: "103",
+      imapUrl: "https://www.keyapahacounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -54646,6 +54697,48 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.79);
     if (garfieldNeHint) {
       return lookupGarfieldNe(input.lat, input.lng, input.address);
+    }
+    const boydNeHint =
+      county.includes("BOYD") ||
+      addr.includes("BUTTE") ||
+      addr.includes("SPENCER") ||
+      addr.includes("LYNCH") ||
+      /\b6872[2]\b/.test(addr) ||
+      /\b6877[7]\b/.test(addr) ||
+      /\b6875[6]\b/.test(addr) ||
+      (input.lng >= -98.96 &&
+        input.lng <= -98.94 &&
+        input.lat >= 42.91 &&
+        input.lat <= 42.92);
+    if (boydNeHint) {
+      return lookupBoydNe(input.lat, input.lng, input.address);
+    }
+    const cherryNeHint =
+      county.includes("CHERRY") ||
+      addr.includes("VALENTINE") ||
+      addr.includes("MERRIMAN") ||
+      addr.includes("CODY") ||
+      /\b6920[1]\b/.test(addr) ||
+      /\b6921[8]\b/.test(addr) ||
+      /\b6921[1]\b/.test(addr) ||
+      (input.lng >= -100.42 &&
+        input.lng <= -100.40 &&
+        input.lat >= 42.29 &&
+        input.lat <= 42.30);
+    if (cherryNeHint) {
+      return lookupCherryNe(input.lat, input.lng, input.address);
+    }
+    const keyaPahaNeHint =
+      county.includes("KEYA PAHA") ||
+      county.includes("KEYAPAHA") ||
+      addr.includes("SPRINGVIEW") ||
+      /\b6877[8]\b/.test(addr) ||
+      (input.lng >= -99.76 &&
+        input.lng <= -99.74 &&
+        input.lat >= 42.82 &&
+        input.lat <= 42.83);
+    if (keyaPahaNeHint) {
+      return lookupKeyaPahaNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }

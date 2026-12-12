@@ -4474,3 +4474,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLVI: Boyd / Cherry / Keya Paha NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBoydNe` 015; `lookupCherryNe` 031; `lookupKeyaPahaNe` 103 via shared statewide helper |
+
+### Data-sourcing methods
+- Boyd County NE (Butte) — StatewideParcelsExternal County_ID=015.
+- Cherry County NE (Valentine) — StatewideParcelsExternal County_ID=031.
+- Keya Paha County NE (Springview) — StatewideParcelsExternal County_ID=103.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
