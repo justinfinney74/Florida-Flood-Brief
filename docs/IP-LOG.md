@@ -4321,3 +4321,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXVIII: Webster / Clay / Hamilton NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWebsterNe` 181 (early before Adams ZIP 68970 collision); `lookupClayNe` 035; `lookupHamiltonNe` 081 |
+
+### Data-sourcing methods
+- Webster County NE (Red Cloud) — StatewideParcelsExternal County_ID=181; removed erroneous Adams ZIP 68970 claim.
+- Clay County NE (Clay Center) — StatewideParcelsExternal County_ID=035.
+- Hamilton County NE (Aurora) — StatewideParcelsExternal County_ID=081.
+- SD/KS GIS hosts still blocked this turn.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

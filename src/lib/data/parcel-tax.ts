@@ -21553,6 +21553,57 @@ async function lookupNuckollsNe(
   );
 }
 
+async function lookupWebsterNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Webster",
+      countyId: "181",
+      imapUrl: "https://www.webstercounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupClayNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Clay",
+      countyId: "035",
+      imapUrl: "https://www.claycounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupHamiltonNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Hamilton",
+      countyId: "081",
+      imapUrl: "https://www.hamiltoncounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -53436,6 +53487,21 @@ async function lookupParcelTaxAdapters(input: {
     if (dodgeNeHint) {
       return lookupDodgeNe(input.lat, input.lng, input.address);
     }
+    const websterNeHintEarly =
+      county.includes("WEBSTER") ||
+      addr.includes("RED CLOUD") ||
+      addr.includes("BLUE HILL") ||
+      addr.includes("GUIDE ROCK") ||
+      /\b6897[0]\b/.test(addr) ||
+      /\b6893[0]\b/.test(addr) ||
+      /\b6894[2]\b/.test(addr) ||
+      (input.lng >= -98.53 &&
+        input.lng <= -98.51 &&
+        input.lat >= 40.08 &&
+        input.lat <= 40.10);
+    if (websterNeHintEarly) {
+      return lookupWebsterNe(input.lat, input.lng, input.address);
+    }
     const adamsNeHint =
       county.includes("ADAMS") ||
       addr.includes("HASTINGS") ||
@@ -53445,7 +53511,6 @@ async function lookupParcelTaxAdapters(input: {
       /\b6890[1-2]\b/.test(addr) ||
       /\b6895[6]\b/.test(addr) ||
       /\b6895[5]\b/.test(addr) ||
-      /\b6897[0]\b/.test(addr) ||
       (input.lng >= -98.36 &&
         input.lng <= -98.35 &&
         input.lat >= 40.57 &&
@@ -53882,6 +53947,36 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.04);
     if (nuckollsNeHint) {
       return lookupNuckollsNe(input.lat, input.lng, input.address);
+    }
+    const clayNeHint =
+      county.includes("CLAY") ||
+      addr.includes("CLAY CENTER") ||
+      addr.includes("SUTTON") ||
+      addr.includes("HARVARD") ||
+      /\b6893[3]\b/.test(addr) ||
+      /\b6897[9]\b/.test(addr) ||
+      /\b6894[4]\b/.test(addr) ||
+      (input.lng >= -97.97 &&
+        input.lng <= -97.96 &&
+        input.lat >= 40.52 &&
+        input.lat <= 40.53);
+    if (clayNeHint) {
+      return lookupClayNe(input.lat, input.lng, input.address);
+    }
+    const hamiltonNeHint =
+      county.includes("HAMILTON") ||
+      addr.includes("AURORA, NE") ||
+      addr.includes("GILTNER") ||
+      addr.includes("HAMPTON") ||
+      /\b6881[8]\b/.test(addr) ||
+      /\b6884[1]\b/.test(addr) ||
+      /\b6883[2]\b/.test(addr) ||
+      (input.lng >= -98.00 &&
+        input.lng <= -97.99 &&
+        input.lat >= 40.86 &&
+        input.lat <= 40.87);
+    if (hamiltonNeHint) {
+      return lookupHamiltonNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
