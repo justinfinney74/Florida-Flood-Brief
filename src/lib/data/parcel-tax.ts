@@ -43646,6 +43646,506 @@ async function lookupFresnoCa(
   }
 }
 
+/** Madera County CA — AGOL MaderaCounty_Parcels (Land + Total). Owner not on extract. */
+const MADERA_CA_PARCELS_URL =
+  "https://services6.arcgis.com/1t7wwtWWQetYRAXB/arcgis/rest/services/MaderaCounty_Parcels/FeatureServer/4/query";
+const MADERA_CA_OUT_FIELDS =
+  "Parcel,ASMT,Situs,SitusCity,Land,Total,Descr,UseCode,Acres";
+
+async function queryMaderaCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `UPPER(Situs) LIKE '${numStr}%${stem}%'`;
+  const url = new URL(MADERA_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MADERA_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Total DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMaderaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Madera County CA Parcels (AGOL MaderaCounty_Parcels Land+Total)";
+  try {
+    const attrs =
+      (await queryMaderaCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MADERA_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Madera County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "Parcel") ?? readAttr(attrs, "ASMT");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "Land"));
+    const total = num(readAttr(attrs, "Total"));
+    const assessedUsd =
+      total != null && total > 0
+        ? total
+        : land != null && land > 0
+          ? land
+          : null;
+    const street = readAttr(attrs, "Situs");
+    const cityZip = readAttr(attrs, "SitusCity");
+    const situs =
+      [
+        street != null && String(street).trim()
+          ? String(street).trim()
+          : null,
+        cityZip != null && String(cityZip).trim()
+          ? String(cityZip).trim()
+          : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const acres = num(readAttr(attrs, "Acres"));
+    const landUseRaw = readAttr(attrs, "UseCode");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    const legalRaw = readAttr(attrs, "Descr");
+    const legal =
+      pickLegalDescription(attrs) ||
+      (legalRaw != null && String(legalRaw).trim()
+        ? String(legalRaw).trim()
+        : null);
+    const impr =
+      assessedUsd != null && land != null && assessedUsd > land
+        ? assessedUsd - land
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Madera",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || assessedUsd != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · total $${assessedUsd?.toLocaleString() ?? "—"} (Madera assessed${impr != null ? `; improvements ≈ $${impr.toLocaleString()}` : ""}).`
+                : "Madera Land+Total — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.maderacounty.com/government/assessor",
+        imapLabel: parcelId
+          ? `Madera APN ${parcelId}`
+          : "Madera County Assessor",
+        method:
+          "Situs then point on MaderaCounty_Parcels — Land+Total + Descr. Owner/sale $ not on extract.",
+        disclaimer:
+          "Madera Land/Total are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: null,
+        legalDescription: legal,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Madera County CA parcel request failed",
+    };
+  }
+}
+
+/** Kern County CA — AGOL Parcels_Public (LAND_VAL+IMP_VAL+NET_VAL). Partial county extract. */
+const KERN_CA_PARCELS_URL =
+  "https://services2.arcgis.com/LukbLC9Gps89zZa7/arcgis/rest/services/Parcels_Public/FeatureServer/1/query";
+const KERN_CA_OUT_FIELDS =
+  "APN,APN_LABEL,ADDR_SITUS,LAND_VAL,IMP_VAL,NET_VAL,LEGAL_DESC,USE_CODE_DESC,ACRES,SHAPE_ACRE";
+
+async function queryKernCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `UPPER(ADDR_SITUS) LIKE '${numStr}%${stem}%'`;
+  const url = new URL(KERN_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", KERN_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "NET_VAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupKernCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Kern County CA Parcels_Public (AGOL LAND_VAL+IMP_VAL+NET_VAL)";
+  try {
+    const attrs =
+      (await queryKernCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        KERN_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Kern County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "APN_LABEL") ?? readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND_VAL"));
+    const impr = num(readAttr(attrs, "IMP_VAL"));
+    const net = num(readAttr(attrs, "NET_VAL"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const situsRaw = readAttr(attrs, "ADDR_SITUS");
+    const situs =
+      situsRaw != null && String(situsRaw).trim()
+        ? String(situsRaw).trim()
+        : null;
+    const acres =
+      num(readAttr(attrs, "ACRES")) ?? num(readAttr(attrs, "SHAPE_ACRE"));
+    const landUseRaw = readAttr(attrs, "USE_CODE_DESC");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    const legalRaw = readAttr(attrs, "LEGAL_DESC");
+    const legal =
+      pickLegalDescription(attrs) ||
+      (legalRaw != null && String(legalRaw).trim()
+        ? String(legalRaw).trim()
+        : null);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Kern",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd: assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (Kern Parcels_Public assessed).`
+                : "Kern LAND_VAL+IMP_VAL+NET_VAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.kerncounty.com/government/assessor",
+        imapLabel: parcelId
+          ? `Kern APN ${parcelId}`
+          : "Kern County Assessor",
+        method:
+          "ADDR_SITUS then point on Parcels_Public — LAND_VAL+IMP_VAL+NET_VAL + LEGAL_DESC. Partial Kern extract (~37k; Shafter/Wasco/Bakersfield belt). Owner/sale $ not on extract.",
+        disclaimer:
+          "Kern LAND_VAL/IMP_VAL/NET_VAL are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Layer is a partial county extract.",
+        ownerName: null,
+        legalDescription: legal,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Kern County CA parcel request failed",
+    };
+  }
+}
+
+/** City of Redding CA (Shasta) — AGOL Parcels LAND_VALUE+IMPRV_VALUE+NET_VALUE. */
+const REDDING_CA_PARCELS_URL =
+  "https://services2.arcgis.com/3cLBYFivUvlzVu0H/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const REDDING_CA_OUT_FIELDS =
+  "PIN,APBOOKPAGE,PARCELNUM,SITUSADDRESS,SITUSCITY,SITUSSTATE,FULLADDRESS,ADDRESS,STNAME,ZIPCODE,LAND_VALUE,IMPRV_VALUE,NET_VALUE,ACRES,LUGROUP";
+
+async function queryReddingCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `UPPER(SITUSADDRESS) LIKE '${numStr}%${stem}%'`;
+  const url = new URL(REDDING_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", REDDING_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "NET_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupReddingCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Redding CA Parcels (AGOL LAND_VALUE+IMPRV_VALUE+NET_VALUE)";
+  try {
+    const attrs =
+      (await queryReddingCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        REDDING_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Redding CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "APBOOKPAGE");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const impr = num(readAttr(attrs, "IMPRV_VALUE"));
+    const net = num(readAttr(attrs, "NET_VALUE"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const full = readAttr(attrs, "FULLADDRESS");
+    const street = readAttr(attrs, "SITUSADDRESS");
+    const city = readAttr(attrs, "SITUSCITY");
+    const zip = readAttr(attrs, "ZIPCODE");
+    const situs =
+      (full != null && String(full).trim()
+        ? String(full).trim()
+        : null) ||
+      [
+        street != null && String(street).trim()
+          ? String(street).trim()
+          : null,
+        [
+          city != null && String(city).trim()
+            ? String(city).trim()
+            : "Redding",
+          zip != null && String(zip).trim() ? String(zip).trim() : null,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const acres = num(readAttr(attrs, "ACRES"));
+    const landUseRaw = readAttr(attrs, "LUGROUP");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Shasta",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (Redding assessed).`
+                : "Redding LAND_VALUE+IMPRV_VALUE+NET_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.shasta.ca.us/index.php/departments/assessor",
+        imapLabel: parcelId
+          ? `Redding PIN ${parcelId}`
+          : "Shasta County Assessor (Redding)",
+        method:
+          "SITUSADDRESS then point on City of Redding Parcels — LAND_VALUE+IMPRV_VALUE+NET_VALUE. City-scoped (~48k). Owner name/sale $ not on extract.",
+        disclaimer:
+          "Redding LAND_VALUE/IMPRV_VALUE/NET_VALUE are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Extract is City of Redding (not countywide Shasta).",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Redding CA parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -53305,7 +53805,30 @@ async function lookupParcelTaxAdapters(input: {
     return lookupVisaliaCa(input.lat, input.lng, input.address);
   }
 
-  // Fresno after Visalia: Clovis/Fresno/Sanger/Reedley belt.
+  // Madera before Fresno bbox: Oakhurst/Chowchilla must not hit Fresno catch-all.
+  const maderaCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("MADERA") ||
+      addr.includes("MADERA") ||
+      addr.includes("OAKHURST") ||
+      addr.includes("CHOWCHILLA") ||
+      addr.includes("COARSEGOLD") ||
+      addr.includes("NORTH FORK") ||
+      addr.includes("AHWAHNEE") ||
+      /\b9361[0]\b/.test(addr) ||
+      /\b9361[4]\b/.test(addr) ||
+      /\b9363[6-9]\b/.test(addr) ||
+      /\b9364[3-5]\b/.test(addr) ||
+      /\b9360[1]\b/.test(addr) ||
+      (input.lng >= -120.15 &&
+        input.lng <= -119.15 &&
+        input.lat >= 36.85 &&
+        input.lat <= 37.55));
+  if (maderaCaHint) {
+    return lookupMaderaCa(input.lat, input.lng, input.address);
+  }
+
+  // Fresno after Visalia/Madera: Clovis/Fresno/Sanger/Reedley belt.
   const fresnoCaHint =
     input.regionCode === "CA" &&
     (county.includes("FRESNO") ||
@@ -53346,6 +53869,44 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 37.15));
   if (fresnoCaHint) {
     return lookupFresnoCa(input.lat, input.lng, input.address);
+  }
+
+  // Kern Parcels_Public (partial): Shafter/Wasco/Bakersfield belt after Fresno.
+  const kernCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("KERN") ||
+      addr.includes("BAKERSFIELD") ||
+      addr.includes("SHAFTER") ||
+      addr.includes("WASCO") ||
+      addr.includes("DELANO") ||
+      addr.includes("MCFARLAND") ||
+      addr.includes("BUTTONWILLOW") ||
+      /\b9330[0-9]\b/.test(addr) ||
+      /\b9331[1-4]\b/.test(addr) ||
+      /\b9326[3]\b/.test(addr) ||
+      /\b9328[0]\b/.test(addr) ||
+      /\b9321[5]\b/.test(addr) ||
+      /\b9325[0]\b/.test(addr) ||
+      (input.lng >= -119.55 &&
+        input.lng <= -118.85 &&
+        input.lat >= 35.2 &&
+        input.lat <= 35.55));
+  if (kernCaHint) {
+    return lookupKernCa(input.lat, input.lng, input.address);
+  }
+
+  // Redding (Shasta city) — city extract only (not Anderson / Shasta Lake).
+  const reddingCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("REDDING") ||
+      /\b9600[1-3]\b/.test(addr) ||
+      /\b9600[7-9]\b/.test(addr) ||
+      (input.lng >= -122.45 &&
+        input.lng <= -122.25 &&
+        input.lat >= 40.5 &&
+        input.lat <= 40.65));
+  if (reddingCaHint) {
+    return lookupReddingCa(input.lat, input.lng, input.address);
   }
 
   // Sonoma (Santa Rosa Area) before Napa: 954xx / Rohnert Park must not fall into Napa bbox.

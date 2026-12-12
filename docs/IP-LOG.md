@@ -4263,3 +4263,27 @@ Camden/Alleghany NC; Knox TN; Sacramento assessed REST; Anderson SC 500.
 
 ### Still blocked
 Camden/Alleghany NC; Knox TN; Sacramento assessed REST; Anderson SC 500.
+
+## 2026-12-11 — Madera + Kern (partial) + Redding CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMaderaCa` AGOL MaderaCounty_Parcels Land+Total |
+| `src/lib/data/parcel-tax.ts` | `lookupKernCa` AGOL Parcels_Public LAND_VAL+IMP_VAL+NET_VAL |
+| `src/lib/data/parcel-tax.ts` | `lookupReddingCa` City of Redding Parcels LAND_VALUE+IMPRV_VALUE+NET_VALUE |
+| `src/lib/data/parcel-tax.ts` | Routing: Madera before Fresno bbox; Kern after Fresno; Redding city zips |
+
+### Data-sourcing methods
+- **Madera:** Situs then point; ~66k Land+Total; Descr legal; owner/sale absent.
+- **Kern:** ADDR_SITUS then point; ~37k NET_VAL (partial — Shafter/Wasco/Bakersfield belt); LEGAL_DESC; owner/sale absent. Countywide Kern MapServer still broken.
+- **Redding:** SITUSADDRESS then point; ~48k NET_VALUE; city-scoped Shasta fill; owner name absent (mail addr only).
+- Gap hunt: York/Beaufort/Horry SC already live; Alleghany webgis OWNER/deed only (no assessed $); Camden still empty; Knox 403; Sac assessed REST still missing; Merced zoning-only; Stanislaus view value-less.
+
+### Samples
+- Madera `48994 RIVER PARK RD` Oakhurst → Land 193157 + Total 731647.
+- Kern `655 N SHAFTER AV` → Land 168007 + Imp 629788 + Net 797795.
+- Redding `3232 VEDA ST` → Land 38275 + Imprv 98426 + Net 129701.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN; Sacramento assessed REST; Anderson SC 500.
