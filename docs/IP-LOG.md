@@ -4401,3 +4401,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. ZIP 28584 shared with Onslow — route by city tokens.
+
+## 2026-12-11 — Nash County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupNashNc` PARVAL + SALEDATE + SOURCEREF deed; Nashville NC / Spring Hope / Rocky Mount (Nash) routing before Wilson/Edgecombe; mailing MCITY parse |
+
+### Data-sourcing methods
+- AGOL `services.arcgis.com/mmindpmdbSZXPVNc/.../NashCounty_NC_Parcels` FeatureServer/1 — SITEADD then envelope/point; PARVAL/LANDVAL/IMPROVVAL + SALEDATE + OWNNAME + SOURCEREF deed. Sale $ not on extract; SCITY blank → parse MCITY.
+- Smoke: 1496 Spring Pond Rd, Nashville → PARNO 049451, PARVAL $364,510, sale date 2017-05-31, deed 2882/884, owners MINCHEW, built 2005. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Nashville NC gated by regionCode/ZIP vs Nashville TN; Rocky Mount shared with Edgecombe via county/ZIP.

@@ -21776,6 +21776,270 @@ async function lookupCarteretNc(
   }
 }
 
+/**
+ * Nash County NC (Nashville / Rocky Mount / Spring Hope) — AGOL
+ * NashCounty_NC_Parcels (PARVAL; sale $ N/A; SALEDATE + sourceref deed).
+ */
+const NASH_NC_PARCELS_URL =
+  "https://services.arcgis.com/mmindpmdbSZXPVNc/arcgis/rest/services/NashCounty_NC_Parcels/FeatureServer/1/query";
+const NASH_NC_OUT_FIELDS =
+  "PARNO,ALTPARNO,NPARNO,SITEADD,SCITY,SSTATE,SZIP,OWNNAME,OWNNAME2,PARVAL,LANDVAL,IMPROVVAL,SALEDATE,SALEDATETX,MAILADD,MCITY,MZIP,GISACRES,PARUSEDESC,STRUCTYEAR,SOURCEREF";
+
+async function queryNashNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(NASH_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADD) LIKE '${parts.num} %${stem}%' AND PARVAL>0`,
+  );
+  url.searchParams.set("outFields", NASH_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "PARVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.SITEADD ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        const tot = num(f.attributes.PARVAL) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupNashNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Nash County NC Parcels (PARVAL; sale $ N/A)";
+  try {
+    const attrs =
+      (await queryNashNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        NASH_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: NASH_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "PARVAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        NASH_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "PARVAL")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Nash County NC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "PARNO") ??
+      readAttr(attrs, "ALTPARNO") ??
+      readAttr(attrs, "NPARNO");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADD");
+    // SCITY/SZIP often blank; MCITY may be "NASHVILLE NC 27856".
+    const mcityRaw = readAttr(attrs, "MCITY");
+    const mcityStr =
+      mcityRaw != null ? String(mcityRaw).replace(/\s+/g, " ").trim() : "";
+    const mcityZip = mcityStr.match(/\b(27\d{3})\b/);
+    const cityFromMail = mcityStr
+      .replace(/\bNC\b/gi, "")
+      .replace(/\b27\d{3}\b/, "")
+      .replace(/,\s*$/, "")
+      .trim();
+    const city =
+      readAttr(attrs, "SCITY") != null &&
+      String(readAttr(attrs, "SCITY")).trim()
+        ? String(readAttr(attrs, "SCITY")).replace(/\s+/g, " ").trim()
+        : cityFromMail || null;
+    const zip =
+      readAttr(attrs, "SZIP") != null && String(readAttr(attrs, "SZIP")).trim()
+        ? String(readAttr(attrs, "SZIP")).split("-")[0].trim()
+        : readAttr(attrs, "MZIP") != null &&
+            String(readAttr(attrs, "MZIP")).trim()
+          ? String(readAttr(attrs, "MZIP")).split("-")[0].trim()
+          : mcityZip
+            ? mcityZip[1]
+            : null;
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city,
+      "NC",
+      zip,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "PARVAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const bldg = num(readAttr(attrs, "IMPROVVAL"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "SALEDATE")) ||
+      formatEpochSaleDate(readAttr(attrs, "SALEDATETX"));
+    const acres = num(readAttr(attrs, "GISACRES"));
+    const yearBuilt = num(readAttr(attrs, "STRUCTYEAR"));
+    const landUseRaw = readAttr(attrs, "PARUSEDESC");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const o1 = readAttr(attrs, "OWNNAME");
+    const o2 = readAttr(attrs, "OWNNAME2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) =>
+        String(x)
+          .replace(/;/g, " / ")
+          .replace(/\s+/g, " ")
+          .trim(),
+      )
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const sourceRef =
+      readAttr(attrs, "SOURCEREF") != null
+        ? String(readAttr(attrs, "SOURCEREF")).trim()
+        : "";
+    const deedMatch = sourceRef.match(
+      /Deed\s*Book\/Page\s+(\d+)\s*\/\s*(\d+)/i,
+    );
+    const deedBook = deedMatch
+      ? deedMatch[1].replace(/^0+/, "") || deedMatch[1]
+      : null;
+    const deedPage = deedMatch
+      ? deedMatch[2].replace(/^0+/, "") || deedMatch[2]
+      : null;
+    const deedRef =
+      deedBook && deedPage
+        ? `Book ${deedBook} / Page ${deedPage}`
+        : sourceRef || null;
+    const sales: ParcelTransferRow[] =
+      saleDate != null || owner != null || deedRef != null
+        ? [
+            {
+              id: "nash-nc-owner",
+              dateLabel: saleDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Nash OWNNAME / SOURCEREF (sale $ not on extract)",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Nash",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Nash PARVAL${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · improvement $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price. Sale $ not on this extract.`
+                : "Nash parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt >= 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.nashcountync.gov/165/Tax",
+        imapLabel: idStr
+          ? `Nash County parcel ${idStr}`
+          : "Nash County Tax",
+        method:
+          "SITEADD then envelope/point on NashCounty_NC_Parcels FeatureServer/1; PARVAL + land/improv + OWNNAME + SALEDATE + SOURCEREF deed. Sale $ not on extract. SCITY often blank — mailing city/ZIP parsed from MCITY.",
+        disclaimer:
+          "Nash County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale price is not on this GIS extract; situs city may fall back to mailing. Confirm with Nash County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Nash County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -54733,6 +54997,55 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("CHAPEL HILL")));
   if (personNcHint) {
     return lookupPersonNc(input.lat, input.lng, input.address);
+  }
+
+  // Nash (Nashville / Rocky Mount west / Spring Hope) — before Wilson/Edgecombe.
+  // Nashville NC ≠ Nashville TN (regionCode NC + 27856). Rocky Mount shared with Edgecombe.
+  const nashNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("NASH") ||
+      (addr.includes("NASHVILLE") &&
+        (/\b27856\b/.test(addr) ||
+          addr.includes("NASHVILLE, NC") ||
+          addr.includes("NASHVILLE NC") ||
+          county.includes("NASH"))) ||
+      addr.includes("SPRING HOPE") ||
+      addr.includes("BAILEY, NC") ||
+      addr.includes("BAILEY NC") ||
+      (addr.includes("BAILEY") && /\b27807\b/.test(addr)) ||
+      addr.includes("BATTLEBORO") ||
+      addr.includes("SHARPSBURG, NC") ||
+      addr.includes("WHITAKERS") ||
+      addr.includes("MIDDLESEX, NC") ||
+      /\b27856\b/.test(addr) ||
+      /\b27807\b/.test(addr) ||
+      /\b27882\b/.test(addr) ||
+      /\b27809\b/.test(addr) ||
+      /\b27891\b/.test(addr) ||
+      /\b27557\b/.test(addr) ||
+      (/\b2780[34]\b/.test(addr) &&
+        !county.includes("EDGECOMBE") &&
+        (county.includes("NASH") ||
+          addr.includes("NASHVILLE") ||
+          !addr.includes("TARBORO"))) ||
+      (addr.includes("ROCKY MOUNT") &&
+        county.includes("NASH")) ||
+      (addr.includes("ROCKY MOUNT") &&
+        /\b2780[34]\b/.test(addr) &&
+        !county.includes("EDGECOMBE")) ||
+      (input.lng >= -78.2 &&
+        input.lng <= -77.75 &&
+        input.lat >= 35.85 &&
+        input.lat <= 36.15 &&
+        !county.includes("EDGECOMBE") &&
+        !county.includes("WILSON") &&
+        !county.includes("FRANKLIN") &&
+        !county.includes("HALIFAX") &&
+        !addr.includes("TARBORO") &&
+        !addr.includes("WILSON, NC") &&
+        !addr.includes("LOUISBURG")));
+  if (nashNcHint) {
+    return lookupNashNc(input.lat, input.lng, input.address);
   }
 
   // Wilson NC (Wilson / Elm City / Lucama) — before Edgecombe; not TX Wilson CAD.
