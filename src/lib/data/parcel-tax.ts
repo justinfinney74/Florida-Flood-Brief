@@ -48058,6 +48058,337 @@ async function lookupBerkeleySc(
   }
 }
 
+/**
+ * Horry County SC (Myrtle Beach / Conway / North Myrtle Beach) —
+ * parcelapp Addresses → Parcels (MarketProp + AssessedProp; sale $ N/A).
+ */
+const HORRY_SC_ADDR_URL =
+  "https://www.horrycounty.org/parcelapp/rest/services/HorryCountyGISApp/MapServer/42/query";
+const HORRY_SC_PARCELS_URL =
+  "https://www.horrycounty.org/parcelapp/rest/services/HorryCountyGISApp/MapServer/24/query";
+const HORRY_SC_PARCEL_OUT_FIELDS =
+  "PIN,OwnerName,OwnerStreet,OwnerCity,OwnerState,OwnerZip,AssessedProp,MarketProp,AssessedLand,AssessedImprv,MarketLand,MarketImprv,SaleDate,DeedBook,DeedPage,Acreage,LandUseCode,LegalDescr";
+
+async function queryHorryScAddressHit(
+  address: string,
+): Promise<{
+  pin: string;
+  situs: string | null;
+  lat?: number;
+  lng?: number;
+} | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(HORRY_SC_ADDR_URL);
+  url.searchParams.set(
+    "where",
+    `StreetNum=${parts.num} AND UPPER(STREETNAME) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "PIN,TMS,ADDRESS,STREETNAME,StreetNum,CITY,ZIPCODE",
+  );
+  url.searchParams.set("returnGeometry", "true");
+  url.searchParams.set("outSR", "4326");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{
+        attributes: Record<string, unknown>;
+        geometry?: { x?: number; y?: number };
+      }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) {
+      const url2 = new URL(HORRY_SC_ADDR_URL);
+      url2.searchParams.set(
+        "where",
+        `UPPER(ADDRESS) LIKE '${parts.num} %${stem}%'`,
+      );
+      url2.searchParams.set(
+        "outFields",
+        "PIN,TMS,ADDRESS,STREETNAME,StreetNum,CITY,ZIPCODE",
+      );
+      url2.searchParams.set("returnGeometry", "true");
+      url2.searchParams.set("outSR", "4326");
+      url2.searchParams.set("resultRecordCount", "8");
+      url2.searchParams.set("f", "json");
+      const res2 = await fetch(url2.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res2.ok) return null;
+      const json2 = (await res2.json()) as {
+        features?: Array<{
+          attributes: Record<string, unknown>;
+          geometry?: { x?: number; y?: number };
+        }>;
+        error?: unknown;
+      };
+      if (json2.error || !(json2.features ?? []).length) return null;
+      const f = json2.features![0]!;
+      const pin = f.attributes.PIN;
+      if (pin == null) return null;
+      const city = f.attributes.CITY;
+      const zip = f.attributes.ZIPCODE;
+      const site = f.attributes.ADDRESS;
+      const situs = [
+        site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+        city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+        "SC",
+        zip != null ? String(zip).split("-")[0].trim() : null,
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .join(", ");
+      return {
+        pin: String(Math.trunc(Number(pin))),
+        situs: situs || null,
+        lng: f.geometry?.x,
+        lat: f.geometry?.y,
+      };
+    }
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.ADDRESS ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        const street = String(f.attributes.STREETNAME ?? "")
+          .toUpperCase()
+          .trim();
+        let score = 0;
+        if (String(f.attributes.StreetNum ?? "") === parts.num) score += 3;
+        if (street.includes(stemU) || site.includes(stemU)) score += 4;
+        return { f, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    const best = scored[0]?.f;
+    if (!best || best.attributes.PIN == null) return null;
+    const city = best.attributes.CITY;
+    const zip = best.attributes.ZIPCODE;
+    const site = best.attributes.ADDRESS;
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "SC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    return {
+      pin: String(Math.trunc(Number(best.attributes.PIN))),
+      situs: situs || null,
+      lng: best.geometry?.x,
+      lat: best.geometry?.y,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function queryHorryScParcelByPin(
+  pin: string,
+): Promise<Record<string, unknown> | null> {
+  const url = new URL(HORRY_SC_PARCELS_URL);
+  url.searchParams.set("where", `PIN=${pin}`);
+  url.searchParams.set("outFields", HORRY_SC_PARCEL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHorrySc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Horry County SC Parcels (MarketProp + AssessedProp; sale $ N/A)";
+  try {
+    const addrHit = await queryHorryScAddressHit(address);
+    const attrs =
+      (addrHit ? await queryHorryScParcelByPin(addrHit.pin) : null) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        HORRY_SC_PARCELS_URL,
+        addrHit?.lat ?? lat,
+        addrHit?.lng ?? lng,
+        {
+          outFields: HORRY_SC_PARCEL_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "MarketProp DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HORRY_SC_PARCELS_URL,
+        addrHit?.lat ?? lat,
+        addrHit?.lng ?? lng,
+      ));
+    const market = num(readAttr(attrs ?? {}, "MarketProp"));
+    const assessed = num(readAttr(attrs ?? {}, "AssessedProp"));
+    if (
+      !attrs ||
+      ((market == null || market <= 0) && (assessed == null || assessed <= 0))
+    ) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Horry County SC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr =
+      pin != null
+        ? String(Math.trunc(Number(pin)))
+        : addrHit?.pin ?? null;
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const land = num(readAttr(attrs, "MarketLand"));
+    const bldg = num(readAttr(attrs, "MarketImprv"));
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SaleDate"));
+    const acres = num(readAttr(attrs, "Acreage"));
+    const landUseRaw = readAttr(attrs, "LandUseCode");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const ownerRaw = readAttr(attrs, "OwnerName");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DeedBook");
+    const deedPageRaw = readAttr(attrs, "DeedPage");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const legalRaw = readAttr(attrs, "LegalDescr");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      saleDate != null || owner != null || deedRef != null
+        ? [
+            {
+              id: "horry-sc-owner",
+              dateLabel: saleDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Horry SaleDate / OwnerName (sale $ not on extract)",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Horry",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress: addrHit?.situs ?? null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd ?? assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd ?? assessedUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null || assessedUsd != null
+                ? `Horry MarketProp${marketUsd != null ? ` $${marketUsd.toLocaleString()}` : ""}${assessedUsd != null ? ` · AssessedProp $${assessedUsd.toLocaleString()}` : ""}${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · improv $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price. SC assessed often fractional vs market. Sale $ not on extract.`
+                : "Horry parcel matched; values unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.horrycounty.org/Departments/Assessor",
+        imapLabel: idStr
+          ? `Horry County parcel ${idStr}`
+          : "Horry County Assessor",
+        method:
+          "StreetNum+STREETNAME on Addresses MapServer/42 → PIN join to Parcels MapServer/24; MarketProp + AssessedProp + SaleDate + DeedBook/Page. OwnerStreet is mailing; situs from Addresses. Sale $ not on extract.",
+        disclaimer:
+          "Horry County market/assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. SC assessed value is often a fraction of market. Sale price is not on this GIS extract. Confirm with Horry County Assessor / ROD.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Horry County SC parcel request failed",
+    };
+  }
+}
+
 const EBR_TAX_PARCELS_URL =
   "https://services.arcgis.com/KYvXadMcgf0K1EzK/arcgis/rest/services/Tax_Parcels_2026/FeatureServer/0/query";
 const EBR_OUT_FIELDS =
@@ -50355,6 +50686,46 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "SC") {
+    // Horry (Myrtle Beach / Conway / North Myrtle Beach) before Berkeley/Charleston.
+    const horryScHint =
+      county.includes("HORRY") ||
+      addr.includes("MYRTLE BEACH") ||
+      addr.includes("NORTH MYRTLE") ||
+      addr.includes("CONWAY, SC") ||
+      addr.includes("CONWAY SC") ||
+      (addr.includes("CONWAY") &&
+        (/\b29526\b/.test(addr) ||
+          /\b29527\b/.test(addr) ||
+          county.includes("HORRY"))) ||
+      addr.includes("SURFSIDE") ||
+      addr.includes("GARDEN CITY") ||
+      addr.includes("MURRELLS INLET") ||
+      addr.includes("LITTLE RIVER, SC") ||
+      addr.includes("LITTLE RIVER SC") ||
+      (addr.includes("LITTLE RIVER") && /\b29566\b/.test(addr)) ||
+      addr.includes("AYNOR") ||
+      addr.includes("LORIS") ||
+      /\b2957[7-9]\b/.test(addr) ||
+      /\b2957[2]\b/.test(addr) ||
+      /\b2958[2]\b/.test(addr) ||
+      /\b2952[67]\b/.test(addr) ||
+      /\b29566\b/.test(addr) ||
+      /\b2957[5]\b/.test(addr) ||
+      /\b29511\b/.test(addr) ||
+      /\b2956[89]\b/.test(addr) ||
+      (input.lng >= -79.15 &&
+        input.lng <= -78.55 &&
+        input.lat >= 33.55 &&
+        input.lat <= 34.05 &&
+        !county.includes("GEORGETOWN") &&
+        !county.includes("MARION") &&
+        !county.includes("DILLON") &&
+        !addr.includes("GEORGETOWN") &&
+        !addr.includes("CHARLESTON"));
+    if (horryScHint) {
+      return lookupHorrySc(input.lat, input.lng, input.address);
+    }
+
     // Berkeley (Moncks Corner / Goose Creek / Summerville / Daniel Island) before Charleston catch-all.
     const berkeleyScHint =
       county.includes("BERKELEY") ||

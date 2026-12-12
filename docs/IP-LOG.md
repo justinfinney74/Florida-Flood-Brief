@@ -4486,3 +4486,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Horry County SC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHorrySc` Addresses→PIN→Parcels; MarketProp + AssessedProp; Myrtle Beach/Conway routing before Berkeley/Charleston SC |
+
+### Data-sourcing methods
+- Horry `horrycounty.org/parcelapp` Addresses MapServer/42 (StreetNum+STREETNAME) → PIN join Parcels MapServer/24; MarketProp + AssessedProp + SaleDate + DeedBook/Page. OwnerStreet mailing; situs from Addresses. Sale $ not on extract. SC assessed often fractional vs market.
+- Smoke: 617 Elgin Ct, Myrtle Beach → PIN 41907040008, MarketProp $449,977, AssessedProp $18,000, sale date 2024-07-31, deed 4852/1193, owner BUTTS. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline MarketProp; disclose fractional AssessedProp + sale $ N/A.
