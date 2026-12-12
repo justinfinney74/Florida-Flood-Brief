@@ -3385,6 +3385,17 @@ No formula change.
 - Nassau: `maps.floridahealth.gov/.../EHWATER/Parcels/MapServer/44` (FDOR schema) preferred over AGO `Nassau_FL_Parcels` street-center misses.
 - Palm Beach legal deepen: Health layer 49 `S_LEGAL` when `gis.pbcgov.org` PARCEL_INFO LEGAL1–3 empty.
 
+## 2026-12-11 — Charlotte before Lee + Duval/Charlotte Health migrate
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Charlotte (3394x/3395x/3398x / Punta Gorda) before Lee; Lee ZIP narrowed; Charlotte Health/7 + CCGIS fallback; Duval Health/14 |
+| `scripts/smoke-pr2-gaps.ts` | Port Charlotte Murdock + Jacksonville Adams soft-bar cases |
+
+### Design note
+- Lee `/\b339[0-9]{2}\b/` stole Charlotte Port Charlotte / Punta Gorda ZIPs before the later Charlotte hint ran.
+
 ## 2026-12-11 — Douglas Underwood Parcels_public deepen (PR #2)
 
 ### Original code

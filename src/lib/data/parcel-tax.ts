@@ -12751,16 +12751,18 @@ async function lookupDuval(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  // Duval extract mislabels CO_NO as 26 in this hosted layer — do not filter on it.
+  // AGO Duval extract often misses downtown street-center points; Health
+  // county extract answers PHY_ADDR1 + envelope (FDOR schema).
   return lookupFdorCadastralCounty({
     lat,
     lng,
     address,
     county: "Duval",
-    queryUrl: DUVAL_PARCELS_URL,
+    queryUrl: flHealthParcelsQueryUrl(14),
     coNo: null,
-    source:
-      "Duval County cadastral Parcels (ArcGIS Online NbEF7l0gBsrypoec)",
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Duval County parcels (Florida Health EHWATER MapServer/14)",
     imapUrl: "https://www.coj.net/departments/property-appraiser.aspx",
     imapLabel: "Duval / Jacksonville Property Appraiser",
   });
@@ -17450,7 +17452,12 @@ async function queryCharlotteFlByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  // Skip leading N/S/E/W so "326 W Marion" stems on MARION, not W.
+  const tokens = parts.name.split(/\s+/).filter(Boolean);
+  const stem = (
+    tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? ""
+  ).replace(/'/g, "''");
+  if (!stem) return null;
   const where = `streetnumber='${parts.num}' AND UPPER(propertyaddress) LIKE '%${stem}%'`;
   const url = new URL(CHARLOTTE_PARCELS_URL);
   url.searchParams.set("where", where);
@@ -17473,6 +17480,25 @@ async function lookupCharlotteFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
+  // Prefer Florida Health FDOR extract — CCGIS layer 32 geocode/address misses
+  // are common; Health PHY_ADDR1 + envelope is reliable for Port Charlotte / Punta Gorda.
+  const health = await lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Charlotte",
+    queryUrl: flHealthParcelsQueryUrl(7),
+    coNo: null,
+    preferPoint: false,
+    addressTimeoutMs: 20_000,
+    source: "Charlotte County parcels (Florida Health EHWATER MapServer/7)",
+    imapUrl: "https://www.ccappraiser.com/",
+    imapLabel: "Charlotte County Property Appraiser",
+  });
+  if (health.status === "ok" && health.data?.ownerName && health.data.legalDescription) {
+    return health;
+  }
+
   const source =
     "Charlotte County Prior Year Certified Just Values (agis CCGIS layer 32)";
   try {
@@ -17484,11 +17510,13 @@ async function lookupCharlotteFl(
         lng,
       ));
     if (!attrs) {
-      return {
-        status: "unavailable",
-        source,
-        note: "No Charlotte County parcel matched this address/point.",
-      };
+      return health.status === "ok"
+        ? health
+        : {
+            status: "unavailable",
+            source,
+            note: "No Charlotte County parcel matched this address/point.",
+          };
     }
     const market = num(readAttr(attrs, "totvalue"));
     const assessed = num(readAttr(attrs, "assessedvalue"));
@@ -33297,6 +33325,26 @@ async function lookupParcelTaxAdapters(input: {
     return lookupDuval(input.lat, input.lng, input.address);
   }
 
+  // Charlotte before Lee — Punta Gorda / Port Charlotte 3394x–3395x / 3398x were
+  // stolen by Lee's broad 339xx ZIP match.
+  const charlotteBeforeLeeHint =
+    input.regionCode === "FL" &&
+    (county.includes("CHARLOTTE") ||
+      addr.includes("PUNTA GORDA") ||
+      addr.includes("PORT CHARLOTTE") ||
+      addr.includes("ENGLEWOOD") ||
+      /\b3394[0-9]\b/.test(addr) ||
+      /\b3395[0-9]\b/.test(addr) ||
+      /\b3398[0-9]\b/.test(addr) ||
+      // Charlotte County approx bbox (north of Lee)
+      (input.lng >= -82.35 &&
+        input.lng <= -81.85 &&
+        input.lat >= 26.75 &&
+        input.lat <= 27.1));
+  if (charlotteBeforeLeeHint) {
+    return lookupCharlotteFl(input.lat, input.lng, input.address);
+  }
+
   const leeFlHint =
     input.regionCode === "FL" &&
     (county.includes("LEE") ||
@@ -33306,7 +33354,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("LEHIGH ACRES") ||
       addr.includes("BONITA SPRINGS") ||
       addr.includes("ESTERO") ||
-      /\b339[0-9]{2}\b/.test(addr) ||
+      // Lee 339xx only — exclude Charlotte 3394x / 3395x / 3398x handled above
+      /\b339(0[0-9]|1[0-9]|2[0-9]|3[0-9]|6[0-9]|7[0-9]|9[0-9])\b/.test(addr) ||
       // Lee County approx bbox
       (input.lng >= -82.3 &&
         input.lng <= -81.6 &&

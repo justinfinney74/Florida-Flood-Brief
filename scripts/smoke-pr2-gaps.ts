@@ -108,6 +108,16 @@ const CASES = [
     address: "319 Lake Ave, Lake Worth Beach, FL 33460",
     expectCounty: /palm beach/i,
   },
+  {
+    label: "Charlotte Port Charlotte (not Lee 339xx)",
+    address: "19010 Murdock Cir, Port Charlotte, FL 33948",
+    expectCounty: /charlotte/i,
+  },
+  {
+    label: "Duval Jacksonville Adams",
+    address: "100 E Adams St, Jacksonville, FL 32202",
+    expectCounty: /duval/i,
+  },
 ] as const;
 
 async function main() {
