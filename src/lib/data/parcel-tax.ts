@@ -49877,6 +49877,665 @@ async function lookupWalworthWi(
 }
 
 
+
+/** ---- Wave20: Ozaukee·Washington·Dodge·Fond du Lac WI / New Castle DE ---- */
+
+type WiV1200CountyConfig = {
+  county: string;
+  url: string;
+  source: string;
+  imapUrl: string;
+};
+
+const WI_V1200_OUT_FIELDS =
+  "PARCELID,TAXPARCELI,OWNERNME1,OWNERNME2,SITEADRESS,ADDNUM,STREETNAME,STREETTYPE,PREFIX,SUFFIX,CNTASSDVAL,LNDVALUE,IMPVALUE,ESTFMKVALU,ZIPCODE,PLACENAME,PROPCLASS,ASSDACRES,TAXROLLYEA";
+
+async function queryWiV1200ByAddress(
+  url: string,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const q = new URL(url);
+  q.searchParams.set(
+    "where",
+    `(UPPER(SITEADRESS) LIKE '${parts.num} %${stem}%' OR (ADDNUM='${parts.num}' AND UPPER(STREETNAME) LIKE '%${stem}%')) AND CNTASSDVAL > 0`,
+  );
+  q.searchParams.set("outFields", WI_V1200_OUT_FIELDS);
+  q.searchParams.set("returnGeometry", "false");
+  q.searchParams.set("resultRecordCount", "8");
+  q.searchParams.set("orderByFields", "CNTASSDVAL DESC");
+  q.searchParams.set("f", "json");
+  try {
+    const res = await fetch(q.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWiV1200County(
+  lat: number,
+  lng: number,
+  address: string,
+  cfg: WiV1200CountyConfig,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  try {
+    const attrs =
+      (await queryWiV1200ByAddress(cfg.url, address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(cfg.url, lat, lng, {
+        outFields: WI_V1200_OUT_FIELDS,
+        where: "CNTASSDVAL > 0",
+        resultRecordCount: 5,
+        orderByFields: "CNTASSDVAL DESC",
+        timeoutMs: 15000,
+      })) ||
+      (await queryArcGisPoint<Record<string, unknown>>(cfg.url, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source: cfg.source,
+        note: `No ${cfg.county} County WI parcel matched this address/point.`,
+      };
+    }
+    const assessed = num(readAttr(attrs, "CNTASSDVAL"));
+    const market = num(readAttr(attrs, "ESTFMKVALU"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd =
+      market != null && market > 0 ? Math.round(market) : assessedUsd;
+    const ownerRaw =
+      [readAttr(attrs, "OWNERNME1"), readAttr(attrs, "OWNERNME2")]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") || pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid =
+      readAttr(attrs, "TAXPARCELI") ?? readAttr(attrs, "PARCELID");
+    const idStr =
+      pid != null && String(pid).trim() && String(pid).trim() !== ""
+        ? String(pid).trim()
+        : null;
+    const site = readAttr(attrs, "SITEADRESS");
+    const place = readAttr(attrs, "PLACENAME");
+    const zip = readAttr(attrs, "ZIPCODE");
+    const year = num(readAttr(attrs, "TAXROLLYEA"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: `wi-v1200-${cfg.county.toLowerCase()}-owner`,
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: `${cfg.county} WI OWNERNME1`,
+      });
+    }
+    return {
+      status: "ok",
+      source: cfg.source,
+      data: {
+        county: cfg.county,
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: site
+          ? [
+              String(site).replace(/\s+/g, " ").trim(),
+              place != null ? String(place).trim() : null,
+              "WI",
+              zip != null ? String(zip).trim() : null,
+            ]
+              .filter(Boolean)
+              .join(", ")
+          : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Assessed $${assessedUsd.toLocaleString()} · FMV $${marketUsd?.toLocaleString() ?? "—"} (${cfg.county} CNTASSDVAL/ESTFMKVALU).`
+                : `${cfg.county} CNTASSDVAL unavailable on this feature.`,
+          },
+        ],
+        acres: num(readAttr(attrs, "ASSDACRES")),
+        landUse:
+          readAttr(attrs, "PROPCLASS") != null
+            ? String(readAttr(attrs, "PROPCLASS")).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: cfg.imapUrl,
+        imapLabel: idStr ? `${cfg.county} ${idStr}` : `${cfg.county} County WI`,
+        method:
+          "SITEADRESS/ADDNUM+STREETNAME then envelope/point on Wisconsin V1200 parcel extract (CNTASSDVAL + ESTFMKVALU).",
+        disclaimer: `${cfg.county} County assessed / estimated fair-market values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county.`,
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source: cfg.source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${cfg.county} County WI parcel request failed`,
+    };
+  }
+}
+
+async function lookupOzaukeeWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Ozaukee",
+    url: "https://services6.arcgis.com/ARHrXlhb71APEIlG/arcgis/rest/services/V1200_Wisconsin_Parcels_OZAUKEE_SHP/FeatureServer/0/query",
+    source: "Ozaukee County WI V1200 Parcels (CNTASSDVAL)",
+    imapUrl: "https://www.co.ozaukee.wi.us/",
+  });
+}
+
+async function lookupWashingtonWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Washington",
+    url: "https://services6.arcgis.com/ARHrXlhb71APEIlG/arcgis/rest/services/V1200_Wisconsin_Parcels_WASHINGTON_SHP/FeatureServer/0/query",
+    source: "Washington County WI V1200 Parcels (CNTASSDVAL)",
+    imapUrl: "https://www.co.washington.wi.us/",
+  });
+}
+
+async function lookupDodgeWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Dodge",
+    url: "https://services6.arcgis.com/ARHrXlhb71APEIlG/arcgis/rest/services/V1200_Wisconsin_Parcels_DODGE_SHP/FeatureServer/0/query",
+    source: "Dodge County WI V1200 Parcels (CNTASSDVAL)",
+    imapUrl: "https://www.co.dodge.wi.us/",
+  });
+}
+
+/** Fond du Lac County WI LRS — owners + values joined on PIN. */
+const FOND_DU_LAC_WI_OWNERS_URL =
+  "https://services5.arcgis.com/PwbtiIod8IBSgKGS/arcgis/rest/services/LRS_Owners_AGOL/FeatureServer/0/query";
+const FOND_DU_LAC_WI_VALUES_URL =
+  "https://services5.arcgis.com/PwbtiIod8IBSgKGS/arcgis/rest/services/LRS_Values_AGOL/FeatureServer/0/query";
+
+async function queryFondDuLacWiValueByPin(
+  pin: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = pin.replace(/'/g, "''");
+  const url = new URL(FOND_DU_LAC_WI_VALUES_URL);
+  url.searchParams.set("where", `pin='${safe}' AND total_value > 0`);
+  url.searchParams.set(
+    "outFields",
+    "pin,parcel_id,land_value,improved_value,total_value,assessment_year,acres",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("orderByFields", "total_value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+    };
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryFondDuLacWiByAddress(
+  address: string,
+): Promise<{
+  owner: Record<string, unknown>;
+  value: Record<string, unknown> | null;
+} | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(FOND_DU_LAC_WI_OWNERS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(site_address) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "pin,parcel_id,site_address,site_city,site_zip,owner_first_name,owner_last_name,recipient_last_name,legal_description,total_acres",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    for (const feat of json.features ?? []) {
+      const attrs = feat.attributes;
+      if (!attrs) continue;
+      const pin = readAttr(attrs, "pin");
+      if (pin == null) continue;
+      const value = await queryFondDuLacWiValueByPin(String(pin));
+      if (value) return { owner: attrs, value };
+    }
+    const first = json.features?.[0]?.attributes;
+    if (!first) return null;
+    const pin = readAttr(first, "pin");
+    const value =
+      pin != null ? await queryFondDuLacWiValueByPin(String(pin)) : null;
+    return { owner: first, value };
+  } catch {
+    return null;
+  }
+}
+
+async function lookupFondDuLacWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Fond du Lac County WI LRS (total_value)";
+  try {
+    let hit = await queryFondDuLacWiByAddress(address);
+    if (!hit) {
+      const ownerAttrs = await queryArcGisEnvelope<Record<string, unknown>>(
+        FOND_DU_LAC_WI_OWNERS_URL,
+        lat,
+        lng,
+        {
+          outFields:
+            "pin,parcel_id,site_address,site_city,site_zip,owner_first_name,owner_last_name,recipient_last_name,legal_description,total_acres",
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      );
+      if (ownerAttrs) {
+        const pin = readAttr(ownerAttrs, "pin");
+        const value =
+          pin != null ? await queryFondDuLacWiValueByPin(String(pin)) : null;
+        hit = { owner: ownerAttrs, value };
+      }
+    }
+    if (!hit) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Fond du Lac County WI parcel matched this address/point.",
+      };
+    }
+    const { owner: oattrs, value } = hit;
+    const market = value ? num(readAttr(value, "total_value")) : null;
+    const land = value ? num(readAttr(value, "land_value")) : null;
+    const impr = value ? num(readAttr(value, "improved_value")) : null;
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const year = value ? num(readAttr(value, "assessment_year")) : null;
+    const ownerRaw =
+      [
+        readAttr(oattrs, "owner_first_name"),
+        readAttr(oattrs, "owner_last_name"),
+      ]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" ") ||
+      (readAttr(oattrs, "recipient_last_name") != null
+        ? String(readAttr(oattrs, "recipient_last_name")).trim()
+        : null) ||
+      pickOwnerName(oattrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legal =
+      readAttr(oattrs, "legal_description") != null &&
+      String(readAttr(oattrs, "legal_description")).trim()
+        ? String(readAttr(oattrs, "legal_description"))
+            .replace(/\s+/g, " ")
+            .trim()
+        : pickLegalDescription(oattrs);
+    const pid = readAttr(oattrs, "pin") ?? readAttr(oattrs, "parcel_id");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(oattrs, "site_address");
+    const city = readAttr(oattrs, "site_city");
+    const zip = readAttr(oattrs, "site_zip");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "fond-du-lac-wi-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Fond du Lac LRS owner",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Fond du Lac",
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: site
+          ? [
+              String(site).replace(/\s+/g, " ").trim(),
+              city != null ? String(city).trim() : null,
+              "WI",
+              zip != null ? String(zip).trim() : null,
+            ]
+              .filter(Boolean)
+              .join(", ")
+          : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Total $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · improv $${impr?.toLocaleString() ?? "—"} (Fond du Lac LRS).`
+                : "Fond du Lac LRS total_value unavailable on this feature.",
+          },
+        ],
+        acres:
+          num(readAttr(oattrs, "total_acres")) ??
+          (value ? num(readAttr(value, "acres")) : null),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.fdlco.wi.gov/",
+        imapLabel: idStr ? `Fond du Lac ${idStr}` : "Fond du Lac County",
+        method:
+          "site_address LIKE on LRS_Owners joined to LRS_Values by pin (total_value).",
+        disclaimer:
+          "Fond du Lac County LRS assessed totals are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county.",
+        ownerName: owner,
+        legalDescription: legal || null,
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Fond du Lac County WI parcel request failed",
+    };
+  }
+}
+
+/** New Castle County DE Parcels_owners — TOT_ASSESS + FMV + last sale. */
+const NEW_CASTLE_DE_PARCELS_URL =
+  "https://services.arcgis.com/G4S1dGvn7PIgYd6Y/arcgis/rest/services/Parcels_owners/FeatureServer/0/query";
+const NEW_CASTLE_DE_OUT_FIELDS =
+  "UPI,PIN_COMMON,LOC_ADDRESS,ST_NUM,DIR,ST_NAME,ST_TYPE,OWN1,OWN2,LEGAL1,LEGAL2,LOT_ASSESS,PROP_ASSESS,TOT_ASSESS,FMV319,FMV515,LAST_SALE_PRICE,DEED_REC_DATE,BOOK,PAGE,TAXYR,ACRE_PLAN_TOT";
+
+async function queryNewCastleDeByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(NEW_CASTLE_DE_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(LOC_ADDRESS) LIKE '${parts.num} %${stem}%' OR (ST_NUM=${parts.num} AND UPPER(ST_NAME) LIKE '%${stem}%')) AND TOT_ASSESS > 0`,
+  );
+  url.searchParams.set("outFields", NEW_CASTLE_DE_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOT_ASSESS DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupNewCastleDe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "New Castle County DE Parcels_owners (TOT_ASSESS)";
+  try {
+    const attrs =
+      (await queryNewCastleDeByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        NEW_CASTLE_DE_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: NEW_CASTLE_DE_OUT_FIELDS,
+          where: "TOT_ASSESS > 0",
+          resultRecordCount: 5,
+          orderByFields: "TOT_ASSESS DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        NEW_CASTLE_DE_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No New Castle County DE parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "TOT_ASSESS"));
+    const market =
+      num(readAttr(attrs, "FMV515")) ?? num(readAttr(attrs, "FMV319"));
+    const sale = num(readAttr(attrs, "LAST_SALE_PRICE"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd =
+      market != null && market > 0 ? Math.round(market) : assessedUsd;
+    const saleUsd = sale != null && sale > 0 ? Math.round(sale) : null;
+    const ownerRaw =
+      [readAttr(attrs, "OWN1"), readAttr(attrs, "OWN2")]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).replace(/&$/, "").trim())
+        .join(" ") || pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legal =
+      [readAttr(attrs, "LEGAL1"), readAttr(attrs, "LEGAL2")]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" ")
+        .trim() || pickLegalDescription(attrs);
+    const pid = readAttr(attrs, "PIN_COMMON") ?? readAttr(attrs, "UPI");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "LOC_ADDRESS");
+    const book = readAttr(attrs, "BOOK");
+    const page = readAttr(attrs, "PAGE");
+    const saleDate = epochMsToDateLabel(readAttr(attrs, "DEED_REC_DATE"));
+    const year = num(readAttr(attrs, "TAXYR"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "new-castle-de-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          book != null && page != null
+            ? `${String(book).trim()}/${String(page).trim()}`
+            : null,
+        source: "New Castle OWN1",
+      });
+    }
+    if (saleUsd != null || saleDate) {
+      priorSaleHistory.push({
+        id: "new-castle-de-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          book != null && page != null
+            ? `${String(book).trim()}/${String(page).trim()}`
+            : null,
+        source: "New Castle LAST_SALE_PRICE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "New Castle",
+        regionCode: "DE",
+        parcelId: idStr,
+        situsAddress: site
+          ? `${String(site).replace(/\s+/g, " ").trim()}, DE`
+          : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Assessed $${assessedUsd.toLocaleString()} · FMV $${marketUsd?.toLocaleString() ?? "—"} (New Castle TOT_ASSESS).`
+                : "New Castle TOT_ASSESS unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "ACRE_PLAN_TOT")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www3.newcastlede.gov/parcel/search/",
+        imapLabel: idStr ? `New Castle ${idStr}` : "New Castle County",
+        method:
+          "LOC_ADDRESS/ST_NUM+ST_NAME then envelope/point on Parcels_owners (TOT_ASSESS + FMV + LAST_SALE_PRICE).",
+        disclaimer:
+          "New Castle County DE assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with New Castle County.",
+        ownerName: owner,
+        legalDescription: legal || null,
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "New Castle County DE parcel request failed",
+    };
+  }
+}
+
+
 async function enrichParcelTaxWithDiscoveredBill(
   result: SourceResult<ParcelTaxRecord>,
   input: {
@@ -51398,6 +52057,27 @@ async function lookupParcelTaxAdapters(input: {
     return lookupUsviCaptureCama(input.lat, input.lng, input.address);
   }
 
+  // New Castle (Wilmington / Newark / Middletown) before Kent — northern DE.
+  const newCastleDeHint =
+    input.regionCode === "DE" &&
+    (county.includes("NEW CASTLE") ||
+      addr.includes("WILMINGTON") ||
+      addr.includes("NEWARK") ||
+      addr.includes("MIDDLETOWN") ||
+      addr.includes("BEAR") ||
+      addr.includes("HOCKESSIN") ||
+      /\b1970[0-9]\b/.test(addr) ||
+      /\b1971[1-7]\b/.test(addr) ||
+      /\b1980[0-9]\b/.test(addr) ||
+      /\b1981[0]\b/.test(addr) ||
+      (input.lng >= -75.85 &&
+        input.lng <= -75.4 &&
+        input.lat >= 39.45 &&
+        input.lat <= 39.85));
+  if (newCastleDeHint) {
+    return lookupNewCastleDe(input.lat, input.lng, input.address);
+  }
+
   const kentDeHint =
     input.regionCode === "DE" &&
     (county.includes("KENT") ||
@@ -51412,8 +52092,7 @@ async function lookupParcelTaxAdapters(input: {
         input.lat >= 38.9 &&
         input.lat <= 39.3));
   if (kentDeHint || input.regionCode === "DE") {
-    // Kent is the live DE flagship; other DE counties fall through to Kent spatial only when hinted,
-    // else still attempt Kent address match for Dover-area samples.
+    // Kent remains DE fallback south of New Castle.
     return lookupKentDe(input.lat, input.lng, input.address);
   }
 
@@ -56268,6 +56947,44 @@ async function lookupParcelTaxAdapters(input: {
     return lookupWoodWi(input.lat, input.lng, input.address);
   }
 
+  // Fond du Lac before Wood/central WI — Fox Valley south.
+  const fondDuLacWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("FOND DU LAC") ||
+      addr.includes("FOND DU LAC") ||
+      addr.includes("NORTH FOND") ||
+      /\b54935\b/.test(addr) ||
+      /\b54937\b/.test(addr) ||
+      (input.lng >= -88.55 &&
+        input.lng <= -88.3 &&
+        input.lat >= 43.7 &&
+        input.lat <= 43.9));
+  if (fondDuLacWiHint) {
+    return lookupFondDuLacWi(input.lat, input.lng, input.address);
+  }
+
+  // Dodge (Beaver Dam / Waupun / Mayville) before Dane/Rock — between Madison and Fond du Lac.
+  const dodgeWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("DODGE") ||
+      addr.includes("BEAVER DAM") ||
+      addr.includes("WAUPUN") ||
+      addr.includes("MAYVILLE") ||
+      addr.includes("HORICON") ||
+      /\b53916\b/.test(addr) ||
+      /\b53963\b/.test(addr) ||
+      /\b53050\b/.test(addr) ||
+      /\b53032\b/.test(addr) ||
+      (input.lng >= -88.95 &&
+        input.lng <= -88.4 &&
+        input.lat >= 43.25 &&
+        input.lat <= 43.6 &&
+        !county.includes("DANE") &&
+        !county.includes("COLUMBIA")));
+  if (dodgeWiHint) {
+    return lookupDodgeWi(input.lat, input.lng, input.address);
+  }
+
   // Walworth (Lake Geneva / Elkhorn / Delavan / Whitewater) before Rock/Racine.
   const walworthWiHint =
     input.regionCode === "WI" &&
@@ -56336,6 +57053,50 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 43.25));
   if (daneWiHint) {
     return lookupDaneWi(input.lat, input.lng, input.address);
+  }
+
+  // Ozaukee (Mequon / Cedarburg / Port Washington) before Milwaukee — north lakeshore.
+  const ozaukeeWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("OZAUKEE") ||
+      addr.includes("MEQUON") ||
+      addr.includes("CEDARBURG") ||
+      addr.includes("GRAFTON") ||
+      addr.includes("PORT WASHINGTON") ||
+      addr.includes("THIENSVILLE") ||
+      /\b5309[27]\b/.test(addr) ||
+      /\b53012\b/.test(addr) ||
+      /\b53024\b/.test(addr) ||
+      /\b53074\b/.test(addr) ||
+      (input.lng >= -88.05 &&
+        input.lng <= -87.75 &&
+        input.lat >= 43.2 &&
+        input.lat <= 43.55 &&
+        !county.includes("MILWAUKEE") &&
+        !county.includes("WASHINGTON")));
+  if (ozaukeeWiHint) {
+    return lookupOzaukeeWi(input.lat, input.lng, input.address);
+  }
+
+  // Washington WI (West Bend / Germantown / Hartford) before Milwaukee/Waukesha.
+  const washingtonWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("WASHINGTON") ||
+      addr.includes("WEST BEND") ||
+      addr.includes("GERMANTOWN") ||
+      (addr.includes("HARTFORD") && /\b53027\b/.test(addr)) ||
+      /\b53095\b/.test(addr) ||
+      /\b53022\b/.test(addr) ||
+      /\b53027\b/.test(addr) ||
+      /\b53033\b/.test(addr) ||
+      (input.lng >= -88.35 &&
+        input.lng <= -88.0 &&
+        input.lat >= 43.2 &&
+        input.lat <= 43.55 &&
+        !county.includes("OZAUKEE") &&
+        !county.includes("MILWAUKEE")));
+  if (washingtonWiHint) {
+    return lookupWashingtonWi(input.lat, input.lng, input.address);
   }
 
   // Racine (Racine / Mount Pleasant / Burlington) before Waukesha/Milwaukee — SE lakeshore.
