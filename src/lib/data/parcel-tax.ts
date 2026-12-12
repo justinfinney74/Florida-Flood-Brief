@@ -3490,6 +3490,217 @@ async function lookupOklahomaCounty(
   }
 }
 
+/** Tulsa County OK INCOG parcels — TotalAcctValue + Owner/Legal/Sale. */
+const TULSA_OK_PARCELS_URL =
+  "https://map11.incog.org/arcgis11wa/rest/services/Parcels_TulsaCo/MapServer/0/query";
+const TULSA_OK_OUT_FIELDS =
+  "ParcelNo,PropertyAddress,PropertyCity,PropertyZIP,Owner,Name1,Name2,Legal,TotalAcctValue,TotalLandValue,TotalImpValue,TaxableValue,SalePrice,SaleDate,YearBuilt,BusinessName,ACCT_NUM";
+
+async function queryTulsaOkByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(TULSA_OK_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", TULSA_OK_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalAcctValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes ?? {}, "TotalAcctValue"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupTulsaOk(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Tulsa County OK INCOG Parcels (TotalAcctValue)";
+  try {
+    const attrs =
+      (await queryTulsaOkByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        TULSA_OK_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: TULSA_OK_OUT_FIELDS,
+          where: "TotalAcctValue > 0",
+          resultRecordCount: 5,
+          orderByFields: "TotalAcctValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        TULSA_OK_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Tulsa County OK parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TotalAcctValue"));
+    const land = num(readAttr(attrs, "TotalLandValue"));
+    const imps = num(readAttr(attrs, "TotalImpValue"));
+    const taxable = num(readAttr(attrs, "TaxableValue"));
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "SaleDate")) ||
+      (() => {
+        const raw = readAttr(attrs, "SaleDate");
+        if (raw == null) return null;
+        const s = String(raw).trim();
+        return s || null;
+      })();
+    const ownerRaw =
+      readAttr(attrs, "Owner") ??
+      readAttr(attrs, "Name1") ??
+      pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw =
+      readAttr(attrs, "Legal") ?? pickLegalDescription(attrs);
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 3
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid =
+      readAttr(attrs, "ParcelNo") ?? readAttr(attrs, "ACCT_NUM");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "PropertyAddress");
+    const city = readAttr(attrs, "PropertyCity");
+    const zip = readAttr(attrs, "PropertyZIP");
+    const situs = [site, city, zip ? `OK ${zip}` : "OK"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const saleUsd = sale != null && sale > 0 ? Math.round(sale) : null;
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "tulsa-ok-owner",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Tulsa INCOG Owner",
+      });
+    }
+    if (saleUsd != null || saleDate != null) {
+      priorSaleHistory.push({
+        id: "tulsa-ok-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Tulsa INCOG SalePrice/SaleDate",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Tulsa",
+        regionCode: "OK",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd:
+          taxable != null && taxable > 0 ? Math.round(taxable) : marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Total account $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (Tulsa INCOG).`
+                : "Tulsa TotalAcctValue unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse: (() => {
+          const biz = readAttr(attrs, "BusinessName");
+          return biz != null && String(biz).trim()
+            ? String(biz).trim()
+            : null;
+        })(),
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 && yearBuilt < 2100
+            ? Math.trunc(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.assessor.tulsacounty.org/",
+        imapLabel: idStr ? `Tulsa ${idStr}` : "Tulsa County Assessor",
+        method:
+          "PropertyAddress LIKE then envelope/point on INCOG Parcels_TulsaCo (TotalAcctValue + Owner/Legal/Sale).",
+        disclaimer:
+          "Tulsa County account values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Tulsa County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Tulsa County OK parcel request failed",
+    };
+  }
+}
+
 /** Canadian County OK Parcel Data (External) — total_val / taxable (no sale $ on layer). */
 const CANADIAN_OK_PARCELS_URL =
   "https://services2.arcgis.com/0NjdXxmJp53hZWPd/arcgis/rest/services/ParcelDataService_2_view/FeatureServer/3/query";
@@ -44440,6 +44651,38 @@ async function lookupDavidsonNc(
   return lookupNcOneMapCounty({ county: "Davidson", lat, lng, address });
 }
 
+async function lookupJohnstonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Johnston", lat, lng, address });
+}
+
+async function lookupPittNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Pitt", lat, lng, address });
+}
+
+async function lookupLincolnNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Lincoln", lat, lng, address });
+}
+
+async function lookupRandolphNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Randolph", lat, lng, address });
+}
+
 
 /**
  * After a county assessor adapter returns, auto-discover an official tax bill
@@ -48886,6 +49129,33 @@ async function lookupParcelTaxAdapters(input: {
     return lookupCanadianOk(input.lat, input.lng, input.address);
   }
 
+  // Tulsa before Oklahoma County — eastern OK; ZIP order matters.
+  const tulsaOkHint =
+    input.regionCode === "OK" &&
+    (county.includes("TULSA") ||
+      (addr.includes("TULSA") && !addr.includes("OKLAHOMA CITY")) ||
+      addr.includes("BROKEN ARROW") ||
+      addr.includes("OWASSO") ||
+      addr.includes("BIXBY") ||
+      addr.includes("JENKS") ||
+      addr.includes("SAND SPRINGS") ||
+      /\b7410[0-9]\b/.test(addr) ||
+      /\b7411[0-9]\b/.test(addr) ||
+      /\b7413[0-7]\b/.test(addr) ||
+      /\b7401[2]\b/.test(addr) ||
+      /\b7403[7]\b/.test(addr) ||
+      /\b7405[5]\b/.test(addr) ||
+      /\b7406[3]\b/.test(addr) ||
+      (input.lng >= -96.15 &&
+        input.lng <= -95.7 &&
+        input.lat >= 35.95 &&
+        input.lat <= 36.35 &&
+        !county.includes("OKLAHOMA") &&
+        !county.includes("CANADIAN")));
+  if (tulsaOkHint) {
+    return lookupTulsaOk(input.lat, input.lng, input.address);
+  }
+
   const oklahomaCountyHint =
     input.regionCode === "OK" &&
     (county.includes("OKLAHOMA") ||
@@ -50494,6 +50764,30 @@ async function lookupParcelTaxAdapters(input: {
     return lookupDavidsonNc(input.lat, input.lng, input.address);
   }
 
+  // Randolph (Asheboro / Archdale) before Guilford — Triad south-central.
+  const randolphNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("RANDOLPH") ||
+      addr.includes("ASHEBORO") ||
+      (addr.includes("ARCHDALE") && /\b272\d{2}\b/.test(addr)) ||
+      (addr.includes("RAMSEUR") && /\b273\d{2}\b/.test(addr)) ||
+      (addr.includes("LIBERTY") && /\b272\d{2}\b/.test(addr)) ||
+      /\b2720[3-5]\b/.test(addr) ||
+      /\b2724[8]\b/.test(addr) ||
+      /\b2731[6]\b/.test(addr) ||
+      /\b2735[0]\b/.test(addr) ||
+      (input.lng >= -80.05 &&
+        input.lng <= -79.55 &&
+        input.lat >= 35.55 &&
+        input.lat <= 35.85 &&
+        !county.includes("GUILFORD") &&
+        !county.includes("DAVIDSON") &&
+        !addr.includes("GREENSBORO") &&
+        !addr.includes("HIGH POINT")));
+  if (randolphNcHint) {
+    return lookupRandolphNc(input.lat, input.lng, input.address);
+  }
+
   // Guilford (Greensboro / High Point) before Forsyth — Triad; ZIP order matters.
   const guilfordNcHint =
     input.regionCode === "NC" &&
@@ -50605,6 +50899,31 @@ async function lookupParcelTaxAdapters(input: {
     return lookupRowanNc(input.lat, input.lng, input.address);
   }
 
+  // Lincoln (Lincolnton / Denver NC) before Gaston/Meck — Charlotte NW.
+  // Do not match Maiden (Catawba) via city name — ZIP/county only.
+  const lincolnNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("LINCOLN") ||
+      addr.includes("LINCOLNTON") ||
+      (addr.includes("DENVER") && /\b280\d{2}\b/.test(addr) && /\bNC\b/.test(addr)) ||
+      /\b2809[2-3]\b/.test(addr) ||
+      /\b2803[7]\b/.test(addr) ||
+      /\b2816[8]\b/.test(addr) ||
+      (input.lng >= -81.4 &&
+        input.lng <= -80.95 &&
+        input.lat >= 35.4 &&
+        input.lat <= 35.6 &&
+        !county.includes("GASTON") &&
+        !county.includes("CATAWBA") &&
+        !county.includes("MECKLENBURG") &&
+        !addr.includes("CHARLOTTE") &&
+        !addr.includes("GASTONIA") &&
+        !addr.includes("MAIDEN") &&
+        !addr.includes("HICKORY")));
+  if (lincolnNcHint) {
+    return lookupLincolnNc(input.lat, input.lng, input.address);
+  }
+
   // Gaston (Gastonia / Belmont / Mount Holly) before Meck/Cabarrus — Charlotte west.
   const gastonNcHint =
     input.regionCode === "NC" &&
@@ -50624,6 +50943,7 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.45 &&
         !county.includes("MECKLENBURG") &&
         !county.includes("CLEVELAND") &&
+        !county.includes("LINCOLN") &&
         !addr.includes("CHARLOTTE")));
   if (gastonNcHint) {
     return lookupGastonNc(input.lat, input.lng, input.address);
@@ -50736,6 +51056,55 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("RALEIGH")));
   if (cumberlandNcHint) {
     return lookupCumberlandNc(input.lat, input.lng, input.address);
+  }
+
+  // Johnston (Smithfield / Clayton / Selma) before Wake — Triangle SE.
+  const johnstonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("JOHNSTON") ||
+      addr.includes("SMITHFIELD") ||
+      (addr.includes("CLAYTON") && /\b275\d{2}\b/.test(addr)) ||
+      addr.includes("SELMA") ||
+      (addr.includes("BENSON") && /\b275\d{2}\b/.test(addr)) ||
+      addr.includes("FOUR OAKS") ||
+      /\b2757[7]\b/.test(addr) ||
+      /\b2752[0]\b/.test(addr) ||
+      /\b2757[6]\b/.test(addr) ||
+      /\b2752[4]\b/.test(addr) ||
+      /\b2750[4]\b/.test(addr) ||
+      (input.lng >= -78.55 &&
+        input.lng <= -78.15 &&
+        input.lat >= 35.35 &&
+        input.lat <= 35.65 &&
+        !county.includes("WAKE") &&
+        !addr.includes("RALEIGH") &&
+        !addr.includes("CARY")));
+  if (johnstonNcHint) {
+    return lookupJohnstonNc(input.lat, input.lng, input.address);
+  }
+
+  // Pitt (Greenville NC) before Wake/Onslow — Coastal Plain.
+  const pittNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("PITT") ||
+      (addr.includes("GREENVILLE") &&
+        /\bNC\b/.test(addr) &&
+        !addr.includes("SC") &&
+        /\b278\d{2}\b/.test(addr)) ||
+      (addr.includes("WINTERVILLE") && /\b285\d{2}\b/.test(addr)) ||
+      (addr.includes("AYDEN") && /\b285\d{2}\b/.test(addr)) ||
+      /\b2783[4-5]\b/.test(addr) ||
+      /\b2785[8]\b/.test(addr) ||
+      /\b2859[0]\b/.test(addr) ||
+      /\b2851[3]\b/.test(addr) ||
+      (input.lng >= -77.55 &&
+        input.lng <= -77.2 &&
+        input.lat >= 35.45 &&
+        input.lat <= 35.75 &&
+        !county.includes("WAKE") &&
+        !county.includes("LENOIR")));
+  if (pittNcHint) {
+    return lookupPittNc(input.lat, input.lng, input.address);
   }
 
   const wakeHint =
