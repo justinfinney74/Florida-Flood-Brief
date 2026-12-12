@@ -3771,3 +3771,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer envelope + attribute; Utah County before Weber/Salt Lake; Deschutes before Washington/Multnomah OR cluster.
+
+## 2026-12-12 — Plains/metro deepen VIII: Cache UT + Yakima WA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCacheUt` land/building market; `lookupYakimaWa` Property MKT_* + Party/Legal/Sales joins; routing before Utah County/LIR and WA statewide FIPS |
+
+### Data-sourcing methods
+- Cache County UT BaseMap/Parcels_Current FeatureServer — property_address then envelope; land_market_value+building_market_value + owner_name + legal (sale $ not on extract). Prefer before Utah LIR.
+- Yakima County WA Assessor Taxlots — Property table SITUS_ADDR (MKT_LAND+MKT_IMPVT); optional Taxlots envelope; join Party/Legal/Sales by ASSESSOR_N. Prefer before WA statewide Current_Parcels FIPS extract.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Cache before Utah County/Weber; Yakima before statewide WA fallback.

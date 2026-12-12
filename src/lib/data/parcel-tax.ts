@@ -22470,6 +22470,472 @@ async function lookupDeschutesOr(
 }
 
 
+
+/** Cache County UT Parcels_Current — land/building market + owner_name. */
+const CACHE_UT_PARCELS_URL =
+  "https://gis.cachecounty.gov/arcgis/rest/services/BaseMap/Parcels_Current/FeatureServer/0/query";
+const CACHE_UT_OUT_FIELDS =
+  "tax_id,owner_name,property_address,property_city,land_market_value,building_market_value,land_tax_value,building_tax_value,certified_tax_value,legal";
+
+async function queryCacheUtByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 1 || /^\d+$/.test(stem)) return null;
+  const url = new URL(CACHE_UT_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(property_address) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", CACHE_UT_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "building_market_value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const land = num(readAttr(f.attributes, "land_market_value")) ?? 0;
+      const bldg = num(readAttr(f.attributes, "building_market_value")) ?? 0;
+      return land + bldg > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCacheUt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Cache County UT Parcels_Current (market values)";
+  try {
+    const attrs =
+      (await queryCacheUtByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CACHE_UT_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CACHE_UT_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "building_market_value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CACHE_UT_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cache County UT parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "tax_id");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "property_address");
+    const city = readAttr(attrs, "property_city");
+    const situs = [site, city, "UT"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const land = num(readAttr(attrs, "land_market_value"));
+    const bldg = num(readAttr(attrs, "building_market_value"));
+    const market =
+      land != null || bldg != null ? (land ?? 0) + (bldg ?? 0) : null;
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const taxLand = num(readAttr(attrs, "land_tax_value"));
+    const taxBldg = num(readAttr(attrs, "building_tax_value"));
+    const taxable =
+      taxLand != null || taxBldg != null
+        ? (taxLand ?? 0) + (taxBldg ?? 0)
+        : null;
+    const ownerRaw = readAttr(attrs, "owner_name");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "legal");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "cache-ut-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Cache owner_name",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cache",
+        regionCode: "UT",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Cache market). Sale $ not on extract.`
+                : "Cache County market values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.cachecounty.gov/assessor/",
+        imapLabel: idStr
+          ? `Cache parcel ${idStr}`
+          : "Cache County Assessor",
+        method:
+          "property_address then envelope/point on Cache Parcels_Current (land/building market). Sale $ not on extract.",
+        disclaimer:
+          "Cache County market/tax values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Cache County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Cache County UT parcel request failed",
+    };
+  }
+}
+
+/** Yakima County WA Assessor Taxlots Property + Party (+ Sales). */
+const YAKIMA_WA_PROPERTY_URL =
+  "https://maps.yakimacounty.us/server/rest/services/Assessor/Taxlots/FeatureServer/10/query";
+const YAKIMA_WA_PARTY_URL =
+  "https://maps.yakimacounty.us/server/rest/services/Assessor/Taxlots/FeatureServer/20/query";
+const YAKIMA_WA_SALES_URL =
+  "https://maps.yakimacounty.us/server/rest/services/Assessor/Taxlots/FeatureServer/60/query";
+const YAKIMA_WA_LEGAL_URL =
+  "https://maps.yakimacounty.us/server/rest/services/Assessor/Taxlots/FeatureServer/40/query";
+const YAKIMA_WA_TAXLOTS_URL =
+  "https://maps.yakimacounty.us/server/rest/services/Assessor/Taxlots/FeatureServer/2/query";
+const YAKIMA_WA_PROP_FIELDS =
+  "ASSESSOR_N,SITUS_ADDR,SITUS_CITY,SITUS_ZIP,MKT_LAND,MKT_IMPVT,TAX_YEAR,USE_CODE";
+
+async function queryYakimaWaPropertyByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(YAKIMA_WA_PROPERTY_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITUS_ADDR) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", YAKIMA_WA_PROP_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MKT_IMPVT DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const land = num(readAttr(f.attributes, "MKT_LAND")) ?? 0;
+      const bldg = num(readAttr(f.attributes, "MKT_IMPVT")) ?? 0;
+      return land + bldg > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryYakimaWaRelated(
+  queryUrl: string,
+  assessorN: string,
+  outFields: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = assessorN.replace(/'/g, "''");
+  const url = new URL(queryUrl);
+  url.searchParams.set("where", `ASSESSOR_N='${safe}'`);
+  url.searchParams.set("outFields", outFields);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupYakimaWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Yakima County WA Assessor Property (MKT_LAND+MKT_IMPVT)";
+  try {
+    let attrs = await queryYakimaWaPropertyByAddress(address);
+    if (!attrs) {
+      const geom =
+        (await queryArcGisEnvelope<Record<string, unknown>>(
+          YAKIMA_WA_TAXLOTS_URL,
+          lat,
+          lng,
+          {
+            outFields: "ASSESSOR_N,MKT_LAND,MKT_IMPVT,TAX_YEAR,ACRES",
+            resultRecordCount: 5,
+            orderByFields: "MKT_IMPVT DESC",
+            timeoutMs: 15000,
+          },
+        )) ||
+        (await queryArcGisPoint<Record<string, unknown>>(
+          YAKIMA_WA_TAXLOTS_URL,
+          lat,
+          lng,
+        ));
+      const aid = readAttr(geom ?? {}, "ASSESSOR_N");
+      if (aid != null) {
+        attrs =
+          (await queryYakimaWaRelated(
+            YAKIMA_WA_PROPERTY_URL,
+            String(aid),
+            YAKIMA_WA_PROP_FIELDS,
+          )) || geom;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Yakima County WA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "ASSESSOR_N");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITUS_ADDR");
+    const city = readAttr(attrs, "SITUS_CITY");
+    const zip = readAttr(attrs, "SITUS_ZIP");
+    const situs = [site, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const land = num(readAttr(attrs, "MKT_LAND"));
+    const bldg = num(readAttr(attrs, "MKT_IMPVT"));
+    const market =
+      land != null || bldg != null ? (land ?? 0) + (bldg ?? 0) : null;
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const year = num(readAttr(attrs, "TAX_YEAR"));
+    const use = readAttr(attrs, "USE_CODE");
+    let owner: string | null = null;
+    let legal: string | null = null;
+    let saleUsd: number | null = null;
+    let saleDate: string | null = null;
+    let grantor: string | null = null;
+    if (idStr) {
+      const [party, legalRow, saleRow] = await Promise.all([
+        queryYakimaWaRelated(
+          YAKIMA_WA_PARTY_URL,
+          idStr,
+          "ASSESSOR_N,FIRST_NAME,LAST_NAME,ORG_NAME,ROLE",
+        ),
+        queryYakimaWaRelated(
+          YAKIMA_WA_LEGAL_URL,
+          idStr,
+          "ASSESSOR_N,LEGAL_LINE,LINE_NR",
+        ),
+        queryYakimaWaRelated(
+          YAKIMA_WA_SALES_URL,
+          idStr,
+          "ASSESSOR_N,GROSS_SALE,DOCUMENT_D,GRANTOR_NA,EXCISE_NUM",
+        ),
+      ]);
+      const org = readAttr(party ?? {}, "ORG_NAME");
+      const first = readAttr(party ?? {}, "FIRST_NAME");
+      const last = readAttr(party ?? {}, "LAST_NAME");
+      if (org != null && String(org).trim()) {
+        owner = String(org).replace(/\s+/g, " ").trim();
+      } else {
+        const joined = [first, last]
+          .filter((x) => x != null && String(x).trim())
+          .map((x) => String(x).trim())
+          .join(" ");
+        owner = joined.length >= 2 ? joined : null;
+      }
+      const legalRaw = readAttr(legalRow ?? {}, "LEGAL_LINE");
+      legal =
+        legalRaw != null && String(legalRaw).trim().length >= 4
+          ? String(legalRaw).replace(/\s+/g, " ").trim()
+          : null;
+      const sale = num(readAttr(saleRow ?? {}, "GROSS_SALE"));
+      saleUsd = sale != null && sale > 100 ? Math.round(sale) : null;
+      const d = readAttr(saleRow ?? {}, "DOCUMENT_D");
+      saleDate =
+        d != null && String(d).trim() ? String(d).trim().slice(0, 10) : null;
+      const g = readAttr(saleRow ?? {}, "GRANTOR_NA");
+      grantor =
+        g != null && String(g).trim()
+          ? String(g).replace(/\s+/g, " ").trim()
+          : null;
+    }
+    const sales: ParcelTransferRow[] = [];
+    if (saleUsd != null || saleDate) {
+      sales.push({
+        id: "yakima-wa-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor,
+        grantee: owner,
+        deedRef: null,
+        source: "Yakima Sales GROSS_SALE",
+      });
+    } else if (owner != null) {
+      sales.push({
+        id: "yakima-wa-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Yakima Party",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Yakima",
+        regionCode: "WA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1990 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1990 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} (Yakima MKT_*).`
+                : "Yakima County market values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.yakimacounty.us/Assessor",
+        imapLabel: idStr
+          ? `Yakima parcel ${idStr}`
+          : "Yakima County Assessor",
+        method:
+          "SITUS_ADDR on Property table; optional Taxlots envelope; join Party/Legal/Sales by ASSESSOR_N.",
+        disclaimer:
+          "Yakima County market values/sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Yakima County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Yakima County WA parcel request failed",
+    };
+  }
+}
+
+
 /** Whatcom County WA Public Tax Parcels — market + appraised_val_total. */
 const WHATCOM_WA_PARCELS_URL =
   "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
@@ -43932,6 +44398,25 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "UT") {
+    const cacheUtHint =
+      county.includes("CACHE") ||
+      addr.includes("LOGAN") ||
+      addr.includes("NORTH LOGAN") ||
+      addr.includes("HYRUM") ||
+      addr.includes("SMITHFIELD") ||
+      addr.includes("PROVIDENCE") ||
+      addr.includes("HYDE PARK") ||
+      /\b8432[1-2]\b/.test(addr) ||
+      /\b8434[1]\b/.test(addr) ||
+      /\b8433[5]\b/.test(addr) ||
+      /\b8431[8]\b/.test(addr) ||
+      (input.lng >= -112.05 &&
+        input.lng <= -111.7 &&
+        input.lat >= 41.55 &&
+        input.lat <= 41.85);
+    if (cacheUtHint) {
+      return lookupCacheUt(input.lat, input.lng, input.address);
+    }
     const utahCountyUtHint =
       county.includes("UTAH") ||
       addr.includes("PROVO") ||
@@ -48122,6 +48607,29 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 46.0));
   if (clarkWaHint) {
     return lookupClarkWa(input.lat, input.lng, input.address);
+  }
+
+  // Yakima before statewide WA FIPS extract.
+  const yakimaWaHint =
+    input.regionCode === "WA" &&
+    (county.includes("YAKIMA") ||
+      addr.includes("YAKIMA") ||
+      addr.includes("SUNNYSIDE") ||
+      addr.includes("GRANDVIEW") ||
+      addr.includes("SELAH") ||
+      addr.includes("TOPPENISH") ||
+      addr.includes("UNION GAP") ||
+      /\b9890[1-9]\b/.test(addr) ||
+      /\b9891[5]\b/.test(addr) ||
+      /\b9893[0]\b/.test(addr) ||
+      /\b9894[4]\b/.test(addr) ||
+      /\b9895[1-3]\b/.test(addr) ||
+      (input.lng >= -120.7 &&
+        input.lng <= -119.9 &&
+        input.lat >= 46.35 &&
+        input.lat <= 46.8));
+  if (yakimaWaHint) {
+    return lookupYakimaWa(input.lat, input.lng, input.address);
   }
 
   // Remaining WA counties — statewide Current_Parcels extract by FIPS (VALUE_LAND+VALUE_BLDG)
