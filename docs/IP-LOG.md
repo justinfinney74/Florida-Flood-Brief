@@ -3734,3 +3734,22 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer envelope + attribute; Washington OR west-metro before Multnomah catch; Weber deepen before statewide UT LIR.
+
+## 2026-12-12 — Plains/metro deepen VI: Tulsa OK, Douglas KS, Spokane County WA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupTulsaOk` TotalAcctValue+SalePrice; `lookupDouglasKs` Orion situs/owner + TotalValue Joinpin join; `lookupSpokaneWa` countywide assessed_amt; routing before OKC/Shawnee KS/Spokane Valley remainder |
+
+### Data-sourcing methods
+- Tulsa County OK INCOG Parcels_TulsaCo FeatureServer — PropertyAddress then envelope; TotalAcctValue/TaxableValue + SalePrice/SaleDate + Owner + Legal.
+- Douglas County KS OrionCustomLayers MapServer/0 (situs/owner1/legal) joined to MapServer/18 TotalValue via Joinpin (sale $ not on extract).
+- Spokane County WA AGO Parcels FeatureServer — site_address then envelope; assessed_amt/taxable_amt/land_value (owner/sale not on extract). Spokane Valley city layer remains preferred when routed first.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Tulsa before Oklahoma County; Douglas KS before Sedgwick/Shawnee; Spokane County after Spokane Valley city.

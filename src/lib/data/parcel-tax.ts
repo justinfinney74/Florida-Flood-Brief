@@ -21413,6 +21413,578 @@ async function lookupWeberUt(
 }
 
 
+
+/** Tulsa County OK INCOG Parcels_TulsaCo — TotalAcctValue + SalePrice + Owner. */
+const TULSA_OK_PARCELS_URL =
+  "https://map11.incog.org/arcgis11wa/rest/services/Parcels_TulsaCo/FeatureServer/0/query";
+const TULSA_OK_OUT_FIELDS =
+  "ParcelNo,PropertyAddress,PropertyCity,PropertyZIP,Owner,Name1,Legal,TotalAcctValue,TaxableValue,TotalLandValue,TotalImpValue,SalePrice,SaleDate,GrossAcre,YearBuilt,GrossSF,PropertyType";
+
+async function queryTulsaOkByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(TULSA_OK_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", TULSA_OK_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalAcctValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TotalAcctValue"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupTulsaOk(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Tulsa County OK Parcels_TulsaCo (TotalAcctValue + SalePrice)";
+  try {
+    const attrs =
+      (await queryTulsaOkByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        TULSA_OK_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: TULSA_OK_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TotalAcctValue DESC",
+          timeoutMs: 20000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        TULSA_OK_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Tulsa County OK parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "ParcelNo");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PropertyAddress");
+    const city = readAttr(attrs, "PropertyCity");
+    const zip = readAttr(attrs, "PropertyZIP");
+    const zipStr =
+      zip != null ? String(zip).replace(/\s+/g, "").slice(0, 5) : null;
+    const situs = [site, city, zipStr]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TotalAcctValue"));
+    const taxable = num(readAttr(attrs, "TaxableValue"));
+    const land = num(readAttr(attrs, "TotalLandValue"));
+    const impr = num(readAttr(attrs, "TotalImpValue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleUsd = sale != null && sale > 100 ? Math.round(sale) : null;
+    const saleDateRaw = readAttr(attrs, "SaleDate");
+    const saleDate =
+      saleDateRaw != null && String(saleDateRaw).trim()
+        ? String(saleDateRaw).trim()
+        : null;
+    const ownerRaw = readAttr(attrs, "Owner") ?? readAttr(attrs, "Name1");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "Legal");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const sqft = num(readAttr(attrs, "GrossSF"));
+    const acres = num(readAttr(attrs, "GrossAcre"));
+    const use = readAttr(attrs, "PropertyType");
+    const sales: ParcelTransferRow[] = [];
+    if (saleUsd != null || saleDate) {
+      sales.push({
+        id: "tulsa-ok-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Tulsa SalePrice/SaleDate",
+      });
+    } else if (owner != null) {
+      sales.push({
+        id: "tulsa-ok-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Tulsa Owner",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Tulsa",
+        regionCode: "OK",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Tulsa TotalAcctValue).`
+                : "Tulsa County market values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://assessor.tulsacounty.org/",
+        imapLabel: idStr
+          ? `Tulsa parcel ${idStr}`
+          : "Tulsa County Assessor",
+        method:
+          "PropertyAddress then envelope/point on INCOG Parcels_TulsaCo (TotalAcctValue + SalePrice).",
+        disclaimer:
+          "Tulsa County TotalAcctValue/SalePrice are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Tulsa County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Tulsa County OK parcel request failed",
+    };
+  }
+}
+
+/** Douglas County KS OrionCustomLayers — situs/owner + TotalValue join. */
+const DOUGLAS_KS_PARCELS_URL =
+  "https://gis.dgcoks.gov/server/rest/services/OrionCustomLayers/MapServer/0/query";
+const DOUGLAS_KS_VALUE_URL =
+  "https://gis.dgcoks.gov/server/rest/services/OrionCustomLayers/MapServer/18/query";
+const DOUGLAS_KS_OUT_FIELDS =
+  "JOINPIN,PID,PARCELNUMBER,owner1,owner2,situs,legal,book,page,deed,Quickrefid,SYSCALACRES,city,zip";
+
+async function queryDouglasKsValueByJoinpin(
+  joinpin: string,
+): Promise<number | null> {
+  const safe = joinpin.replace(/'/g, "''");
+  const url = new URL(DOUGLAS_KS_VALUE_URL);
+  url.searchParams.set("where", `Joinpin='${safe}'`);
+  url.searchParams.set("outFields", "TotalValue,Joinpin,PropertyNumber");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const v = num(readAttr(json.features?.[0]?.attributes ?? {}, "TotalValue"));
+    return v != null && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryDouglasKsByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(DOUGLAS_KS_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(situs) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", DOUGLAS_KS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDouglasKs(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Douglas County KS Orion parcels (TotalValue join)";
+  try {
+    let attrs =
+      (await queryDouglasKsByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DOUGLAS_KS_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: DOUGLAS_KS_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DOUGLAS_KS_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Douglas County KS parcel matched this address/point.",
+      };
+    }
+    const joinpin = readAttr(attrs, "JOINPIN");
+    const joinStr = joinpin != null ? String(joinpin).trim() : null;
+    const market =
+      joinStr != null ? await queryDouglasKsValueByJoinpin(joinStr) : null;
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const pin = readAttr(attrs, "PID") ?? readAttr(attrs, "Quickrefid");
+    const idStr = pin != null ? String(pin).trim() : joinStr;
+    const site = readAttr(attrs, "situs");
+    const city = readAttr(attrs, "city");
+    const zip = readAttr(attrs, "zip");
+    const situs = [site, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const ownerRaw = readAttr(attrs, "owner1") ?? readAttr(attrs, "owner2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "legal");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const book = readAttr(attrs, "book");
+    const page = readAttr(attrs, "page");
+    const acres = num(readAttr(attrs, "SYSCALACRES"));
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "douglas-ks-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef:
+                book != null || page != null
+                  ? `Bk ${String(book ?? "—").trim()} Pg ${String(page ?? "—").trim()}`
+                  : null,
+              source: "Douglas KS owner1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Douglas",
+        regionCode: "KS",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Douglas County TotalValue $${marketUsd.toLocaleString()} (Orion join). Sale $ not on this extract.`
+                : "Douglas County KS parcel matched; TotalValue unavailable on join.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.douglascountyks.org/depts/appraiser",
+        imapLabel: idStr
+          ? `Douglas KS ${idStr}`
+          : "Douglas County KS Appraiser",
+        method:
+          "situs then envelope/point on OrionCustomLayers/0; TotalValue joined via Joinpin on layer 18. Sale $ not on extract.",
+        disclaimer:
+          "Douglas County KS TotalValue is educational public record — not a listing price, appraisal quote, or insurance quote. Confirm with the Douglas County Appraiser.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Douglas County KS parcel request failed",
+    };
+  }
+}
+
+/** Spokane County WA countywide Parcels — assessed_amt + site_address (AGO). */
+const SPOKANE_WA_PARCELS_URL =
+  "https://services1.arcgis.com/ozNll27nt9ZtPWOn/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const SPOKANE_WA_OUT_FIELDS =
+  "PID_NUM,parcel,site_address,site_city,site_zip,assessed_amt,taxable_amt,land_value,acreage,prop_use_desc,asmt_year";
+
+async function querySpokaneWaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(SPOKANE_WA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(site_address) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", SPOKANE_WA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "assessed_amt DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "assessed_amt"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSpokaneWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Spokane County WA Parcels (assessed_amt)";
+  try {
+    const attrs =
+      (await querySpokaneWaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SPOKANE_WA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SPOKANE_WA_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "assessed_amt DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SPOKANE_WA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Spokane County WA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PID_NUM") ?? readAttr(attrs, "parcel");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "site_address");
+    const city = readAttr(attrs, "site_city");
+    const zip = readAttr(attrs, "site_zip");
+    const situs = [site, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "assessed_amt"));
+    const taxable = num(readAttr(attrs, "taxable_amt"));
+    const land = num(readAttr(attrs, "land_value"));
+    const marketUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const year = num(readAttr(attrs, "asmt_year"));
+    const acres = num(readAttr(attrs, "acreage"));
+    const use = readAttr(attrs, "prop_use_desc");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Spokane",
+        regionCode: "WA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1990 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1990 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null
+                ? `Land $${Math.round(land).toLocaleString()} · assessed $${marketUsd?.toLocaleString() ?? "—"} (Spokane assessed_amt). Owner/sale not on this extract.`
+                : "Spokane County assessed values — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.spokanecounty.org/Assessor",
+        imapLabel: idStr
+          ? `Spokane parcel ${idStr}`
+          : "Spokane County Assessor",
+        method:
+          "site_address then envelope/point on Spokane County Parcels FeatureServer (assessed_amt). Owner/sale not on extract.",
+        disclaimer:
+          "Spokane County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Spokane County Assessor.",
+        ownerName: pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Spokane County WA parcel request failed",
+    };
+  }
+}
+
+
 /** Whatcom County WA Public Tax Parcels — market + appraised_val_total. */
 const WHATCOM_WA_PARCELS_URL =
   "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
@@ -43145,6 +43717,21 @@ async function lookupParcelTaxAdapters(input: {
     if (johnsonKsHint) {
       return lookupJohnsonKs(input.lat, input.lng, input.address);
     }
+    const douglasKsHint =
+      county.includes("DOUGLAS") ||
+      addr.includes("LAWRENCE") ||
+      addr.includes("EUDORA") ||
+      addr.includes("BALDWIN CITY") ||
+      /\b6604[4-7]\b/.test(addr) ||
+      /\b6602[5]\b/.test(addr) ||
+      /\b6600[6]\b/.test(addr) ||
+      (input.lng >= -95.45 &&
+        input.lng <= -95.05 &&
+        input.lat >= 38.75 &&
+        input.lat <= 39.05);
+    if (douglasKsHint) {
+      return lookupDouglasKs(input.lat, input.lng, input.address);
+    }
     const rileyKsHint =
       county.includes("RILEY") ||
       addr.includes("MANHATTAN") ||
@@ -46456,6 +47043,31 @@ async function lookupParcelTaxAdapters(input: {
     return lookupDetroit(input.lat, input.lng, input.address);
   }
 
+  // Tulsa (Tulsa / Broken Arrow / Owasso) before Oklahoma County.
+  const tulsaOkHint =
+    input.regionCode === "OK" &&
+    (county.includes("TULSA") ||
+      addr.includes("TULSA") ||
+      addr.includes("BROKEN ARROW") ||
+      addr.includes("OWASSO") ||
+      addr.includes("BIXBY") ||
+      addr.includes("SAND SPRINGS") ||
+      addr.includes("JENKS") ||
+      /\b7410[0-9]\b/.test(addr) ||
+      /\b7411[0-9]\b/.test(addr) ||
+      /\b7412[0-9]\b/.test(addr) ||
+      /\b7413[0-9]\b/.test(addr) ||
+      /\b7414[0-9]\b/.test(addr) ||
+      /\b7401[12]\b/.test(addr) ||
+      /\b7405[5]\b/.test(addr) ||
+      (input.lng >= -96.15 &&
+        input.lng <= -95.7 &&
+        input.lat >= 35.95 &&
+        input.lat <= 36.35));
+  if (tulsaOkHint) {
+    return lookupTulsaOk(input.lat, input.lng, input.address);
+  }
+
   const canadianOkHint =
     input.regionCode === "OK" &&
     (county.includes("CANADIAN") ||
@@ -46827,6 +47439,29 @@ async function lookupParcelTaxAdapters(input: {
         (addr.includes("SPOKANE") || county.includes("SPOKANE"))));
   if (spokaneValleyHint) {
     return lookupSpokaneValleyWa(input.lat, input.lng, input.address);
+  }
+
+  // Spokane County (city of Spokane / county remainder) after Valley city layer.
+  const spokaneWaHint =
+    input.regionCode === "WA" &&
+    (county.includes("SPOKANE") ||
+      addr.includes("SPOKANE") ||
+      addr.includes("AIRWAY HEIGHTS") ||
+      addr.includes("CHENEY") ||
+      addr.includes("LIBERTY LAKE") ||
+      addr.includes("DEER PARK") ||
+      /\b9920[1-5]\b/.test(addr) ||
+      /\b9920[7-9]\b/.test(addr) ||
+      /\b9921[7-8]\b/.test(addr) ||
+      /\b9922[3-4]\b/.test(addr) ||
+      /\b9900[4]\b/.test(addr) ||
+      /\b9901[9]\b/.test(addr) ||
+      (input.lng >= -117.6 &&
+        input.lng <= -117.1 &&
+        input.lat >= 47.55 &&
+        input.lat <= 47.85));
+  if (spokaneWaHint) {
+    return lookupSpokaneWa(input.lat, input.lng, input.address);
   }
 
   const masonWaHint =
