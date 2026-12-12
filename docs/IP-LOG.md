@@ -4359,3 +4359,23 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XL: Antelope / Cedar / Knox NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAntelopeNe` 003; `lookupCedarNe` 027; `lookupKnoxNe` 107; allow numeric township road stems in `queryNeStatewideByAddress` |
+
+### Data-sourcing methods
+- Antelope County NE (Clearwater/Neligh) — StatewideParcelsExternal County_ID=003.
+- Cedar County NE (Hartington) — StatewideParcelsExternal County_ID=027.
+- Knox County NE (Creighton) — StatewideParcelsExternal County_ID=107.
+- Address matcher now accepts numeric NE road names (e.g. `56229 885 RD`).
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

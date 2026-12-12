@@ -20845,8 +20845,9 @@ async function queryNeStatewideByAddress(
     .split(" ")
     .map((t) => t.trim())
     .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  // Allow numeric NE township road names (e.g. "56229 885 RD").
   const stem = (tokens[0] || "").replace(/'/g, "''");
-  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  if (!stem || stem.length < 2) return null;
   const url = new URL(NE_STATEWIDE_PARCELS_URL);
   url.searchParams.set(
     "where",
@@ -21648,6 +21649,57 @@ async function lookupDixonNe(
       county: "Dixon",
       countyId: "051",
       imapUrl: "https://www.dixoncounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupAntelopeNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Antelope",
+      countyId: "003",
+      imapUrl: "https://www.antelopecounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupCedarNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Cedar",
+      countyId: "027",
+      imapUrl: "https://www.cedarcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupKnoxNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Knox",
+      countyId: "107",
+      imapUrl: "https://www.knoxcounty.ne.gov/",
     },
     lat,
     lng,
@@ -54073,6 +54125,51 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 42.59);
     if (dixonNeHint) {
       return lookupDixonNe(input.lat, input.lng, input.address);
+    }
+    const antelopeNeHint =
+      county.includes("ANTELOPE") ||
+      addr.includes("NELIGH") ||
+      addr.includes("CLEARWATER") ||
+      addr.includes("OAKDALE") ||
+      /\b6875[6]\b/.test(addr) ||
+      /\b6872[6]\b/.test(addr) ||
+      /\b6876[1]\b/.test(addr) ||
+      (input.lng >= -98.19 &&
+        input.lng <= -98.18 &&
+        input.lat >= 42.17 &&
+        input.lat <= 42.18);
+    if (antelopeNeHint) {
+      return lookupAntelopeNe(input.lat, input.lng, input.address);
+    }
+    const cedarNeHint =
+      county.includes("CEDAR") ||
+      addr.includes("HARTINGTON") ||
+      addr.includes("FORDYCE") ||
+      addr.includes("LAUREL") ||
+      /\b6873[9]\b/.test(addr) ||
+      /\b6873[6]\b/.test(addr) ||
+      /\b6874[5]\b/.test(addr) ||
+      (input.lng >= -97.29 &&
+        input.lng <= -97.28 &&
+        input.lat >= 42.65 &&
+        input.lat <= 42.66);
+    if (cedarNeHint) {
+      return lookupCedarNe(input.lat, input.lng, input.address);
+    }
+    const knoxNeHint =
+      county.includes("KNOX") ||
+      addr.includes("CREIGHTON") ||
+      addr.includes("BLOOMFIELD") ||
+      addr.includes("CROFTON") ||
+      /\b6872[9]\b/.test(addr) ||
+      /\b6871[8]\b/.test(addr) ||
+      /\b6873[0]\b/.test(addr) ||
+      (input.lng >= -97.84 &&
+        input.lng <= -97.82 &&
+        input.lat >= 42.46 &&
+        input.lat <= 42.47);
+    if (knoxNeHint) {
+      return lookupKnoxNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
