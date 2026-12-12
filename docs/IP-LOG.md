@@ -3836,3 +3836,22 @@ Cherokee SC hosts unresolved; Swain has Total_Assessed_Value but situs often nul
 
 ### Still blocked
 Riverside Parcel_Info_Public — no assessed fields; Sac BOE roll layer is boundary changes only; Collierville parcels ID-only; El Paso CAD Cloudflare; Anderson SC still down.
+
+## 2026-12-11 — Pender + Hertford NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPenderNc` on Energov Parcels (TOTAL_VALUE + SALE_PRICE) |
+| `src/lib/data/parcel-tax.ts` | `lookupHertfordNc` on TaxParcels (TOTAL_PROP_VALUE + PKG_SALE_PRICE) |
+
+### Data-sourcing methods
+- **Pender:** Address on PROPERTY_ADDRESS/ADDR; TOTAL_VALUE + LAND/BUILDING; NAME; SALE_PRICE/DATE; deed.
+- **Hertford:** Address on LOCATION_ADDR; TOTAL_PROP_VALUE + land/building assessed; PROPERTY_OWNER; PKG_SALE_PRICE/DATE.
+
+### Samples
+- Pender: Burgaw point → TOTAL_VALUE 408522 / SALE_PRICE 28000; valued query TOTAL_VALUE 84964369.
+- Hertford: `145 PARKERS FISHERY RD` → TOTAL_PROP_VALUE 52219088.
+
+### Still blocked
+Graham Tax_View token required; Anderson SC still down; Davidson/Brunswick/Nash/Robeson hosts unresolved.

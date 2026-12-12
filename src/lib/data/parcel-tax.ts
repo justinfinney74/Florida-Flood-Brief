@@ -9984,6 +9984,347 @@ async function lookupMcDowellNc(
   }
 }
 
+
+/** Pender County NC — Energov Parcels (TOTAL_VALUE + owner/sale). */
+const PENDER_NC_PARCELS_URL =
+  "https://gis.pendercountync.gov/arcgis/rest/services/Energov/MapServer/1/query";
+const PENDER_NC_OUT_FIELDS =
+  "PIN,PROPERTY_ADDRESS,ADDR,NAME,TOTAL_VALUE,LAND_VALUE,BUILDING_VALUE,SALE_PRICE,DATE,DEED_BOOK,DEED_PAGE,ACRES,HEAT_SQ_FT,PROPERTY_DESCRIPTON";
+
+async function queryPenderNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PROPERTY_ADDRESS) LIKE '${parts.num} %${stem}%' OR UPPER(ADDR) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(PENDER_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", PENDER_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPenderNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Pender County NC Energov Parcels (Energov/1)";
+  try {
+    const attrs =
+      (await queryPenderNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PENDER_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Pender County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TOTAL_VALUE"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "BUILDING_VALUE"));
+    const ownerRaw = readAttr(attrs, "NAME");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw =
+      readAttr(attrs, "PROPERTY_ADDRESS") ?? readAttr(attrs, "ADDR");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "DATE");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      saleDate = String(saleDateRaw).trim().slice(0, 10);
+    }
+    const book = readAttr(attrs, "DEED_BOOK");
+    const page = readAttr(attrs, "DEED_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "PROPERTY_DESCRIPTON") != null
+        ? String(readAttr(attrs, "PROPERTY_DESCRIPTON")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "ACRES"));
+    const sqft = num(readAttr(attrs, "HEAT_SQ_FT"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "pender-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Pender SALE_PRICE / DATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Pender",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · TOTAL_VALUE $${market?.toLocaleString() ?? "—"} (Pender).`
+                : "Pender TOTAL_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.pendercountync.gov/tax/",
+        imapLabel: parcelId
+          ? `Pender Tax ${parcelId}`
+          : "Pender County Tax",
+        method:
+          "ADDRESS then point on Energov Parcels — TOTAL_VALUE + NAME/SALE_PRICE.",
+        disclaimer:
+          "Pender values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Pender NC parcel request failed",
+    };
+  }
+}
+
+
+/** Hertford County NC — TaxParcels (TOTAL_PROP_VALUE + owner/sale). */
+const HERTFORD_NC_PARCELS_URL =
+  "https://gis.hertfordcounty.org/server/rest/services/TaxParcels/MapServer/2/query";
+const HERTFORD_NC_OUT_FIELDS =
+  "PIN,REID,LOCATION_ADDR,PROPERTY_OWNER,TOTAL_PROP_VALUE,TOTAL_LAND_ASSESSED,TOTAL_BLDG_ASSESSED,PKG_SALE_PRICE,PKG_SALE_DATE,LAND_SALE_PRICE,LAND_SALE_DATE,PROPERTY_DESCR,ASSESSED_ACREAGE";
+
+async function queryHertfordNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(LOCATION_ADDR) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(HERTFORD_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", HERTFORD_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_PROP_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHertfordNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Hertford County NC TaxParcels (TaxParcels/2)";
+  try {
+    const attrs =
+      (await queryHertfordNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HERTFORD_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hertford County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "REID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TOTAL_PROP_VALUE"));
+    const land = num(readAttr(attrs, "TOTAL_LAND_ASSESSED"));
+    const bldg = num(readAttr(attrs, "TOTAL_BLDG_ASSESSED"));
+    const ownerRaw = readAttr(attrs, "PROPERTY_OWNER");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "LOCATION_ADDR");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale =
+      num(readAttr(attrs, "PKG_SALE_PRICE")) ??
+      num(readAttr(attrs, "LAND_SALE_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw =
+      readAttr(attrs, "PKG_SALE_DATE") ?? readAttr(attrs, "LAND_SALE_DATE");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      saleDate = String(saleDateRaw).trim().slice(0, 10);
+    }
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "PROPERTY_DESCR") != null
+        ? String(readAttr(attrs, "PROPERTY_DESCR")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "ASSESSED_ACREAGE"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "hertford-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Hertford PKG_SALE_PRICE / PKG_SALE_DATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hertford",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land assessed $${land?.toLocaleString() ?? "—"} · building assessed $${bldg?.toLocaleString() ?? "—"} · TOTAL_PROP_VALUE $${market?.toLocaleString() ?? "—"} (Hertford).`
+                : "Hertford TOTAL_PROP_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.hertfordcountync.gov/departments/tax",
+        imapLabel: parcelId
+          ? `Hertford Tax ${parcelId}`
+          : "Hertford County Tax",
+        method:
+          "ADDRESS then point on TaxParcels — TOTAL_PROP_VALUE + PROPERTY_OWNER/PKG_SALE_PRICE.",
+        disclaimer:
+          "Hertford assessed/sale values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Hertford NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -51248,6 +51589,43 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.85));
   if (mcdowellNcHint) {
     return lookupMcDowellNc(input.lat, input.lng, input.address);
+  }
+
+  const penderNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("PENDER") ||
+      addr.includes("BURGAW") ||
+      addr.includes("HAMPSTEAD") ||
+      addr.includes("SURF CITY") ||
+      addr.includes("TOPSAIL") ||
+      /\b2842[5]\b/.test(addr) ||
+      /\b2844[3]\b/.test(addr) ||
+      /\b2844[5]\b/.test(addr) ||
+      /\b2845[7]\b/.test(addr) ||
+      (input.lng >= -78.15 &&
+        input.lng <= -77.55 &&
+        input.lat >= 34.35 &&
+        input.lat <= 34.7));
+  if (penderNcHint) {
+    return lookupPenderNc(input.lat, input.lng, input.address);
+  }
+
+  const hertfordNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("HERTFORD") ||
+      addr.includes("AHOSKIE") ||
+      addr.includes("MURFREESBORO") ||
+      addr.includes("WINTON") ||
+      addr.includes("COFIELD") ||
+      /\b2791[0]\b/.test(addr) ||
+      /\b2785[5]\b/.test(addr) ||
+      /\b2798[6]\b/.test(addr) ||
+      (input.lng >= -77.2 &&
+        input.lng <= -76.85 &&
+        input.lat >= 36.2 &&
+        input.lat <= 36.5));
+  if (hertfordNcHint) {
+    return lookupHertfordNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

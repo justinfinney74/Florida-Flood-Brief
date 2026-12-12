@@ -209,3 +209,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Jackson NC (TaxableValue/SalePrice) + Rutherford NC (Total_Property_Value). Oconee SC no value fields; Florence host unresolved.
 - **2026-12-11** — Wired Haywood (Mkt_Value), Macon (ASSESSED_VALUE), Transylvania (ASSESSED_V) NC assessor layers.
 - **2026-12-11** — Wired Swain NC (Total_Assessed_Value) + McDowell NC (parval). Riverside/Sac alts still no usable assessed value; El Paso CAD/Anderson still blocked.
+- **2026-12-11** — Wired Pender NC (TOTAL_VALUE/SALE_PRICE) + Hertford NC (TOTAL_PROP_VALUE). Graham Tax_View token-gated.
