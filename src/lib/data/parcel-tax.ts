@@ -22167,6 +22167,57 @@ async function lookupLoganNe(
   );
 }
 
+async function lookupMcPhersonNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "McPherson",
+      countyId: "117",
+      imapUrl: "https://www.mcphersoncounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupBannerNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Banner",
+      countyId: "007",
+      imapUrl: "https://www.bannercounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupDawesNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Dawes",
+      countyId: "045",
+      imapUrl: "https://www.dawescounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -55000,6 +55051,42 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.49);
     if (loganNeHint) {
       return lookupLoganNe(input.lat, input.lng, input.address);
+    }
+    const mcphersonNeHint =
+      county.includes("MCPHERSON") ||
+      county.includes("MC PHERSON") ||
+      addr.includes("TRYON") ||
+      /\b6916[7]\b/.test(addr) ||
+      (input.lng >= -100.77 &&
+        input.lng <= -100.76 &&
+        input.lat >= 41.52 &&
+        input.lat <= 41.53);
+    if (mcphersonNeHint) {
+      return lookupMcPhersonNe(input.lat, input.lng, input.address);
+    }
+    const bannerNeHint =
+      county.includes("BANNER") ||
+      addr.includes("HARRISBURG") ||
+      /\b6934[5]\b/.test(addr) ||
+      (input.lng >= -103.40 &&
+        input.lng <= -103.39 &&
+        input.lat >= 41.59 &&
+        input.lat <= 41.60);
+    if (bannerNeHint) {
+      return lookupBannerNe(input.lat, input.lng, input.address);
+    }
+    const dawesNeHint =
+      county.includes("DAWES") ||
+      addr.includes("CHADRON") ||
+      addr.includes("CRAWFORD") ||
+      /\b6933[7]\b/.test(addr) ||
+      /\b6933[9]\b/.test(addr) ||
+      (input.lng >= -103.16 &&
+        input.lng <= -103.15 &&
+        input.lat >= 42.71 &&
+        input.lat <= 42.72);
+    if (dawesNeHint) {
+      return lookupDawesNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }

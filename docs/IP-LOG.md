@@ -4552,3 +4552,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen L: McPherson / Banner / Dawes NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMcPhersonNe` 117; `lookupBannerNe` 007; `lookupDawesNe` 045 via shared statewide helper |
+
+### Data-sourcing methods
+- McPherson County NE (Tryon) — StatewideParcelsExternal County_ID=117.
+- Banner County NE (Harrisburg) — StatewideParcelsExternal County_ID=007.
+- Dawes County NE (Chadron) — StatewideParcelsExternal County_ID=045.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
