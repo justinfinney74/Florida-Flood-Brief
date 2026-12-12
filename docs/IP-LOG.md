@@ -3749,3 +3749,23 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave6: Utah County UT / Ashe NC / Alamance NC / Cabarrus NC
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Four NEW public GIS assessor adapters + neighbor-safe ZIP/bbox routing (Utah County→LIR; Ashe→Buncombe; Alamance→Durham; Cabarrus→Mecklenburg) |
+
+### Data-sourcing methods
+- **Utah County UT** `gispublicweb.provo.gov` Parcel/FeatureServer/1 — SITE_HOUSE_NUM+SITE_STREET_NAME → MKT_CUR_VALUE/TXBL_CUR_VALUE + OWNER_NAME + LEGAL_DESCR (before statewide LIR).
+- **Ashe NC** `gis.ashecountygov.com` Parcels/0 — ParcelPropertyAddress LIKE → TotalMarketValue/Assessed + Name1 + Legal + SalePrice/SaleYear.
+- **Alamance NC** `apps.alamance-nc.com` Tax/AlamanceParcels/0 — AKPST_+AKPSTN → JMTCTM FMV + XXTCAS + OWNAM1 + AKLAD* legal + AMSLAM/AMDTSL sale.
+- **Cabarrus NC** `location.cabarruscounty.us` OpenData/Tax_Parcels/1 — envelope/point (no public situs) → MarketValue + AcctName1 + LegalDesc + SalePrice/Deed.
+- Smokes: Provo 1034 N 500 W → $565M IHC; West Jefferson 184 Campus → $33.0M; Burlington 400 W Davis → $2.00M FMV; Concord downtown envelope → MarketValue + owner/legal.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
