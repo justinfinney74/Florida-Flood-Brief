@@ -3269,3 +3269,1254 @@ No formula change.
 
 ### Data-sourcing methods
 - Orleans NOLA LandBaseServices TaxParcel — SITEADDRESS + OWNERNME1 + LNDVALUE/CNTASSDVAL (outFields `*`; sale amounts not published).
+
+## 2026-12-11 — Market-layer nationwide hunt: FL envelope + Stark/Sonoma/NJ/Douglas deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/arcgis.ts` | New `queryArcGisEnvelope` helper for large shared regional layers |
+| `src/lib/data/parcel-tax.ts` | FL_Parcels query order flipped to envelope → attribute → point; `lookupFdorCadastralCounty` prefers envelope for FL_Parcels; `queryFlParcelsSalesByCounty` same; `lookupStarkOh` + routing; `lookupSonomaCa` + routing; NJ MOD-IV `OWNER_NAME`/`SALE_PRICE` deepen; Douglas NE OWNER/LEGAL/BLDG/ACRES deepen without breaking Omaha routing |
+
+### Data-sourcing methods
+- **FL_Parcels** (`services5.arcgis.com/.../FL_Parcels`) — bare point queries often time out on this statewide extract; prefer small 4326 envelope + `CountyName`/`PHY_ADDR1` + explicit `outFields` (`JV`/`SALE_PRC1/2`/`OWN_NAME`).
+- **Stark County OH Auditor** `StarkCountyParcels` FeatureServer — `APPRAISED_TOTAL_VALUE` / `ASSESSED_TOTAL_VALUE` + `MOST_RECENT_SALE_PRICE`/`DATE` + `OWNER`/`PREVIOUS_OWNER`/`LEGAL_DESCRIPTION` (address `SITE_ADDRESS1`, spatial fallback envelope; explicit outFields lists often 400 → use `*`).
+- **Sonoma County CA** `Parcels_Public` FeatureServer — `Value601NetValue` + `SaleSalesPrice`/`SaleRecordingDate` + prior sale slots.
+- **NJ GIN MOD-IV** `Parcels_Composite_NJ_WM` — already live; deepen `OWNER_NAME` + `SALE_PRICE`/`SALES_CODE` into ownership/prior-sale history.
+- **Douglas County NE** SmartGov MapServer — expand outFields for `OWNER_NAME`/`LEGAL*`/`BLDG_YRBLT`/`BLDG_SF`/`ACRES`; address-first then envelope; sale consideration still not on extract.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance figures remain educational estimates.
+- Douglas Omaha NE routing (`regionCode === "NE"`) preserved; deepen is additive only.
+
+## 2026-12-11 — Summit OH + Anoka MN adapters; Stark multi-sale deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSummitOh` (cntmarval/ownernme1); `lookupAnokaMn` Met Council EMV+SALE; Stark `StarkCountySales` multi-sale merge by PARID; Summit-before-Stark routing (Akron bbox) |
+| `src/lib/data/parcel-public-fields.ts` | Add `ownernme1`/`ownernme2`/`prprtydscrp`/`ABB_LEGAL` keys |
+
+### Data-sourcing methods
+- Summit OH Tax_Parcels FeatureServer — `cntmarval`/`cntassdval` + `ownernme1` + `prprtydscrp` (envelope/address; sale dollars not on extract; public TaxParcelSales layer query broken).
+- Anoka MN Met Council `Parcels` layer 0 — `EMV_TOTAL` + `SALE_VALUE`/`SALE_DATE` + `OWNER_NAME` (ANUMBER+ST_NAME; skip N/S/E/W stem; CTU city filter).
+- Stark StarkCountySales FeatureServer — multi-sale deepen by PARID (`SALE_PRICE`/`TRANSFER_DATE`/`FORMER_OWNER`/`NEW_OWNER`).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE routing unchanged and re-smoked green.
+- Soft-preview → lead unlock → full report unchanged; insurance figures remain educational estimates.
+
+## 2026-12-11 — Dakota MN + Ramsey MN adapters; Summit sales deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDakotaMn` TOTALVAL+SALE_VALUE; `lookupRamseyMn` EMVTotal+SalePrice; Summit `Tax_Parcel_Sales` saleamnt deepen by parcelid |
+
+### Data-sourcing methods
+- Dakota County Tax Parcels MapServer/71 — SITEADDRESS + TOTALVAL/LANDVAL/BLDGVAL + SALE_VALUE/SALE_DATE + FULLNAME + Legal (envelope fallback).
+- Ramsey County Tax Parcels FeatureServer/4 — SiteAddress/BuildingNumber + EMVTotal + SalePrice/LastSaleDate + OwnerName + TaxDescription.
+- Summit Tax_Parcel_Sales hosted FS — saleamnt/transdt/grantor/grantee/liber/page by parcelid (10s timeout; graceful empty).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Lucas OH TaxParcels + Marion OR SALEPRICE deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLucasOh` TOTALVALUE + Lucas_Sales SALEAMNT; Marion OR switched to Assessor Parcels with OWNERNAME/SALEPRICE/INSTDATE (legacy OpenDataView fallback) |
+
+### Data-sourcing methods
+- Lucas County TaxParcels FeatureServer (JasonClay) — Lucas_Parcels_CAMA TOTALVALUE/CNTASSDVAL/OWNERNME1 + Lucas_Sales SALEAMNT/TRANSDT by ASSESSORNUM (skip NUMPARCELS>1).
+- Marion County OR Assessor Parcels (`SXXjryU22GsO8OEC/.../Parcels`) — STREETNUM+SITUS then envelope; SALEPRICE capped vs outliers; legacy OpenDataView envelope fallback.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Scott + Washington MN Met Council adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupMetcMnCounty` for Anoka/Scott/Washington Met Council Parcels (EMV_TOTAL + SALE_VALUE); sale outlier cap vs EMV |
+
+### Data-sourcing methods
+- Met Council `parcels/Parcels` FeatureServer layers 0/5/6 — ANUMBER+ST_NAME (+ CTU_NAME) then envelope; OWNER_NAME + SALE_VALUE/SALE_DATE.
+- SALE_VALUE dropped when >$50M or >40× EMV (multi-parcel / industrial transfers).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Carver MN + Dane WI + Greene OH adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCarverMn` Met Council layer 1; `lookupDaneWi` TaxParcels land+improvement; `lookupGreeneOh` Appraised_Total+Sale_Price; Summit `\bSTOW\b` routing fix (was stealing Jamestown) |
+
+### Data-sourcing methods
+- Met Council Parcels/1 Carver — EMV_TOTAL + SALE_VALUE (shared MetC helper).
+- Dane County TaxParcels MapServer/0 — PropertyAddress + Sum_LandValue/Sum_ImprovementValue + Owner/LegalDescription (no sale $ on extract).
+- Greene County OH OpenData MapServer/1 — Address_Number+Address_Street then envelope; Appraised_Total + Sale_Price/Sale_Date + Owner_Name.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Lorain OH + Napa CA; CT CAMA sale/owner deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLorainOh` MARKETTOTAL+LASTSALEPRICE; `lookupNapaCa` TotalLandImprValue; CT CAMA Owner/Sale_Price/Prior_Sale + envelope fallback; `formatEpochSaleDate` MM/DD/YYYY |
+
+### Data-sourcing methods
+- Lorain OwnershipParcels_2025_Public_View/1 — SITEADDRESS then envelope; MARKETTOTAL + LASTSALEPRICE/LASTSALEDATE + OWNERNME1.
+- Napa Public Parcels/1 — StreetAddr/FullSitusAddress1; TotalLandImprValue + NetAssessedValues + YearBuilt (no sale $).
+- CT CAMA 2025 — Sale_Price/Sale_Date + Prior_Sale_* + Owner; envelope before point.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Lake OH + Trumbull OH + Solano CA adapters
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLakeOh` A_VAL_TOTAL+A_SALE_AMOUNT; `lookupTrumbullOh` MKT_Total_Value+SaleAmount; `lookupSolanoCa` valtv; Solano-before-Napa routing |
+
+### Data-sourcing methods
+- Lake County LCGIS_SHARE_2023/0 — G_FULLADDRESS + A_VAL_* + A_SALE_AMOUNT/A_SALE_DATE + A_OWNER_NAME.
+- Trumbull TaxParcels MapServer/0 — mlocStrNo+mlocStrName; MKT_Total_Value + SaleAmount/InstumentDate + OwnName.
+- Solano Parcels FeatureServer/0 — p_address; valtv/valland/valimp (no sale $ on extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Delaware OH adapter; DuPage IL address/envelope deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDelawareOh` MARKET_TOT+SALE_AMNT; DuPage PROPADDRL1+envelope+FCVLAND/FCVIMP; Cook/DuPage routing fix |
+
+### Data-sourcing methods
+- Delaware County OH Parcel FeatureServer (delcoa) — ADDR1; MARKET_TOT/LAN/IMP + SALE_AMNT/SALE_DATE + OWNER1.
+- DuPage AssessmentParcels2024 — PROPADDRL1 (was broken PROPSTNAME); envelope fallback; FCVTOTAL + land/imp.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Whatcom WA Public Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWhatcomWa` market/appraised_val_total + owner/legal/yr_blt (envelope-first) |
+
+### Data-sourcing methods
+- WhatcomCo_Property MapServer/1 Public Tax Parcels — situs_num+situs_street then envelope; market + market_land/improvement + title_owner_name + legal_description. Sale $ not on extract.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Douglas Omaha NE re-smoked unchanged.
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Clark NV AGO sale/owner deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Clark AGO Parcels merge (`SALE_PRICE`/`SALE_DATE`/`OWNER`/`YB_TOTAL_TAXABLE_VAL`); `queryClarkNvAgoByApn`/`ByAddress`; `formatEpochSaleDate` MM/YYYY (`10/2021`→`2021-10-01`) |
+
+### Data-sourcing methods
+- Clark County NV GISMO AssessorMapv2 + OpenDoor aoext_v TOTVAL (assessed; taxable ≈ TOTVAL÷0.35) unchanged.
+- Deepen: public AGO `Clark_County_Parcels` FeatureServer/0 (`services.arcgis.com/jjSk6t82vIntwDbs`) — APN or FULL_ADDRESS match, then envelope; SALE_PRICE + SALE_DATE + OWNER + YB_TOTAL_TAXABLE_VAL fallback when aoext missing.
+- Smoke: 1542 Plain Sight Ave → market ~$277k, owner Anderson Kyle, sale $270k / 2021-10-01. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Vanderburgh County IN (Evansville) assessor adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupVanderburghIn` tot_assess + LastSalePrice/LastSaleDate; Vanderburgh-before-Marion IN routing |
+
+### Data-sourcing methods
+- Evansville `PROPERTY/PARCELS` MapServer/0 (`maps.evansvillegis.com`) — prop_street then envelope/point; tot_assess (land/imp) + OWNER1 + Legal_Description + LastSalePrice/LastSaleDate + WEBURL iMap.
+- Smoke: 701 Marigold Ct → assessed $239,400, owner KIRKWOOD MATTHEW D, sale $430,000 / 2026-10-30. Douglas + Clark re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Monroe County IN (Bloomington) assessor adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMonroeIn` tot_assessed_value + latest_sale_price; Monroe-before-Marion IN routing |
+
+### Data-sourcing methods
+- City of Bloomington / Monroe AGO `Monroe_County_Parcels` FeatureServer/1 — property_street then envelope/point; tot_assessed_value (land/improv) + owner + legal_desc + latest_sale_price/date + deedbook/page + plat_map.
+- Smoke: 812 W 4th St → assessed $233,400, owner Hawks Abigail & Asa, sale $236,861 / 2026-12-01. Douglas + Vanderburgh re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Ottawa County OH Auditor adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOttawaOh` Appraised_Total_100 + Consideration + Current_Tax; Ottawa-before-Lucas routing (lng overlap) |
+
+### Data-sourcing methods
+- Ottawa `AGS_ottawa_co_oh_GISMap` MapServer/76 Parcels — Location_Address then envelope/point; Appraised_Total_100 (land/impr) + Taxable_Total_100 + Current_Tax + Consideration/Date_Conveyed + Owner_Contact_Name + Legal_Description + Auditor_Link.
+- Smoke: 2209 N Reiman Rd (Genoa) → appraised $218,360, sale $330,000 / 2026-09-09, tax ~$4,093. Lucas Toledo + Douglas re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Rock County WI Tax Parcel Layer adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRockWi` TOTAL_VALUE + owner/legal; Rock-before-Dane routing; Court-street address parse (avoid COURT→CT strip) |
+
+### Data-sourcing methods
+- Rock `Tax_Parcel_Layer` FeatureServer/26 — LP_ADDNUM+LP_STREETNAME then envelope (TOTAL_VALUE>0 + LP_ADDNUM filter); TOTAL_LAND/TOTAL_IMP + FIRST/LAST_NAME + LEGALDESC01 + URL taxsearch.
+- Sale $ not on extract. Smoke: 3012 W Court St Janesville → $294,700, owner RYAN P MULLEN, year 2026. Douglas re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Wood County OH Vision Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWoodOh` Total_Land+Total_Improved + Transfer_Price; Wood-before-Lucas routing (Perrysburg overlap) |
+
+### Data-sourcing methods
+- Wood `Services_for_Web_Apps/Vision_Parcels` MapServer/0 — Street_Number+Street_Name then envelope/point; Total_Land/Improved + Owner_Name + Legal_Description + Transfer_Price/Sale_Date.
+- Smoke: 904 Alberta, Bowling Green → market $263,300, sale $335,000 / 2025-05-16, owner RAPP. Lucas + Douglas re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Peoria County IL Tax_Parcels + Residential_Sales
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPeoriaIl` total_assessed_value (market≈÷⅓) + Residential_Sales net_selling_price; Peoria-before-DuPage/Cook IL routing |
+
+### Data-sourcing methods
+- Peoria AGO `Tax_Parcels` FeatureServer/5 — HOUSE_/STREET or prop_street then envelope; total_assessed_value + land/impr + owner + legal.
+- `Residential_Sales` FeatureServer/0 join by PIN → net_selling_price / date_of_sale.
+- IL statutory ~⅓ assessment → marketOrJustUsd = assessed÷⅓ (educational equalization).
+- Smoke: 106 E McClure Ave → assessed $59,370 / market ~$178k, sale $183,700 / 2026-06-30. Douglas green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Buncombe County NC (Asheville) property adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBuncombeNc` TotalMarketValue + SalePrice; nearest-geometry condo disambiguation; `formatEpochSaleDate` YYYYMMDD |
+
+### Data-sourcing methods
+- Buncombe `property_bc_dis` MapServer/1 Property — HouseNumber+streetname (returnGeometry; pick nearest valued unit) then envelope/point; TotalMarketValue/AppraisedValue + SalePrice + DeedDate/Book/Page + owner.
+- Smoke: 7 Patton Pl → market $193,300, sale $292,000 / 2022-04-07, owner SEICKEL. Douglas green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Wood County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWoodWi` ESTFMKVALUE + CNTASSDVALUE; Wood-before-Rock/Dane WI routing |
+
+### Data-sourcing methods
+- WoodCountyWiGIS AGO `Parcels` FeatureServer/0 — ADDNUM+STREETNAME then envelope/point; ESTFMKVALUE (estimated fair market) + CNTASSDVALUE + LND/IMP + OWNERNME1 + TAXURL. Sale $ not on extract.
+- Smoke: 1120 Clark St, Wisconsin Rapids → market $113,500 / assessed $89,600, owner WAYPA. Douglas green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Grant County MN Tax Parcels + Sales adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGrantMn` PREV_YR_MARKET_VALUE + SALEAMNT; parcels+sales PARCELID join; ordinal street stem (FIRST→1ST); Grant-before-MN-open-parcels routing |
+
+### Data-sourcing methods
+- Grant `gis.co.grant.mn.us` Assessor/TaxParcels_public FeatureServer/1 Tax Parcels — PROPERTY_ADDRESS then envelope/point; OWNER_NAME/TAXPAYER_NAME + LEGAL + PROPERTY_ZIP.
+- FeatureServer/3 Tax Parcel Sales — join by PARCELID (prefer goodsale=Yes); PREV_YR_MARKET_VALUE + CNTASSDVAL + SALEAMNT + TRANSDT + GRANTOR/GRANTEE + DOCNAME.
+- Smoke: 234 1st Ave NW, Elbow Lake → PIN 19-0559-000, market $116,000 / assessed $114,300, sale $108,500. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Durham County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDurhamNc` TOTAL_VALU + SALE_PRICE; pre-direction address scoring (E vs W); `formatEpochSaleDate` numeric YYYYMMDD; Durham-before-Wake NC routing |
+
+### Data-sourcing methods
+- Durham AGO `G5vR3cOjh6g2Ed8E/Parcels` FeatureServer/0 — SITE_ADDRE then envelope/point; TOTAL_VALU + LAND/BLDG + SALE_PRICE + DATE_SOLD (YYYYMMDD) + DEED_BOOK/PAGE + OWNER_NAME + LANDUSE_DESC.
+- Smoke: 1208 E Club Blvd → parcel 129169, market $139,117, sale $149,000 / 2019-09-11, owner PADILLA. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Forsyth County NC NCPTS PWA adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupForsythNc` TOTALVALUE + LASTQUALIFIEDSALEPRICE; TaxPolygon REID join; Forsyth-before-Durham/Wake routing |
+
+### Data-sourcing methods
+- Forsyth `maps.co.forsyth.nc.us` NCPTS/PWA_table FeatureServer/1 NCPTS_PWA — PROPERTYADDRESS then TaxPolygon envelope/point → REID; TOTALVALUE (text) + LASTQUALIFIEDSALEPRICE + CURRENTDEEDDATE/BKPG + owner + year/sqft.
+- Smoke: 3540 Fieldstone Dr, Winston-Salem → PIN 6847-00-6328.000, market $180,000, sale $220,000, owner WILSON. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Calhoun County AL ParcelViewer adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCalhounAl` TOTAL_VALUE + TOTAL_ASSD_VALUE (~20%) + SALE_PRICE; AL Calhoun-before-DC routing (not FL Calhoun) |
+
+### Data-sourcing methods
+- Calhoun AL `gis2.calhouncounty.org` ParcelViewer MapServer/68 — STREET_ADDRESS then envelope/point; TOTAL_VALUE (market) + TOTAL_ASSD_VALUE + LAND/IMPR + SALE_PRICE/SALE_DATE + deed book/page + PREVIOUS_OWNER + LAND_USE + year built.
+- Smoke: 1215 Shadecrest Rd, Anniston → parcel 1706240004063040, market $196,280 / assessed $39,260, sale $236,000, owner COLISTER. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — NE TN TaxParcels (Washington / Tri-Cities) adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWashingtonTn` APPRAISAL + PRICE; reversed ADDRESS (`STREET NUM`) match; Washington/Sullivan/Carter/Unicoi-before-Nashville routing |
+
+### Data-sourcing methods
+- Johnson City `gis.johnsoncitytn.org` ParcelPublishing/TaxParcels FeatureServer/0 — multi-county NE TN extract (Washington/Sullivan/Carter/Unicoi); ADDRESS then envelope/point; APPRAISAL + IMPVAL/LANDVAL + PRICE/SALEDATE + deed + YRBLT/BASEAREA.
+- Smoke: 312 Dyer St, Johnson City → GISLINK 090047I D 01300, appraisal $220,200, sale $232,345, owner MARTIN JACKSON. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Iredell County NC TaxSQL_Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupIredellNc` Total_Value + Sales_Price; Iredell-before-Meck routing (Mooresville bbox collision) |
+
+### Data-sourcing methods
+- Mooresville `gis.mooresvillenc.gov` IredellCounty/TaxSQL_Parcels FeatureServer/0 — FullAddress then envelope/point; Total_Value + Land/Bldg + Sales_Price/Sale_Date + deed + AYB/Actual_Heated_Area + owner.
+- Smoke: 279 Chandeleur Dr, Mooresville → PIN 4646690597.000, market $432,720, sale $545,000, owner A STIKELEATHER LLC. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Craven County NC JustParcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCravenNc` totval + SALE_PRICE; PASTNU+PASTNA / FULLADD; Craven-before-Wake coastal routing |
+
+### Data-sourcing methods
+- Craven `gis.cravencountync.gov` JustParcels MapServer/0 — PASTNU+PASTNA or FULLADD then envelope/point; totval/totlnd/totbld + SALE_PRICE/SALE_DATE + SELLER/BUYER + deed book/page + LEGDES.
+- Smoke: 2707 Alabama Ave, New Bern → PID 8-018 -016, market $93,260, sale $175,000, owner ALLEN / grantor GRIFFIN. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Macon County NC JustParcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMaconNc` ASSESSED_VALUE + SALES_PRICE; PROP_ADDR; Macon-after-Buncombe western NC routing |
+
+### Data-sourcing methods
+- Macon `gis.maconnc.org` JustParcels MapServer/0 — PROP_ADDR then envelope/point; ASSESSED_VALUE + LAND/BLDG + SALES_PRICE/DATE_RECORDED + DEED_BK_PG + FIRST_GRANTOR_NAME + VALID_SALE.
+- Smoke: 365 Town Mtn Dr, Franklin → PIN 6595336801, market $179,100, sale $249,000, owner ADKINS / grantor DAVIS. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Haywood County NC SmartGov Tax View adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHaywoodNc` Mkt_Value + Sale_Price + Taxbill1_Amt; Haywood-after-Buncombe / before-Macon routing |
+
+### Data-sourcing methods
+- Haywood `maps.haywoodcountync.gov` SmartGov/SmartGovTaxView FeatureServer/0 — Prop_Addr then envelope/point; Mkt_Value/Assd_Value + Sale_Price/Sale_Date + Taxbill1_Amt + Yr_Built/Heated_Area + LegalRef_1.
+- Smoke: 20 Estero Rd, Waynesville → acct 295256, market $217,300, sale $370,000, tax $1,506.26, owner SKINNER. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Pierce County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPierceWi` FairMarketValue + TotalValue + TaxAmount; WI Pierce-before-Rock/Dane (distinct from Pierce WA) |
+
+### Data-sourcing methods
+- Pierce WI `gis.co.pierce.wi.us` Pierce_Parcels MapServer/0 — PhysAdd1 then envelope/point; FairMarketValue + Land/Bldg/TotalValue + TaxAmount + TaxYear + OwnerName. Sale $ not on extract.
+- Smoke: 589 N Alexander Ave, Ellsworth → parcel 121011410504, FMV $297,200 / assessed $237,300, tax $3,852.74, owner BJORK. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Door County WI Parcel Map adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDoorWi` FAIR_MARKE + NET_PROPER; Door-before-Rock/Dane NE WI peninsula routing |
+
+### Data-sourcing methods
+- Door `gis.co.door.wi.us` Parcel_Map_Image MapServer/8 — PROPERTY_A then envelope/point; FAIR_MARKE + TOTAL_LAND/TOTAL_IMPR + NET_PROPER tax + LEGAL_DESC + owner. Sale $ not on extract.
+- Smoke: 3657 N Lake Michigan Dr, Sturgeon Bay → PIN 0240201272611D, FMV $323,900, tax $1,816.60, owner EBEL. Douglas Omaha NE re-smoked green.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Sauk County WI TaxParcelQuery adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSaukWi` ESTFMKVALUE (string) + CNTASSDVAL + CNTTXBLVAL tax $; Sauk-before-Rock/Dane routing |
+
+### Data-sourcing methods
+- Sauk `gis.co.sauk.wi.us` Sauk/TaxParcelQuery MapServer/0 — ADDNUM+STREETNAME then envelope/point; ESTFMKVALUE string parse + CNTASSDVAL + CNTTXBLVAL (tax dollars on this publish layer) + ASSYEAR. Sale $ not on extract.
+- Smoke: 502 Lynn Ave, Baraboo → parcel 206-3174-00000, FMV $187,000 / assessed $186,400, tax $2,845.10 (2026), owners SANCHEZ / MORALES. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Ottawa County MI parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOttawaMi` SEV/assessed/taxable + owner + legal; MI Ottawa-before-Detroit (distinct from Ottawa OH) |
+
+### Data-sourcing methods
+- Ottawa MI `gis.miottawa.org` Hosted/AR_ParcelSearch_gdb FeatureServer/6 — propertyaddress then envelope/point; sevvalue + assessedvalue + taxablevalue + ownername + legaldesc. Sale $/tax bill $ not on extract. Disclose MI SEV ≈ ½ true cash value.
+- Smoke: 1234 South Shore Dr, Holland → PIN 70-15-35-427-001, SEV/assessed $210,300, taxable $147,112, owner REDDER. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Oakland County MI Open Parcel Data adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOaklandMi` ASSESSEDVALUE + TAXABLEVALUE + living area; Oakland-before-Detroit (bbox overlap) |
+
+### Data-sourcing methods
+- Oakland MI `gisservices.oakgov.com` EnterpriseOpenParcelDataMapService MapServer/1 (Tax Parcel Plus) — SITEADDRESS then envelope/point; ASSESSEDVALUE + TAXABLEVALUE + LIVING_AREA_SQFT / beds / baths / STRUCTURE_DESC. Owner names redacted on public open layer; sale $/tax bill $ not on extract. Disclose assessed ≈ SEV (~½ TCV).
+- Smoke: 1239 E Hayes Ave, Hazel Park → PIN 2536452028, assessed $163,840 / taxable $130,480, 1,703 sqft Colonial. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — New Hanover County NC PropertyOwners adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupNewHanoverNc` APRTOT + SALE_PRICE + OWN1 + LEGAL1; Wilmington coastal routing before Meck/Wake |
+
+### Data-sourcing methods
+- New Hanover `gis.nhcgov.com` Layers/PropertyOwners FeatureServer/0 — ADRNO+ADRSTR then envelope/point; APRTOT + APRLAND/APRBLDG + SALE_PRICE/DATE + book/page + OWN1 + LEGAL1 + SFLA. Tax bill $ not on extract.
+- Smoke: 4908 Marlin Ct, Wilmington → PARID R05519-004-002-000, APRTOT $259,000, sale $112,000 / 2016-05-13, owner PEARSON, 1,292 sqft. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Rowan County NC Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRowanNc` TOT_VAL + SALE_AMT + OWNNAME; Salisbury/China Grove routing before Meck |
+
+### Data-sourcing methods
+- Rowan `gis.rowancountync.gov` Public/RowanTaxParcels MapServer/0 — PHYSADDR+PHYSSTREET then envelope/point; TOT_VAL + LANDFMV/IMP_FMV + SALE_AMT + DATESOLD + OWNNAME + LEG_DESC. Pre-dir scoring for N/S Main collisions. Tax bill $ not on extract.
+- Smoke: 617 S Main St, Salisbury → PIN 5677-05-29-0375, TOT_VAL $260,667, sale $270,000 / 2024-02-14, owner TOMLIN. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Onslow County NC GISWebsite Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOnslowNc` TAXMARKETVALUE + SALEPRICE; `parseOnslowNcSaleDate` for `08-MAY-25` strings; Jacksonville coastal routing |
+
+### Data-sourcing methods
+- Onslow `maps.onslowcountync.gov` GISWebsite/GISWebsiteLayers MapServer/7 — PHYSICALADDRESS then envelope/point; TAXMARKETVALUE + land/bldg + SALEPRICE + SALEDATE + OWNER1 + LEGAL1 + YEARBUILT. Tax bill $ not on extract.
+- Smoke: 123 Verona Rd, Jacksonville → PIN 435302888188, market $243,346, sale $302,000 / 2025-05-08, owner GANT, built 1984. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Harnett County NC Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHarnettNc` TotalMarketValue + SalePrice + Owners; Lillington/Dunn/Angier routing S of Wake |
+
+### Data-sourcing methods
+- Harnett `gis.harnett.org` Tax/Parcels MapServer/0 — HouseNumber+StreetName / PhysicalAddress then envelope/point; TotalMarketValue + TotalAssessedValue + SalePrice + DeedDate + Owners + PropertyDescription + heated area. Tax bill $ not on extract.
+- Smoke: 43 Lancaster Ct, Spring Lake → PIN 0503-49-6791.000, market/assessed $351,750, sale $316,000 / 2021-12-16, owners SHEEHAN & PATRICK, 3,132 sqft. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Wilkes County NC LandRecords Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWilkesNc` COSTTOTVA + SALEPRICE + OWNER1; Wilkesboro foothills routing |
+
+### Data-sourcing methods
+- Wilkes `gis.wilkescounty.net` LandRecords/Parcels MapServer/0 — PROPLOCAT then envelope/point; COSTTOTVA + COSTLANDVA/COSTBLDGVA + SALEPRICE + SALEDATE + OWNER1 + TRUETLA. Tax bill $ not on extract.
+- Smoke: 123 Hilltop Dr, Wilkesboro → PIN 3827-49-7301, COSTTOTVA $218,150, sale $248,000 / 2025-09-30, owner RAZO, 1,508 sqft. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Ashe County NC OpenData TaxParcel adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAsheNc` TotalMarketValue + SalePrice + Name1 + LegalDescription; High Country Jefferson routing |
+
+### Data-sourcing methods
+- Ashe `gis.ashecountygov.com` OpenData/TaxParcel FeatureServer/0 — ParcelPropertyAddress then envelope/point; TotalMarketValue + TotalAssessedValue + SalePrice + DeedDate + Name1 + LegalDescription. Tax bill $ not on extract.
+- Smoke: 360 Quail Hollow Rd, Jefferson → ParcelNumber 012999744692, market $265,100, sale $250,000 / 2021-07-22, owners ANDERSON & SCHNEIDER. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Caldwell County NC TaxView adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCaldwellNc` MarketValue + AssessedValue + AcctName1; `parseCaldwellNcLegalDeed` BK/PG/YR from LegalDesc; Lenoir foothills routing |
+
+### Data-sourcing methods
+- Caldwell `gis.caldwellcountync.org` TaxViewPublic/TaxView MapServer/0 — FullPropAddress then envelope/point; MarketValue + AssessedValue + Land/Building + AcctName1 + LegalDesc (BK/PG/YR) + tax_card_link. Sale $ not on extract.
+- Smoke: 1231 New Covenant Ct, Lenoir → NCPIN 2719791351, market/assessed $304,100, owner PHILYAW, deed Book 1948 / Page 1742. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Person County NC Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPersonNc` Current_Assessed_Value + Sale_Price + Primary_Owner; Roxboro routing N of Durham |
+
+### Data-sourcing methods
+- Person `gis.personcountync.gov` Tax/BitekParcelInfo MapServer/1 — Site_Address then envelope/point; Current_Assessed_Value + Land/Structure + Sale_Price/Date + Primary_Owner + Property_Description. Tax bill $ not on extract.
+- Smoke: 123 White Oak Dr, Roxboro → PIN 9996-16-94-6977.000, assessed $183,005, sale $155,000 / 2022-06-13, owners PARHAM. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Edgecombe County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupEdgecombeNc` netval + salepr + owner; Tarboro/Pinetops/Princeville routing (avoid Nash Rocky Mount steal) |
+
+### Data-sourcing methods
+- Edgecombe `gis.edgecombecountync.gov` webmap MapServer/10 Parcels — address then envelope/point; netval + landval/bldgval + salepr/deeddate + owner + bk_pg + propdescr. Tax bill $ not on extract.
+- Smoke: 300 Barrington Drive, Tarboro → PIN 4709969481, assessed $722,251, sale $500,000 / 2016-01-06, owner BARNHILL, deed Book 1639 / Page 930. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Berkeley County SC PARCELS_PATRIOT adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBerkeleySc` TotalTaxValue + SalePrice + OwnerName; SC routing Berkeley before Charleston catch-all |
+
+### Data-sourcing methods
+- Berkeley `gis.berkeleycountysc.gov` API/CAD_API MapServer/0 PARCELS_PATRIOT — GIS_Address/StreetAddress1 then envelope/point; TotalTaxValue + LandMarket/BuildingMarket + SalePrice/SaleDate + OwnerName/PreviousOwner + DeedBook/Page. Tax bill $ not on extract.
+- Smoke: 221 Quimby Hill DR, Huger → ParcelID 240-05-01-023, assessed $600,000, sale $612,780 / 2022-07-20, owner OLESON. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. SC statewide catch-all no longer steals Berkeley coords.
+
+## 2026-12-11 — Yadkin County NC tax_view_fc adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupYadkinNc` LAND_FMV+BLDG_FMV + SALES_AMT; Yadkinville/East Bend routing before Forsyth/Wilkes |
+
+### Data-sourcing methods
+- Yadkin `gis.yadkincountync.gov` PARCEL_ROADS_ADDRESS_PTS FeatureServer/2 tax_view_fc — STREET_ADDRESS then envelope/point; LAND_FMV_CURRENT+BLDG_FMV_CURRENT + SALES_AMT/DEED_DATE + NAME1/NAME2 + TAXCARD. Tax bill $ not on extract.
+- Smoke: 1336 Crepe Myrtle LN, Yadkinville → PIN 582600065164, FMV $388,594, sale $432,500 / 2025-06-23, owners MATTHEWS. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Pender County NC Energov Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPenderNc` TOTAL_VALUE + SALE_PRICE + NAME; Burgaw/Hampstead/Surf City routing before New Hanover bbox |
+
+### Data-sourcing methods
+- Pender `gis.pendercountync.gov` Energov MapServer/1 Parcels — PROPERTY_ADDRESS/ADDR then envelope/point; TOTAL_VALUE + LAND/BUILDING + SALE_PRICE/DATE + NAME + DEED_BOOK/PAGE. Tax bill $ not on extract.
+- Smoke: 724 Captain Beam Blvd, Hampstead → PIN 4203-41-1282-0000, assessed $449,814, sale $457,500 / 2020-11-18, owner HARDING. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Pender hint precedes New Hanover coastal bbox so Hampstead is not stolen.
+
+## 2026-12-11 — Rutherford County NC EnerGov Parcel adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRutherfordNc` Total_Property_Value + Sale_Price; Forest City/Lake Lure routing; string Package_Sale_Date parse |
+
+### Data-sourcing methods
+- Rutherford `gis.rutherfordcountync.gov` EnerGov/EnerGov FeatureServer/3 Parcel — Physical_Address then envelope/point; Total_Property_Value + land/building + Sale_Price/Package_Sale + Property_Owner + Deed_Book/Page. Tax bill $ not on extract.
+- Smoke: 597 Antioch Rd, Lake Lure → PIN 0674375293, assessed $174,100, sale $329,000 / 2024-06-17, owner FAGERSTROM. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Moore County NC Tax_Layers adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMooreNc` TOTAL_VAL + RECENT_SALE_PRICE; Southern Pines/Pinehurst routing before Harnett (distinct from TX Moore CAD) |
+
+### Data-sourcing methods
+- Moore `gis.moorecountync.gov` Tax/Tax_Layers FeatureServer/0 Parcels — ADDRESS then envelope/point; TOTAL_VAL + LANDVALUE/BUILD_VAL + RECENT_SALE_PRICE/TRANSDATE + NAME. Tax bill $ not on extract.
+- Smoke: 104 Dragonfly Court, Southern Pines → PIN 858010473275, assessed $499,620, sale $515,000 / 2023-10-13, owners KNAZOVICH. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Cleveland County NC Parcels + Improved_Sales adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupClevelandNc` COUNTY_TOTAL_VALUE; optional Improved_Sales join on COUNTY_PID; Shelby/Kings Mountain routing (avoids Rowan town Cleveland, NC) |
+
+### Data-sourcing methods
+- Cleveland `gis.clevelandcounty.com` GISWebsite/Parcels FeatureServer/0 — COUNTY_ADDRESS then envelope/point; COUNTY_TOTAL_VALUE + land/building + owners + deed.
+- Optional sale: GISWebsite/Improved_Sales MapServer/1 join `Parcel_Number` = `COUNTY_PID` for Sales_Amount/DateSold.
+- Smoke: 368 Leman Gap Rd, Casar → GIS_PIN 2636487021, assessed $293,933 (tax year 2026), sale $225,000 / 2021-04-07. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Davie County NC Parcel_Sales adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDavieNc` TotalMarketValue + SaleYear/Month; Mocksville/Advance routing before Yadkin/Forsyth; deed BK/PG parse |
+
+### Data-sourcing methods
+- Davie `gis.daviecountync.gov` Parcel_Sales FeatureServer/0 — Address1 then envelope/point; TotalMarketValue/TotalAssessedValue + land/building + SaleYear/Month + Name1/Name2 + DEED_BK_PG. **Sale dollar amount not on extract** (disclosed).
+- Smoke: 148 Myers Rd, Mocksville → NCPIN 5852697481, market/assessed $449,830, sale date 2023-03 (amount N/A), owners MCNEELY, deed Book 1244 / Page 417. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Oneida County WI Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOneidaWi` EstFmkValue + AssdValue + Taxes; Rhinelander/Minocqua/Lake Tomahawk northwoods routing |
+
+### Data-sourcing methods
+- Oneida `gis.oneidacountywi.gov` Oneview/Parcels MapServer/16 Tax Parcels — SiteAdress/AddNum+StreetName then envelope/point; EstFmkValue + AssdValue + LndValue/ImpValue + Taxes + OwnerNme1/2. Sale $ not on extract.
+- Smoke: 6415 Flicker Rd, Lake Tomahawk → GIS_PIN LT-1117, FMV $399,900 / assessed $324,600, taxes $2,363.04, owners FREED. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Randolph County NC ParcelBasemap adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRandolphNc` TOT_REAL_VALUE + LOCADDRESS; Asheboro/Archdale routing; DEED_BK_PG parse |
+
+### Data-sourcing methods
+- Randolph `gis.randolphcountync.gov` ParcelBasemap MapServer/5 PARCELS — LOCADDRESS then envelope/point; TOT_REAL_VALUE + LAND/BLDG + ACCT_NAME + DEED_BK_PG. Sale $ not on extract.
+- Smoke: 116 Autumn Hill Ct, Archdale → PIN 7728267366, assessed $399,890, owners TEEL, deed Book 2513 / Page 1763. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Richmond County NC ParcelViewer adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRichmondNc` TaxValue + SaleDate; Rockingham/Hamlet routing (not VA Richmond; not Rockingham County NC); mailing address disclosed |
+
+### Data-sourcing methods
+- Richmond `gis.richmondnc.com` GISWebsite/ParcelViewer MapServer/12 Parcels — MailingAddress then envelope/point; TaxValue + Land/Building + SaleDate + Name + DeedBook/Page. Sale $ not on extract; address field is mailing (disclosed).
+- Smoke: 114 Country Club Drive, Rockingham → PIN 749404524817, TaxValue $349,170, sale date 2022-11-30, owner GARNER. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Lincoln County NC OpenGov adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLincolnNc` TOTALVALUE + SALEPRICE; Lincolnton/Denver NC/Iron Station routing before Cleveland (Denver NC ZIP 28037); W/E Main direction scoring |
+
+### Data-sourcing methods
+- Lincoln `gis.lincolncountync.gov` OpenGov/OpenGov MapServer/99 MAININFOLIVE_VIEW_FC — PHYSICALADDR then envelope/point; TOTALVALUE + LAND/IMPRO + SALEPRICE/SDATE + NAME1/2 + DEEDBK/PG + MAINAREASQFT.
+- Smoke: 217 W Main St, Lincolnton → PIN 3623734711, TOTALVALUE $470,527, sale $457,000 / 2026-11-30, owner MCBRIDE. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Wilson County NC DEVNET adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWilsonNc` Parcels Address + AssessedVal `market_total` join (`assess_category=AV`) + CAMA `owner_names`; Wilson-before-Edgecombe routing (not TX Wilson CAD) |
+
+### Data-sourcing methods
+- Wilson `gis.wilson-co.com` DEVNET/WilsonNC_Parcels MapServer/0 — Address then envelope/point.
+- Join DEVNET/WilsonNC_AssessedVal MapServer/0 by `parcel_number` for market_total/land/building (AV category). Optional CAMA_Master owner_names. Sale $ / deed not on extract.
+- Smoke: 500 Monticello Dr NW, Wilson → parcel 3712687264000, market_total $230,920, owner BMW RENTALS LLC. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Cabarrus County NC Tax_Parcel adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCabarrusNc` AssessedValue + SalePrice; OpenData Addresses→parcel then MailAddr1; Cabarrus-before-Meck routing |
+
+### Data-sourcing methods
+- Cabarrus `location.cabarruscounty.us` OpenData/Addresses MapServer/0 → OpenData/Tax_Parcel MapServer/0; fallback MailAddr1 then envelope/point.
+- Fields: AssessedValue/MarketValue + Land/Building + SalePrice/SaleYear/Month + AcctName + DeedBook/Page + LegalDesc.
+- Smoke: 4147 Kalispell Ln, Concord → PIN 4579994402, AssessedValue $664,040, sale $346,000 / 2007-09, owners ROSALINO. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Union County NC Property_Tax_Live adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupUnionNc` Parcels Address + Assessed_Value `market_total` join; Referer-gated fetch; Union-before-Meck/Cabarrus routing (not FL Union) |
+
+### Data-sourcing methods
+- Union `gis.unioncountync.gov` Property_Tax_Live/Parcels MapServer/0 — Address then envelope (Referer required; bare requests 403).
+- Join Property_Tax_Live/Assessed_Value MapServer/2 by `parcel_number` for market_total/land/building (`assess_category=AV`), with brief retry. Sale $ / owner / deed not on extract.
+- Smoke: 500 Hillsdale Dr, Monroe → parcel 09219003, market_total $295,700. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Burke County NC Parcel History adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBurkeNc` 2025 history `parval`; siteadd lookup with Referer; Morganton/Valdese routing before Caldwell |
+
+### Data-sourcing methods
+- Burke `gis.burkenc.org` Hosted/Burke_Parcel_History_v3 FeatureServer/0 (2025 Parcels) — siteadd then envelope/point; parval + land/improv + ownname + structyear. Attribute queries require Referer. Live viewer TOTAL_PROP_VALUE often null — history used instead. Sale $ / deed often absent.
+- Smoke: 205 Herron St, Morganton → PIN 2703343754, parval $98,801, owner GARRISON, built 1920. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Gaston County NC PublicGIS Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGastonNc` TOTVAL + SALESAMT; PHYSSTRADD lookup with Referer; Gastonia/Belmont routing before Cleveland (Kings Mountain stays Cleveland) |
+
+### Data-sourcing methods
+- Gaston `gis.gastoncountync.gov` PublicGIS/Parcels FeatureServer/11 — PHYSSTRADD then envelope/point; TOTVAL/FMV_* + SALESAMT/SALEDATE + CURR_NAME + DEED_BOOK/PAGE + SQFT. Referer preferred on attribute queries.
+- Smoke: 420 Pryor St, Gastonia → PIN 3546-50-8432, TOTVAL $225,590, sale $220,000 / 2023-02-28, owner MACEDO. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Alexander County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAlexanderNc` MARKET_VALUE + source-typo ASSESED_VALUE + SALES_PRICE; PHYSICAL_HOUSE/STREET with required orderByFields; Taylorsville routing before Iredell |
+
+### Data-sourcing methods
+- Alexander `maps.alexandercountync.gov` Parcels MapServer/0 — PHYSICAL_HOUSE + STREET_NAME (pagination needs orderByFields) then envelope/point; MARKET_VALUE + ASSESED_VALUE + SALES_PRICE/DATE_SOLD (YYYYMMDD) + owners/deed. Referer preferred.
+- Smoke: 200 2nd St SW, Taylorsville → PIN 3759565650, market/assessed $450,958, sale $350,000 / 2021-09-13, owner GOFORTH. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Surry County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSurryNc` TotalAssessedValue; HouseNumber+StreetName situs (Address1 may be mailing); Mount Airy/Elkin routing before Yadkin |
+
+### Data-sourcing methods
+- Surry `gis.co.surry.nc.us` Parcels MapServer/0 — HouseNumber+StreetName then envelope/point; TotalAssessedValue + land/building + Name1/2 + DeedBook/Page. Sale $ not on extract.
+- Smoke: 229 Orchard St, Mount Airy → Parcel 502007586421, TotalAssessedValue $350,890, owners BUONTEMPO, deed 1941/237. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Alamance County NC Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAlamanceNc` XXTCAS + AMSLAM; CAKPSAD lookup; Burlington/Graham/Mebane routing before Person |
+
+### Data-sourcing methods
+- Alamance `apps.alamance-nc.com` Tax/AlamanceParcels FeatureServer/0 — CAKPSAD then envelope/point; XXTCAS/JMTCTM + AMSLAM/AMDTSL + OWNAM + AMDBOK/AMDPGE + AHACYR. Referer preferred.
+- Smoke: 512 N Gurney St, Burlington → GPIN 8855917114, XXTCAS $398,777, sale $255,000 / 2018-09-05, owners INGRAM, built 1986. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — McDowell County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMcDowellNc` AGOL parval + zero-padded siteadd; Marion/Old Fort/Nebo routing before Rutherford; `formatEpochSaleDate` YYYY-M-D pad |
+
+### Data-sourcing methods
+- AGOL `services9.arcgis.com/.../McDowell_Parcels` FeatureServer/0 — zero-padded siteadd/saddno then envelope/point; parval/landval/improvval + saledatetx + sourceref deed Book/Page. Sale $ not on extract; scity often blank → mailing city fallback.
+- Smoke: 549 Swofford Road, Marion → PIN 172800577420, parval $383,360, sale date 2019-08-16, deed 1283/39, owners GARNER. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Disclose sale $ N/A + mailing-city situs fallback.
+
+## 2026-12-11 — Polk County NC Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPolkNc` TOTAL_TAX_VALUE + tax owed + deed year/book/page; Tryon/Columbus/Saluda routing before Rutherford |
+
+### Data-sourcing methods
+- AGOL `services1.arcgis.com/23uf7jKvz6SRPFWJ/.../TaxParcels` FeatureServer/0 — street number + PHYSICAL_STREET_ADDRESS then envelope/point; TOTAL_TAX_VALUE/LAND/BUILDING + TOTAL_TAX_OWED + OWNAM + DEED_YEAR/BOOK/PAGE + PropertyRecordCard. Sale $ not on extract; OWCITY mailing.
+- Smoke: 24 W Main St, Saluda → TMS S12-F10, TOTAL_TAX_VALUE $332,202, tax owed $4,133.92, deed 362/383 (year 2008), owners DUCK. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Disclose sale $ N/A; deed-year-only date when sale date absent.
+
+## 2026-12-11 — Avery County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAveryNc` TOTAL_VALU + SALEPRICE; BannerElk_BaseData Avery Parcels; Newland/Banner Elk/Elk Park routing before Ashe; mailing-city ZIP gate (286xx) |
+
+### Data-sourcing methods
+- AGOL `services9.arcgis.com/.../BannerElk_BaseData` FeatureServer/1 — HOUSE_NUMB+STREET_NM then envelope/point; TOTAL_VALU/LAND/BUILD + SALEPRICE + DEED_DATE (YYYYMMDD) + OWNER_NAME + AYB. Sale outlier cap vs TOTAL_VALU×40. CITY/ZIP mailing — only shown when ZIP is 286xx.
+- Smoke: 349 Little Elk Rd, Elk Park → PIN 181808898966, TOTAL_VALU $308,500, SALEPRICE $375,000 / 2023-09-29, owner BARTLETT, built 2010. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Disclose mailing-city omission for non-286 ZIPs.
+
+## 2026-12-11 — Carteret County NC Parceldata adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCarteretNc` Total_EMV + SALE_PRICE; zero-padded SITE_HOUSE; Morehead/Beaufort/Atlantic Beach routing before Craven/Onslow; 28584 city-token split with Onslow |
+
+### Data-sourcing methods
+- Carteret `arcgisweb.carteretcountync.gov` Layers/Parceldata FeatureServer/0 — SITE_HOUSE+SITE_ST / PropertyAddress then envelope/point; Total_EMV + LAND/STRUC + SALE_PRICE/SaleDate + DBOOK/DPAGE + Y_BLT_HOUSE/HtdSqFt.
+- Smoke: 1602 Wedgewood Ct, Morehead City → PIN15 637720906461000, Total_EMV $449,916, SALE_PRICE $245,000 / 2015-10-08, owner MCGUIRE, built 1992. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. ZIP 28584 shared with Onslow — route by city tokens.
+
+## 2026-12-11 — Nash County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupNashNc` PARVAL + SALEDATE + SOURCEREF deed; Nashville NC / Spring Hope / Rocky Mount (Nash) routing before Wilson/Edgecombe; mailing MCITY parse |
+
+### Data-sourcing methods
+- AGOL `services.arcgis.com/mmindpmdbSZXPVNc/.../NashCounty_NC_Parcels` FeatureServer/1 — SITEADD then envelope/point; PARVAL/LANDVAL/IMPROVVAL + SALEDATE + OWNNAME + SOURCEREF deed. Sale $ not on extract; SCITY blank → parse MCITY.
+- Smoke: 1496 Spring Pond Rd, Nashville → PARNO 049451, PARVAL $364,510, sale date 2017-05-31, deed 2882/884, owners MINCHEW, built 2005. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Nashville NC gated by regionCode/ZIP vs Nashville TN; Rocky Mount shared with Edgecombe via county/ZIP.
+
+## 2026-12-11 — Sampson County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSampsonNc` ASSESSED_V + SALE_PRICE; concatenated DEED book/page parse; Clinton/Roseboro/Salemburg routing before Harnett |
+
+### Data-sourcing methods
+- AGOL SampsonCountyGIS Parcels FeatureServer/0 — PARCEL_ADD then envelope/point; ASSESSED_V + SALE_PRICE/DATE_RECOR + CURRENT_OW + YEAR_BUILT/LIVING_ARE. DEED often 8-digit book+page.
+- Smoke: 2699 W Main St, Clinton → PIN 15020974001, ASSESSED_V $253,472, SALE_PRICE $200,000 / 2022-10-11, deed 2149/594, owner MIGUEL, built 2021. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Scotland County NC Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupScotlandNc` AssessedVa/MarketValu + DeedDate/Book/Page; Laurinburg/Laurel Hill routing before Richmond NC; DeedStamps unused for sale $ |
+
+### Data-sourcing methods
+- AGOL `Tax_Parcels_Scotland_County_view` FeatureServer/6 — PropertyAd then envelope/point; AssessedVa + MarketValu + BuildingVa + Name + DeedDate/Book/Page. DeedStamps magnitudes unreliable → sale $ N/A.
+- Smoke: 16420 Bridge Creek Drive, Laurinburg → PIN 010231A01025, AssessedVa $286,320, deed date 2012-09-04, deed 1357/315, owners DUNN. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Disclose sale $ N/A.
+
+## 2026-12-11 — Lenoir County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLenoirNc` TotalFMVCu + SalesAmt; Kinston/La Grange routing before Carteret/Craven; mailing-city ZIP gate (285xx) |
+
+### Data-sourcing methods
+- AGOL LenoirNC_Parcels_Zoning_Addressing FeatureServer/6 — PhysStrAdd then envelope/point; TotalFMVCu + SalesAmt/DateSold + Name1/2 + DeedBook/Page + YearBuilt. City/ZIP only when 285xx.
+- Smoke: 3431 Lakeview Trail, Kinston → NC_PIN 4505-89-9021, TotalFMVCu $393,231, SalesAmt $397,000 / 2016-12-20, deed 1790/709, owners WILDER, built 1994. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Stanly County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupStanlyNc` TotalASVCurrent + SaleAmount; Albemarle/Locust/Norwood routing before Cabarrus |
+
+### Data-sourcing methods
+- AGOL `parcel_records_base_2` FeatureServer/3 — PhyStreetAddr then envelope/point; TotalASVCurrent/TotalFMVCurrent + SaleAmount/DateSold + Name1/2 + DeedBook/Page + YearBuilt. Sale outlier cap vs ASV×40.
+- Smoke: 729 E Main St, Albemarle → PIN 654802555129, TotalASVCurrent $284,273, SaleAmount $265,000 / 2023-04-04, deed 1816/1367, owners DENNEY/COPELAND, built 1928. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Horry County SC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHorrySc` Addresses→PIN→Parcels; MarketProp + AssessedProp; Myrtle Beach/Conway routing before Berkeley/Charleston SC |
+
+### Data-sourcing methods
+- Horry `horrycounty.org/parcelapp` Addresses MapServer/42 (StreetNum+STREETNAME) → PIN join Parcels MapServer/24; MarketProp + AssessedProp + SaleDate + DeedBook/Page. OwnerStreet mailing; situs from Addresses. Sale $ not on extract. SC assessed often fractional vs market.
+- Smoke: 617 Elgin Ct, Myrtle Beach → PIN 41907040008, MarketProp $449,977, AssessedProp $18,000, sale date 2024-07-31, deed 4852/1193, owner BUTTS. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline MarketProp; disclose fractional AssessedProp + sale $ N/A.
+
+## 2026-12-11 — York County SC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupYorkSc` AprTotVal + SalePrice; Rock Hill/Fort Mill routing before Horry/Berkeley/Charleston |
+
+### Data-sourcing methods
+- AGOL yorkcountysc_gisonline Parcels FeatureServer/0 — PropertyAddress then envelope/point; AprTotVal/AsdTotVal + SalePrice/DateSold + TransferBook/Page + YearBuilt. SC AsdTotVal often fractional vs AprTotVal.
+- Smoke: 515 Main St E, Rock Hill → ParcelID 6270802045, AprTotVal $442,800, AsdTotVal $15,408, SalePrice $345,000 / 2022-04-12, deed 20111/471, owners ICARD, built 2022. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline AprTotVal; disclose fractional AsdTotVal.
