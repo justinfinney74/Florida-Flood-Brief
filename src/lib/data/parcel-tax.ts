@@ -16930,6 +16930,301 @@ async function lookupMooreNc(
   }
 }
 
+/**
+ * Cleveland County NC (Shelby / Kings Mountain / Casar) — GISWebsite Parcels
+ * (COUNTY_TOTAL_VALUE) + optional Improved_Sales join on COUNTY_PID.
+ */
+const CLEVELAND_NC_PARCELS_URL =
+  "https://gis.clevelandcounty.com/arcgis/rest/services/GISWebsite/Parcels/FeatureServer/0/query";
+const CLEVELAND_NC_SALES_URL =
+  "https://gis.clevelandcounty.com/arcgis/rest/services/GISWebsite/Improved_Sales/MapServer/1/query";
+const CLEVELAND_NC_OUT_FIELDS =
+  "GIS_PIN,GIS_PID,COUNTY_PID,LOCATE_PID,COUNTY_ADDRESS,LOCATE_ADDRESS,COUNTY_CITY,COUNTY_STATE,COUNTY_ZIP,COUNTY_TOTAL_VALUE,COUNTY_LAND_VALUE,COUNTY_BUILDING_VALUE,COUNTY_OWNER_1,COUNTY_OWNER_2,COUNTY_DEED,COUNTY_PAGE,COUNTY_ACRES,COUNTY_TAX_YEAR,COUNTY_DESC_3,GIS_DeedBook_Page";
+
+async function queryClevelandNcSaleByPid(
+  pid: string,
+): Promise<{ amount: number | null; date: string | null; book: string | null; page: string | null } | null> {
+  const safe = String(pid).replace(/'/g, "''").trim();
+  if (!safe) return null;
+  const url = new URL(CLEVELAND_NC_SALES_URL);
+  url.searchParams.set("where", `Parcel_Number='${safe}'`);
+  url.searchParams.set(
+    "outFields",
+    "Parcel_Number,Sales_Amount,DateSold,Deed_Book,Deed_Page",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("orderByFields", "DateSold DESC");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feat = json.features?.[0];
+    if (!feat) return null;
+    const a = feat.attributes;
+    const amount = num(readAttr(a, "Sales_Amount"));
+    return {
+      amount: amount != null && amount > 1 ? Math.round(amount) : null,
+      date: formatEpochSaleDate(readAttr(a, "DateSold")),
+      book:
+        readAttr(a, "Deed_Book") != null
+          ? String(readAttr(a, "Deed_Book")).trim()
+          : null,
+      page:
+        readAttr(a, "Deed_Page") != null
+          ? String(readAttr(a, "Deed_Page")).trim()
+          : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function queryClevelandNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CLEVELAND_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(COUNTY_ADDRESS) LIKE '${parts.num} %${stem}%' OR UPPER(LOCATE_ADDRESS) LIKE '${parts.num} %${stem}%') AND COUNTY_TOTAL_VALUE>0`,
+  );
+  url.searchParams.set("outFields", CLEVELAND_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "COUNTY_TOTAL_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(
+          f.attributes.COUNTY_ADDRESS ?? f.attributes.LOCATE_ADDRESS ?? "",
+        )
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        const tot = num(f.attributes.COUNTY_TOTAL_VALUE) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupClevelandNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Cleveland County NC Parcels (COUNTY_TOTAL_VALUE + Improved_Sales)";
+  try {
+    const attrs =
+      (await queryClevelandNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CLEVELAND_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CLEVELAND_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "COUNTY_TOTAL_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CLEVELAND_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "COUNTY_TOTAL_VALUE")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cleveland County NC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "GIS_PIN") ??
+      readAttr(attrs, "COUNTY_PID") ??
+      readAttr(attrs, "GIS_PID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const countyPid = readAttr(attrs, "COUNTY_PID") ?? readAttr(attrs, "GIS_PID");
+    const site =
+      readAttr(attrs, "COUNTY_ADDRESS") ?? readAttr(attrs, "LOCATE_ADDRESS");
+    const city = readAttr(attrs, "COUNTY_CITY");
+    const st = readAttr(attrs, "COUNTY_STATE");
+    const zip = readAttr(attrs, "COUNTY_ZIP");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "COUNTY_TOTAL_VALUE"));
+    const land = num(readAttr(attrs, "COUNTY_LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "COUNTY_BUILDING_VALUE"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const saleRow =
+      countyPid != null
+        ? await queryClevelandNcSaleByPid(String(countyPid))
+        : null;
+    const lastSale =
+      saleRow?.amount != null &&
+      saleRow.amount > 1 &&
+      saleRow.amount < 50_000_000 &&
+      (marketUsd == null || saleRow.amount < marketUsd * 40)
+        ? saleRow.amount
+        : null;
+    const saleDate = saleRow?.date ?? null;
+    const acres = num(readAttr(attrs, "COUNTY_ACRES"));
+    const taxYear = num(readAttr(attrs, "COUNTY_TAX_YEAR"));
+    const landUseRaw = readAttr(attrs, "COUNTY_DESC_3");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const o1 = readAttr(attrs, "COUNTY_OWNER_1");
+    const o2 = readAttr(attrs, "COUNTY_OWNER_2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBook =
+      (saleRow?.book && saleRow.book.length > 0 ? saleRow.book : null) ||
+      (readAttr(attrs, "COUNTY_DEED") != null
+        ? String(readAttr(attrs, "COUNTY_DEED")).trim()
+        : null);
+    const deedPage =
+      (saleRow?.page && saleRow.page.length > 0 ? saleRow.page : null) ||
+      (readAttr(attrs, "COUNTY_PAGE") != null
+        ? String(readAttr(attrs, "COUNTY_PAGE")).trim()
+        : null);
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "cleveland-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Cleveland Improved_Sales / COUNTY_OWNER",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cleveland",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Cleveland COUNTY_TOTAL_VALUE${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · building $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Cleveland parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.clevelandcounty.com/main/departments/tax/",
+        imapLabel: idStr
+          ? `Cleveland County parcel ${idStr}`
+          : "Cleveland County Tax",
+        method:
+          "COUNTY_ADDRESS then envelope/point on GISWebsite/Parcels FeatureServer/0; COUNTY_TOTAL_VALUE + owners; optional Improved_Sales MapServer/1 join on COUNTY_PID=Parcel_Number for Sales_Amount/DateSold. Tax bill $ not on this extract.",
+        disclaimer:
+          "Cleveland County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Cleveland County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Cleveland County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -49378,6 +49673,39 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("MARION")));
   if (rutherfordNcHint) {
     return lookupRutherfordNc(input.lat, input.lng, input.address);
+  }
+
+  // Cleveland (Shelby / Kings Mountain / Casar) — avoid Rowan town "Cleveland, NC".
+  const clevelandNcHint =
+    input.regionCode === "NC" &&
+    ((county.includes("CLEVELAND") && !addr.includes("CLEVELAND, NC")) ||
+      addr.includes("SHELBY") ||
+      addr.includes("KINGS MOUNTAIN") ||
+      addr.includes("BOILING SPRINGS, NC") ||
+      addr.includes("BOILING SPRINGS NC") ||
+      addr.includes("CASAR") ||
+      addr.includes("GROVER, NC") ||
+      addr.includes("LAWNDALE") ||
+      addr.includes("FALLSTON") ||
+      addr.includes("WACO, NC") ||
+      /\b2815[02]\b/.test(addr) ||
+      /\b2808[6]\b/.test(addr) ||
+      /\b2801[7]\b/.test(addr) ||
+      /\b2802[0]\b/.test(addr) ||
+      /\b2807[3]\b/.test(addr) ||
+      /\b2809[0]\b/.test(addr) ||
+      (input.lng >= -81.75 &&
+        input.lng <= -81.3 &&
+        input.lat >= 35.2 &&
+        input.lat <= 35.55 &&
+        !county.includes("GASTON") &&
+        !county.includes("LINCOLN") &&
+        !county.includes("RUTHERFORD") &&
+        !county.includes("ROWAN") &&
+        !addr.includes("GASTONIA") &&
+        !addr.includes("SALISBURY")));
+  if (clevelandNcHint) {
+    return lookupClevelandNc(input.lat, input.lng, input.address);
   }
 
   // Caldwell (Lenoir / Hudson / Granite Falls) — foothills W of Hickory.

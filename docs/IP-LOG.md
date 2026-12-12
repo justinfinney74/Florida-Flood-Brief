@@ -4091,3 +4091,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Cleveland County NC Parcels + Improved_Sales adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupClevelandNc` COUNTY_TOTAL_VALUE; optional Improved_Sales join on COUNTY_PID; Shelby/Kings Mountain routing (avoids Rowan town Cleveland, NC) |
+
+### Data-sourcing methods
+- Cleveland `gis.clevelandcounty.com` GISWebsite/Parcels FeatureServer/0 — COUNTY_ADDRESS then envelope/point; COUNTY_TOTAL_VALUE + land/building + owners + deed.
+- Optional sale: GISWebsite/Improved_Sales MapServer/1 join `Parcel_Number` = `COUNTY_PID` for Sales_Amount/DateSold.
+- Smoke: 368 Leman Gap Rd, Casar → GIS_PIN 2636487021, assessed $293,933 (tax year 2026), sale $225,000 / 2021-04-07. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
