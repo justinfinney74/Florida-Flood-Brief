@@ -4640,3 +4640,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALU; disclose CNTASSDVAL + sale $ N/A.
+
+## 2026-12-11 — Marinette County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMarinetteWi` statewide WI parcels CONAME=MARINETTE; ESTFMKVALUE + CNTASSDVALUE; routing before Florence WI |
+
+### Data-sourcing methods
+- AGOL Wisconsin_Statewide_Parcels_DB FeatureServer/0 filtered CONAME='MARINETTE' — ADDNUM+STREETNAME / SITEADRESS (WI grid N15970→15970) then envelope/point with CONAME gate; ESTFMKVALUE + CNTASSDVALUE. Sale $ N/A.
+- Smoke: N15970 Westberg Road, Amberg WI → PARCELID 002-00003.000, ESTFMKVALUE $192,700, CNTASSDVALUE $105,600, owner AHLER. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A.
