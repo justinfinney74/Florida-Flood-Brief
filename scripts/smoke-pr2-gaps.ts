@@ -153,6 +153,16 @@ const CASES = [
     address: "214 N Walnut St, Starke, FL 32091",
     expectCounty: /bradford/i,
   },
+  {
+    label: "Hardee Wauchula (not Highlands 3387x)",
+    address: "412 W Main St, Wauchula, FL 33873",
+    expectCounty: /hardee/i,
+  },
+  {
+    label: "Washington Chipley (not Jackson bbox)",
+    address: "1290 South Blvd, Chipley, FL 32428",
+    expectCounty: /washington/i,
+  },
 ] as const;
 
 async function main() {

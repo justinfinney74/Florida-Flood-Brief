@@ -3415,6 +3415,14 @@ No formula change.
 | `src/lib/data/parcel-tax.ts` | Gadsden before Leon bbox; Gulf Port St Joe before Walton; Bradford Starke before St Johns 3209x; Walton ZIP band narrowed |
 | `scripts/smoke-pr2-gaps.ts` | Quincy / Port St Joe / Starke soft-bar cases |
 
+## 2026-12-11 — Hardee before Highlands; Washington before Jackson
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Hardee Wauchula 33873 before Highlands; Highlands 3387x excludes 33873; Washington Chipley before Jackson west bbox |
+| `scripts/smoke-pr2-gaps.ts` | Wauchula + Chipley soft-bar cases |
+
 ## 2026-12-11 — Douglas Underwood Parcels_public deepen (PR #2)
 
 ### Original code

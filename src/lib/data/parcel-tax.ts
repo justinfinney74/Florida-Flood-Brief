@@ -33541,6 +33541,22 @@ async function lookupParcelTaxAdapters(input: {
     return lookupLakeFl(input.lat, input.lng, input.address);
   }
 
+  // Hardee before Highlands — Wauchula 33873 was stolen by broad Highlands 3387x.
+  const hardeeBeforeHighlandsHint =
+    input.regionCode === "FL" &&
+    (county.includes("HARDEE") ||
+      addr.includes("WAUCHULA") ||
+      addr.includes("BOWLING GREEN") ||
+      /\b33873\b/.test(addr) ||
+      /\b33834\b/.test(addr) ||
+      (input.lng >= -82.05 &&
+        input.lng <= -81.65 &&
+        input.lat >= 27.35 &&
+        input.lat <= 27.65));
+  if (hardeeBeforeHighlandsHint) {
+    return lookupHardeeFl(input.lat, input.lng, input.address);
+  }
+
   // Highlands before Polk — Sebring / Avon Park 3385x/3387x were stolen by broad Polk 338xx.
   const highlandsBeforePolkHint =
     input.regionCode === "FL" &&
@@ -33549,7 +33565,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("AVON PARK") ||
       addr.includes("LAKE PLACID") ||
       /\b3385[0-9]\b/.test(addr) ||
-      /\b3387[0-9]\b/.test(addr) ||
+      // Highlands 3387x only — exclude Hardee Wauchula 33873 handled above
+      /\b3387([012456789])\b/.test(addr) ||
       (input.lng >= -81.6 &&
         input.lng <= -81.1 &&
         input.lat >= 27.1 &&
@@ -33951,7 +33968,7 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("AVON PARK") ||
       addr.includes("LAKE PLACID") ||
       /\b3385[0-9]\b/.test(addr) ||
-      /\b3387[0-9]\b/.test(addr) ||
+      /\b3387([012456789])\b/.test(addr) ||
       (input.lng >= -81.6 &&
         input.lng <= -81.1 &&
         input.lat >= 27.1 &&
@@ -33960,13 +33977,28 @@ async function lookupParcelTaxAdapters(input: {
     return lookupHighlandsFl(input.lat, input.lng, input.address);
   }
 
+  // Washington before Jackson — Chipley sits inside a naive Jackson west bbox.
+  const washingtonBeforeJacksonHint =
+    input.regionCode === "FL" &&
+    (county.includes("WASHINGTON") ||
+      addr.includes("CHIPLEY") ||
+      /\b32428\b/.test(addr) ||
+      (input.lng >= -85.8 &&
+        input.lng <= -85.35 &&
+        input.lat >= 30.45 &&
+        input.lat <= 30.8));
+  if (washingtonBeforeJacksonHint) {
+    return lookupWashingtonFl(input.lat, input.lng, input.address);
+  }
+
   const jacksonFlHint =
     input.regionCode === "FL" &&
     (county.includes("JACKSON") ||
       addr.includes("MARIANNA") ||
       addr.includes("GRACEVILLE") ||
       /\b3244[0-9]\b/.test(addr) ||
-      (input.lng >= -85.55 &&
+      // West edge stops east of Chipley / Washington (~-85.35)
+      (input.lng >= -85.35 &&
         input.lng <= -84.85 &&
         input.lat >= 30.55 &&
         input.lat <= 31.05));
