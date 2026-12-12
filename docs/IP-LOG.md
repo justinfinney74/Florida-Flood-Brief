@@ -3708,3 +3708,23 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave4: Fresno/Riverside/Canyon ID/Yakima
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Four NEW public GIS assessor adapters + neighbor-safe ZIP/bbox routing (Fresno+Riverside→LA; Canyon→Ada; Yakima→statewide WA FIPS) |
+
+### Data-sourcing methods
+- **Fresno CA** `gisprod10.co.fresno.ca.us` FC_PARCEL_SELECT/0 — ADDRESS_NUMBER+STREET_NAME → TOTAL_ASSESSED_VALUE + ASSESS_LAND_VAL/IMP + NAME1 + RECORDING_DATE.
+- **Riverside CA** AGO `6sJPJmo2NEkRUeIo` PARCELS_CREST_Clip/0 — STREET_NUMBER+STREET_NAME → LAND+STRUCTURES + SUBDIVISION_NAME (PRIMARY_OWNER often blank on public CREST join).
+- **Canyon ID** `maps.canyonco.org` Assessor/CCPublicTaxparcels/0 — SiteNum+SiteStreet → FCVTotal/FCVLand/FCVImp + Legal (Treasure Valley west of Ada).
+- **Yakima WA** `maps.yakimacounty.us` Assessor/Taxlots Property/10 — SITUS_ADDR LIKE → MKT_LAND+MKT_IMPVT; Party/20 owner + Legal/40 joins by ASSESSOR_N; polygon 106 fallback.
+- Smokes: Fresno 1824 Fulton → $10M assessed; Lake Elsinore 510 Main → $8.84M assessed; Nampa 215 Caldwell → $369k FCV; Yakima 100 S 1st → market + BNSF owner/legal.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
