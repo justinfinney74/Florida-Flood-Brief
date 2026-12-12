@@ -25599,6 +25599,45 @@ async function lookupSilverBowMt(
   });
 }
 
+async function lookupRavalliMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMontanaDnrcCounty(lat, lng, address, {
+    countyCd: 13,
+    countyName: "Ravalli",
+    source: "Ravalli County MT DNRC cadastral (TotalValue)",
+    imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+  });
+}
+
+async function lookupParkMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMontanaDnrcCounty(lat, lng, address, {
+    countyCd: 49,
+    countyName: "Park",
+    source: "Park County MT DNRC cadastral (TotalValue)",
+    imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+  });
+}
+
+async function lookupLakeMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMontanaDnrcCounty(lat, lng, address, {
+    countyCd: 15,
+    countyName: "Lake",
+    source: "Lake County MT DNRC cadastral (TotalValue)",
+    imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+  });
+}
+
 /** Shared Idaho Public Parcels county filter (VAL_TOTAL). */
 async function queryIdahoPublicCountyByAddress(
   countyName: string,
@@ -25807,6 +25846,18 @@ async function lookupWashingtonId(
     countyName: "Washington",
     source: "Washington County ID Public Parcels (VAL_TOTAL)",
     imapUrl: "https://www.co.washington.id.us/assessor",
+  });
+}
+
+async function lookupTetonId(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIdahoPublicCounty(lat, lng, address, {
+    countyName: "Teton",
+    source: "Teton County ID Public Parcels (VAL_TOTAL)",
+    imapUrl: "https://www.tetoncountyidaho.gov/assessor",
   });
 }
 
@@ -47531,6 +47582,22 @@ async function lookupParcelTaxAdapters(input: {
     if (washingtonIdHint) {
       return lookupWashingtonId(input.lat, input.lng, input.address);
     }
+    const tetonIdHint =
+      county.includes("TETON") ||
+      addr.includes("DRIGGS") ||
+      addr.includes("VICTOR") ||
+      addr.includes("TETONIA") ||
+      addr.includes("FELT") ||
+      /\b8342[2]\b/.test(addr) ||
+      /\b8345[5]\b/.test(addr) ||
+      /\b8345[2]\b/.test(addr) ||
+      (input.lng >= -111.3 &&
+        input.lng <= -111.0 &&
+        input.lat >= 43.55 &&
+        input.lat <= 43.85);
+    if (tetonIdHint) {
+      return lookupTetonId(input.lat, input.lng, input.address);
+    }
     return lookupAdaId(input.lat, input.lng, input.address);
   }
 
@@ -47895,6 +47962,58 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 46.05);
     if (silverBowMtHint) {
       return lookupSilverBowMt(input.lat, input.lng, input.address);
+    }
+    const ravalliMtHint =
+      county.includes("RAVALLI") ||
+      addr.includes("HAMILTON") ||
+      addr.includes("STEVENSVILLE") ||
+      addr.includes("CORVALLIS") ||
+      addr.includes("DARBY") ||
+      addr.includes("FLORENCE") ||
+      /\b5984[0]\b/.test(addr) ||
+      /\b5987[0]\b/.test(addr) ||
+      /\b5982[8]\b/.test(addr) ||
+      /\b5982[9]\b/.test(addr) ||
+      /\b5983[3]\b/.test(addr) ||
+      (input.lng >= -114.25 &&
+        input.lng <= -114.0 &&
+        input.lat >= 46.2 &&
+        input.lat <= 46.35);
+    if (ravalliMtHint) {
+      return lookupRavalliMt(input.lat, input.lng, input.address);
+    }
+    const parkMtHint =
+      county.includes("PARK") ||
+      addr.includes("LIVINGSTON") ||
+      addr.includes("GARDINER") ||
+      addr.includes("COOKE CITY") ||
+      addr.includes("EMIGRANT") ||
+      /\b5904[7]\b/.test(addr) ||
+      /\b5903[0]\b/.test(addr) ||
+      /\b5902[0]\b/.test(addr) ||
+      (input.lng >= -110.6 &&
+        input.lng <= -110.5 &&
+        input.lat >= 45.64 &&
+        input.lat <= 45.7);
+    if (parkMtHint) {
+      return lookupParkMt(input.lat, input.lng, input.address);
+    }
+    const lakeMtHint =
+      county.includes("LAKE") ||
+      addr.includes("POLSON") ||
+      addr.includes("RONAN") ||
+      addr.includes("ST IGNATIUS") ||
+      addr.includes("ARLEE") ||
+      /\b5986[0]\b/.test(addr) ||
+      /\b5986[4]\b/.test(addr) ||
+      /\b5986[5]\b/.test(addr) ||
+      /\b5982[1]\b/.test(addr) ||
+      (input.lng >= -114.25 &&
+        input.lng <= -114.05 &&
+        input.lat >= 47.65 &&
+        input.lat <= 47.75);
+    if (lakeMtHint) {
+      return lookupLakeMt(input.lat, input.lng, input.address);
     }
     const missoulaMtHint =
       county.includes("MISSOULA") ||

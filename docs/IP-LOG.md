@@ -3916,3 +3916,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer county-filtered DNRC/Idaho Public before statewide Ada/MT fallbacks.
+
+## 2026-12-12 — Plains/metro deepen XVI: Ravalli/Park/Lake MT + Teton ID
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRavalliMt` (13), `lookupParkMt` (49), `lookupLakeMt` (15); `lookupTetonId` via Idaho Public helper; MT + ID routing |
+
+### Data-sourcing methods
+- Ravalli (Hamilton), Park (Livingston), Lake (Polson) — DNRC DNRALL/Cadastral COUNTYCD filters + AddressLine1/envelope; TotalValue + OwnerName.
+- Teton County ID (Driggs / Victor) — Idaho Public_Idaho_Parcels_ County='Teton' VAL_TOTAL via shared Idaho Public county helper.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Ravalli/Park/Lake before Missoula/statewide MT; Teton before Ada ID fallback.
