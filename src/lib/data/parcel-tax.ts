@@ -1207,6 +1207,225 @@ async function lookupDetroit(
   }
 }
 
+/**
+ * Ottawa County MI — Hosted AR_ParcelSearch parcels (SEV / assessed / taxable +
+ * owner + legal). Distinct from Ottawa County OH Auditor adapter.
+ */
+const OTTAWA_MI_PARCELS_URL =
+  "https://gis.miottawa.org/arcgis/rest/services/Hosted/AR_ParcelSearch_gdb/FeatureServer/6/query";
+const OTTAWA_MI_OUT_FIELDS =
+  "finalpin,finalpackedpin,propertyaddress,propertycity,propertystate,propertyzip,ownername,assessedvalue,sevvalue,taxablevalue,cappedvalue,acreage,legaldesc,propertyclass,propertyclassdescription";
+
+async function queryOttawaMiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(OTTAWA_MI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(propertyaddress) LIKE '${parts.num} %${stem}%' AND assessedvalue>0`,
+  );
+  url.searchParams.set("outFields", OTTAWA_MI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "assessedvalue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.propertyaddress ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        return { f, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupOttawaMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Ottawa County MI parcels (SEV / assessedvalue / taxablevalue)";
+  try {
+    const attrs =
+      (await queryOttawaMiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        OTTAWA_MI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: OTTAWA_MI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "assessedvalue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        OTTAWA_MI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const sev = num(readAttr(attrs ?? {}, "sevvalue"));
+    const assessed = num(readAttr(attrs ?? {}, "assessedvalue")) ?? sev;
+    if (!attrs || (assessed ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Ottawa County MI parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "finalpin") ?? readAttr(attrs, "finalpackedpin");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "propertyaddress");
+    const city = readAttr(attrs, "propertycity");
+    const zip = readAttr(attrs, "propertyzip");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "MI",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const taxable = num(readAttr(attrs, "taxablevalue"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const sevUsd = sev != null && sev > 0 ? Math.round(sev) : assessedUsd;
+    // MI SEV is typically ~50% of true cash value; publish SEV as assessed/
+    // market headline (same pattern as Detroit assessed) with disclosure.
+    const marketUsd = sevUsd;
+    const taxableUsd =
+      taxable != null && taxable > 0 ? Math.round(taxable) : null;
+    const acres = num(readAttr(attrs, "acreage"));
+    const landUseRaw =
+      readAttr(attrs, "propertyclassdescription") ??
+      readAttr(attrs, "propertyclass");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const ownerRaw = readAttr(attrs, "ownername");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "legaldesc");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "ottawa-mi-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef: null,
+            source: "Ottawa MI ownername",
+          },
+        ]
+      : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Ottawa",
+        regionCode: "MI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Ottawa MI SEV $${marketUsd.toLocaleString()}${taxableUsd != null ? ` · taxable $${taxableUsd.toLocaleString()}` : ""} — MI SEV is typically ~½ of true cash value; educational, not a listing price.`
+                : "Ottawa MI parcel matched; SEV unavailable on public extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.miottawa.org/Departments/Equalization/",
+        imapLabel: idStr
+          ? `Ottawa County MI parcel ${idStr}`
+          : "Ottawa County MI Equalization",
+        method:
+          "propertyaddress then envelope/point on Hosted/AR_ParcelSearch_gdb FeatureServer/6; sevvalue + assessedvalue + taxablevalue + ownername + legaldesc. Sale $ / tax bill $ not on this extract.",
+        disclaimer:
+          "Ottawa County MI SEV, assessed, and taxable values are educational public records (SEV is typically about half of true cash value) — not a listing price, appraisal quote, or insurance quote. Sale consideration and tax bill amount are not published on this extract; confirm with Ottawa County Equalization / Treasurer.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Ottawa County MI parcel request failed",
+    };
+  }
+}
+
 const MD_IMAP_PROPERTY_URL =
   "https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_PropertyData/MapServer/0/query";
 const MD_IMAP_OUT_FIELDS =
@@ -43471,6 +43690,30 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.0));
   if (maricopaHint) {
     return lookupMaricopa(input.lat, input.lng, input.address);
+  }
+
+  // Ottawa MI (Holland / Zeeland / Grand Haven) — west MI lakeshore; not Ottawa OH.
+  const ottawaMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("OTTAWA") ||
+      addr.includes("HOLLAND") ||
+      addr.includes("ZEELAND") ||
+      addr.includes("GRAND HAVEN") ||
+      addr.includes("HUDSONVILLE") ||
+      addr.includes("JENISON") ||
+      addr.includes("ALLENDALE") ||
+      addr.includes("COOPERSVILLE") ||
+      /\b4942[34]\b/.test(addr) ||
+      /\b4941[7]\b/.test(addr) ||
+      /\b4942[6]\b/.test(addr) ||
+      /\b4946[4]\b/.test(addr) ||
+      /\b4942[8]\b/.test(addr) ||
+      (input.lng >= -86.35 &&
+        input.lng <= -85.7 &&
+        input.lat >= 42.7 &&
+        input.lat <= 43.15));
+  if (ottawaMiHint) {
+    return lookupOttawaMi(input.lat, input.lng, input.address);
   }
 
   const detroitHint =

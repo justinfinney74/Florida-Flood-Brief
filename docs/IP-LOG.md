@@ -3819,3 +3819,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Ottawa County MI parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOttawaMi` SEV/assessed/taxable + owner + legal; MI Ottawa-before-Detroit (distinct from Ottawa OH) |
+
+### Data-sourcing methods
+- Ottawa MI `gis.miottawa.org` Hosted/AR_ParcelSearch_gdb FeatureServer/6 — propertyaddress then envelope/point; sevvalue + assessedvalue + taxablevalue + ownername + legaldesc. Sale $/tax bill $ not on extract. Disclose MI SEV ≈ ½ true cash value.
+- Smoke: 1234 South Shore Dr, Holland → PIN 70-15-35-427-001, SEV/assessed $210,300, taxable $147,112, owner REDDER. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
