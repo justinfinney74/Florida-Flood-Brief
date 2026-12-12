@@ -17152,12 +17152,13 @@ async function lookupJacksonFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Jackson",
-    layerId: 30,
+    coNo: 42,
+    healthLayerId: 30,
     imapUrl: "https://www.jacksonpa.com/",
     imapLabel: "Jackson County Property Appraiser",
   });
@@ -17836,12 +17837,13 @@ async function lookupCalhounFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Calhoun",
-    layerId: 6,
+    coNo: 17,
+    healthLayerId: 6,
     imapUrl: "https://www.calhounpa.com/",
     imapLabel: "Calhoun County Property Appraiser",
   });
@@ -17853,12 +17855,13 @@ async function lookupDeSotoFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "DeSoto",
-    layerId: 12,
+    coNo: 24,
+    healthLayerId: 12,
     imapUrl: "https://www.desotopa.com/",
     imapLabel: "DeSoto County Property Appraiser",
   });
@@ -17870,12 +17873,13 @@ async function lookupDixieFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Dixie",
-    layerId: 13,
+    coNo: 25,
+    healthLayerId: 13,
     imapUrl: "https://www.dixiepa.com/",
     imapLabel: "Dixie County Property Appraiser",
   });
@@ -17921,12 +17925,13 @@ async function lookupGilchristFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Gilchrist",
-    layerId: 19,
+    coNo: 31,
+    healthLayerId: 19,
     imapUrl: "https://www.gilchristpa.com/",
     imapLabel: "Gilchrist County Property Appraiser",
   });
@@ -17938,12 +17943,13 @@ async function lookupGladesFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Glades",
-    layerId: 20,
+    coNo: 32,
+    healthLayerId: 20,
     imapUrl: "https://www.gladespa.com/",
     imapLabel: "Glades County Property Appraiser",
   });
@@ -18025,12 +18031,13 @@ async function lookupHolmesFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Holmes",
-    layerId: 28,
+    coNo: 40,
+    healthLayerId: 28,
     imapUrl: "https://www.holmespa.com/",
     imapLabel: "Holmes County Property Appraiser",
   });
@@ -18042,12 +18049,13 @@ async function lookupJeffersonFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Jefferson",
-    layerId: 31,
+    coNo: 43,
+    healthLayerId: 31,
     imapUrl: "https://www.jeffersonpa.com/",
     imapLabel: "Jefferson County Property Appraiser",
   });
@@ -18079,12 +18087,13 @@ async function lookupLibertyFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Liberty",
-    layerId: 37,
+    coNo: 49,
+    healthLayerId: 37,
     imapUrl: "https://www.libertypa.com/",
     imapLabel: "Liberty County Property Appraiser",
   });
@@ -18357,14 +18366,61 @@ async function lookupOkeechobeeFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Okeechobee",
-    layerId: 46,
+    coNo: 57,
+    healthLayerId: 46,
     imapUrl: "https://www.okeechobeepa.com/",
     imapLabel: "Okeechobee County Property Appraiser",
+  });
+}
+
+
+/**
+ * Thin rural FL counties: FDOR statewide CO_NO + PHY_ADDR1 (address-only) for
+ * live SALE_PRC; Health county extract envelope fallback when situs misses.
+ * CO_NO values match Health EHWATER extracts (not classic 1–67 DOR ordinals).
+ */
+async function lookupFlFdorStatewideWithHealthFallback(input: {
+  lat: number;
+  lng: number;
+  address: string;
+  county: string;
+  coNo: number;
+  healthLayerId: number;
+  imapUrl: string;
+  imapLabel: string;
+}): Promise<SourceResult<ParcelTaxRecord>> {
+  const fdor = await lookupFdorCadastralCounty({
+    lat: input.lat,
+    lng: input.lng,
+    address: input.address,
+    county: input.county,
+    queryUrl: FDOR_STATEWIDE_CADASTRAL_URL,
+    coNo: input.coNo,
+    countyName: null,
+    preferPoint: false,
+    preferEnvelope: false,
+    addressOnly: true,
+    addressTimeoutMs: 55_000,
+    source: `${input.county} County via FDOR Florida Statewide Cadastral (CO_NO=${input.coNo})`,
+    imapUrl: input.imapUrl,
+    imapLabel: input.imapLabel,
+  });
+  if (fdor.status === "ok") return fdor;
+  return lookupFlHealthCounty({
+    lat: input.lat,
+    lng: input.lng,
+    address: input.address,
+    county: input.county,
+    layerId: input.healthLayerId,
+    coNo: input.coNo,
+    preferEnvelope: true,
+    imapUrl: input.imapUrl,
+    imapLabel: input.imapLabel,
   });
 }
 
@@ -18374,33 +18430,13 @@ async function lookupSuwanneeFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  // Health EHWATER/60 is ~2010 with blank PHY_ADDR1 / SALE_PRC1=0 on most rows.
-  // FDOR statewide CO_NO=71 answers PHY_ADDR1 + SALE_PRC (attr query; spatial often times out).
-  const fdor = await lookupFdorCadastralCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Suwannee",
-    queryUrl: FDOR_STATEWIDE_CADASTRAL_URL,
     coNo: 71,
-    countyName: null,
-    preferPoint: false,
-    preferEnvelope: false,
-    addressOnly: true,
-    addressTimeoutMs: 55_000,
-    source: "Suwannee County via FDOR Florida Statewide Cadastral (CO_NO=71)",
-    imapUrl: "https://www.suwanneepa.com/",
-    imapLabel: "Suwannee County Property Appraiser",
-  });
-  if (fdor.status === "ok") return fdor;
-  return lookupFlHealthCounty({
-    lat,
-    lng,
-    address,
-    county: "Suwannee",
-    layerId: 60,
-    coNo: 71,
-    preferEnvelope: true,
+    healthLayerId: 60,
     imapUrl: "https://www.suwanneepa.com/",
     imapLabel: "Suwannee County Property Appraiser",
   });
@@ -18412,32 +18448,13 @@ async function lookupTaylorFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  // Same pattern as Suwannee — Health/61 thin; FDOR CO_NO=72 has live SALE_PRC.
-  const fdor = await lookupFdorCadastralCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Taylor",
-    queryUrl: FDOR_STATEWIDE_CADASTRAL_URL,
     coNo: 72,
-    countyName: null,
-    preferPoint: false,
-    preferEnvelope: false,
-    addressOnly: true,
-    addressTimeoutMs: 55_000,
-    source: "Taylor County via FDOR Florida Statewide Cadastral (CO_NO=72)",
-    imapUrl: "https://www.taylorpa.com/",
-    imapLabel: "Taylor County Property Appraiser",
-  });
-  if (fdor.status === "ok") return fdor;
-  return lookupFlHealthCounty({
-    lat,
-    lng,
-    address,
-    county: "Taylor",
-    layerId: 61,
-    coNo: 72,
-    preferEnvelope: true,
+    healthLayerId: 61,
     imapUrl: "https://www.taylorpa.com/",
     imapLabel: "Taylor County Property Appraiser",
   });
@@ -18449,12 +18466,13 @@ async function lookupUnionFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Union",
-    layerId: 62,
+    coNo: 73,
+    healthLayerId: 62,
     imapUrl: "https://www.unionpa.com/",
     imapLabel: "Union County Property Appraiser",
   });
@@ -18466,12 +18484,13 @@ async function lookupWakullaFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Wakulla",
-    layerId: 64,
+    coNo: 75,
+    healthLayerId: 64,
     imapUrl: "https://www.wakullapa.com/",
     imapLabel: "Wakulla County Property Appraiser",
   });

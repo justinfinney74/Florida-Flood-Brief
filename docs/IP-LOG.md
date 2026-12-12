@@ -3399,3 +3399,16 @@ No formula change.
 - Suwannee: `services9…/Florida_Statewide_Cadastral/FeatureServer/0` `CO_NO=71 AND PHY_ADDR1 LIKE` — live SALE_PRC (e.g. 21870 71st Ln **$500,700**).
 - Taylor: same layer `CO_NO=72` (e.g. 2437 Mary Esther **$100k**, 6715 US 19 S **$260k**).
 - Health EHWATER/60–61 retained as fallback only (stale/blank situs).
+
+## 2026-12-12 — FDOR statewide deepen for 11 more thin FL counties
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupFlFdorStatewideWithHealthFallback`; wire Calhoun/Dixie/Gilchrist/Glades/Holmes/Jackson/Jefferson/Liberty/DeSoto/Okeechobee/Union/Wakulla (+ Suwannee/Taylor refactor) with Health-extract CO_NO values |
+| `scripts/smoke-fl-fdor-thin.mjs` | Residential sale $ smoke across 10 thin counties |
+
+### Data-sourcing methods
+- CO_NO from Health EHWATER extracts (e.g. Calhoun=17, Dixie=25, Jefferson=43, Liberty=49, Union=73, Wakulla=75) — not classic 1–67 ordinals.
+- Address-only on `Florida_Statewide_Cadastral` (spatial times out); Health envelope fallback.
+- Smoke: Jefferson **$244.9k**, Holmes **$200k**, Calhoun **$60k**, Dixie **$187k**, Liberty **$130k**, Gilchrist **$200k**, Union **$330k**, DeSoto **$600k**, Glades **$145k**.
