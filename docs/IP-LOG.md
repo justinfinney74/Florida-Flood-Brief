@@ -4333,3 +4333,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — McDowell County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMcDowellNc` AGOL parval + zero-padded siteadd; Marion/Old Fort/Nebo routing before Rutherford; `formatEpochSaleDate` YYYY-M-D pad |
+
+### Data-sourcing methods
+- AGOL `services9.arcgis.com/.../McDowell_Parcels` FeatureServer/0 — zero-padded siteadd/saddno then envelope/point; parval/landval/improvval + saledatetx + sourceref deed Book/Page. Sale $ not on extract; scity often blank → mailing city fallback.
+- Smoke: 549 Swofford Road, Marion → PIN 172800577420, parval $383,360, sale date 2019-08-16, deed 1283/39, owners GARNER. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Disclose sale $ N/A + mailing-city situs fallback.

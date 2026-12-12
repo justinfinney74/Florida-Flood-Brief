@@ -10523,6 +10523,23 @@ function formatEpochSaleDate(v: unknown): string | null {
       }
     }
     if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    // McDowell NC saledatetx and similar: "2019-8-16"
+    const ymdLoose = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+    if (ymdLoose) {
+      const yyyy = Number(ymdLoose[1]);
+      const mm = Number(ymdLoose[2]);
+      const dd = Number(ymdLoose[3]);
+      if (
+        yyyy >= 1950 &&
+        yyyy <= 2100 &&
+        mm >= 1 &&
+        mm <= 12 &&
+        dd >= 1 &&
+        dd <= 31
+      ) {
+        return `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+      }
+    }
     // CT CAMA and similar: "7/11/2019 12:00:00 AM"
     const mdY = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
     if (mdY) {
@@ -20634,6 +20651,265 @@ async function lookupAlamanceNc(
         e instanceof Error
           ? e.message
           : "Alamance County NC parcel request failed",
+    };
+  }
+}
+
+/**
+ * McDowell County NC (Marion / Old Fort / Nebo) — AGOL McDowell_Parcels
+ * (parval; sale $ N/A; saledatetx + sourceref deed).
+ */
+const MCDOWELL_NC_PARCELS_URL =
+  "https://services9.arcgis.com/ETP7IuCigkUz7iI9/arcgis/rest/services/McDowell_Parcels/FeatureServer/0/query";
+const MCDOWELL_NC_OUT_FIELDS =
+  "parno,altparno,nparno,siteadd,scity,sstate,szip,ownname,ownname2,parval,landval,improvval,saledate,saledatetx,mailadd,mcity,mzip,gisacres,parusedesc,structyear,saddno,saddpref,saddstr,saddsttyp,sourceref";
+
+async function queryMcDowellNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|ROAD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const padded = parts.num.padStart(6, "0");
+  const url = new URL(MCDOWELL_NC_PARCELS_URL);
+  // siteadd is zero-padded (e.g. "000549 SWOFFORD ROAD"); match padded or loose.
+  url.searchParams.set(
+    "where",
+    `(UPPER(siteadd) LIKE '${padded} %${stem}%' OR UPPER(siteadd) LIKE '%${parts.num} %${stem}%' OR (saddno='${padded}' AND UPPER(saddstr) LIKE '%${stem}%')) AND parval>0`,
+  );
+  url.searchParams.set("outFields", MCDOWELL_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "parval DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.siteadd ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        const no = String(f.attributes.saddno ?? "")
+          .replace(/^0+/, "")
+          .trim();
+        let score = 0;
+        if (no === parts.num || String(f.attributes.saddno ?? "") === padded) {
+          score += 3;
+        }
+        if (site.includes(stemU)) score += 4;
+        if (site.includes(`${parts.num} `) || site.startsWith(padded)) {
+          score += 2;
+        }
+        const tot = num(f.attributes.parval) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMcDowellNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "McDowell County NC Parcels (parval; sale $ N/A)";
+  try {
+    const attrs =
+      (await queryMcDowellNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MCDOWELL_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MCDOWELL_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "parval DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MCDOWELL_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "parval")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No McDowell County NC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "parno") ??
+      readAttr(attrs, "altparno") ??
+      readAttr(attrs, "nparno");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "siteadd");
+    const city = readAttr(attrs, "scity") || readAttr(attrs, "mcity");
+    const st = readAttr(attrs, "sstate");
+    const zip = readAttr(attrs, "szip") || readAttr(attrs, "mzip");
+    const situs = [
+      site != null
+        ? String(site)
+            .replace(/^0+(\d)/, "$1")
+            .replace(/\s+/g, " ")
+            .trim()
+        : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "parval"));
+    const land = num(readAttr(attrs, "landval"));
+    const bldg = num(readAttr(attrs, "improvval"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "saledate")) ||
+      formatEpochSaleDate(readAttr(attrs, "saledatetx"));
+    const acres = num(readAttr(attrs, "gisacres"));
+    const yearBuilt = num(readAttr(attrs, "structyear"));
+    const landUseRaw = readAttr(attrs, "parusedesc");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const o1 = readAttr(attrs, "ownname");
+    const o2 = readAttr(attrs, "ownname2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) =>
+        String(x)
+          .replace(/;/g, " / ")
+          .replace(/\s+/g, " ")
+          .trim(),
+      )
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const sourceRef =
+      readAttr(attrs, "sourceref") != null
+        ? String(readAttr(attrs, "sourceref")).trim()
+        : "";
+    const deedMatch = sourceRef.match(
+      /Deed\s*Book\/Page\s+(\d+)\s*\/\s*(\d+)/i,
+    );
+    const deedBook = deedMatch
+      ? deedMatch[1].replace(/^0+/, "") || deedMatch[1]
+      : null;
+    const deedPage = deedMatch
+      ? deedMatch[2].replace(/^0+/, "") || deedMatch[2]
+      : null;
+    const deedRef =
+      deedBook && deedPage
+        ? `Book ${deedBook} / Page ${deedPage}`
+        : sourceRef || null;
+    const sales: ParcelTransferRow[] =
+      saleDate != null || owner != null || deedRef != null
+        ? [
+            {
+              id: "mcdowell-nc-owner",
+              dateLabel: saleDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "McDowell ownname / sourceref (sale $ not on extract)",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "McDowell",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `McDowell parval${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · improvement $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price. Sale $ not on this extract.`
+                : "McDowell parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt >= 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.mcdowellgov.com/tax",
+        imapLabel: idStr
+          ? `McDowell County parcel ${idStr}`
+          : "McDowell County Tax",
+        method:
+          "Zero-padded siteadd/saddno then envelope/point on McDowell_Parcels FeatureServer/0; parval + land/improv + ownname + saledatetx + sourceref deed. Sale $ not on extract. scity often blank — mailing city used as fallback.",
+        disclaimer:
+          "McDowell County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale price is not on this GIS extract; situs city may fall back to mailing address. Confirm with McDowell County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "McDowell County NC parcel request failed",
     };
   }
 }
@@ -53174,6 +53450,41 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.6));
   if (asheNcHint) {
     return lookupAsheNc(input.lat, input.lng, input.address);
+  }
+
+  // McDowell (Marion / Old Fort / Nebo) — before Rutherford; not Marion FL/OR/IN/TX.
+  const mcdowellNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("MCDOWELL") ||
+      (addr.includes("MARION") &&
+        (/\b28752\b/.test(addr) ||
+          addr.includes("MARION, NC") ||
+          addr.includes("MARION NC") ||
+          county.includes("MCDOWELL"))) ||
+      addr.includes("OLD FORT") ||
+      addr.includes("NEBO, NC") ||
+      addr.includes("NEBO NC") ||
+      (addr.includes("NEBO") && /\b28761\b/.test(addr)) ||
+      addr.includes("DYSARTSVILLE") ||
+      addr.includes("GLENWOOD, NC") ||
+      addr.includes("GLENWOOD NC") ||
+      /\b28752\b/.test(addr) ||
+      /\b28762\b/.test(addr) ||
+      /\b28761\b/.test(addr) ||
+      (input.lng >= -82.25 &&
+        input.lng <= -81.85 &&
+        input.lat >= 35.55 &&
+        input.lat <= 35.95 &&
+        !county.includes("BURKE") &&
+        !county.includes("RUTHERFORD") &&
+        !county.includes("BUNCOMBE") &&
+        !county.includes("YANCEY") &&
+        !addr.includes("MORGANTON") &&
+        !addr.includes("FOREST CITY") &&
+        !addr.includes("ASHEVILLE") &&
+        !addr.includes("RUTHERFORDTON")));
+  if (mcdowellNcHint) {
+    return lookupMcDowellNc(input.lat, input.lng, input.address);
   }
 
   // Rutherford (Forest City / Rutherfordton / Lake Lure) — SW foothills.
