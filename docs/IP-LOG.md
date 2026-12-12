@@ -3789,3 +3789,24 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave8: Gaston / Catawba / Cumberland / Davidson NC (OneMap)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupNcOneMapCounty` + four NEW county adapters + neighbor-safe ZIP/bbox routing (Gaston+Catawba→Meck/Cabarrus; Davidson→Guilford/Forsyth; Cumberland→Wake) |
+
+### Data-sourcing methods
+- **NC OneMap** `services.nconemap.gov` `NC1Map_Parcels` FeatureServer/1 — `cntyname='…'` + `siteadd LIKE '<num> %<stem>%'` then envelope/point → `parval`/`landval`/`improvval` + `ownname` + `legdecfull` + `saledate`/`saledatetx` (statewide cadastral extract; county filter avoids full-state scans).
+- **Gaston NC** — Gastonia / Belmont / Mount Holly / McAdenville (Charlotte west).
+- **Catawba NC** — Hickory / Newton / Conover / Maiden (northwest Piedmont).
+- **Cumberland NC** — Fayetteville / Hope Mills / Spring Lake (Sandhills; before Wake).
+- **Davidson NC** — Lexington / Thomasville / Denton (Triad south; before Guilford).
+- Smokes: McAdenville Main → $3.11M Belmont Land; Newton Startown → Apple $287M; Cross Creek Mall → $143M + legal; Linwood Egger → $224M wood products.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
