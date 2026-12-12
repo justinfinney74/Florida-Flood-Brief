@@ -3795,3 +3795,25 @@ Lee/Stanly/Lincoln hosts unresolved; El Paso city EPParcels legal/address only (
 
 ### Still blocked this pass
 Oconee SC PARCELDATA — TMS/acres only (no assessed/market). Florence arcportal host unresolved. Cherokee/McDowell/Avery hosts unresolved. Anderson SC still down.
+
+## 2026-12-11 — Haywood / Macon / Transylvania NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHaywoodNc` on SmartGovTaxView (Mkt_Value/Assd_Value + Sale_Price) |
+| `src/lib/data/parcel-tax.ts` | `lookupMaconNc` on TemplateSite/TaxParcels (ASSESSED_VALUE + SALES_PRICE) |
+| `src/lib/data/parcel-tax.ts` | `lookupTransylvaniaNc` on Parcels/2 (ASSESSED_V + SALE_PRICE; point-first) |
+
+### Data-sourcing methods
+- **Haywood:** Address on Prop_Addr; Mkt_Value/Assd_Value + land/building; Owner_1; Sale_Price/Sale_Date.
+- **Macon:** Address on PROP_ADDR; ASSESSED_VALUE + LAND/BLDG; OWNER_NAME; SALES_PRICE; DEED_BK_PG; FIRST_GRANTOR_NAME.
+- **Transylvania:** Point-first (LEGAL_ADDR thin); ASSESSED_V + LAND/BUILDING; OWNER_NAME; SALE_PRICE; SALE_DATE as YYYYMM.
+
+### Samples
+- Haywood: `100 S MAIN ST` Waynesville → Mkt_Value 5003000.
+- Macon: `100 W MAIN ST` → ASSESSED_VALUE 1109900 / SALES_PRICE 347000.
+- Transylvania: valued query → ASSESSED_V 52860810 (Brevard College).
+
+### Still blocked
+Cherokee SC hosts unresolved; Swain has Total_Assessed_Value but situs often null (candidate later); Henderson/Davidson/Anderson still blocked.

@@ -207,3 +207,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Moore NC (TOTAL_VAL/sale), Sumter SC (market_value_total), Watauga NC (PARVAL). Davidson/Brunswick/Nash/Robeson/Anderson still blocked; Laurens sale-only.
 - **2026-12-11** — Wired Ashe NC (TotalMarketValue) + Wilkes NC (COSTTOTVA/SALEPRICE). Lee/Stanly/Lincoln/El Paso CAD/Knox/Sac/Anderson SC still blocked.
 - **2026-12-11** — Wired Jackson NC (TaxableValue/SalePrice) + Rutherford NC (Total_Property_Value). Oconee SC no value fields; Florence host unresolved.
+- **2026-12-11** — Wired Haywood (Mkt_Value), Macon (ASSESSED_VALUE), Transylvania (ASSESSED_V) NC assessor layers.

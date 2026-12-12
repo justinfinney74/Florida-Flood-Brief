@@ -9121,6 +9121,529 @@ async function lookupRutherfordNc(
   }
 }
 
+
+/** Haywood County NC — SmartGovTaxView (Mkt_Value + owner/sale). */
+const HAYWOOD_NC_PARCELS_URL =
+  "https://maps.haywoodcountync.gov/arcgis/rest/services/SmartGov/SmartGovTaxView/FeatureServer/0/query";
+const HAYWOOD_NC_OUT_FIELDS =
+  "Acct_Nbr,Prop_Addr,Owner_1,Owner_2,Mkt_Value,Assd_Value,Land_Value,Bldg_Value,Sale_Price,Sale_Date,Prop_Desc,Calc_Acres,Yr_Built,Heated_Area";
+
+async function queryHaywoodNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(Prop_Addr) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(HAYWOOD_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", HAYWOOD_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Mkt_Value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHaywoodNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Haywood County NC SmartGovTaxView (SmartGov/SmartGovTaxView/0)";
+  try {
+    const attrs =
+      (await queryHaywoodNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HAYWOOD_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Haywood County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "Acct_Nbr");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "Mkt_Value"));
+    const assessed = num(readAttr(attrs, "Assd_Value"));
+    const land = num(readAttr(attrs, "Land_Value"));
+    const bldg = num(readAttr(attrs, "Bldg_Value"));
+    const o1 = readAttr(attrs, "Owner_1");
+    const o2 = readAttr(attrs, "Owner_2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "Prop_Addr");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "Sale_Price"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "Sale_Date");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      saleDate = String(saleDateRaw).trim().slice(0, 10);
+    }
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "Prop_Desc") != null
+        ? String(readAttr(attrs, "Prop_Desc")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "Calc_Acres"));
+    const yearBuilt = num(readAttr(attrs, "Yr_Built"));
+    const sqft = num(readAttr(attrs, "Heated_Area"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "haywood-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Haywood Sale_Price / Sale_Date",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Haywood",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd:
+          assessed != null && assessed > 0
+            ? assessed
+            : market != null && market > 0
+              ? market
+              : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · market $${market?.toLocaleString() ?? "—"} (Haywood).`
+                : "Haywood Mkt_Value — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.haywoodcountync.gov/239/Tax-Administration",
+        imapLabel: parcelId
+          ? `Haywood Tax ${parcelId}`
+          : "Haywood County Tax",
+        method:
+          "ADDRESS then point on SmartGovTaxView — Mkt_Value/Assd_Value + Owner_1/Sale_Price.",
+        disclaimer:
+          "Haywood market/assessed values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Haywood NC parcel request failed",
+    };
+  }
+}
+
+/** Macon County NC — TemplateSite/TaxParcels (ASSESSED_VALUE + owner/sale). */
+const MACON_NC_PARCELS_URL =
+  "https://gis.maconnc.org/arcgis/rest/services/TemplateSite/TaxParcels/MapServer/0/query";
+const MACON_NC_OUT_FIELDS =
+  "PIN,PROP_ADDR,OWNER_NAME,ASSESSED_VALUE,LAND_VALUE,BLDG_VALUE,OUTBUILDING_VALUE,SALES_PRICE,DEED_BK_PG,PROP_DESC,ACREAGE,FIRST_GRANTOR_NAME";
+
+async function queryMaconNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PROP_ADDR) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(MACON_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MACON_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ASSESSED_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMaconNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Macon County NC TaxParcels (TemplateSite/TaxParcels/0)";
+  try {
+    const attrs =
+      (await queryMaconNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MACON_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Macon County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "ASSESSED_VALUE"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "BLDG_VALUE"));
+    const ownerRaw = readAttr(attrs, "OWNER_NAME");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "PROP_ADDR");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SALES_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const deed = readAttr(attrs, "DEED_BK_PG");
+    const deedStr = deed != null ? String(deed).trim() : "";
+    let bookStr = "";
+    let pageStr = "";
+    if (deedStr) {
+      const partsDeed = deedStr.split("/");
+      bookStr = (partsDeed[0] || "").trim();
+      pageStr = (partsDeed[1] || "").trim();
+    }
+    const grantorRaw = readAttr(attrs, "FIRST_GRANTOR_NAME");
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "PROP_DESC") != null
+        ? String(readAttr(attrs, "PROP_DESC")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || deedStr) {
+      ownershipHistory.push({
+        id: "macon-sale",
+        dateLabel: null,
+        amountUsd: saleUsd,
+        grantor:
+          grantorRaw != null && String(grantorRaw).trim()
+            ? String(grantorRaw).trim()
+            : null,
+        grantee: owner,
+        deedRef: deedStr || null,
+        source: "Macon SALES_PRICE / DEED_BK_PG",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Macon",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · ASSESSED_VALUE $${market?.toLocaleString() ?? "—"} (Macon).`
+                : "Macon ASSESSED_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: null,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://maconnc.org/tax.html",
+        imapLabel: parcelId
+          ? `Macon Tax ${parcelId}`
+          : "Macon County Tax",
+        method:
+          "ADDRESS then point on TemplateSite/TaxParcels — ASSESSED_VALUE + OWNER_NAME/SALES_PRICE.",
+        disclaimer:
+          "Macon assessed/sale values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Macon NC parcel request failed",
+    };
+  }
+}
+
+/** Transylvania County NC — Parcels FeatureServer (ASSESSED_V + owner/sale). */
+const TRANSYLVANIA_NC_PARCELS_URL =
+  "https://gis.transylvaniacounty.org/server/rest/services/Parcels/FeatureServer/2/query";
+const TRANSYLVANIA_NC_OUT_FIELDS =
+  "PIN,LEGAL_ADDR,OWNER_NAME,ASSESSED_V,LAND_VALUE,BUILDING_V,XFOB_VALUE,SALE_PRICE,SALE_DATE,DEED_BK,PAGE,ACRES,HEATED_SQ_,AYB,Report_URL";
+
+async function queryTransylvaniaNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(LEGAL_ADDR) LIKE '%${parts.num} %${stem}%' OR UPPER(LEGAL_ADDR) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(TRANSYLVANIA_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", TRANSYLVANIA_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ASSESSED_V DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupTransylvaniaNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Transylvania County NC Parcels (Parcels/2)";
+  try {
+    // Point-first: LEGAL_ADDR filters are often thin on this layer
+    const attrs =
+      (await queryArcGisPoint<Record<string, unknown>>(
+        TRANSYLVANIA_NC_PARCELS_URL,
+        lat,
+        lng,
+      )) || (await queryTransylvaniaNcByAddress(address));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Transylvania County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "ASSESSED_V"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "BUILDING_V"));
+    const ownerRaw = readAttr(attrs, "OWNER_NAME");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "LEGAL_ADDR");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "SALE_DATE");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      const s = String(saleDateRaw).trim();
+      // YYYYMM → YYYY-MM
+      saleDate =
+        /^\d{6}$/.test(s)
+          ? `${s.slice(0, 4)}-${s.slice(4, 6)}`
+          : s.slice(0, 10);
+    }
+    const book = readAttr(attrs, "DEED_BK");
+    const page = readAttr(attrs, "PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const acres = num(readAttr(attrs, "ACRES"));
+    const sqft = num(readAttr(attrs, "HEATED_SQ_"));
+    const yearBuilt = num(readAttr(attrs, "AYB"));
+    const report = readAttr(attrs, "Report_URL");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "transylvania-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Transylvania SALE_PRICE / SALE_DATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Transylvania",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · ASSESSED_V $${market?.toLocaleString() ?? "—"} (Transylvania).`
+                : "Transylvania ASSESSED_V — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl:
+          report != null && String(report).startsWith("http")
+            ? String(report)
+            : "https://www.transylvaniacounty.org/tax",
+        imapLabel: parcelId
+          ? `Transylvania Tax ${parcelId}`
+          : "Transylvania County Tax",
+        method:
+          "Point (then address) on Parcels/2 — ASSESSED_V + OWNER_NAME/SALE_PRICE.",
+        disclaimer:
+          "Transylvania assessed/sale values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Transylvania NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -50292,6 +50815,66 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.55));
   if (rutherfordNcHint) {
     return lookupRutherfordNc(input.lat, input.lng, input.address);
+  }
+
+  const haywoodNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("HAYWOOD") ||
+      addr.includes("WAYNESVILLE") ||
+      addr.includes("CANTON") ||
+      addr.includes("CLYDE") ||
+      addr.includes("MAGGIE VALLEY") ||
+      addr.includes("LAKE JUNALUSKA") ||
+      /\b2878[6]\b/.test(addr) ||
+      /\b2871[6]\b/.test(addr) ||
+      /\b2872[1]\b/.test(addr) ||
+      /\b2875[1]\b/.test(addr) ||
+      (input.lng >= -83.15 &&
+        input.lng <= -82.75 &&
+        input.lat >= 35.4 &&
+        input.lat <= 35.7));
+  if (haywoodNcHint) {
+    return lookupHaywoodNc(input.lat, input.lng, input.address);
+  }
+
+  const maconNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("MACON") ||
+      addr.includes("HIGHLANDS") ||
+      addr.includes("OTTO") ||
+      (addr.includes("FRANKLIN") &&
+        (/\b2873[4]\b/.test(addr) ||
+          /\b2874[1]\b/.test(addr) ||
+          (input.lng >= -83.55 &&
+            input.lng <= -83.15 &&
+            input.lat >= 35.0 &&
+            input.lat <= 35.3))) ||
+      /\b2873[4]\b/.test(addr) ||
+      /\b2874[1]\b/.test(addr) ||
+      /\b2876[3]\b/.test(addr) ||
+      (input.lng >= -83.55 &&
+        input.lng <= -83.15 &&
+        input.lat >= 35.0 &&
+        input.lat <= 35.3));
+  if (maconNcHint) {
+    return lookupMaconNc(input.lat, input.lng, input.address);
+  }
+
+  const transylvaniaNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("TRANSYLVANIA") ||
+      addr.includes("BREVARD") ||
+      addr.includes("ROSMAN") ||
+      addr.includes("PISGAH FOREST") ||
+      /\b2871[2]\b/.test(addr) ||
+      /\b2877[2]\b/.test(addr) ||
+      /\b2876[8]\b/.test(addr) ||
+      (input.lng >= -83.05 &&
+        input.lng <= -82.6 &&
+        input.lat >= 35.05 &&
+        input.lat <= 35.35));
+  if (transylvaniaNcHint) {
+    return lookupTransylvaniaNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
