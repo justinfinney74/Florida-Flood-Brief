@@ -40863,6 +40863,852 @@ async function lookupSnohomishWa(
 
 
 
+/** Fresno County CA FC_PARCEL_SELECT — TOTAL_ASSESSED_VALUE + land/imps. */
+const FRESNO_CA_PARCELS_URL =
+  "https://gisprod10.co.fresno.ca.us/server/rest/services/FC_PARCEL_SELECT/MapServer/0/query";
+const FRESNO_CA_OUT_FIELDS =
+  "APN,NAME1,NAME2,SITEADDRESS1,SITEADDRESS2,ADDRESS_NUMBER,STREET_NAME,STREET_TYPE,ASSESS_LAND_VAL,ASSESS_IMP_VAL,TOTAL_ASSESSED_VALUE,WORD_DESCRIPTION,RECORDING_DATE,INSTRUMENT_NUMBER,LOT_AREA,USE_PRIMARY";
+
+async function queryFresnoCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(FRESNO_CA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `ADDRESS_NUMBER=${parts.num} AND UPPER(STREET_NAME) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", FRESNO_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_ASSESSED_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TOTAL_ASSESSED_VALUE"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupFresnoCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Fresno County CA FC_PARCEL_SELECT (TOTAL_ASSESSED_VALUE)";
+  try {
+    const attrs =
+      (await queryFresnoCaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        FRESNO_CA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: FRESNO_CA_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_ASSESSED_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        FRESNO_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Fresno County CA parcel matched this address/point.",
+      };
+    }
+    const apn = readAttr(attrs, "APN");
+    const idStr = apn != null ? String(apn).trim() : null;
+    const site = readAttr(attrs, "SITEADDRESS1");
+    const cityZip = readAttr(attrs, "SITEADDRESS2");
+    const situs = [site, cityZip, "CA"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const total = num(readAttr(attrs, "TOTAL_ASSESSED_VALUE"));
+    const land = num(readAttr(attrs, "ASSESS_LAND_VAL"));
+    const imps = num(readAttr(attrs, "ASSESS_IMP_VAL"));
+    const assessedUsd = total != null && total > 0 ? Math.round(total) : null;
+    const name1 = readAttr(attrs, "NAME1");
+    // Fresno publishes NAME1 on this layer; treat as assessee when present.
+    const owner =
+      name1 != null && String(name1).trim().length >= 2
+        ? String(name1).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw =
+      readAttr(attrs, "WORD_DESCRIPTION") ?? pickLegalDescription(attrs);
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 3
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const acres = num(readAttr(attrs, "LOT_AREA"));
+    const use = readAttr(attrs, "USE_PRIMARY");
+    const recDate = formatEpochSaleDate(readAttr(attrs, "RECORDING_DATE"));
+    const inst = readAttr(attrs, "INSTRUMENT_NUMBER");
+    const deedRef =
+      inst != null && String(inst).trim()
+        ? `Inst ${String(inst).trim()}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner != null || recDate != null || deedRef != null
+        ? [
+            {
+              id: "fresno-ca-record",
+              dateLabel: recDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Fresno RECORDING_DATE / INSTRUMENT_NUMBER / NAME1",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Fresno",
+        regionCode: "CA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Assessed $${assessedUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (Fresno Prop 13 TOTAL_ASSESSED_VALUE — not market).`
+                : "Fresno TOTAL_ASSESSED_VALUE unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? `Use ${String(use).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: recDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.fresnocountyca.gov/Departments/Assessor",
+        imapLabel: idStr
+          ? `Fresno APN ${idStr}`
+          : "Fresno County Assessor",
+        method:
+          "ADDRESS_NUMBER+STREET_NAME then envelope/point on Fresno FC_PARCEL_SELECT (TOTAL_ASSESSED_VALUE).",
+        disclaimer:
+          "Fresno County Prop 13 assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Fresno County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: recDate != null || deedRef != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Fresno County CA parcel request failed",
+    };
+  }
+}
+
+/** Riverside County CA PARCELS_CREST — LAND + STRUCTURES (Prop 13 assessed). */
+const RIVERSIDE_CA_PARCELS_URL =
+  "https://services3.arcgis.com/6sJPJmo2NEkRUeIo/arcgis/rest/services/PARCELS_CREST_Clip/FeatureServer/0/query";
+const RIVERSIDE_CA_OUT_FIELDS =
+  "APN,PRIMARY_OWNER,ALL_OWNER_LIST,SITUS_STREET,STREET_NUMBER,STREET_PREDIRECTION,STREET_NAME,STREET_TYPE,CITY,ZIP_CODE,LAND,STRUCTURES,ACREAGE,BOOK,PAGE,SUBDIVISION_NAME,CLASS_CODE";
+
+async function queryRiversideCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(RIVERSIDE_CA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `STREET_NUMBER=${parts.num} AND UPPER(STREET_NAME) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", RIVERSIDE_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "LAND DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const land = num(readAttr(f.attributes, "LAND")) ?? 0;
+      const st = num(readAttr(f.attributes, "STRUCTURES")) ?? 0;
+      return land + st > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRiversideCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Riverside County CA PARCELS_CREST (LAND+STRUCTURES)";
+  try {
+    const attrs =
+      (await queryRiversideCaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        RIVERSIDE_CA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: RIVERSIDE_CA_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "LAND DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        RIVERSIDE_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Riverside County CA parcel matched this address/point.",
+      };
+    }
+    const apn = readAttr(attrs, "APN");
+    const idStr = apn != null ? String(apn).trim() : null;
+    const site = readAttr(attrs, "SITUS_STREET");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIP_CODE");
+    const situs = [site, city, "CA", zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const land = num(readAttr(attrs, "LAND"));
+    const structures = num(readAttr(attrs, "STRUCTURES"));
+    const assessed =
+      (land != null && land > 0 ? land : 0) +
+      (structures != null && structures > 0 ? structures : 0);
+    const assessedUsd = assessed > 0 ? Math.round(assessed) : null;
+    const ownerRaw =
+      readAttr(attrs, "PRIMARY_OWNER") ?? readAttr(attrs, "ALL_OWNER_LIST");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const subdiv = readAttr(attrs, "SUBDIVISION_NAME");
+    const legal =
+      subdiv != null && String(subdiv).trim().length >= 2
+        ? String(subdiv).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const use = readAttr(attrs, "CLASS_CODE");
+    const deedBook = readAttr(attrs, "BOOK");
+    const deedPage = readAttr(attrs, "PAGE");
+    const deedRef =
+      deedBook != null &&
+      String(deedBook).trim() &&
+      deedPage != null &&
+      String(deedPage).trim()
+        ? `Map ${String(deedBook).trim()}/${String(deedPage).trim()}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner != null || deedRef != null
+        ? [
+            {
+              id: "riverside-ca-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Riverside PRIMARY_OWNER / BOOK-PAGE",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Riverside",
+        regionCode: "CA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Assessed $${assessedUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · structures $${structures?.toLocaleString() ?? "—"} (Riverside Prop 13 LAND+STRUCTURES — not market).`
+                : "Riverside LAND/STRUCTURES unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? String(use).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: deedBook != null ? String(deedBook).trim() : null,
+        deedPage: deedPage != null ? String(deedPage).trim() : null,
+        imapUrl: "https://www.rivcoac.org/",
+        imapLabel: idStr
+          ? `Riverside APN ${idStr}`
+          : "Riverside County Assessor",
+        method:
+          "STREET_NUMBER+STREET_NAME then envelope/point on Riverside PARCELS_CREST_Clip (LAND+STRUCTURES).",
+        disclaimer:
+          "Riverside County Prop 13 assessed land/structure values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Riverside County Assessor-County Clerk-Recorder.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Riverside County CA parcel request failed",
+    };
+  }
+}
+
+/** Canyon County ID CCPublicTaxparcels — FCVTotal + Legal. */
+const CANYON_ID_PARCELS_URL =
+  "https://maps.canyonco.org/arcgisserver/rest/services/Assessor/CCPublicTaxparcels/MapServer/0/query";
+const CANYON_ID_OUT_FIELDS =
+  "PIN,ACCOUNT,SiteAddress,SiteNum,SiteStreet,SiteCity,FCVLand,FCVImp,FCVTotal,Legal,ACRES,SubName";
+
+async function queryCanyonIdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CANYON_ID_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `SiteNum=${parts.num} AND UPPER(SiteStreet) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", CANYON_ID_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "FCVTotal DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "FCVTotal"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCanyonId(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Canyon County ID CCPublicTaxparcels (FCVTotal)";
+  try {
+    const attrs =
+      (await queryCanyonIdByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CANYON_ID_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CANYON_ID_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "FCVTotal DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CANYON_ID_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Canyon County ID parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "ACCOUNT");
+    const idStr = pin != null ? String(pin).replace(/\s+/g, " ").trim() : null;
+    const site = readAttr(attrs, "SiteAddress");
+    const city = readAttr(attrs, "SiteCity");
+    const situs = [site, city, "ID"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "FCVTotal"));
+    const land = num(readAttr(attrs, "FCVLand"));
+    const imps = num(readAttr(attrs, "FCVImp"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const legalRaw = readAttr(attrs, "Legal");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "ACRES"));
+    const subdiv = readAttr(attrs, "SubName");
+    const owner = pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "canyon-id-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Canyon parcel attributes",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Canyon",
+        regionCode: "ID",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Full cash value $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (Canyon FCVTotal).`
+                : "Canyon FCVTotal unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          subdiv != null && String(subdiv).trim()
+            ? String(subdiv).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.canyoncounty.id.gov/assessor/",
+        imapLabel: idStr
+          ? `Canyon PIN ${idStr}`
+          : "Canyon County Assessor",
+        method:
+          "SiteNum+SiteStreet then envelope/point on Canyon CCPublicTaxparcels (FCVTotal + Legal).",
+        disclaimer:
+          "Canyon County full cash values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Canyon County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Canyon County ID parcel request failed",
+    };
+  }
+}
+
+/** Yakima County WA Taxlots Property + Party/Legal — MKT_LAND+MKT_IMPVT. */
+const YAKIMA_WA_PROP_URL =
+  "https://maps.yakimacounty.us/server/rest/services/Assessor/Taxlots/FeatureServer/10/query";
+const YAKIMA_WA_PARTY_URL =
+  "https://maps.yakimacounty.us/server/rest/services/Assessor/Taxlots/FeatureServer/20/query";
+const YAKIMA_WA_LEGAL_URL =
+  "https://maps.yakimacounty.us/server/rest/services/Assessor/Taxlots/FeatureServer/40/query";
+const YAKIMA_WA_PROP_FIELDS =
+  "ASSESSOR_N,SITUS_ADDR,SITUS_CITY,SITUS_ZIP,MKT_LAND,MKT_IMPVT,USE_CODE,SIZE";
+
+async function queryYakimaWaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(YAKIMA_WA_PROP_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITUS_ADDR) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", YAKIMA_WA_PROP_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const land = num(readAttr(f.attributes, "MKT_LAND")) ?? 0;
+      const imp = num(readAttr(f.attributes, "MKT_IMPVT")) ?? 0;
+      return land + imp > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryYakimaRelated(
+  assessorN: string,
+  tableUrl: string,
+  outFields: string,
+): Promise<Record<string, unknown>[]> {
+  const url = new URL(tableUrl);
+  url.searchParams.set(
+    "where",
+    `ASSESSOR_N='${assessorN.replace(/'/g, "''")}'`,
+  );
+  url.searchParams.set("outFields", outFields);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "10");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    return (json.features ?? []).map((f) => f.attributes);
+  } catch {
+    return [];
+  }
+}
+
+async function lookupYakimaWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Yakima County WA Taxlots Property (MKT_LAND+MKT_IMPVT)";
+  try {
+    // Property table is non-spatial — prefer address; skip envelope on table.
+    let attrs = await queryYakimaWaByAddress(address);
+    if (!attrs) {
+      // Fallback: historic polygon layer 106 then join Property by ASSESSOR_N.
+      const polyUrl =
+        "https://maps.yakimacounty.us/server/rest/services/Assessor/Taxlots/FeatureServer/106/query";
+      const poly =
+        (await queryArcGisEnvelope<Record<string, unknown>>(polyUrl, lat, lng, {
+          outFields: "ASSESSOR_N,SITUS_ADDR,SITUS_CITY,SITUS_ZIP,MKT_LAND,MKT_IMPVT,USE_CODE",
+          resultRecordCount: 3,
+          timeoutMs: 12000,
+        })) ||
+        (await queryArcGisPoint<Record<string, unknown>>(polyUrl, lat, lng));
+      if (poly) {
+        const an = readAttr(poly, "ASSESSOR_N");
+        if (an != null && String(an).trim()) {
+          const pUrl = new URL(YAKIMA_WA_PROP_URL);
+          pUrl.searchParams.set(
+            "where",
+            `ASSESSOR_N='${String(an).replace(/'/g, "''")}'`,
+          );
+          pUrl.searchParams.set("outFields", YAKIMA_WA_PROP_FIELDS);
+          pUrl.searchParams.set("returnGeometry", "false");
+          pUrl.searchParams.set("resultRecordCount", "1");
+          pUrl.searchParams.set("f", "json");
+          const res = await fetch(pUrl.toString(), {
+            next: { revalidate: 86400 },
+            signal: AbortSignal.timeout(12000),
+          });
+          if (res.ok) {
+            const json = (await res.json()) as {
+              features?: Array<{ attributes: Record<string, unknown> }>;
+            };
+            attrs = json.features?.[0]?.attributes ?? poly;
+          } else {
+            attrs = poly;
+          }
+        } else {
+          attrs = poly;
+        }
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Yakima County WA parcel matched this address/point.",
+      };
+    }
+    const an = readAttr(attrs, "ASSESSOR_N");
+    const idStr = an != null ? String(an).trim() : null;
+    const site = readAttr(attrs, "SITUS_ADDR");
+    const city = readAttr(attrs, "SITUS_CITY");
+    const zip = readAttr(attrs, "SITUS_ZIP");
+    const situs = [site, city, "WA", zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const land = num(readAttr(attrs, "MKT_LAND"));
+    const imps = num(readAttr(attrs, "MKT_IMPVT"));
+    const market =
+      (land != null && land > 0 ? land : 0) +
+      (imps != null && imps > 0 ? imps : 0);
+    const marketUsd = market > 0 ? Math.round(market) : null;
+    const acres = num(readAttr(attrs, "SIZE"));
+    const use = readAttr(attrs, "USE_CODE");
+
+    let owner: string | null = pickOwnerName(attrs);
+    let legal = pickLegalDescription(attrs);
+    if (idStr) {
+      const parties = await queryYakimaRelated(
+        idStr,
+        YAKIMA_WA_PARTY_URL,
+        "ASSESSOR_N,FIRST_NAME,LAST_NAME,ORG_NAME,ROLE",
+      );
+      const ownerRow =
+        parties.find((p) => {
+          const role = readAttr(p, "ROLE");
+          return (
+            role != null &&
+            String(role).toUpperCase().includes("OWNER")
+          );
+        }) ?? parties[0];
+      if (ownerRow) {
+        const org = readAttr(ownerRow, "ORG_NAME");
+        const first = readAttr(ownerRow, "FIRST_NAME");
+        const last = readAttr(ownerRow, "LAST_NAME");
+        if (org != null && String(org).trim()) {
+          owner = String(org).replace(/\s+/g, " ").trim();
+        } else {
+          const nm = [first, last]
+            .filter((x) => x != null && String(x).trim())
+            .map((x) => String(x).replace(/\s+/g, " ").trim())
+            .join(" ");
+          if (nm) owner = nm;
+        }
+      }
+      const legalRows = await queryYakimaRelated(
+        idStr,
+        YAKIMA_WA_LEGAL_URL,
+        "ASSESSOR_N,LINE_NR,LEGAL_LINE",
+      );
+      const legalText = legalRows
+        .map((r) => readAttr(r, "LEGAL_LINE"))
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).replace(/\s+/g, " ").trim())
+        .join(" ");
+      if (legalText.length >= 4) legal = legalText;
+    }
+
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "yakima-wa-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Yakima Party ROLE=Owner",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Yakima",
+        regionCode: "WA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Market $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (Yakima MKT_LAND+MKT_IMPVT).`
+                : "Yakima market values unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim()
+            ? String(use).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.yakimacounty.us/149/Assessor",
+        imapLabel: idStr
+          ? `Yakima ${idStr}`
+          : "Yakima County Assessor",
+        method:
+          "SITUS_ADDR LIKE on Yakima Property table; Party+Legal joins by ASSESSOR_N; polygon 106 fallback.",
+        disclaimer:
+          "Yakima County market land/improvement values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Yakima County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Yakima County WA parcel request failed",
+    };
+  }
+}
+
+
+
 /**
  * After a county assessor adapter returns, auto-discover an official tax bill
  * when the GIS layer did not publish one. Fresh on every lookup.
@@ -41313,6 +42159,72 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("RICHMOND")));
   if (alamedaCaHint) {
     return lookupAlamedaCa(input.lat, input.lng, input.address);
+  }
+
+  // Fresno (Fresno / Clovis) before LA/Solano inland Central Valley.
+  const fresnoCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("FRESNO") ||
+      addr.includes("FRESNO") ||
+      addr.includes("CLOVIS") ||
+      addr.includes("SANGER") ||
+      addr.includes("REEDLEY") ||
+      addr.includes("SELMA") ||
+      /\b9370[0-9]\b/.test(addr) ||
+      /\b9371[0-9]\b/.test(addr) ||
+      /\b9372[0-8]\b/.test(addr) ||
+      /\b9361[12]\b/.test(addr) ||
+      /\b9365[047]\b/.test(addr) ||
+      /\b9366[2]\b/.test(addr) ||
+      (input.lng >= -120.15 &&
+        input.lng <= -119.45 &&
+        input.lat >= 36.55 &&
+        input.lat <= 37.1 &&
+        !county.includes("TULARE") &&
+        !county.includes("MADERA")));
+  if (fresnoCaHint) {
+    return lookupFresnoCa(input.lat, input.lng, input.address);
+  }
+
+  // Riverside (Riverside / Corona / Temecula) before LA inland SoCal.
+  const riversideCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("RIVERSIDE") ||
+      addr.includes("RIVERSIDE") ||
+      addr.includes("CORONA") ||
+      addr.includes("TEMECULA") ||
+      addr.includes("MURRIETA") ||
+      addr.includes("MORENO VALLEY") ||
+      addr.includes("HEMET") ||
+      addr.includes("PERRIS") ||
+      addr.includes("LAKE ELSINORE") ||
+      addr.includes("PALM SPRINGS") ||
+      addr.includes("INDIO") ||
+      addr.includes("CATHEDRAL CITY") ||
+      /\b9250[0-9]\b/.test(addr) ||
+      /\b9251[0-9]\b/.test(addr) ||
+      /\b9253[0-9]\b/.test(addr) ||
+      /\b9254[0-9]\b/.test(addr) ||
+      /\b9255[0-9]\b/.test(addr) ||
+      /\b9256[0-9]\b/.test(addr) ||
+      /\b9257[0-9]\b/.test(addr) ||
+      /\b9258[0-9]\b/.test(addr) ||
+      /\b9259[0-9]\b/.test(addr) ||
+      /\b9220[1-3]\b/.test(addr) ||
+      /\b9222[0]\b/.test(addr) ||
+      /\b9223[46]\b/.test(addr) ||
+      /\b9224[0]\b/.test(addr) ||
+      /\b9226[2-4]\b/.test(addr) ||
+      (input.lng >= -117.7 &&
+        input.lng <= -114.5 &&
+        input.lat >= 33.4 &&
+        input.lat <= 34.1 &&
+        !county.includes("SAN DIEGO") &&
+        !county.includes("ORANGE") &&
+        !county.includes("SAN BERNARDINO") &&
+        !addr.includes("LOS ANGELES")));
+  if (riversideCaHint) {
+    return lookupRiversideCa(input.lat, input.lng, input.address);
   }
 
   // Contra Costa (Concord / Walnut Creek / Richmond) after Alameda — East Bay north.
@@ -41808,6 +42720,30 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "ID") {
+    // Canyon (Nampa / Caldwell / Middleton) before Ada — Treasure Valley west.
+    const canyonIdHint =
+      county.includes("CANYON") ||
+      addr.includes("NAMPA") ||
+      addr.includes("CALDWELL") ||
+      addr.includes("MIDDLETON") ||
+      addr.includes("PARMA") ||
+      addr.includes("WILDER") ||
+      /\b8365[1]\b/.test(addr) ||
+      /\b8360[57]\b/.test(addr) ||
+      /\b8364[4]\b/.test(addr) ||
+      /\b8368[6]\b/.test(addr) ||
+      /\b8362[6]\b/.test(addr) ||
+      (input.lng >= -116.85 &&
+        input.lng <= -116.45 &&
+        input.lat >= 43.45 &&
+        input.lat <= 43.8 &&
+        !county.includes("ADA") &&
+        !addr.includes("BOISE") &&
+        !addr.includes("MERIDIAN") &&
+        !addr.includes("EAGLE"));
+    if (canyonIdHint) {
+      return lookupCanyonId(input.lat, input.lng, input.address);
+    }
     return lookupAdaId(input.lat, input.lng, input.address);
   }
 
@@ -45570,6 +46506,32 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 46.0));
   if (clarkWaHint) {
     return lookupClarkWa(input.lat, input.lng, input.address);
+  }
+
+  // Yakima before statewide FIPS — Central WA valley (Property+Party/Legal joins).
+  const yakimaWaHint =
+    input.regionCode === "WA" &&
+    (county.includes("YAKIMA") ||
+      addr.includes("YAKIMA") ||
+      addr.includes("UNION GAP") ||
+      addr.includes("SELAH") ||
+      addr.includes("SUNNYSIDE") ||
+      addr.includes("TOPPENISH") ||
+      addr.includes("WAPATO") ||
+      addr.includes("GRANDVIEW") ||
+      /\b9890[1-9]\b/.test(addr) ||
+      /\b9891[0]\b/.test(addr) ||
+      /\b9892[0]\b/.test(addr) ||
+      /\b9893[0-3]\b/.test(addr) ||
+      /\b9894[4]\b/.test(addr) ||
+      /\b9894[8]\b/.test(addr) ||
+      /\b9895[1-3]\b/.test(addr) ||
+      (input.lng >= -121.2 &&
+        input.lng <= -119.8 &&
+        input.lat >= 46.2 &&
+        input.lat <= 46.9));
+  if (yakimaWaHint) {
+    return lookupYakimaWa(input.lat, input.lng, input.address);
   }
 
   // Remaining WA counties — statewide Current_Parcels extract by FIPS (VALUE_LAND+VALUE_BLDG)
