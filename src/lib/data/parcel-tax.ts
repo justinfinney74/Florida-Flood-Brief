@@ -27945,6 +27945,507 @@ async function lookupCassIa(
   }
 }
 
+/** Chickasaw County IA Schneider WFS — NetAssessVal + deedhold (New Hampton / Fredericksburg). */
+const CHICKASAW_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/ChickasawCountyIA_WFS/MapServer/0/query";
+const CHICKASAW_IA_OUT_FIELDS =
+  "parcel,parcelid,address,deedhold,NetAssessVal,netacres";
+
+async function queryChickasawIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(CHICKASAW_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(address) LIKE '${parts.num} %${stem}%' AND NetAssessVal>0`,
+  );
+  url.searchParams.set("outFields", CHICKASAW_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "NetAssessVal DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupChickasawIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Chickasaw County IA Schneider WFS (NetAssessVal)";
+  try {
+    const attrs =
+      (await queryChickasawIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CHICKASAW_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CHICKASAW_IA_OUT_FIELDS,
+          where: "NetAssessVal>0",
+          resultRecordCount: 5,
+          orderByFields: "NetAssessVal DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CHICKASAW_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Chickasaw County IA parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "parcelid") ?? readAttr(attrs, "parcel");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "address");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const assessed = num(readAttr(attrs, "NetAssessVal"));
+    const marketUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const acres = num(readAttr(attrs, "netacres"));
+    const ownerRaw = readAttr(attrs, "deedhold");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "chickasaw-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Chickasaw IA deedhold",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Chickasaw",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Chickasaw County IA NetAssessVal — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Chickasaw IA parcel ${idStr}`
+          : "Chickasaw County Assessor",
+        method:
+          "address then envelope on ChickasawCountyIA_WFS MapServer/0 (NetAssessVal + deedhold).",
+        disclaimer:
+          "Chickasaw County IA assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Chickasaw County Assessor.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Chickasaw County IA parcel request failed",
+    };
+  }
+}
+
+/** Humboldt County IA Schneider WFS — value_ + deedhold (Dakota City / Humboldt). */
+const HUMBOLDT_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/HumboldtCountyIA_WFS/MapServer/0/query";
+const HUMBOLDT_IA_OUT_FIELDS =
+  "PIN,location,streetnum,streetname,deedhold,value_,PINTAC";
+
+async function queryHumboldtIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(HUMBOLDT_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(location) LIKE '${parts.num} %${stem}%' OR (streetnum='${parts.num}' AND UPPER(streetname) LIKE '%${stem}%')) AND value_>0`,
+  );
+  url.searchParams.set("outFields", HUMBOLDT_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "value_ DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHumboldtIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Humboldt County IA Schneider WFS (value_)";
+  try {
+    const attrs =
+      (await queryHumboldtIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        HUMBOLDT_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: HUMBOLDT_IA_OUT_FIELDS,
+          where: "value_>0",
+          resultRecordCount: 5,
+          orderByFields: "value_ DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HUMBOLDT_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Humboldt County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "location");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const value = num(readAttr(attrs, "value_"));
+    const marketUsd = value != null && value > 0 ? Math.round(value) : null;
+    const acres = num(readAttr(attrs, "PINTAC"));
+    const ownerRaw = readAttr(attrs, "deedhold");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "humboldt-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Humboldt IA deedhold",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Humboldt",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Humboldt County IA value_ — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Humboldt IA parcel ${idStr}`
+          : "Humboldt County Assessor",
+        method:
+          "location/streetnum+streetname then envelope on HumboldtCountyIA_WFS MapServer/0 (value_ + deedhold).",
+        disclaimer:
+          "Humboldt County IA assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Humboldt County Assessor.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Humboldt County IA parcel request failed",
+    };
+  }
+}
+
+/** Delaware County IA Schneider WFS — VALUATION + DEEDHOLD (Manchester). */
+const DELAWARE_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/DelawareCountyIA_WFS/MapServer/2/query";
+const DELAWARE_IA_OUT_FIELDS =
+  "PIN,parcelid,LOCATION,STREETNUM,STREETNAME,DEEDHOLD,VALUATION,LAND,DWELLING,BUILDING,TAXABLEACRES";
+
+async function queryDelawareIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(DELAWARE_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(LOCATION) LIKE '${parts.num} %${stem}%' OR (TRIM(STREETNUM)='${parts.num}' AND UPPER(STREETNAME) LIKE '%${stem}%')) AND VALUATION>0`,
+  );
+  url.searchParams.set("outFields", DELAWARE_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "VALUATION DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDelawareIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Delaware County IA Schneider WFS (VALUATION)";
+  try {
+    const attrs =
+      (await queryDelawareIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DELAWARE_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: DELAWARE_IA_OUT_FIELDS,
+          where: "VALUATION>0",
+          resultRecordCount: 5,
+          orderByFields: "VALUATION DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DELAWARE_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Delaware County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "parcelid");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "LOCATION");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const valuation = num(readAttr(attrs, "VALUATION"));
+    const marketUsd =
+      valuation != null && valuation > 0 ? Math.round(valuation) : null;
+    const land = num(readAttr(attrs, "LAND"));
+    const dwell = num(readAttr(attrs, "DWELLING"));
+    const bldg = num(readAttr(attrs, "BUILDING"));
+    const acres = num(readAttr(attrs, "TAXABLEACRES"));
+    const ownerRaw = readAttr(attrs, "DEEDHOLD");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "delaware-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Delaware IA DEEDHOLD",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Delaware",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Delaware VALUATION).`
+                : "Delaware County IA VALUATION — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Delaware IA parcel ${idStr}`
+          : "Delaware County Assessor",
+        method:
+          "LOCATION/STREETNUM+STREETNAME then envelope on DelawareCountyIA_WFS MapServer/2 (VALUATION + DEEDHOLD).",
+        disclaimer:
+          "Delaware County IA assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Delaware County Assessor.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Delaware County IA parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -49834,6 +50335,57 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.45);
     if (cassIaHint) {
       return lookupCassIa(input.lat, input.lng, input.address);
+    }
+    const chickasawIaHint =
+      county.includes("CHICKASAW") ||
+      addr.includes("NEW HAMPTON") ||
+      addr.includes("FREDERICKSBURG") ||
+      addr.includes("NASHUA") ||
+      addr.includes("IONIA") ||
+      /\b5065[9]\b/.test(addr) ||
+      /\b5063[0]\b/.test(addr) ||
+      /\b5065[8]\b/.test(addr) ||
+      /\b5064[5]\b/.test(addr) ||
+      (input.lng >= -92.55 &&
+        input.lng <= -92.15 &&
+        input.lat >= 42.95 &&
+        input.lat <= 43.1);
+    if (chickasawIaHint) {
+      return lookupChickasawIa(input.lat, input.lng, input.address);
+    }
+    const humboldtIaHint =
+      county.includes("HUMBOLDT") ||
+      addr.includes("DAKOTA CITY") ||
+      addr.includes("HUMBOLDT") ||
+      addr.includes("LIVERMORE") ||
+      addr.includes("RENWICK") ||
+      /\b5052[9]\b/.test(addr) ||
+      /\b5054[8]\b/.test(addr) ||
+      /\b5055[8]\b/.test(addr) ||
+      /\b5057[7]\b/.test(addr) ||
+      (input.lng >= -94.25 &&
+        input.lng <= -94.15 &&
+        input.lat >= 42.7 &&
+        input.lat <= 42.75);
+    if (humboldtIaHint) {
+      return lookupHumboldtIa(input.lat, input.lng, input.address);
+    }
+    const delawareIaHint =
+      county.includes("DELAWARE") ||
+      addr.includes("MANCHESTER") ||
+      addr.includes("EARLVILLE") ||
+      addr.includes("COLESBURG") ||
+      addr.includes("DELHI") ||
+      /\b5205[7]\b/.test(addr) ||
+      /\b5204[1]\b/.test(addr) ||
+      /\b5203[5]\b/.test(addr) ||
+      /\b5222[3]\b/.test(addr) ||
+      (input.lng >= -91.5 &&
+        input.lng <= -91.4 &&
+        input.lat >= 42.45 &&
+        input.lat <= 42.52);
+    if (delawareIaHint) {
+      return lookupDelawareIa(input.lat, input.lng, input.address);
     }
     return lookupPolkIa(input.lat, input.lng, input.address);
   }

@@ -4044,3 +4044,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Disclose Cass owner name often unavailable on public GIS extract.
+
+## 2026-12-12 — Plains/metro deepen XXIII: Chickasaw / Humboldt / Delaware IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupChickasawIa` NetAssessVal + deedhold; `lookupHumboldtIa` value_ + deedhold; `lookupDelawareIa` VALUATION + LAND/DWELLING + DEEDHOLD |
+
+### Data-sourcing methods
+- Chickasaw County IA (New Hampton / Fredericksburg / Ionia) — Schneider ChickasawCountyIA_WFS address then envelope; NetAssessVal + deedhold.
+- Humboldt County IA (Dakota City / Humboldt) — Schneider HumboldtCountyIA_WFS location/streetnum then envelope; value_ + deedhold.
+- Delaware County IA (Manchester) — Schneider DelawareCountyIA_WFS MapServer/2 LOCATION/STREETNUM then envelope; VALUATION + LAND/DWELLING/BUILDING + DEEDHOLD.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
