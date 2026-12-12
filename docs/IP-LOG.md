@@ -3802,3 +3802,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Sauk County WI TaxParcelQuery adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSaukWi` ESTFMKVALUE (string) + CNTASSDVAL + CNTTXBLVAL tax $; Sauk-before-Rock/Dane routing |
+
+### Data-sourcing methods
+- Sauk `gis.co.sauk.wi.us` Sauk/TaxParcelQuery MapServer/0 — ADDNUM+STREETNAME then envelope/point; ESTFMKVALUE string parse + CNTASSDVAL + CNTTXBLVAL (tax dollars on this publish layer) + ASSYEAR. Sale $ not on extract.
+- Smoke: 502 Lynn Ave, Baraboo → parcel 206-3174-00000, FMV $187,000 / assessed $186,400, tax $2,845.10 (2026), owners SANCHEZ / MORALES. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

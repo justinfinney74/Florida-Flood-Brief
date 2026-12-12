@@ -16208,6 +16208,248 @@ async function lookupDoorWi(
   }
 }
 
+/**
+ * Sauk County WI — TaxParcelQuery (ESTFMKVALUE string + CNTASSDVAL +
+ * CNTTXBLVAL tax dollars on this publish layer).
+ */
+const SAUK_WI_PARCELS_URL =
+  "https://gis.co.sauk.wi.us/arcgis/rest/services/Sauk/TaxParcelQuery/MapServer/0/query";
+const SAUK_WI_OUT_FIELDS =
+  "PARCELID,LOWPARCELID,SITEADDRESS,ADDNUM,STREETNAME,STREETTYPE,PREFIX,OWNERNME1,OWNERNME2,CNTASSDVAL,CNTTXBLVAL,ESTFMKVALUE,LNDVALUE,IMPRVVALUE,ASSYEAR,TAXYEAR,CITY,ZIPCODE,GISACRES,ASSACRES,PROPCLASS,PSTLADDRESS";
+
+function parseSaukWiMoney(raw: unknown): number | null {
+  if (raw == null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  const s = String(raw).replace(/[$,\s]/g, "").trim();
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+async function querySaukWiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(SAUK_WI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `ADDNUM='${parts.num}' AND UPPER(STREETNAME) LIKE '${stem}%' AND CNTASSDVAL>0`,
+  );
+  url.searchParams.set("outFields", SAUK_WI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "CNTASSDVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const sn = String(f.attributes.STREETNAME ?? "")
+          .toUpperCase()
+          .trim();
+        const site = String(f.attributes.SITEADDRESS ?? "")
+          .toUpperCase()
+          .trim();
+        let score = 0;
+        if (sn === stemU || sn.startsWith(stemU)) score += 4;
+        if (site.includes(stemU)) score += 2;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        return { f, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSaukWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Sauk County WI TaxParcelQuery (ESTFMKVALUE + CNTASSDVAL + CNTTXBLVAL)";
+  try {
+    const attrs =
+      (await querySaukWiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SAUK_WI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SAUK_WI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "CNTASSDVAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SAUK_WI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const assessed = num(readAttr(attrs ?? {}, "CNTASSDVAL"));
+    const marketRaw = parseSaukWiMoney(readAttr(attrs ?? {}, "ESTFMKVALUE"));
+    if (!attrs || (assessed ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Sauk County WI parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "PARCELID") ?? readAttr(attrs, "LOWPARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADDRESS");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIPCODE");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "WI",
+      zip != null ? String(zip).trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    const bldg = num(readAttr(attrs, "IMPRVVALUE"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd =
+      marketRaw != null && marketRaw > 0
+        ? Math.round(marketRaw)
+        : assessedUsd;
+    // On this publish layer CNTTXBLVAL holds tax dollars (not taxable value).
+    const taxRaw = num(readAttr(attrs, "CNTTXBLVAL"));
+    const taxAmt =
+      taxRaw != null &&
+      taxRaw > 0 &&
+      (assessedUsd == null || taxRaw < assessedUsd * 0.25)
+        ? taxRaw
+        : null;
+    const taxYear =
+      num(readAttr(attrs, "ASSYEAR")) ?? num(readAttr(attrs, "TAXYEAR"));
+    const acres =
+      num(readAttr(attrs, "GISACRES")) ??
+      parseSaukWiMoney(readAttr(attrs, "ASSACRES"));
+    const landUseRaw = readAttr(attrs, "PROPCLASS");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? `Class ${String(landUseRaw).trim()}`
+        : null;
+    const o1 = readAttr(attrs, "OWNERNME1");
+    const o2 = readAttr(attrs, "OWNERNME2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "sauk-wi-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef: null,
+            source: "Sauk WI OWNERNME1",
+          },
+        ]
+      : [];
+    const yearLabel =
+      taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null;
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Sauk",
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd:
+          taxAmt != null ? Math.round(taxAmt * 100) / 100 : null,
+        taxAmountEstimated: false,
+        valuationYear: yearLabel,
+        history: [
+          {
+            year: yearLabel,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd:
+              taxAmt != null ? Math.round(taxAmt * 100) / 100 : null,
+            note:
+              marketUsd != null
+                ? `Sauk ESTFMKVALUE${yearLabel != null ? ` (assess ${yearLabel})` : ""}${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · impr $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Sauk parcel matched; market unavailable on public extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.sauk.wi.us/treasurer",
+        imapLabel: idStr
+          ? `Sauk County parcel ${idStr}`
+          : "Sauk County Treasurer",
+        method:
+          "ADDNUM+STREETNAME then envelope/point on Sauk/TaxParcelQuery MapServer/0; ESTFMKVALUE (string) + CNTASSDVAL + CNTTXBLVAL as tax $. Sale $ not on this extract.",
+        disclaimer:
+          "Sauk County estimated fair market values, assessed values, and tax amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Sale consideration is not published on this extract; confirm with the Sauk County Treasurer / real property lister.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Sauk County WI parcel request failed",
+    };
+  }
+}
+
 /** Rock County WI Tax Parcel Layer — TOTAL_VALUE + owner/legal. */
 const ROCK_WI_PARCELS_URL =
   "https://rockgis.co.rock.wi.us/rockpub/rest/services/TaxParcels/Tax_Parcel_Layer/FeatureServer/26/query";
@@ -44556,6 +44798,29 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 45.45));
   if (doorWiHint) {
     return lookupDoorWi(input.lat, input.lng, input.address);
+  }
+
+  // Sauk (Baraboo / Reedsburg / Sauk City) — west of Dane, before Rock/Dane.
+  const saukWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("SAUK") ||
+      addr.includes("BARABOO") ||
+      addr.includes("REEDSBURG") ||
+      addr.includes("SAUK CITY") ||
+      addr.includes("PRAIRIE DU SAC") ||
+      addr.includes("LAKE DELTON") ||
+      addr.includes("WISCONSIN DELLS") ||
+      /\b5391[3]\b/.test(addr) ||
+      /\b5395[9]\b/.test(addr) ||
+      /\b5358[3]\b/.test(addr) ||
+      /\b5396[5]\b/.test(addr) ||
+      /\b5394[0]\b/.test(addr) ||
+      (input.lng >= -90.2 &&
+        input.lng <= -89.55 &&
+        input.lat >= 43.25 &&
+        input.lat <= 43.7));
+  if (saukWiHint) {
+    return lookupSaukWi(input.lat, input.lng, input.address);
   }
 
   // Rock (Janesville / Beloit) before Dane — south of Madison bbox.
