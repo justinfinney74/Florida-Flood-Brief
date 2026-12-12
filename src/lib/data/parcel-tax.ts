@@ -18160,6 +18160,260 @@ async function lookupRichmondNc(
   }
 }
 
+/**
+ * Lincoln County NC (Lincolnton / Denver NC / Iron Station) — OpenGov
+ * MAININFOLIVE_VIEW_FC (TOTALVALUE + SALEPRICE).
+ */
+const LINCOLN_NC_PARCELS_URL =
+  "https://gis.lincolncountync.gov/server/rest/services/OpenGov/OpenGov/MapServer/99/query";
+const LINCOLN_NC_OUT_FIELDS =
+  "PIN,PARCELID,PHYSICALADDR,STREETNUM,STREETNAME,NAME1,NAME2,CITY,STATE,ZIP,TOTALVALUE,LANDVALUE,IMPROVALUE,SALEPRICE,SDATE,DEEDBK,DEEDPG,DEEDYR,ACRE,TAXYEAR,MAINAREASQFT";
+
+function parseLincolnNcSaleDate(raw: unknown): string | null {
+  return formatEpochSaleDate(raw);
+}
+
+async function queryLincolnNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY|EXT)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(LINCOLN_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PHYSICALADDR) LIKE '${parts.num} %${stem}%' AND TOTALVALUE>0`,
+  );
+  url.searchParams.set("outFields", LINCOLN_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTALVALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.PHYSICALADDR ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        if (dir) {
+          if (
+            site.includes(` ${dir} `) ||
+            site.startsWith(`${parts.num} ${dir} `)
+          ) {
+            score += 5;
+          } else if (
+            (dir === "W" && site.includes(" EAST ")) ||
+            (dir === "E" && site.includes(" WEST ")) ||
+            (dir === "N" && site.includes(" SOUTH ")) ||
+            (dir === "S" && site.includes(" NORTH "))
+          ) {
+            score -= 4;
+          }
+        }
+        const tot = num(f.attributes.TOTALVALUE) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupLincolnNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Lincoln County NC OpenGov (TOTALVALUE + SALEPRICE)";
+  try {
+    const attrs =
+      (await queryLincolnNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        LINCOLN_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: LINCOLN_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTALVALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LINCOLN_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TOTALVALUE")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lincoln County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PHYSICALADDR");
+    const city = readAttr(attrs, "CITY");
+    const st = readAttr(attrs, "STATE");
+    const zip = readAttr(attrs, "ZIP");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "TOTALVALUE"));
+    const land = num(readAttr(attrs, "LANDVALUE"));
+    const bldg = num(readAttr(attrs, "IMPROVALUE"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const saleRaw = num(readAttr(attrs, "SALEPRICE"));
+    const lastSale =
+      saleRaw != null &&
+      saleRaw > 1 &&
+      saleRaw < 50_000_000 &&
+      (marketUsd == null || saleRaw < marketUsd * 40)
+        ? Math.round(saleRaw)
+        : null;
+    const saleDate = parseLincolnNcSaleDate(readAttr(attrs, "SDATE"));
+    const acres = num(readAttr(attrs, "ACRE"));
+    const taxYear = num(readAttr(attrs, "TAXYEAR"));
+    const living = num(readAttr(attrs, "MAINAREASQFT"));
+    const o1 = readAttr(attrs, "NAME1");
+    const o2 = readAttr(attrs, "NAME2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DEEDBK");
+    const deedPageRaw = readAttr(attrs, "DEEDPG");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "lincoln-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Lincoln MAININFOLIVE SALEPRICE/SDATE / NAME1",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lincoln",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Lincoln TOTALVALUE${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · improvement $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Lincoln parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.lincolncounty.org/233/Tax-Administration",
+        imapLabel: idStr
+          ? `Lincoln County parcel ${idStr}`
+          : "Lincoln County Tax",
+        method:
+          "PHYSICALADDR then envelope/point on OpenGov/OpenGov MapServer/99 MAININFOLIVE_VIEW_FC; TOTALVALUE + LAND/IMPRO + SALEPRICE/SDATE + NAME1/2 + DEEDBK/PG. Tax bill $ not on this extract.",
+        disclaimer:
+          "Lincoln County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Lincoln County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Lincoln County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -50702,6 +50956,40 @@ async function lookupParcelTaxAdapters(input: {
     return lookupRutherfordNc(input.lat, input.lng, input.address);
   }
 
+  // Lincoln NC (Lincolnton / Denver NC / Iron Station) — before Cleveland/Caldwell.
+  // Denver NC uses ZIP 28037 / ", NC" so CO Denver does not steal (regionCode NC).
+  const lincolnNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("LINCOLN") ||
+      addr.includes("LINCOLNTON") ||
+      addr.includes("IRON STATION") ||
+      (addr.includes("DENVER") &&
+        (/\b2803[7]\b/.test(addr) ||
+          addr.includes("DENVER, NC") ||
+          addr.includes("DENVER NC") ||
+          county.includes("LINCOLN"))) ||
+      addr.includes("CROUSE") ||
+      (addr.includes("VALE") && /\b2816[8]\b/.test(addr)) ||
+      /\b2809[23]\b/.test(addr) ||
+      /\b2803[7]\b/.test(addr) ||
+      /\b2808[0]\b/.test(addr) ||
+      /\b2803[3]\b/.test(addr) ||
+      (input.lng >= -81.45 &&
+        input.lng <= -80.95 &&
+        input.lat >= 35.35 &&
+        input.lat <= 35.65 &&
+        !county.includes("GASTON") &&
+        !county.includes("CLEVELAND") &&
+        !county.includes("CATAWBA") &&
+        !county.includes("MECKLENBURG") &&
+        !addr.includes("GASTONIA") &&
+        !addr.includes("SHELBY") &&
+        !addr.includes("HICKORY") &&
+        !addr.includes("CHARLOTTE")));
+  if (lincolnNcHint) {
+    return lookupLincolnNc(input.lat, input.lng, input.address);
+  }
+
   // Cleveland (Shelby / Kings Mountain / Casar) — avoid Rowan town "Cleveland, NC".
   const clevelandNcHint =
     input.regionCode === "NC" &&
@@ -50730,7 +51018,8 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("RUTHERFORD") &&
         !county.includes("ROWAN") &&
         !addr.includes("GASTONIA") &&
-        !addr.includes("SALISBURY")));
+        !addr.includes("SALISBURY") &&
+        !addr.includes("LINCOLNTON")));
   if (clevelandNcHint) {
     return lookupClevelandNc(input.lat, input.lng, input.address);
   }

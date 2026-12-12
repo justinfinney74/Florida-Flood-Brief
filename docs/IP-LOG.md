@@ -4177,3 +4177,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Lincoln County NC OpenGov adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLincolnNc` TOTALVALUE + SALEPRICE; Lincolnton/Denver NC/Iron Station routing before Cleveland (Denver NC ZIP 28037); W/E Main direction scoring |
+
+### Data-sourcing methods
+- Lincoln `gis.lincolncountync.gov` OpenGov/OpenGov MapServer/99 MAININFOLIVE_VIEW_FC — PHYSICALADDR then envelope/point; TOTALVALUE + LAND/IMPRO + SALEPRICE/SDATE + NAME1/2 + DEEDBK/PG + MAINAREASQFT.
+- Smoke: 217 W Main St, Lincolnton → PIN 3623734711, TOTALVALUE $470,527, sale $457,000 / 2026-11-30, owner MCBRIDE. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
