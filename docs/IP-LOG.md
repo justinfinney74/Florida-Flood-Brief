@@ -4194,3 +4194,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Wilson County NC DEVNET adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWilsonNc` Parcels Address + AssessedVal `market_total` join (`assess_category=AV`) + CAMA `owner_names`; Wilson-before-Edgecombe routing (not TX Wilson CAD) |
+
+### Data-sourcing methods
+- Wilson `gis.wilson-co.com` DEVNET/WilsonNC_Parcels MapServer/0 — Address then envelope/point.
+- Join DEVNET/WilsonNC_AssessedVal MapServer/0 by `parcel_number` for market_total/land/building (AV category). Optional CAMA_Master owner_names. Sale $ / deed not on extract.
+- Smoke: 500 Monticello Dr NW, Wilson → parcel 3712687264000, market_total $230,920, owner BMW RENTALS LLC. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

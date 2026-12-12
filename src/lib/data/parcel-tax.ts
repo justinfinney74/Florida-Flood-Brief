@@ -18414,6 +18414,305 @@ async function lookupLincolnNc(
   }
 }
 
+/**
+ * Wilson County NC (Wilson / Elm City / Lucama) — DEVNET Parcels + AssessedVal
+ * join (market_total; sale $ N/A).
+ */
+const WILSON_NC_PARCELS_URL =
+  "https://gis.wilson-co.com/arcgis/rest/services/DEVNET/WilsonNC_Parcels/MapServer/0/query";
+const WILSON_NC_ASSESSED_URL =
+  "https://gis.wilson-co.com/arcgis/rest/services/DEVNET/WilsonNC_AssessedVal/MapServer/0/query";
+const WILSON_NC_CAMA_URL =
+  "https://gis.wilson-co.com/arcgis/rest/services/DEVNET/CAMA_Master/MapServer/0/query";
+const WILSON_NC_PARCEL_FIELDS =
+  "parcel_number,parcel_year,Address,land_use,use_code_group,neighborhood_code,py_tax_code,tax_status";
+
+async function queryWilsonNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(WILSON_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Address) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", WILSON_NC_PARCEL_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.Address ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        if (dir) {
+          if (
+            site.includes(` ${dir} `) ||
+            site.endsWith(` ${dir}`) ||
+            site.includes(` ${dir} WILSON`) ||
+            site.includes(` ${dir},`)
+          ) {
+            score += 5;
+          }
+        }
+        return { f, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function queryWilsonNcAssessed(
+  parcelNumber: string,
+): Promise<{
+  marketTotal: number | null;
+  marketLand: number | null;
+  marketBuilding: number | null;
+  parcelYear: number | null;
+} | null> {
+  const pid = parcelNumber.replace(/'/g, "''");
+  const url = new URL(WILSON_NC_ASSESSED_URL);
+  url.searchParams.set(
+    "where",
+    `parcel_number='${pid}' AND assess_category='AV'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "parcel_number,parcel_year,market_total,market_land,market_building,assess_category",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const attrs = json.features?.[0]?.attributes;
+    if (!attrs) return null;
+    return {
+      marketTotal: num(readAttr(attrs, "market_total")),
+      marketLand: num(readAttr(attrs, "market_land")),
+      marketBuilding: num(readAttr(attrs, "market_building")),
+      parcelYear: num(readAttr(attrs, "parcel_year")),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function queryWilsonNcOwner(
+  parcelNumber: string,
+): Promise<string | null> {
+  const pid = parcelNumber.replace(/'/g, "''");
+  const url = new URL(WILSON_NC_CAMA_URL);
+  url.searchParams.set("where", `parcel_number='${pid}'`);
+  url.searchParams.set("outFields", "parcel_number,owner_names");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const raw = json.features?.[0]?.attributes?.owner_names;
+    if (raw == null || !String(raw).trim()) return null;
+    return String(raw).replace(/\s+/g, " ").trim();
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWilsonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Wilson County NC DEVNET (market_total via AssessedVal join; sale $ N/A)";
+  try {
+    const attrs =
+      (await queryWilsonNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WILSON_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WILSON_NC_PARCEL_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WILSON_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const parcelRaw = attrs ? readAttr(attrs, "parcel_number") : null;
+    const parcelId =
+      parcelRaw != null && String(parcelRaw).trim()
+        ? String(parcelRaw).trim()
+        : null;
+    if (!attrs || !parcelId) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wilson County NC parcel matched this address/point.",
+      };
+    }
+    const assessed =
+      (await queryWilsonNcAssessed(parcelId)) ||
+      ({
+        marketTotal: null,
+        marketLand: null,
+        marketBuilding: null,
+        parcelYear: num(readAttr(attrs, "parcel_year")),
+      } as const);
+    const assessedUsd =
+      assessed.marketTotal != null && assessed.marketTotal > 0
+        ? Math.round(assessed.marketTotal)
+        : null;
+    if (assessedUsd == null) {
+      return {
+        status: "unavailable",
+        source,
+        note: "Wilson County NC parcel matched but assessed market_total unavailable.",
+      };
+    }
+    const marketUsd = assessedUsd;
+    const site = readAttr(attrs, "Address");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const landUseRaw =
+      readAttr(attrs, "use_code_group") ?? readAttr(attrs, "land_use");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const owner =
+      (await queryWilsonNcOwner(parcelId)) || pickOwnerName(attrs);
+    const taxYear = assessed.parcelYear;
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "wilson-nc-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Wilson CAMA owner_names (sale $ not on extract)",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Wilson",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: `Wilson AssessedVal market_total${assessed.marketLand != null ? ` · land $${Math.round(assessed.marketLand).toLocaleString()}` : ""}${assessed.marketBuilding != null ? ` · building $${Math.round(assessed.marketBuilding).toLocaleString()}` : ""} — educational, not a listing price. Sale $ not on this extract.`,
+          },
+        ],
+        acres: null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.wilson-co.com/departments/tax",
+        imapLabel: `Wilson County parcel ${parcelId}`,
+        method:
+          "Address then envelope/point on DEVNET/WilsonNC_Parcels; join WilsonNC_AssessedVal market_total (assess_category=AV) by parcel_number; optional CAMA_Master owner_names. Sale $ / deed not on this extract.",
+        disclaimer:
+          "Wilson County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale price and deed book/page are not on this GIS extract. Confirm with Wilson County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Wilson County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -51072,6 +51371,40 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("CHAPEL HILL")));
   if (personNcHint) {
     return lookupPersonNc(input.lat, input.lng, input.address);
+  }
+
+  // Wilson NC (Wilson / Elm City / Lucama) — before Edgecombe; not TX Wilson CAD.
+  const wilsonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("WILSON") ||
+      addr.includes("WILSON, NC") ||
+      addr.includes("WILSON NC") ||
+      (addr.includes("WILSON") &&
+        (/\b2789[36]\b/.test(addr) || county.includes("WILSON"))) ||
+      addr.includes("ELM CITY") ||
+      addr.includes("LUCAMA") ||
+      addr.includes("STANTONSBURG") ||
+      addr.includes("BLACK CREEK, NC") ||
+      addr.includes("BLACK CREEK NC") ||
+      addr.includes("SIMS, NC") ||
+      /\b2789[36]\b/.test(addr) ||
+      /\b2782[2]\b/.test(addr) ||
+      /\b2785[1]\b/.test(addr) ||
+      /\b2788[3]\b/.test(addr) ||
+      /\b2781[3]\b/.test(addr) ||
+      (input.lng >= -78.05 &&
+        input.lng <= -77.75 &&
+        input.lat >= 35.6 &&
+        input.lat <= 35.85 &&
+        !county.includes("NASH") &&
+        !county.includes("EDGECOMBE") &&
+        !county.includes("WAYNE") &&
+        !county.includes("JOHNSTON") &&
+        !addr.includes("ROCKY MOUNT") &&
+        !addr.includes("GOLDSBORO") &&
+        !addr.includes("TARBORO")));
+  if (wilsonNcHint) {
+    return lookupWilsonNc(input.lat, input.lng, input.address);
   }
 
   // Edgecombe (Tarboro / Pinetops / Princeville) — E coastal plain; avoid Nash Rocky Mount steal.
