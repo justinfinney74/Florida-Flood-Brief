@@ -4417,3 +4417,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLIII: Richardson / Pawnee / Johnson NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRichardsonNe` 147; `lookupPawneeNe` 133; `lookupJohnsonNe` 097 via shared statewide helper |
+
+### Data-sourcing methods
+- Richardson County NE (Falls City) — StatewideParcelsExternal County_ID=147.
+- Pawnee County NE (Pawnee City) — StatewideParcelsExternal County_ID=133.
+- Johnson County NE (Tecumseh) — StatewideParcelsExternal County_ID=097.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

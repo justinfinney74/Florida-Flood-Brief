@@ -21809,6 +21809,57 @@ async function lookupThurstonNe(
   );
 }
 
+async function lookupRichardsonNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Richardson",
+      countyId: "147",
+      imapUrl: "https://www.richardsoncounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupPawneeNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Pawnee",
+      countyId: "133",
+      imapUrl: "https://www.pawneecounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupJohnsonNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Johnson",
+      countyId: "097",
+      imapUrl: "https://www.johnsoncounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -54361,6 +54412,51 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 42.16);
     if (thurstonNeHint) {
       return lookupThurstonNe(input.lat, input.lng, input.address);
+    }
+    const richardsonNeHint =
+      county.includes("RICHARDSON") ||
+      addr.includes("FALLS CITY") ||
+      addr.includes("HUMBOLDT") ||
+      addr.includes("STELLA") ||
+      /\b6835[5]\b/.test(addr) ||
+      /\b6837[6]\b/.test(addr) ||
+      /\b6844[2]\b/.test(addr) ||
+      (input.lng >= -96.01 &&
+        input.lng <= -96.00 &&
+        input.lat >= 40.25 &&
+        input.lat <= 40.26);
+    if (richardsonNeHint) {
+      return lookupRichardsonNe(input.lat, input.lng, input.address);
+    }
+    const pawneeNeHint =
+      county.includes("PAWNEE") ||
+      addr.includes("PAWNEE CITY") ||
+      addr.includes("TABLE ROCK") ||
+      addr.includes("BUCHARD") ||
+      /\b6842[0]\b/.test(addr) ||
+      /\b6844[7]\b/.test(addr) ||
+      /\b6831[9]\b/.test(addr) ||
+      (input.lng >= -96.16 &&
+        input.lng <= -96.15 &&
+        input.lat >= 40.11 &&
+        input.lat <= 40.12);
+    if (pawneeNeHint) {
+      return lookupPawneeNe(input.lat, input.lng, input.address);
+    }
+    const johnsonNeHint =
+      county.includes("JOHNSON") ||
+      addr.includes("TECUMSEH") ||
+      addr.includes("COOK") ||
+      addr.includes("STERLING") ||
+      /\b6845[0]\b/.test(addr) ||
+      /\b6832[9]\b/.test(addr) ||
+      /\b6844[3]\b/.test(addr) ||
+      (input.lng >= -96.19 &&
+        input.lng <= -96.17 &&
+        input.lat >= 40.37 &&
+        input.lat <= 40.39);
+    if (johnsonNeHint) {
+      return lookupJohnsonNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
