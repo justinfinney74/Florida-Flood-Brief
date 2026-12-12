@@ -599,22 +599,42 @@ function parseStreetParts(address: string): { num: string; name: string } | null
   if (!street) return null;
   const m = street.match(/^(\d+)\s+(.+)$/);
   if (!m) return null;
-  // Drop trailing suffix token for LIKE stem (HCAD stores suffix separately)
-  const name = m[2]
+  // Normalize type/direction tokens, then drop a trailing *type* suffix.
+  // Strip ST/AVE/… before converting LANE→LN so "2909 Lane St" keeps stem LANE
+  // (FDOR stores "LANE ST"; converting first would leave LN and match "MEADOWS LN").
+  let name = m[2]
     .replace(/\bSTREET\b/g, "ST")
     .replace(/\bAVENUE\b/g, "AVE")
     .replace(/\bBOULEVARD\b/g, "BLVD")
-    .replace(/\bDRIVE\b/g, "DR")
-    .replace(/\bLANE\b/g, "LN")
     .replace(/\bROAD\b/g, "RD")
-    .replace(/\bCOURT\b/g, "CT")
-    .replace(/\bPLACE\b/g, "PL")
     .replace(/\bNORTH\b/g, "N")
     .replace(/\bSOUTH\b/g, "S")
     .replace(/\bEAST\b/g, "E")
     .replace(/\bWEST\b/g, "W")
-    .replace(/\b(ST|AVE|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)\b$/g, "")
+    .replace(/\b(ST|AVE|BLVD|RD|HWY|PKWY)\b$/g, "")
     .trim();
+  const alone =
+    /^(LANE|LN|DRIVE|DR|COURT|CT|PLACE|PL|CIRCLE|CIR)$/.test(name);
+  if (!alone) {
+    name = name
+      .replace(/\bDRIVE\b/g, "DR")
+      .replace(/\bLANE\b/g, "LN")
+      .replace(/\bCOURT\b/g, "CT")
+      .replace(/\bPLACE\b/g, "PL")
+      .replace(/\bCIRCLE\b/g, "CIR")
+      .replace(/\b(DR|LN|CT|PL|CIR)\b$/g, "")
+      .trim();
+  } else if (name === "LN") {
+    name = "LANE";
+  } else if (name === "DR") {
+    name = "DRIVE";
+  } else if (name === "CT") {
+    name = "COURT";
+  } else if (name === "PL") {
+    name = "PLACE";
+  } else if (name === "CIR") {
+    name = "CIRCLE";
+  }
   if (!name) return null;
   return { num: m[1], name };
 }
@@ -12816,7 +12836,10 @@ async function queryFdorCadastralByAddress(
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "JV DESC");
+  // Skip orderByFields on statewide — JV DESC slows/400s some CO_NO bands.
+  if (!queryUrl.includes("/Florida_Statewide_Cadastral/")) {
+    url.searchParams.set("orderByFields", "JV DESC");
+  }
   url.searchParams.set("f", "json");
   const timeoutMs = opts?.timeoutMs ?? 25_000;
   const res = await fetch(url.toString(), {
@@ -12829,7 +12852,26 @@ async function queryFdorCadastralByAddress(
     error?: unknown;
   };
   if (json.error) return null;
-  return json.features?.[0]?.attributes ?? null;
+  const feats = json.features ?? [];
+  if (!feats.length) return null;
+  // Prefer house# + stem match with SALE_PRC1 over high-JV shells.
+  const stemU = streetStem.toUpperCase();
+  const ranked = [...feats].sort((a, b) => {
+    const score = (attrs: Record<string, unknown>) => {
+      const phy = String(readAttr(attrs, "PHY_ADDR1") ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      let s = 0;
+      if (phy.startsWith(`${parts.num} `) || phy.startsWith(parts.num)) s += 10;
+      if (stemU && phy.includes(stemU)) s += 5;
+      const sale = num(readAttr(attrs, "SALE_PRC1")) ?? 0;
+      if (sale > 100) s += 4;
+      return s;
+    };
+    return score(b.attributes) - score(a.attributes);
+  });
+  return ranked[0]?.attributes ?? null;
 }
 
 async function queryFdorCadastralEnvelope(
@@ -17118,12 +17160,13 @@ async function lookupSumterFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Sumter",
-    layerId: 59,
+    coNo: 70,
+    healthLayerId: 59,
     imapUrl: "https://www.sumterpa.com/",
     imapLabel: "Sumter County Property Appraiser",
   });
@@ -17135,12 +17178,13 @@ async function lookupHighlandsFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Highlands",
-    layerId: 26,
+    coNo: 38,
+    healthLayerId: 26,
     imapUrl: "https://www.hcpao.org/",
     imapLabel: "Highlands County Property Appraiser",
   });
@@ -17170,12 +17214,13 @@ async function lookupPutnamFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Putnam",
-    layerId: 53,
+    coNo: 64,
+    healthLayerId: 53,
     imapUrl: "https://www.putnam-fl.com/appraiser/",
     imapLabel: "Putnam County Property Appraiser",
   });
@@ -17205,12 +17250,13 @@ async function lookupLevyFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Levy",
-    layerId: 36,
+    coNo: 48,
+    healthLayerId: 36,
     imapUrl: "https://www.levyappraiser.com/",
     imapLabel: "Levy County Property Appraiser",
   });
@@ -17891,12 +17937,13 @@ async function lookupFranklinFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Franklin",
-    layerId: 17,
+    coNo: 29,
+    healthLayerId: 17,
     imapUrl: "https://www.franklinpa.com/",
     imapLabel: "Franklin County Property Appraiser",
   });
@@ -17908,12 +17955,13 @@ async function lookupGadsdenFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Gadsden",
-    layerId: 18,
+    coNo: 30,
+    healthLayerId: 18,
     imapUrl: "https://www.gadsdenpa.com/",
     imapLabel: "Gadsden County Property Appraiser",
   });
@@ -17997,12 +18045,13 @@ async function lookupHardeeFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Hardee",
-    layerId: 23,
+    coNo: 35,
+    healthLayerId: 23,
     imapUrl: "https://www.hardeepa.com/",
     imapLabel: "Hardee County Property Appraiser",
   });
@@ -18014,12 +18063,13 @@ async function lookupHendryFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Hendry",
-    layerId: 24,
+    coNo: 36,
+    healthLayerId: 24,
     imapUrl: "https://www.hendrypa.com/",
     imapLabel: "Hendry County Property Appraiser",
   });
@@ -18405,7 +18455,7 @@ async function lookupFlFdorStatewideWithHealthFallback(input: {
     preferPoint: false,
     preferEnvelope: false,
     addressOnly: true,
-    addressTimeoutMs: 55_000,
+    addressTimeoutMs: 70_000,
     source: `${input.county} County via FDOR Florida Statewide Cadastral (CO_NO=${input.coNo})`,
     imapUrl: input.imapUrl,
     imapLabel: input.imapLabel,

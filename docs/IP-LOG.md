@@ -3412,3 +3412,15 @@ No formula change.
 - CO_NO from Health EHWATER extracts (e.g. Calhoun=17, Dixie=25, Jefferson=43, Liberty=49, Union=73, Wakulla=75) — not classic 1–67 ordinals.
 - Address-only on `Florida_Statewide_Cadastral` (spatial times out); Health envelope fallback.
 - Smoke: Jefferson **$244.9k**, Holmes **$200k**, Calhoun **$60k**, Dixie **$187k**, Liberty **$130k**, Gilchrist **$200k**, Union **$330k**, DeSoto **$600k**, Glades **$145k**.
+
+## 2026-12-12 — FDOR deepen batch 2 + Lane-St stem fix
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Wire Sumter/Highlands/Putnam/Levy/Franklin/Gadsden/Hardee/Hendry to FDOR statewide helper; `parseStreetParts` keeps LANE/DRIVE as stem for "Lane St"; FDOR address rank by situs+SALE_PRC (not JV); skip JV orderBy on statewide |
+| `scripts/smoke-fl-fdor-thin2.mjs` | Batch-2 sale $ smoke |
+
+### Data-sourcing methods
+- CO_NO: Sumter=70, Highlands=38, Putnam=64, Levy=48, Franklin=29, Gadsden=30, Hardee=35, Hendry=36.
+- Smoke: Sumter **$410k**, Highlands **$170k**, Putnam Lane **$110k**, Levy **$153.2k**, Franklin **$264.6k**, Gadsden **$239.9k**, Hardee **$535k**, Hendry **$190k**, Wakulla **$219k**.
