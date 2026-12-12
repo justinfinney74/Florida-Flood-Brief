@@ -21695,7 +21695,7 @@ async function lookupDouglasKs(
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source = "Douglas County KS Orion parcels (TotalValue join)";
   try {
-    let attrs =
+    const attrs =
       (await queryDouglasKsByAddress(address)) ||
       (await queryArcGisEnvelope<Record<string, unknown>>(
         DOUGLAS_KS_PARCELS_URL,
