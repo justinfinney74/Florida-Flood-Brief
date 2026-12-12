@@ -3891,3 +3891,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave13: Spartanburg SC / Chesterfield VA / Lee·Rutherford·Robeson NC
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Two NEW out-of-NC dedicated adapters + three NC OneMap counties + neighbor-safe ZIP/bbox routing (Spartanburg→Greenville; Chesterfield→Alexandria; Lee→Moore; Rutherford→Cleveland; Robeson→Cumberland) |
+
+### Data-sourcing methods
+- **Spartanburg SC** `maps.spartanburgcounty.org` GIS/CAMA_Parcels/0 — PropertyLocation/StreetAddress LIKE → CurrentAppraisedLand+Building + OwnerName/LegalDescription + SaleAmount/SaleDate.
+- **Chesterfield VA** AGO `Cadastral_ProdA` ParcelsEnriched/3 — Address LIKE → TotalAssessment + OwnerName + SalePrice/SaleDate + AssessmentYear.
+- **Lee / Rutherford / Robeson NC** — shared NC OneMap county filter (Sanford; Forest City; Lumberton).
+- Smokes: Spartanburg E Main → $11.8M East Main Redevelopment; Midlothian Hull → $10.2M county; Sanford Main → $17.2M schools; Forest City Main → $6.19M; Lumberton Main → $2.28M.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

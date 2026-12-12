@@ -44983,6 +44983,433 @@ async function lookupCarteretNc(
   return lookupNcOneMapCounty({ county: "Carteret", lat, lng, address });
 }
 
+async function lookupLeeNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Lee", lat, lng, address });
+}
+
+async function lookupRutherfordNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Rutherford", lat, lng, address });
+}
+
+async function lookupRobesonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Robeson", lat, lng, address });
+}
+
+/** Spartanburg County SC CAMA — CurrentAppraisedLand+Building + Owner/Legal/Sale. */
+const SPARTANBURG_SC_PARCELS_URL =
+  "https://maps.spartanburgcounty.org/server/rest/services/GIS/CAMA_Parcels/FeatureServer/0/query";
+const SPARTANBURG_SC_OUT_FIELDS =
+  "GISParcelNumber,PARCELNUMBER,MAPNUMBER,OwnerName,TaxpayerName,StreetAddress,PropertyLocation,City,LegalDescription,CurrentAppraisedLandValue,CurrentAppraisedBuildingValue,CurrentTaxableLandValue,CurrentTaxableBuildingValue,SaleAmount,SaleDate,Acreage,PropertyType";
+
+async function querySpartanburgScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(SPARTANBURG_SC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(PropertyLocation) LIKE '${parts.num} %${stem}%' OR UPPER(StreetAddress) LIKE '${parts.num} %${stem}%')`,
+  );
+  url.searchParams.set("outFields", SPARTANBURG_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set(
+    "orderByFields",
+    "CurrentAppraisedBuildingValue DESC",
+  );
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const land = num(readAttr(f.attributes ?? {}, "CurrentAppraisedLandValue")) ?? 0;
+      const bldg = num(readAttr(f.attributes ?? {}, "CurrentAppraisedBuildingValue")) ?? 0;
+      return land + bldg > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSpartanburgSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Spartanburg County SC CAMA (appraised land+building)";
+  try {
+    const attrs =
+      (await querySpartanburgScByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SPARTANBURG_SC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SPARTANBURG_SC_OUT_FIELDS,
+          where:
+            "(CurrentAppraisedLandValue > 0 OR CurrentAppraisedBuildingValue > 0)",
+          resultRecordCount: 5,
+          orderByFields: "CurrentAppraisedBuildingValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SPARTANBURG_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Spartanburg County SC parcel matched this address/point.",
+      };
+    }
+    const land = num(readAttr(attrs, "CurrentAppraisedLandValue"));
+    const bldg = num(readAttr(attrs, "CurrentAppraisedBuildingValue"));
+    const market =
+      land != null || bldg != null
+        ? Math.round((land ?? 0) + (bldg ?? 0))
+        : null;
+    const taxLand = num(readAttr(attrs, "CurrentTaxableLandValue"));
+    const taxBldg = num(readAttr(attrs, "CurrentTaxableBuildingValue"));
+    const taxable =
+      taxLand != null || taxBldg != null
+        ? Math.round((taxLand ?? 0) + (taxBldg ?? 0))
+        : market;
+    const sale = num(readAttr(attrs, "SaleAmount"));
+    const saleUsd = sale != null && sale > 100 ? Math.round(sale) : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SaleDate"));
+    const ownerRaw =
+      readAttr(attrs, "OwnerName") ??
+      readAttr(attrs, "TaxpayerName") ??
+      pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw =
+      readAttr(attrs, "LegalDescription") ?? pickLegalDescription(attrs);
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 3
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid =
+      readAttr(attrs, "GISParcelNumber") ?? readAttr(attrs, "PARCELNUMBER");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site =
+      readAttr(attrs, "PropertyLocation") ?? readAttr(attrs, "StreetAddress");
+    const city = readAttr(attrs, "City");
+    const situs = [site, city, "SC"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "spartanburg-sc-owner",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Spartanburg CAMA OwnerName",
+      });
+    }
+    if (saleUsd != null || saleDate != null) {
+      priorSaleHistory.push({
+        id: "spartanburg-sc-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Spartanburg CAMA SaleAmount/SaleDate",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Spartanburg",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: market,
+        taxableUsd: taxable && taxable > 0 ? taxable : market,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market,
+            taxableUsd: taxable && taxable > 0 ? taxable : market,
+            marketOrJustUsd: market,
+            taxAmountUsd: null,
+            note:
+              market != null
+                ? `Appraised $${market.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Spartanburg CAMA).`
+                : "Spartanburg appraised values unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "Acreage")),
+        landUse: (() => {
+          const t = readAttr(attrs, "PropertyType");
+          return t != null && String(t).trim() ? String(t).trim() : null;
+        })(),
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.spartanburgcounty.org/250/Assessor",
+        imapLabel: idStr ? `Spartanburg ${idStr}` : "Spartanburg County Assessor",
+        method:
+          "PropertyLocation/StreetAddress LIKE then envelope/point on GIS/CAMA_Parcels (land+building appraised).",
+        disclaimer:
+          "Spartanburg County appraised values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Spartanburg County SC parcel request failed",
+    };
+  }
+}
+
+/** Chesterfield County VA ParcelsEnriched — TotalAssessment + Owner/Sale. */
+const CHESTERFIELD_VA_PARCELS_URL =
+  "https://services3.arcgis.com/TsynfzBSE6sXfoLq/ArcGIS/rest/services/Cadastral_ProdA/FeatureServer/3/query";
+const CHESTERFIELD_VA_OUT_FIELDS =
+  "Name,GPIN,TaxID,OwnerName,Address,OwnerAddress,OwnerCity,OwnerState,OwnerZip,TotalAssessment,AssessmentYear,SalePrice,SaleDate";
+
+async function queryChesterfieldVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CHESTERFIELD_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Address) LIKE '${parts.num} %${stem}%' AND TotalAssessment > 0`,
+  );
+  url.searchParams.set("outFields", CHESTERFIELD_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalAssessment DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupChesterfieldVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Chesterfield County VA ParcelsEnriched (TotalAssessment)";
+  try {
+    const attrs =
+      (await queryChesterfieldVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CHESTERFIELD_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CHESTERFIELD_VA_OUT_FIELDS,
+          where: "TotalAssessment > 0",
+          resultRecordCount: 5,
+          orderByFields: "TotalAssessment DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CHESTERFIELD_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Chesterfield County VA parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "TotalAssessment"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const year = num(readAttr(attrs, "AssessmentYear"));
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleUsd = sale != null && sale > 100 ? Math.round(sale) : null;
+    const saleRaw = readAttr(attrs, "SaleDate");
+    const saleDate =
+      formatEpochSaleDate(saleRaw) ||
+      (() => {
+        if (saleRaw == null) return null;
+        const s = String(saleRaw).trim();
+        if (!s || s.startsWith("1900-01-01")) return null;
+        const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
+        return m ? m[1] : s.slice(0, 10);
+      })();
+    const ownerRaw = readAttr(attrs, "OwnerName") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid =
+      readAttr(attrs, "GPIN") ??
+      readAttr(attrs, "Name") ??
+      readAttr(attrs, "TaxID");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "Address");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "chesterfield-va-owner",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Chesterfield ParcelsEnriched OwnerName",
+      });
+    }
+    if (saleUsd != null || saleDate != null) {
+      priorSaleHistory.push({
+        id: "chesterfield-va-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Chesterfield SalePrice/SaleDate",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Chesterfield",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, VA`
+            : null,
+        assessedUsd: assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          year != null && year > 1900 && year < 2100 ? Math.trunc(year) : null,
+        history: [
+          {
+            year:
+              year != null && year > 1900 && year < 2100
+                ? Math.trunc(year)
+                : null,
+            assessedUsd: assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Total assessment $${assessedUsd.toLocaleString()} (Chesterfield ParcelsEnriched${year != null ? ` · ${Math.trunc(year)}` : ""}).`
+                : "Chesterfield TotalAssessment unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.chesterfield.gov/163/Commissioner-of-the-Revenue",
+        imapLabel: idStr ? `Chesterfield ${idStr}` : "Chesterfield County",
+        method:
+          "Address LIKE then envelope/point on Cadastral_ProdA/ParcelsEnriched (TotalAssessment + Owner/Sale).",
+        disclaimer:
+          "Chesterfield County assessments and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Commissioner of the Revenue.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Chesterfield County VA parcel request failed",
+    };
+  }
+}
+
 /** Caldwell County NC TaxView — MarketValue + AcctName1/LegalDesc/tax_card_link. */
 const CALDWELL_NC_TAXVIEW_URL =
   "https://gis.caldwellcountync.org/arcgis/rest/services/TaxViewPublic/TaxView/MapServer/0/query";
@@ -45941,6 +46368,28 @@ async function lookupParcelTaxAdapters(input: {
     return lookupNysTaxParcels(input.lat, input.lng, input.address, county || null);
   }
 
+  // Chesterfield (Midlothian / Chester / Bon Air) before Alexandria — Richmond south.
+  const chesterfieldVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("CHESTERFIELD") ||
+      addr.includes("MIDLOTHIAN") ||
+      (addr.includes("CHESTER") && /\b238\d{2}\b/.test(addr) && !addr.includes("CHESTERFIELD")) ||
+      addr.includes("CHESTERFIELD") ||
+      addr.includes("BON AIR") ||
+      /\b2311[23]\b/.test(addr) ||
+      /\b2383[12]\b/.test(addr) ||
+      /\b2323[456]\b/.test(addr) ||
+      /\b2383[8]\b/.test(addr) ||
+      (input.lng >= -77.75 &&
+        input.lng <= -77.35 &&
+        input.lat >= 37.25 &&
+        input.lat <= 37.55 &&
+        !addr.includes("RICHMOND") &&
+        !addr.includes("PETERSBURG")));
+  if (chesterfieldVaHint) {
+    return lookupChesterfieldVa(input.lat, input.lng, input.address);
+  }
+
   const alexandriaVaHint =
     input.regionCode === "VA" &&
     (county.includes("ALEXANDRIA") ||
@@ -46065,6 +46514,30 @@ async function lookupParcelTaxAdapters(input: {
     if (horryHint) {
       return lookupHorrySc(input.lat, input.lng, input.address);
     }
+    // Spartanburg (Spartanburg / Boiling Springs / Inman) before Greenville — Upstate east.
+    const spartanburgScHint =
+      county.includes("SPARTANBURG") ||
+      addr.includes("SPARTANBURG") ||
+      (addr.includes("BOILING SPRINGS") && /\b293\d{2}\b/.test(addr)) ||
+      addr.includes("INMAN") ||
+      addr.includes("WELLFORD") ||
+      addr.includes("DUNCAN") ||
+      addr.includes("LANDRUM") ||
+      /\b2930[1-7]\b/.test(addr) ||
+      /\b2931[6]\b/.test(addr) ||
+      /\b2934[9]\b/.test(addr) ||
+      /\b2936[5]\b/.test(addr) ||
+      /\b2937[6]\b/.test(addr) ||
+      (input.lng >= -82.15 &&
+        input.lng <= -81.7 &&
+        input.lat >= 34.75 &&
+        input.lat <= 35.15 &&
+        !county.includes("GREENVILLE") &&
+        !addr.includes("GREENVILLE") &&
+        !addr.includes("GREER"));
+    if (spartanburgScHint) {
+      return lookupSpartanburgSc(input.lat, input.lng, input.address);
+    }
     // Greenville (Upstate) before Charleston — ZIP 296xx / Greenville-Spartanburg metro.
     const greenvilleScHint =
       county.includes("GREENVILLE") ||
@@ -46086,7 +46559,9 @@ async function lookupParcelTaxAdapters(input: {
         input.lat >= 34.6 &&
         input.lat <= 35.1 &&
         !county.includes("CHARLESTON") &&
-        !addr.includes("CHARLESTON"));
+        !county.includes("SPARTANBURG") &&
+        !addr.includes("CHARLESTON") &&
+        !addr.includes("SPARTANBURG"));
     if (greenvilleScHint) {
       return lookupGreenvilleSc(input.lat, input.lng, input.address);
     }
@@ -51519,6 +51994,29 @@ async function lookupParcelTaxAdapters(input: {
     return lookupRowanNc(input.lat, input.lng, input.address);
   }
 
+  // Rutherford (Forest City / Rutherfordton / Spindale) before Cleveland — foothills SW.
+  const rutherfordNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("RUTHERFORD") ||
+      addr.includes("FOREST CITY") ||
+      addr.includes("RUTHERFORDTON") ||
+      addr.includes("SPINDALE") ||
+      (addr.includes("ELLENBORO") && /\b280\d{2}\b/.test(addr)) ||
+      /\b2804[3]\b/.test(addr) ||
+      /\b2813[9]\b/.test(addr) ||
+      /\b2816[0]\b/.test(addr) ||
+      /\b2804[0]\b/.test(addr) ||
+      (input.lng >= -82.1 &&
+        input.lng <= -81.7 &&
+        input.lat >= 35.2 &&
+        input.lat <= 35.5 &&
+        !county.includes("CLEVELAND") &&
+        !county.includes("MCDOWELL") &&
+        !addr.includes("SHELBY")));
+  if (rutherfordNcHint) {
+    return lookupRutherfordNc(input.lat, input.lng, input.address);
+  }
+
   // Cleveland (Shelby / Kings Mountain) before Gaston — Charlotte far west.
   const clevelandNcHint =
     input.regionCode === "NC" &&
@@ -51749,6 +52247,25 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMeckNc(input.lat, input.lng, input.address);
   }
 
+  // Lee (Sanford) before Moore/Harnett — Cape Fear midland.
+  const leeNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("LEE") ||
+      addr.includes("SANFORD") ||
+      (addr.includes("BROADWAY") && /\b275\d{2}\b/.test(addr)) ||
+      /\b2733[0-2]\b/.test(addr) ||
+      /\b2750[5]\b/.test(addr) ||
+      (input.lng >= -79.35 &&
+        input.lng <= -79.0 &&
+        input.lat >= 35.35 &&
+        input.lat <= 35.55 &&
+        !county.includes("MOORE") &&
+        !county.includes("HARNETT") &&
+        !county.includes("CHATHAM")));
+  if (leeNcHint) {
+    return lookupLeeNc(input.lat, input.lng, input.address);
+  }
+
   // Moore (Southern Pines / Pinehurst / Aberdeen) before Harnett/Cumberland — Sandhills.
   const mooreNcHint =
     input.regionCode === "NC" &&
@@ -51767,7 +52284,9 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.35 &&
         !county.includes("HARNETT") &&
         !county.includes("CUMBERLAND") &&
-        !addr.includes("FAYETTEVILLE")));
+        !county.includes("LEE") &&
+        !addr.includes("FAYETTEVILLE") &&
+        !addr.includes("SANFORD")));
   if (mooreNcHint) {
     return lookupMooreNc(input.lat, input.lng, input.address);
   }
@@ -51797,6 +52316,29 @@ async function lookupParcelTaxAdapters(input: {
     return lookupHarnettNc(input.lat, input.lng, input.address);
   }
 
+  // Robeson (Lumberton / Pembroke) before Cumberland — Sandhills south.
+  const robesonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ROBESON") ||
+      addr.includes("LUMBERTON") ||
+      addr.includes("PEMBROKE") ||
+      (addr.includes("RED SPRINGS") && /\b283\d{2}\b/.test(addr)) ||
+      addr.includes("FAIRMONT") ||
+      /\b2835[8-9]\b/.test(addr) ||
+      /\b2837[2]\b/.test(addr) ||
+      /\b2834[0]\b/.test(addr) ||
+      /\b2838[3]\b/.test(addr) ||
+      (input.lng >= -79.25 &&
+        input.lng <= -78.85 &&
+        input.lat >= 34.45 &&
+        input.lat <= 34.85 &&
+        !county.includes("CUMBERLAND") &&
+        !county.includes("BLADEN") &&
+        !addr.includes("FAYETTEVILLE")));
+  if (robesonNcHint) {
+    return lookupRobesonNc(input.lat, input.lng, input.address);
+  }
+
   // Cumberland (Fayetteville / Hope Mills) before Wake — Sandhills.
   const cumberlandNcHint =
     input.regionCode === "NC" &&
@@ -51815,6 +52357,7 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.25 &&
         !county.includes("WAKE") &&
         !county.includes("HARNETT") &&
+        !county.includes("ROBESON") &&
         !addr.includes("RALEIGH")));
   if (cumberlandNcHint) {
     return lookupCumberlandNc(input.lat, input.lng, input.address);
