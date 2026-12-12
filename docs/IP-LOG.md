@@ -4379,3 +4379,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLI: Boone / Wayne / Cuming NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBooneNe` 011; `lookupWayneNe` 179; `lookupCumingNe` 039 via shared statewide helper |
+
+### Data-sourcing methods
+- Boone County NE (Albion) — StatewideParcelsExternal County_ID=011.
+- Wayne County NE (Wayne) — StatewideParcelsExternal County_ID=179.
+- Cuming County NE (West Point) — StatewideParcelsExternal County_ID=039.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

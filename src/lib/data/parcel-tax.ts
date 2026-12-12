@@ -21707,6 +21707,57 @@ async function lookupKnoxNe(
   );
 }
 
+async function lookupBooneNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Boone",
+      countyId: "011",
+      imapUrl: "https://www.boonecounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupWayneNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Wayne",
+      countyId: "179",
+      imapUrl: "https://www.waynecounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupCumingNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Cuming",
+      countyId: "039",
+      imapUrl: "https://www.cumingcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -54170,6 +54221,52 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 42.47);
     if (knoxNeHint) {
       return lookupKnoxNe(input.lat, input.lng, input.address);
+    }
+    const booneNeHint =
+      county.includes("BOONE") ||
+      addr.includes("ALBION") ||
+      addr.includes("ST. EDWARD") ||
+      addr.includes("ST EDWARD") ||
+      addr.includes("PETERSBURG") ||
+      /\b6862[0]\b/.test(addr) ||
+      /\b6866[0]\b/.test(addr) ||
+      /\b6865[2]\b/.test(addr) ||
+      (input.lng >= -97.88 &&
+        input.lng <= -97.87 &&
+        input.lat >= 41.71 &&
+        input.lat <= 41.72);
+    if (booneNeHint) {
+      return lookupBooneNe(input.lat, input.lng, input.address);
+    }
+    const wayneNeHint =
+      county.includes("WAYNE") ||
+      (addr.includes("WAYNE, NE") || addr.includes("WAYNE NE")) ||
+      addr.includes("WINSIDE") ||
+      addr.includes("CARROLL") ||
+      /\b6878[7]\b/.test(addr) ||
+      /\b6879[0]\b/.test(addr) ||
+      /\b6872[3]\b/.test(addr) ||
+      (input.lng >= -96.93 &&
+        input.lng <= -96.91 &&
+        input.lat >= 42.24 &&
+        input.lat <= 42.25);
+    if (wayneNeHint) {
+      return lookupWayneNe(input.lat, input.lng, input.address);
+    }
+    const cumingNeHint =
+      county.includes("CUMING") ||
+      addr.includes("WEST POINT") ||
+      addr.includes("WISNER") ||
+      addr.includes("BANCROFT") ||
+      /\b6878[8]\b/.test(addr) ||
+      /\b6879[1]\b/.test(addr) ||
+      /\b6800[4]\b/.test(addr) ||
+      (input.lng >= -96.79 &&
+        input.lng <= -96.78 &&
+        input.lat >= 41.91 &&
+        input.lat <= 41.92);
+    if (cumingNeHint) {
+      return lookupCumingNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
