@@ -19338,6 +19338,244 @@ async function lookupUnionNc(
   }
 }
 
+/**
+ * Burke County NC (Morganton / Valdese / Drexel) — Hosted Burke_Parcel_History
+ * 2025 layer (parval; sale $ often absent). Attribute queries need Referer.
+ */
+const BURKE_NC_PARCELS_URL =
+  "https://gis.burkenc.org/arcgis/rest/services/Hosted/Burke_Parcel_History_v3/FeatureServer/0/query";
+const BURKE_NC_REFERER = "https://gis.burkenc.org/";
+const BURKE_NC_OUT_FIELDS =
+  "parno,nparno,siteadd,scity,sstate,szip,ownname,ownername2,parval,landval,improvval,saledate,saledatetx,mailadd,mcity,mzip,gisacres,parusedesc,structyear,saddno,saddpref,saddstname,saddsttyp";
+
+async function fetchBurkeNcJson(
+  url: string,
+): Promise<{
+  features?: Array<{ attributes: Record<string, unknown> }>;
+  error?: unknown;
+} | null> {
+  try {
+    const res = await fetch(url, {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        Accept: "application/json",
+        Referer: BURKE_NC_REFERER,
+      },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function queryBurkeNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(BURKE_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(siteadd) LIKE '${parts.num} %${stem}%' AND parval>0`,
+  );
+  url.searchParams.set("outFields", BURKE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "parval DESC");
+  url.searchParams.set("f", "json");
+  const json = await fetchBurkeNcJson(url.toString());
+  if (!json || json.error) return null;
+  const feats = json.features ?? [];
+  if (feats.length === 0) return null;
+  const stemU = stem.toUpperCase();
+  const scored = feats
+    .map((f) => {
+      const site = String(f.attributes.siteadd ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      let score = 0;
+      if (site.startsWith(`${parts.num} `)) score += 3;
+      if (site.includes(stemU)) score += 4;
+      const tot = num(f.attributes.parval) ?? 0;
+      return { f, score: score * 1_000_000 + tot };
+    })
+    .sort((a, b) => b.score - a.score);
+  return (scored[0] ?? { f: feats[0] }).f.attributes;
+}
+
+async function lookupBurkeNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Burke County NC Parcel History 2025 (parval; sale $ often N/A)";
+  try {
+    const attrs =
+      (await queryBurkeNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        BURKE_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: BURKE_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "parval DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BURKE_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "parval")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Burke County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "parno") ?? readAttr(attrs, "nparno");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "siteadd");
+    const city = readAttr(attrs, "scity");
+    const st = readAttr(attrs, "sstate");
+    const zip = readAttr(attrs, "szip");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "parval"));
+    const land = num(readAttr(attrs, "landval"));
+    const bldg = num(readAttr(attrs, "improvval"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "saledate")) ||
+      formatEpochSaleDate(readAttr(attrs, "saledatetx"));
+    const acres = num(readAttr(attrs, "gisacres"));
+    const yearBuilt = num(readAttr(attrs, "structyear"));
+    const landUseRaw = readAttr(attrs, "parusedesc");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const o1 = readAttr(attrs, "ownname");
+    const o2 = readAttr(attrs, "ownername2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) =>
+        String(x)
+          .replace(/;/g, " / ")
+          .replace(/\s+/g, " ")
+          .trim(),
+      )
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      saleDate != null || owner != null
+        ? [
+            {
+              id: "burke-nc-owner",
+              dateLabel: saleDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Burke Parcel History ownname (sale $ often absent)",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Burke",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: 2025,
+        history: [
+          {
+            year: 2025,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Burke 2025 parval${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · improvement $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price. Sale $ often absent on this extract.`
+                : "Burke parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt >= 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.burkenc.org/189/Tax-Administration",
+        imapLabel: idStr
+          ? `Burke County parcel ${idStr}`
+          : "Burke County Tax",
+        method:
+          "siteadd then envelope/point on Hosted/Burke_Parcel_History_v3 FeatureServer/0 (2025); parval + land/improv + ownname + structyear. Attribute queries use Referer. Sale $ / deed often absent.",
+        disclaimer:
+          "Burke County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale price and deed book/page are often absent on this GIS extract. Confirm with Burke County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Burke County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -51946,6 +52184,35 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("LINCOLNTON")));
   if (clevelandNcHint) {
     return lookupClevelandNc(input.lat, input.lng, input.address);
+  }
+
+  // Burke (Morganton / Valdese / Drexel) — before Caldwell; foothills SW of Hickory.
+  const burkeNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("BURKE") ||
+      addr.includes("MORGANTON") ||
+      addr.includes("VALDESE") ||
+      addr.includes("DREXEL") ||
+      addr.includes("CONNELLY SPRINGS") ||
+      addr.includes("RUTHERFORD COLLEGE") ||
+      addr.includes("HILDEBRAN") ||
+      addr.includes("ICARD") ||
+      /\b2865[5]\b/.test(addr) ||
+      /\b2869[0]\b/.test(addr) ||
+      /\b2861[9]\b/.test(addr) ||
+      /\b2867[1]\b/.test(addr) ||
+      (input.lng >= -81.9 &&
+        input.lng <= -81.5 &&
+        input.lat >= 35.55 &&
+        input.lat <= 35.9 &&
+        !county.includes("CALDWELL") &&
+        !county.includes("CATAWBA") &&
+        !county.includes("MCDOWELL") &&
+        !addr.includes("LENOIR") &&
+        !addr.includes("HICKORY") &&
+        !addr.includes("MARION")));
+  if (burkeNcHint) {
+    return lookupBurkeNc(input.lat, input.lng, input.address);
   }
 
   // Caldwell (Lenoir / Hudson / Granite Falls) — foothills W of Hickory.

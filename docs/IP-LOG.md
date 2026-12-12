@@ -4248,3 +4248,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Burke County NC Parcel History adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBurkeNc` 2025 history `parval`; siteadd lookup with Referer; Morganton/Valdese routing before Caldwell |
+
+### Data-sourcing methods
+- Burke `gis.burkenc.org` Hosted/Burke_Parcel_History_v3 FeatureServer/0 (2025 Parcels) — siteadd then envelope/point; parval + land/improv + ownname + structyear. Attribute queries require Referer. Live viewer TOTAL_PROP_VALUE often null — history used instead. Sale $ / deed often absent.
+- Smoke: 205 Herron St, Morganton → PIN 2703343754, parval $98,801, owner GARRISON, built 1920. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
