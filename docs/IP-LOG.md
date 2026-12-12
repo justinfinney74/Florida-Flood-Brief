@@ -3910,3 +3910,23 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave14: Madison·Limestone AL / York SC / Sampson·Davie NC
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Three NEW out-of-NC dedicated adapters + two NC OneMap counties + neighbor-safe ZIP/bbox routing (Limestone→Madison→Jefferson; York→Spartanburg; Davie→Davidson; Sampson→Robeson) |
+
+### Data-sourcing methods
+- **Madison AL** `maps.madisonal.gov` MadisonCountyParcels/1 — PropertyAddress LIKE → TotalAppraisedValue/TotalAssessedValue + PropertyOwner/PropertyDescription + DeedBook/Page/Date.
+- **Limestone AL** same host LimestoneCountyParcels/2 — PropertyAddr1 LIKE → TotalValue + OwnerName (before Madison; city-of-Madison fringe).
+- **York SC** AGO Parcels/0 — PropertyAddress LIKE → AprTotVal + Owner1/LegalDescription + SalePrice/DateSold.
+- **Sampson / Davie NC** — shared NC OneMap county filter (Clinton; Mocksville).
+- Smokes: Huntsville Washington → $2.81M appraised; Limestone Crimson Rose → $64.6M; Rock Hill Main → $4.75M + sale; Clinton Main → $2.30M; Mocksville Main → $7.00M courthouse.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
