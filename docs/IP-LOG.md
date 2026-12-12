@@ -4040,3 +4040,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Pender County NC Energov Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPenderNc` TOTAL_VALUE + SALE_PRICE + NAME; Burgaw/Hampstead/Surf City routing before New Hanover bbox |
+
+### Data-sourcing methods
+- Pender `gis.pendercountync.gov` Energov MapServer/1 Parcels — PROPERTY_ADDRESS/ADDR then envelope/point; TOTAL_VALUE + LAND/BUILDING + SALE_PRICE/DATE + NAME + DEED_BOOK/PAGE. Tax bill $ not on extract.
+- Smoke: 724 Captain Beam Blvd, Hampstead → PIN 4203-41-1282-0000, assessed $449,814, sale $457,500 / 2020-11-18, owner HARDING. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Pender hint precedes New Hanover coastal bbox so Hampstead is not stolen.

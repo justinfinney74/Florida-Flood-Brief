@@ -16197,6 +16197,246 @@ async function lookupYadkinNc(
   }
 }
 
+/**
+ * Pender County NC (Burgaw / Hampstead / Surf City) — Energov Parcels
+ * (TOTAL_VALUE + SALE_PRICE + NAME).
+ */
+const PENDER_NC_PARCELS_URL =
+  "https://gis.pendercountync.gov/arcgis/rest/services/Energov/MapServer/1/query";
+const PENDER_NC_OUT_FIELDS =
+  "PIN,ALT_PIN,NAME,ADDR,CITY,STATE,ZIP,PROPERTY_ADDRESS,PROPERTY_DESCRIPTON,TOTAL_VALUE,LAND_VALUE,BUILDING_VALUE,SALE_PRICE,DATE,DEED_BOOK,DEED_PAGE,ACRES,HEAT_SQ_FT,PCL_CLASS,TAX_CODES";
+
+async function queryPenderNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(PENDER_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(PROPERTY_ADDRESS) LIKE '${parts.num} %${stem}%' OR UPPER(ADDR) LIKE '${parts.num} %${stem}%') AND TOTAL_VALUE>0`,
+  );
+  url.searchParams.set("outFields", PENDER_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(
+          f.attributes.PROPERTY_ADDRESS ?? f.attributes.ADDR ?? "",
+        )
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        const tot = num(f.attributes.TOTAL_VALUE) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPenderNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Pender County NC Energov Parcels (TOTAL_VALUE + SALE_PRICE)";
+  try {
+    const attrs =
+      (await queryPenderNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        PENDER_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: PENDER_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PENDER_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TOTAL_VALUE")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Pender County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "ALT_PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site =
+      readAttr(attrs, "PROPERTY_ADDRESS") ?? readAttr(attrs, "ADDR");
+    const city = readAttr(attrs, "CITY");
+    const st = readAttr(attrs, "STATE");
+    const zip = readAttr(attrs, "ZIP");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "TOTAL_VALUE"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "BUILDING_VALUE"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DATE"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const sqft = num(readAttr(attrs, "HEAT_SQ_FT"));
+    const landUseRaw =
+      readAttr(attrs, "PCL_CLASS") ?? readAttr(attrs, "PROPERTY_DESCRIPTON");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const ownerRaw = readAttr(attrs, "NAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DEED_BOOK");
+    const deedPageRaw = readAttr(attrs, "DEED_PAGE");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const legalRaw = readAttr(attrs, "PROPERTY_DESCRIPTON");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "pender-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Pender SALE_PRICE / NAME",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Pender",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Pender TOTAL_VALUE${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · building $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Pender parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.pendercountync.gov/tax/",
+        imapLabel: idStr
+          ? `Pender County parcel ${idStr}`
+          : "Pender County Tax",
+        method:
+          "PROPERTY_ADDRESS/ADDR then envelope/point on Energov MapServer/1 Parcels; TOTAL_VALUE + LAND/BUILDING + SALE_PRICE/DATE + NAME. Tax bill $ not on this extract.",
+        disclaimer:
+          "Pender County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Pender County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Pender County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -48426,6 +48666,36 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.35));
   if (cravenNcHint) {
     return lookupCravenNc(input.lat, input.lng, input.address);
+  }
+
+  // Pender (Burgaw / Hampstead / Surf City) — before New Hanover bbox steal.
+  const penderNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("PENDER") ||
+      addr.includes("BURGAW") ||
+      addr.includes("HAMPSTEAD") ||
+      addr.includes("SURF CITY") ||
+      addr.includes("TOPSAIL BEACH") ||
+      addr.includes("ROCKY POINT, NC") ||
+      addr.includes("ROCKY POINT NC") ||
+      addr.includes("ATKINSON, NC") ||
+      /\b28425\b/.test(addr) ||
+      /\b28443\b/.test(addr) ||
+      /\b2844[5]\b/.test(addr) ||
+      /\b2845[7]\b/.test(addr) ||
+      /\b2843[5]\b/.test(addr) ||
+      (input.lng >= -78.15 &&
+        input.lng <= -77.5 &&
+        input.lat >= 34.25 &&
+        input.lat <= 34.65 &&
+        !county.includes("NEW HANOVER") &&
+        !county.includes("ONSLOW") &&
+        !county.includes("DUPIN") &&
+        !county.includes("DUPLIN") &&
+        !addr.includes("WILMINGTON") &&
+        !addr.includes("JACKSONVILLE")));
+  if (penderNcHint) {
+    return lookupPenderNc(input.lat, input.lng, input.address);
   }
 
   // New Hanover (Wilmington / Carolina Beach / Wrightsville) — SE coast.
