@@ -13616,6 +13616,353 @@ async function lookupPolkNc(
   }
 }
 
+
+/** Caldwell County NC — TaxViewPublic TaxView (MarketValue + owner). */
+const CALDWELL_NC_PARCELS_URL =
+  "https://gis.caldwellcountync.org/arcgis/rest/services/TaxViewPublic/TaxView/MapServer/0/query";
+const CALDWELL_NC_OUT_FIELDS =
+  "NCPIN,AcctName1,AcctName2,FullPropAddress,MarketValue,AssessedValue,LandValue,BuildingValue,ObxfValue,TotalCalcAcres";
+
+async function queryCaldwellNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(FullPropAddress) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(CALDWELL_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CALDWELL_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MarketValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCaldwellNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Caldwell County NC TaxView (TaxViewPublic/TaxView/0)";
+  try {
+    const attrs =
+      (await queryCaldwellNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CALDWELL_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Caldwell County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "NCPIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market =
+      num(readAttr(attrs, "MarketValue")) ??
+      num(readAttr(attrs, "AssessedValue"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const bldg = num(readAttr(attrs, "BuildingValue"));
+    const n1 = readAttr(attrs, "AcctName1");
+    const n2 = readAttr(attrs, "AcctName2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [n1, n2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "FullPropAddress");
+    const situs =
+      situsRaw != null && String(situsRaw).trim() && String(situsRaw).trim() !== "0"
+        ? String(situsRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const acres = num(readAttr(attrs, "TotalCalcAcres"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner) {
+      ownershipHistory.push({
+        id: "caldwell-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Caldwell AcctName1",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Caldwell",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · MarketValue $${market?.toLocaleString() ?? "—"} (Caldwell).`
+                : "Caldwell MarketValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.caldwellcountync.org/tax",
+        imapLabel: parcelId
+          ? `Caldwell Tax ${parcelId}`
+          : "Caldwell County Tax",
+        method:
+          "ADDRESS then point on TaxViewPublic/TaxView — MarketValue + AcctName1 (sale $ not on layer).",
+        disclaimer:
+          "Caldwell values are educational public records — not a listing price or insurance quote. Sale consideration is not published on this layer.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Caldwell NC parcel request failed",
+    };
+  }
+}
+
+/** Shared Dogwood Health VacantProperties NC county extracts (PARVAL + OWNNAME). */
+const NC_VACANT_PROPS_BASE =
+  "https://services1.arcgis.com/dUkMSguHjSnNcU9J/arcgis/rest/services/VacantProperties/FeatureServer";
+const NC_VACANT_PROPS_OUT_FIELDS =
+  "PARNO,SITEADD,OWNNAME,OWNNAME2,PARVAL,LANDVAL,IMPROVVAL,SALEDATE,SALEDATETX,LEGDECFULL,GISACRES,CNTYNAME";
+
+async function queryNcVacantPropsByAddress(
+  layerId: number,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITEADD) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(`${NC_VACANT_PROPS_BASE}/${layerId}/query`);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", NC_VACANT_PROPS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "PARVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupNcVacantPropsCounty(
+  lat: number,
+  lng: number,
+  address: string,
+  opts: { layerId: number; county: string; imapUrl: string },
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = `${opts.county} County NC Parcels (VacantProperties/${opts.layerId})`;
+  const queryUrl = `${NC_VACANT_PROPS_BASE}/${opts.layerId}/query`;
+  try {
+    const attrs =
+      (await queryNcVacantPropsByAddress(opts.layerId, address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(queryUrl, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: `No ${opts.county} County NC parcel matched this address/point.`,
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PARNO");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "PARVAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const bldg = num(readAttr(attrs, "IMPROVVAL"));
+    const o1 = readAttr(attrs, "OWNNAME");
+    const o2 = readAttr(attrs, "OWNNAME2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "SITEADD");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const saleDateRaw = readAttr(attrs, "SALEDATE");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else {
+      const tx = readAttr(attrs, "SALEDATETX");
+      if (tx != null && String(tx).trim()) {
+        saleDate = String(tx).trim().slice(0, 10);
+      }
+    }
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LEGDECFULL") != null &&
+      String(readAttr(attrs, "LEGDECFULL")).trim()
+        ? String(readAttr(attrs, "LEGDECFULL")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "GISACRES"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleDate) {
+      ownershipHistory.push({
+        id: `${opts.county.toLowerCase()}-owner`,
+        dateLabel: saleDate,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: `${opts.county} OWNNAME / SALEDATE`,
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: opts.county,
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} · PARVAL $${market?.toLocaleString() ?? "—"} (${opts.county}).`
+                : `${opts.county} PARVAL — educational, not a listing price.`,
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: opts.imapUrl,
+        imapLabel: parcelId
+          ? `${opts.county} Tax ${parcelId}`
+          : `${opts.county} County Tax`,
+        method: `ADDRESS then point on VacantProperties/${opts.layerId} — PARVAL + OWNNAME (sale $ not on extract).`,
+        disclaimer: `${opts.county} values are educational public records — not a listing price or insurance quote. Sale consideration is not published on this extract.`,
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${opts.county} NC parcel request failed`,
+    };
+  }
+}
+
+async function lookupClayNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcVacantPropsCounty(lat, lng, address, {
+    layerId: 4,
+    county: "Clay",
+    imapUrl: "https://www.clayconc.com/tax",
+  });
+}
+
+async function lookupBurkeNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcVacantPropsCounty(lat, lng, address, {
+    layerId: 0,
+    county: "Burke",
+    imapUrl: "https://www.burkenc.org/tax",
+  });
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -55307,6 +55654,58 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.4));
   if (polkNcHint) {
     return lookupPolkNc(input.lat, input.lng, input.address);
+  }
+
+  const caldwellNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CALDWELL") ||
+      addr.includes("LENOIR") ||
+      addr.includes("GRANITE FALLS") ||
+      addr.includes("HUDSON") ||
+      addr.includes("SAWMILLS") ||
+      addr.includes("GAMEWELL") ||
+      /\b2864[5]\b/.test(addr) ||
+      /\b2863[0]\b/.test(addr) ||
+      /\b2863[8]\b/.test(addr) ||
+      /\b2866[7]\b/.test(addr) ||
+      (input.lng >= -81.75 &&
+        input.lng <= -81.35 &&
+        input.lat >= 35.8 &&
+        input.lat <= 36.15));
+  if (caldwellNcHint) {
+    return lookupCaldwellNc(input.lat, input.lng, input.address);
+  }
+
+  const clayNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CLAY") ||
+      addr.includes("HAYESVILLE") ||
+      addr.includes("BRASSTOWN") ||
+      /\b2890[4]\b/.test(addr) ||
+      (input.lng >= -83.95 &&
+        input.lng <= -83.65 &&
+        input.lat >= 34.95 &&
+        input.lat <= 35.15));
+  if (clayNcHint) {
+    return lookupClayNc(input.lat, input.lng, input.address);
+  }
+
+  const burkeNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("BURKE") ||
+      addr.includes("MORGANTON") ||
+      addr.includes("VALDESE") ||
+      addr.includes("DREXEL") ||
+      addr.includes("RUTHERFORD COLLEGE") ||
+      /\b2865[5]\b/.test(addr) ||
+      /\b2869[0]\b/.test(addr) ||
+      /\b2861[9]\b/.test(addr) ||
+      (input.lng >= -81.9 &&
+        input.lng <= -81.45 &&
+        input.lat >= 35.55 &&
+        input.lat <= 35.9));
+  if (burkeNcHint) {
+    return lookupBurkeNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

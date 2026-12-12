@@ -3970,3 +3970,23 @@ Greene_Service values null/truncated; Tyrrell_parcels empty query; Lee_Service a
 
 ### Still blocked
 Madison AGO_Parcels is Ohio Madison (not NC); Bladen/Columbus/Camden/Duplin hosts unresolved; Anderson SC down.
+
+## 2026-12-11 — Caldwell TaxView + Clay/Burke VacantProperties PARVAL
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCaldwellNc` TaxViewPublic MarketValue + AcctName1 |
+| `src/lib/data/parcel-tax.ts` | Shared `lookupNcVacantPropsCounty` + Clay/Burke wrappers (PARVAL) |
+
+### Data-sourcing methods
+- **Caldwell:** FullPropAddress then point on TaxViewPublic/TaxView — MarketValue/AssessedValue (sale $ not on layer).
+- **Clay / Burke:** SITEADD then point on Dogwood Health VacantProperties layers 4/0 — PARVAL + OWNNAME. Burke unblocks prior null-value county GIS.
+
+### Samples
+- Caldwell: `708 LYNHAVEN ST` → MarketValue 445915200; `100 NORTH MAIN ST` → 79200.
+- Clay: `135 YELLOW JACKET DR` → PARVAL 21274800.
+- Burke: Broughton Hospital → PARVAL 223591021.
+
+### Still blocked
+Madison VacantProperties PARVAL max 0; Mitchell/Yancey/Camden/Bladen/Columbus/Duplin unresolved; Berkeley SC energov 403; Anderson SC down.
