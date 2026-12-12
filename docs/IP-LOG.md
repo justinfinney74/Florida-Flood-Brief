@@ -4057,3 +4057,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Pender hint precedes New Hanover coastal bbox so Hampstead is not stolen.
+
+## 2026-12-11 — Rutherford County NC EnerGov Parcel adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRutherfordNc` Total_Property_Value + Sale_Price; Forest City/Lake Lure routing; string Package_Sale_Date parse |
+
+### Data-sourcing methods
+- Rutherford `gis.rutherfordcountync.gov` EnerGov/EnerGov FeatureServer/3 Parcel — Physical_Address then envelope/point; Total_Property_Value + land/building + Sale_Price/Package_Sale + Property_Owner + Deed_Book/Page. Tax bill $ not on extract.
+- Smoke: 597 Antioch Rd, Lake Lure → PIN 0674375293, assessed $174,100, sale $329,000 / 2024-06-17, owner FAGERSTROM. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

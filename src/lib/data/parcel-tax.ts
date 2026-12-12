@@ -16437,6 +16437,256 @@ async function lookupPenderNc(
   }
 }
 
+/**
+ * Rutherford County NC (Forest City / Rutherfordton / Lake Lure) — EnerGov
+ * Parcel FeatureServer (Total_Property_Value + Sale_Price).
+ */
+const RUTHERFORD_NC_PARCELS_URL =
+  "https://gis.rutherfordcountync.gov/server/rest/services/EnerGov/EnerGov/FeatureServer/3/query";
+const RUTHERFORD_NC_OUT_FIELDS =
+  "PIN,Parcel_Number,ParcelID,Physical_Address,Physical_Address_City,Physical_Address_State,Physical_Address_Zip,Property_Owner,Total_Property_Value,Total_Land_Value_Assessed,Total_Building_Value_Assessed,Total_Outbuilding_Value,Package_Sale_Price,Package_Sale_Date,Sale_Price,Deed_Date,Deed_Book,Deed_Page,Acreage,Heated_Area,Land_Class,Parcel_Description";
+
+function parseRutherfordNcSaleDate(v: unknown): string | null {
+  const epoch = formatEpochSaleDate(v);
+  if (epoch) return epoch;
+  if (v == null) return null;
+  const s = String(v).trim();
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : null;
+}
+
+async function queryRutherfordNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(RUTHERFORD_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Physical_Address) LIKE '${parts.num} %${stem}%' AND Total_Property_Value>0`,
+  );
+  url.searchParams.set("outFields", RUTHERFORD_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.Physical_Address ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        const tot = num(f.attributes.Total_Property_Value) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRutherfordNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Rutherford County NC EnerGov Parcel (Total_Property_Value + Sale_Price)";
+  try {
+    const attrs =
+      (await queryRutherfordNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        RUTHERFORD_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: RUTHERFORD_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        RUTHERFORD_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "Total_Property_Value")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Rutherford County NC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "PIN") ??
+      readAttr(attrs, "Parcel_Number") ??
+      readAttr(attrs, "ParcelID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "Physical_Address");
+    const city = readAttr(attrs, "Physical_Address_City");
+    const st = readAttr(attrs, "Physical_Address_State");
+    const zip = readAttr(attrs, "Physical_Address_Zip");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "Total_Property_Value"));
+    const land = num(readAttr(attrs, "Total_Land_Value_Assessed"));
+    const bldg = num(readAttr(attrs, "Total_Building_Value_Assessed"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const sale =
+      num(readAttr(attrs, "Sale_Price")) ??
+      num(readAttr(attrs, "Package_Sale_Price"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate =
+      parseRutherfordNcSaleDate(readAttr(attrs, "Package_Sale_Date")) ||
+      formatEpochSaleDate(readAttr(attrs, "Deed_Date"));
+    const acres = num(readAttr(attrs, "Acreage"));
+    const sqft = num(readAttr(attrs, "Heated_Area"));
+    const landUseRaw = readAttr(attrs, "Land_Class");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const ownerRaw = readAttr(attrs, "Property_Owner");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim().replace(/;/g, " / ")
+        : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "Deed_Book");
+    const deedPageRaw = readAttr(attrs, "Deed_Page");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const legalRaw = readAttr(attrs, "Parcel_Description");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "rutherford-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Rutherford Sale_Price / Property_Owner",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Rutherford",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Rutherford Total_Property_Value${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · building $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Rutherford parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.rutherfordcountync.gov/departments/tax/",
+        imapLabel: idStr
+          ? `Rutherford County parcel ${idStr}`
+          : "Rutherford County Tax",
+        method:
+          "Physical_Address then envelope/point on EnerGov/EnerGov FeatureServer/3 Parcel; Total_Property_Value + Sale_Price/Package_Sale + Property_Owner + Deed_Book/Page. Tax bill $ not on this extract.",
+        disclaimer:
+          "Rutherford County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Rutherford County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Rutherford County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -48820,6 +49070,38 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.6));
   if (asheNcHint) {
     return lookupAsheNc(input.lat, input.lng, input.address);
+  }
+
+  // Rutherford (Forest City / Rutherfordton / Lake Lure) — SW foothills.
+  const rutherfordNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("RUTHERFORD") ||
+      addr.includes("FOREST CITY") ||
+      addr.includes("RUTHERFORDTON") ||
+      addr.includes("LAKE LURE") ||
+      addr.includes("SPINDALE") ||
+      addr.includes("ELLENBORO") ||
+      addr.includes("BOSTIC") ||
+      addr.includes("UNION MILLS") ||
+      addr.includes("CHIMNEY ROCK") ||
+      /\b28043\b/.test(addr) ||
+      /\b28139\b/.test(addr) ||
+      /\b2874[6]\b/.test(addr) ||
+      /\b2811[4]\b/.test(addr) ||
+      /\b2801[8]\b/.test(addr) ||
+      /\b2816[7]\b/.test(addr) ||
+      /\b2872[0]\b/.test(addr) ||
+      (input.lng >= -82.2 &&
+        input.lng <= -81.65 &&
+        input.lat >= 35.2 &&
+        input.lat <= 35.55 &&
+        !county.includes("CLEVELAND") &&
+        !county.includes("MCDOWELL") &&
+        !county.includes("POLK") &&
+        !addr.includes("SHELBY") &&
+        !addr.includes("MARION")));
+  if (rutherfordNcHint) {
+    return lookupRutherfordNc(input.lat, input.lng, input.address);
   }
 
   // Caldwell (Lenoir / Hudson / Granite Falls) — foothills W of Hickory.
