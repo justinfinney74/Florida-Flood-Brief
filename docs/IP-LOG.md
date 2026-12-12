@@ -3423,6 +3423,14 @@ No formula change.
 | `src/lib/data/parcel-tax.ts` | Hardee Wauchula 33873 before Highlands; Highlands 3387x excludes 33873; Washington Chipley before Jackson west bbox |
 | `scripts/smoke-pr2-gaps.ts` | Wauchula + Chipley soft-bar cases |
 
+## 2026-12-11 — Liberty/Hendry/Glades/Nassau Yulee routing steals
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Liberty before Calhoun; Hendry+Glades before Palm Beach 334xx; Nassau Yulee 32097 before St Johns |
+| `scripts/smoke-pr2-gaps.ts` | Bristol / Clewiston / Yulee soft-bar cases |
+
 ## 2026-12-11 — Douglas Underwood Parcels_public deepen (PR #2)
 
 ### Original code

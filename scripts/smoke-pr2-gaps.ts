@@ -163,6 +163,21 @@ const CASES = [
     address: "1290 South Blvd, Chipley, FL 32428",
     expectCounty: /washington/i,
   },
+  {
+    label: "Liberty Bristol (not Calhoun bbox)",
+    address: "12926 NW CR 12, Bristol, FL 32321",
+    expectCounty: /liberty/i,
+  },
+  {
+    label: "Hendry Clewiston (not Palm Beach 334xx)",
+    address: "115 W Ventura Ave, Clewiston, FL 33440",
+    expectCounty: /hendry/i,
+  },
+  {
+    label: "Nassau Yulee (not St Johns 3209x)",
+    address: "85615 Miner Rd, Yulee, FL 32097",
+    expectCounty: /nassau/i,
+  },
 ] as const;
 
 async function main() {

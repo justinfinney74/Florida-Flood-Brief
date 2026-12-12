@@ -32422,6 +32422,35 @@ async function lookupParcelTaxAdapters(input: {
     return lookupHillsborough(input.lat, input.lng, input.address);
   }
 
+  // Hendry / Glades before Palm Beach — Clewiston 33440 / Moore Haven 33471 were
+  // stolen by broad Palm Beach 334xx.
+  const hendryBeforePalmBeachHint =
+    input.regionCode === "FL" &&
+    (county.includes("HENDRY") ||
+      addr.includes("CLEWISTON") ||
+      addr.includes("LABELLE") ||
+      /\b33440\b/.test(addr) ||
+      /\b33935\b/.test(addr) ||
+      (input.lng >= -81.55 &&
+        input.lng <= -80.85 &&
+        input.lat >= 26.4 &&
+        input.lat <= 26.85));
+  if (hendryBeforePalmBeachHint) {
+    return lookupHendryFl(input.lat, input.lng, input.address);
+  }
+  const gladesBeforePalmBeachHint =
+    input.regionCode === "FL" &&
+    (county.includes("GLADES") ||
+      addr.includes("MOORE HAVEN") ||
+      /\b33471\b/.test(addr) ||
+      (input.lng >= -81.35 &&
+        input.lng <= -80.85 &&
+        input.lat >= 26.65 &&
+        input.lat <= 27.05));
+  if (gladesBeforePalmBeachHint) {
+    return lookupGladesFl(input.lat, input.lng, input.address);
+  }
+
   const palmBeachHint =
     input.regionCode === "FL" &&
     (county.includes("PALM BEACH") ||
@@ -32432,7 +32461,10 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("BOYNTON BEACH") ||
       addr.includes("JUPITER") ||
       addr.includes("PALM BEACH") ||
-      /\b334[0-9]{2}\b/.test(addr) ||
+      // Palm Beach 334xx only — exclude Hendry 33440 / Glades 33471 handled above
+      (/\b334[0-9]{2}\b/.test(addr) &&
+        !/\b33440\b/.test(addr) &&
+        !/\b33471\b/.test(addr)) ||
       // Palm Beach County approx bbox
       (input.lng >= -80.45 &&
         input.lng <= -80.0 &&
@@ -33302,6 +33334,24 @@ async function lookupParcelTaxAdapters(input: {
     return lookupBradfordFl(input.lat, input.lng, input.address);
   }
 
+  // Nassau before St. Johns — Yulee 32097 was stolen by broad St. Johns 3209x.
+  const nassauBeforeStJohnsHint =
+    input.regionCode === "FL" &&
+    (county.includes("NASSAU") ||
+      addr.includes("FERNANDINA") ||
+      addr.includes("YULEE") ||
+      addr.includes("CALLAHAN") ||
+      /\b32034\b/.test(addr) ||
+      /\b3203[0-9]\b/.test(addr) ||
+      /\b32097\b/.test(addr) ||
+      (input.lng >= -82.05 &&
+        input.lng <= -81.4 &&
+        input.lat >= 30.45 &&
+        input.lat <= 30.8));
+  if (nassauBeforeStJohnsHint) {
+    return lookupNassauFl(input.lat, input.lng, input.address);
+  }
+
   // St. Johns before Duval — Ponte Vedra / north St. Johns touch Jacksonville bbox.
   const stJohnsBeforeDuvalHint =
     input.regionCode === "FL" &&
@@ -33312,8 +33362,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("SAINT AUGUSTINE") ||
       addr.includes("PONTE VEDRA") ||
       /\b3208[0-9]\b/.test(addr) ||
-      // St. Johns 3209x only — exclude Bradford Starke 32091 handled above
-      /\b3209([02-9]|0)\b/.test(addr) ||
+      // St. Johns 3209x only — exclude Bradford 32091 + Nassau Yulee 32097
+      /\b3209([0234568]|0)\b/.test(addr) ||
       (input.lng >= -81.55 &&
         input.lng <= -81.2 &&
         input.lat >= 29.7 &&
@@ -34067,13 +34117,28 @@ async function lookupParcelTaxAdapters(input: {
     return lookupBradfordFl(input.lat, input.lng, input.address);
   }
 
+  // Liberty before Calhoun — Bristol sits inside a naive Calhoun east bbox.
+  const libertyBeforeCalhounHint =
+    input.regionCode === "FL" &&
+    (county.includes("LIBERTY") ||
+      addr.includes("BRISTOL") ||
+      /\b32321\b/.test(addr) ||
+      (input.lng >= -85.1 &&
+        input.lng <= -84.65 &&
+        input.lat >= 30.05 &&
+        input.lat <= 30.4));
+  if (libertyBeforeCalhounHint) {
+    return lookupLibertyFl(input.lat, input.lng, input.address);
+  }
+
   const calhounFlHint =
     input.regionCode === "FL" &&
     (county.includes("CALHOUN") ||
       addr.includes("BLOUNTSTOWN") ||
-      /\b3242[4]\b/.test(addr) ||
+      /\b32424\b/.test(addr) ||
+      // East edge stops west of Bristol / Liberty (~-84.85 was too far east)
       (input.lng >= -85.35 &&
-        input.lng <= -84.85 &&
+        input.lng <= -84.95 &&
         input.lat >= 30.3 &&
         input.lat <= 30.6));
   if (calhounFlHint) {
