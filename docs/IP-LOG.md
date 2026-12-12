@@ -4266,3 +4266,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXV: Washington / Otoe / Colfax NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWashingtonNe` 177; `lookupOtoeNe` 131; `lookupColfaxNe` 037 via shared statewide helper |
+
+### Data-sourcing methods
+- Washington County NE (Blair) — StatewideParcelsExternal County_ID=177.
+- Otoe County NE (Nebraska City) — StatewideParcelsExternal County_ID=131.
+- Colfax County NE (Schuyler) — StatewideParcelsExternal County_ID=037.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

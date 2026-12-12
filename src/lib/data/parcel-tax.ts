@@ -21400,6 +21400,57 @@ async function lookupHoltNe(
   );
 }
 
+async function lookupWashingtonNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Washington",
+      countyId: "177",
+      imapUrl: "https://www.washingtonne.org/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupOtoeNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Otoe",
+      countyId: "131",
+      imapUrl: "https://www.otoe.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupColfaxNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Colfax",
+      countyId: "037",
+      imapUrl: "https://www.colfaxne.com/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -53594,6 +53645,51 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 42.46);
     if (holtNeHint) {
       return lookupHoltNe(input.lat, input.lng, input.address);
+    }
+    const washingtonNeHint =
+      county.includes("WASHINGTON") ||
+      addr.includes("BLAIR") ||
+      addr.includes("FORT CALHOUN") ||
+      addr.includes("ARLINGTON") ||
+      /\b6800[8]\b/.test(addr) ||
+      /\b6802[3]\b/.test(addr) ||
+      /\b6800[2]\b/.test(addr) ||
+      (input.lng >= -96.16 &&
+        input.lng <= -96.14 &&
+        input.lat >= 41.54 &&
+        input.lat <= 41.56);
+    if (washingtonNeHint) {
+      return lookupWashingtonNe(input.lat, input.lng, input.address);
+    }
+    const otoeNeHint =
+      county.includes("OTOE") ||
+      addr.includes("NEBRASKA CITY") ||
+      addr.includes("SYRACUSE") ||
+      addr.includes("PALMYRA") ||
+      /\b6841[0]\b/.test(addr) ||
+      /\b6844[6]\b/.test(addr) ||
+      /\b6841[8]\b/.test(addr) ||
+      (input.lng >= -95.9 &&
+        input.lng <= -95.89 &&
+        input.lat >= 40.72 &&
+        input.lat <= 40.73);
+    if (otoeNeHint) {
+      return lookupOtoeNe(input.lat, input.lng, input.address);
+    }
+    const colfaxNeHint =
+      county.includes("COLFAX") ||
+      addr.includes("SCHUYLER") ||
+      addr.includes("CLARKSON") ||
+      addr.includes("HOWELL") ||
+      /\b6866[1]\b/.test(addr) ||
+      /\b6862[9]\b/.test(addr) ||
+      /\b6864[1]\b/.test(addr) ||
+      (input.lng >= -97.13 &&
+        input.lng <= -97.11 &&
+        input.lat >= 41.56 &&
+        input.lat <= 41.57);
+    if (colfaxNeHint) {
+      return lookupColfaxNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
