@@ -4009,3 +4009,19 @@ Madison VacantProperties PARVAL max 0; Mitchell/Yancey/Camden/Bladen/Columbus/Du
 
 ### Still blocked
 Mitchell/Yancey/Camden/Bladen/Columbus/Duplin hosts unresolved; Greer parcels owner-only; Anderson SC down.
+
+## 2026-12-11 — Alexander NC Parcels MARKET_VALUE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAlexanderNc` maps Parcels MARKET_VALUE + SALES_PRICE |
+
+### Data-sourcing methods
+PHYSICAL_ADDRESS then point; MARKET_VALUE/ASSESED_VALUE + LAND/STRUCTURE; OWNER_NAME1; SALES_PRICE/DEED_YEAR; deed book/page. Address query uses OID orderBy (server rejects MARKET_VALUE pagination) then picks max market client-side.
+
+### Samples
+- `634 OLD LANDFILL RD` → MARKET_VALUE 79785990.
+
+### Still blocked
+Mitchell/Yancey/Caswell/Warren/Franklin/Surry hosts unresolved; Knox KGIS 403; Spartanburg 403.

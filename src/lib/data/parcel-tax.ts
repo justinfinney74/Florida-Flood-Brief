@@ -14291,6 +14291,193 @@ async function lookupDavieNc(
   }
 }
 
+
+/** Alexander County NC — Parcels MapServer (MARKET_VALUE + sale). */
+const ALEXANDER_NC_PARCELS_URL =
+  "https://maps.alexandercountync.gov/arcgis/rest/services/Parcels/MapServer/0/query";
+const ALEXANDER_NC_OUT_FIELDS =
+  "PIN,OWNER_NAME1,OWNER_NAME2,PHYSICAL_ADDRESS,MARKET_VALUE,ASSESED_VALUE,LAND_VALUE,STRUCTURE_VALUE,SALES_PRICE,DEED_BOOK,DEED_PAGE,DEED_YEAR,DEEDED_ACREAGE,TAX_YEAR";
+
+async function queryAlexanderNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PHYSICAL_ADDRESS) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(ALEXANDER_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ALEXANDER_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "OBJECTID");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (!feats.length) return null;
+    // Prefer highest market when multiple matches (no orderBy MARKET_VALUE — pagination OID rule).
+    let best = feats[0]?.attributes ?? null;
+    let bestVal = num(readAttr(best ?? {}, "MARKET_VALUE")) ?? 0;
+    for (const f of feats.slice(1)) {
+      const attrs = f.attributes;
+      if (!attrs) continue;
+      const v = num(readAttr(attrs, "MARKET_VALUE")) ?? 0;
+      if (v > bestVal) {
+        best = attrs;
+        bestVal = v;
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupAlexanderNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Alexander County NC Parcels (maps Parcels/0)";
+  try {
+    const attrs =
+      (await queryAlexanderNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ALEXANDER_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Alexander County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market =
+      num(readAttr(attrs, "MARKET_VALUE")) ??
+      num(readAttr(attrs, "ASSESED_VALUE"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "STRUCTURE_VALUE"));
+    const o1 = readAttr(attrs, "OWNER_NAME1");
+    const o2 = readAttr(attrs, "OWNER_NAME2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "PHYSICAL_ADDRESS");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SALES_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const deedYear = num(readAttr(attrs, "DEED_YEAR"));
+    const saleDate =
+      deedYear != null && deedYear > 1950
+        ? `${Math.round(deedYear)}-01-01`
+        : null;
+    const book = readAttr(attrs, "DEED_BOOK");
+    const page = readAttr(attrs, "DEED_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const acres = num(readAttr(attrs, "DEEDED_ACREAGE"));
+    const year = num(readAttr(attrs, "TAX_YEAR"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "alexander-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Alexander SALES_PRICE / DEED_YEAR",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Alexander",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1990 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1990 ? Math.round(year) : null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${bldg?.toLocaleString() ?? "—"} · MARKET_VALUE $${market?.toLocaleString() ?? "—"} (Alexander).`
+                : "Alexander MARKET_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.alexandercountync.gov/tax",
+        imapLabel: parcelId
+          ? `Alexander Tax ${parcelId}`
+          : "Alexander County Tax",
+        method:
+          "ADDRESS then point on maps Parcels — MARKET_VALUE + OWNER_NAME1/SALES_PRICE.",
+        disclaimer:
+          "Alexander assessed/sale values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Alexander NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -56070,6 +56257,24 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.05));
   if (davieNcHint) {
     return lookupDavieNc(input.lat, input.lng, input.address);
+  }
+
+  const alexanderNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ALEXANDER") ||
+      addr.includes("TAYLORSVILLE") ||
+      addr.includes("HIDDENITE") ||
+      addr.includes("STONY POINT") ||
+      (addr.includes("BETHLEHEM") && /\b286\d{2}\b/.test(addr)) ||
+      /\b2868[1]\b/.test(addr) ||
+      /\b2863[6]\b/.test(addr) ||
+      /\b2867[8]\b/.test(addr) ||
+      (input.lng >= -81.35 &&
+        input.lng <= -81.0 &&
+        input.lat >= 35.8 &&
+        input.lat <= 36.05));
+  if (alexanderNcHint) {
+    return lookupAlexanderNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

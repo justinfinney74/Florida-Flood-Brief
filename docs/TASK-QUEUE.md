@@ -217,3 +217,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Granville (REALVALUE), Vance (TOTAL_FMV_CURRENT), Graham AGOL unblock (TOTAL_VALU), Polk (TOTAL_TAX_VALUE). Madison AGOL is OH — skipped.
 - **2026-12-11** — Wired Caldwell TaxView (MarketValue), Clay + Burke via VacantProperties PARVAL (Burke prior null-value unblock). Madison VacantProperties PARVAL=0.
 - **2026-12-11** — Wired Person NC (Current_Assessed_Value/Sale_Price) + Davie NC (TotalMarketValue). Mitchell/Yancey/Camden still unresolved.
+- **2026-12-11** — Wired Alexander NC (MARKET_VALUE/SALES_PRICE). Surry/Caswell/Warren/Franklin/Mitchell/Yancey still unresolved; Knox/Spartanburg 403.
