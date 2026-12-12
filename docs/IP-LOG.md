@@ -4100,3 +4100,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Disclose Guthrie situs may be deed/mailing on public extract.
+
+## 2026-12-12 — Plains/metro deepen XXVI: Lyon / Wright / Webster IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLyonIa` AssessedValue; `lookupWrightIa` TOTALVALUATION string parse; `lookupWebsterIa` FullTotalValue; shared `parseMoneyish` |
+
+### Data-sourcing methods
+- Lyon County IA (Rock Rapids / Lester) — Schneider LyonCountyIA_WFS MapServer/1 Location/StreetNum then envelope; AssessedValue + deedhold/legaldesc.
+- Wright County IA (Clarion / Belmond) — Schneider WrightCountyIA_WFS MapServer/2 PROPERTYADDRESS then envelope; TOTALVALUATION/LAND/BUILD/DWELLING as money strings + Deedhold.
+- Webster County IA (Fort Dodge) — Schneider WebsterCountyIA_WFS MapServer/58 ADDRESS/FullSitus then envelope; FullTotalValue + DeedHold (+ ExemptValue note).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

@@ -29502,6 +29502,545 @@ async function lookupGuthrieIa(
   }
 }
 
+/** Lyon County IA Schneider WFS — AssessedValue + Location (Rock Rapids / Lester). */
+const LYON_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/LyonCountyIA_WFS/MapServer/1/query";
+const LYON_IA_OUT_FIELDS =
+  "parcelid,Location,StreetNum,StreetName,City,AssessedValue,deedhold,legaldesc,netac,Primaddr";
+
+async function queryLyonIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(LYON_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(Location) LIKE '${parts.num} %${stem}%' OR (StreetNum='${parts.num}' AND UPPER(StreetName) LIKE '%${stem}%')) AND AssessedValue>0`,
+  );
+  url.searchParams.set("outFields", LYON_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "AssessedValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupLyonIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lyon County IA Schneider WFS (AssessedValue)";
+  try {
+    const attrs =
+      (await queryLyonIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        LYON_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: LYON_IA_OUT_FIELDS,
+          where: "AssessedValue>0",
+          resultRecordCount: 5,
+          orderByFields: "AssessedValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LYON_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lyon County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "parcelid");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "Location") ?? readAttr(attrs, "Primaddr");
+    const city = readAttr(attrs, "City");
+    const situs =
+      site != null && String(site).trim()
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            city != null && String(city).trim()
+              ? String(city).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const assessed = num(readAttr(attrs, "AssessedValue"));
+    const marketUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const acres = num(readAttr(attrs, "netac"));
+    const ownerRaw = readAttr(attrs, "deedhold");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "legaldesc");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "lyon-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Lyon IA deedhold",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lyon",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Lyon County IA AssessedValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Lyon IA parcel ${idStr}`
+          : "Lyon County Assessor",
+        method:
+          "Location/StreetNum then envelope on LyonCountyIA_WFS MapServer/1 (AssessedValue + deedhold).",
+        disclaimer:
+          "Lyon County IA assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Lyon County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Lyon County IA parcel request failed",
+    };
+  }
+}
+
+function parseMoneyish(raw: unknown): number | null {
+  const n = num(raw);
+  if (n != null && Number.isFinite(n)) return n;
+  if (raw == null) return null;
+  const cleaned = String(raw).replace(/[$,\s]/g, "").trim();
+  if (!cleaned) return null;
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** Wright County IA Schneider WFS — TOTALVALUATION + PROPERTYADDRESS (Clarion / Belmond). */
+const WRIGHT_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/WrightCountyIA_WFS/MapServer/2/query";
+const WRIGHT_IA_OUT_FIELDS =
+  "PIN,PROPERTYADDRESS,PROPERTYCITY,Deedhold,TOTALVALUATION,LANDVALUATION,BUILDVALUATION,DWELLINGVALUATION,NETACRES,BRIEFLEGALDESCRIPTION";
+
+async function queryWrightIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(WRIGHT_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PROPERTYADDRESS) LIKE '${parts.num} %${stem}%' AND TOTALVALUATION IS NOT NULL`,
+  );
+  url.searchParams.set("outFields", WRIGHT_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWrightIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Wright County IA Schneider WFS (TOTALVALUATION)";
+  try {
+    const attrs =
+      (await queryWrightIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WRIGHT_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WRIGHT_IA_OUT_FIELDS,
+          where: "TOTALVALUATION IS NOT NULL",
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WRIGHT_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wright County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PROPERTYADDRESS");
+    const city = readAttr(attrs, "PROPERTYCITY");
+    const situs =
+      site != null && String(site).trim()
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            city != null && String(city).trim()
+              ? String(city).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const total = parseMoneyish(readAttr(attrs, "TOTALVALUATION"));
+    const marketUsd = total != null && total > 0 ? Math.round(total) : null;
+    const land = parseMoneyish(readAttr(attrs, "LANDVALUATION"));
+    const bldg = parseMoneyish(readAttr(attrs, "BUILDVALUATION"));
+    const dwell = parseMoneyish(readAttr(attrs, "DWELLINGVALUATION"));
+    const acres = num(readAttr(attrs, "NETACRES"));
+    const ownerRaw = readAttr(attrs, "Deedhold");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "BRIEFLEGALDESCRIPTION");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "wright-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Wright IA Deedhold",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Wright",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Wright TOTALVALUATION).`
+                : "Wright County IA TOTALVALUATION — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Wright IA parcel ${idStr}`
+          : "Wright County Assessor",
+        method:
+          "PROPERTYADDRESS then envelope on WrightCountyIA_WFS MapServer/2 (TOTALVALUATION string + Deedhold).",
+        disclaimer:
+          "Wright County IA assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Wright County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Wright County IA parcel request failed",
+    };
+  }
+}
+
+/** Webster County IA Schneider WFS — FullTotalValue + ADDRESS (Fort Dodge). */
+const WEBSTER_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/WebsterCountyIA_WFS/MapServer/58/query";
+const WEBSTER_IA_OUT_FIELDS =
+  "PIN,ADDRESS,FullSitus,FullTotalValue,ExemptValue,DeedHold,DeedAddr1,DeedAddr3";
+
+async function queryWebsterIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(WEBSTER_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(ADDRESS) LIKE '${parts.num} %${stem}%' OR UPPER(FullSitus) LIKE '${parts.num} %${stem}%') AND FullTotalValue>0`,
+  );
+  url.searchParams.set("outFields", WEBSTER_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "FullTotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWebsterIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Webster County IA Schneider WFS (FullTotalValue)";
+  try {
+    const attrs =
+      (await queryWebsterIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WEBSTER_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WEBSTER_IA_OUT_FIELDS,
+          where: "FullTotalValue>0",
+          resultRecordCount: 5,
+          orderByFields: "FullTotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WEBSTER_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Webster County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site =
+      readAttr(attrs, "FullSitus") ??
+      readAttr(attrs, "ADDRESS") ??
+      readAttr(attrs, "DeedAddr1");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const total = num(readAttr(attrs, "FullTotalValue"));
+    const marketUsd = total != null && total > 0 ? Math.round(total) : null;
+    const exempt = num(readAttr(attrs, "ExemptValue"));
+    const ownerRaw = readAttr(attrs, "DeedHold");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "webster-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Webster IA DeedHold",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Webster",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              exempt != null && exempt > 0
+                ? `FullTotalValue with exempt $${exempt.toLocaleString()} (Webster).`
+                : "Webster County IA FullTotalValue — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Webster IA parcel ${idStr}`
+          : "Webster County Assessor",
+        method:
+          "ADDRESS/FullSitus then envelope on WebsterCountyIA_WFS MapServer/58 (FullTotalValue + DeedHold).",
+        disclaimer:
+          "Webster County IA assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Webster County Assessor.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Webster County IA parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -51545,6 +52084,57 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.8);
     if (guthrieIaHint) {
       return lookupGuthrieIa(input.lat, input.lng, input.address);
+    }
+    const lyonIaHint =
+      county.includes("LYON") ||
+      addr.includes("ROCK RAPIDS") ||
+      addr.includes("LESTER") ||
+      addr.includes("LARCHWOOD") ||
+      addr.includes("ALVORD") ||
+      /\b5124[6]\b/.test(addr) ||
+      /\b5124[2]\b/.test(addr) ||
+      /\b5124[1]\b/.test(addr) ||
+      /\b5123[0]\b/.test(addr) ||
+      (input.lng >= -96.35 &&
+        input.lng <= -96.3 &&
+        input.lat >= 43.43 &&
+        input.lat <= 43.45);
+    if (lyonIaHint) {
+      return lookupLyonIa(input.lat, input.lng, input.address);
+    }
+    const wrightIaHint =
+      county.includes("WRIGHT") ||
+      addr.includes("CLARION") ||
+      addr.includes("BELMOND") ||
+      addr.includes("EAGLE GROVE") ||
+      addr.includes("RENWICK") ||
+      /\b5052[5]\b/.test(addr) ||
+      /\b5042[1]\b/.test(addr) ||
+      /\b5053[3]\b/.test(addr) ||
+      /\b5057[7]\b/.test(addr) ||
+      (input.lng >= -93.65 &&
+        input.lng <= -93.6 &&
+        input.lat >= 42.84 &&
+        input.lat <= 42.86);
+    if (wrightIaHint) {
+      return lookupWrightIa(input.lat, input.lng, input.address);
+    }
+    const websterIaHint =
+      county.includes("WEBSTER") ||
+      addr.includes("FORT DODGE") ||
+      addr.includes("DUNCOMBE") ||
+      addr.includes("GOWRIE") ||
+      addr.includes("DAYTON") ||
+      /\b5050[1]\b/.test(addr) ||
+      /\b5053[2]\b/.test(addr) ||
+      /\b5054[3]\b/.test(addr) ||
+      /\b5053[0]\b/.test(addr) ||
+      (input.lng >= -94.08 &&
+        input.lng <= -94.05 &&
+        input.lat >= 42.25 &&
+        input.lat <= 42.27);
+    if (websterIaHint) {
+      return lookupWebsterIa(input.lat, input.lng, input.address);
     }
     return lookupPolkIa(input.lat, input.lng, input.address);
   }
