@@ -3855,3 +3855,44 @@ Riverside Parcel_Info_Public — no assessed fields; Sac BOE roll layer is bound
 
 ### Still blocked
 Graham Tax_View token required; Anderson SC still down; Davidson/Brunswick/Nash/Robeson hosts unresolved.
+
+## 2026-12-11 — Sampson + Bertie + Pasquotank NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSampsonNc` on AGOL Parcels (ASSESSED_V + SALE_PRICE) |
+| `src/lib/data/parcel-tax.ts` | `lookupBertieNc` on Bertie_Parcel_Viewer/4 (TAXVAL + OWNER) |
+| `src/lib/data/parcel-tax.ts` | `lookupPasquotankNc` on PasquotankCountyNC_20260101 (CURTOTAL + OWNER1) |
+
+### Data-sourcing methods
+- **Sampson:** Address on PARCEL_ADD then point; ASSESSED_V; CURRENT_OW; SALE_PRICE/DATE_RECOR; BK_PG.
+- **Bertie:** Address on PARADDR then point; TAXVAL + LANDVAL/BLDGVAL; OWNER; DEEDBKPG (sale $ not on layer).
+- **Pasquotank:** Address on zero-padded LOCATION then point; CURTOTAL/TOTASSD + CURLAND/CURBLDG; OWNER1/2; deed book/page/date (sale $ not on annual extract).
+
+### Samples
+- Sampson: `100 E MAIN ST` → ASSESSED_V 498362 / SALE_PRICE 120000.
+- Bertie: valued query → TAXVAL 51661574 (state); `716 US 13N` → TAXVAL 17812219.
+- Pasquotank: `01144 N ROAD ST` → CURTOTAL 111077500.
+
+### Still blocked
+Graham Tax_View token; Anderson SC; Davidson/Brunswick/Robeson/Duplin hosts unresolved or no public value FS yet. Halifax WFL1 PARVAL appears truncated (max ~997) — skipped.
+
+## 2026-12-11 — Northampton + Nash + Edgecombe NC (WFL1 PARVAL)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupNcWfl1County` + Northampton/Nash/Edgecombe wrappers on NC_County_Parcels_WFL1 |
+
+### Data-sourcing methods
+- Address on SITEADD then point; PARVAL + LANDVAL/IMPROVVAL; OWNNAME; SALEDATE (no sale $); LEGDECFULL.
+- Layers: Northampton/1, Nash/2, Edgecombe/4 (Halifax/3 skipped — unusable PARVAL scale).
+
+### Samples
+- Northampton: `620 LOWES BLVD` → PARVAL 35172869.
+- Nash: valued query → PARVAL 60099480 (Hospira).
+- Edgecombe: valued query → PARVAL 55704830.
+
+### Still blocked
+Halifax WFL1 PARVAL truncated; Duplin/Dare/Beaufort/Anderson/Graham still blocked.

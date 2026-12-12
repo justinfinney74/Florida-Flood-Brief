@@ -10325,6 +10325,714 @@ async function lookupHertfordNc(
   }
 }
 
+
+/** Sampson County NC — AGOL Parcels (ASSESSED_V + owner/sale). */
+const SAMPSON_NC_PARCELS_URL =
+  "https://services3.arcgis.com/fM4kjZmPOS4ay2Ff/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const SAMPSON_NC_OUT_FIELDS =
+  "PIN,PARCEL_ADD,CURRENT_OW,ASSESSED_V,SALE_PRICE,DATE_RECOR,BK_PG,ACREAGE,YEAR_BUILT,USE_DESC";
+
+async function querySampsonNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PARCEL_ADD) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(SAMPSON_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", SAMPSON_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ASSESSED_V DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSampsonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Sampson County NC Parcels (AGOL Parcels/0)";
+  try {
+    const attrs =
+      (await querySampsonNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SAMPSON_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Sampson County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "ASSESSED_V"));
+    const ownerRaw = readAttr(attrs, "CURRENT_OW");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "PARCEL_ADD");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "DATE_RECOR");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      saleDate = String(saleDateRaw).trim().slice(0, 10);
+    }
+    const deed = readAttr(attrs, "BK_PG");
+    const deedStr = deed != null ? String(deed).trim() : "";
+    let bookStr = "";
+    let pageStr = "";
+    if (deedStr.includes("/")) {
+      const partsDeed = deedStr.split("/");
+      bookStr = (partsDeed[0] || "").trim();
+      pageStr = (partsDeed[1] || "").trim();
+    } else if (deedStr) {
+      bookStr = deedStr;
+    }
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "sampson-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: deedStr || null,
+        source: "Sampson SALE_PRICE / DATE_RECOR",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Sampson",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note: "Sampson ASSESSED_V — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          readAttr(attrs, "USE_DESC") != null
+            ? String(readAttr(attrs, "USE_DESC")).trim()
+            : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.sampsonnc.com/departments/tax/",
+        imapLabel: parcelId
+          ? `Sampson Tax ${parcelId}`
+          : "Sampson County Tax",
+        method:
+          "ADDRESS then point on AGOL Sampson Parcels — ASSESSED_V + CURRENT_OW/SALE_PRICE.",
+        disclaimer:
+          "Sampson assessed/sale values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Sampson NC parcel request failed",
+    };
+  }
+}
+
+/** Bertie County NC — Bertie_Parcel_Viewer Parcels (TAXVAL + owner). */
+const BERTIE_NC_PARCELS_URL =
+  "https://services3.arcgis.com/tiupcc8dC1j2CPV5/arcgis/rest/services/Bertie_Parcel_Viewer/FeatureServer/4/query";
+const BERTIE_NC_OUT_FIELDS =
+  "GEOPIN,PARADDR,OWNER,TAXVAL,LANDVAL,BLDGVAL,DEFRVAL,DEEDBKPG,PROPDESC,ASDACRES";
+
+async function queryBertieNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PARADDR) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(BERTIE_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", BERTIE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TAXVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupBertieNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Bertie County NC Parcel Viewer (Bertie_Parcel_Viewer/4)";
+  try {
+    const attrs =
+      (await queryBertieNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BERTIE_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Bertie County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "GEOPIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TAXVAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const bldg = num(readAttr(attrs, "BLDGVAL"));
+    const ownerRaw = readAttr(attrs, "OWNER");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "PARADDR");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const deed = readAttr(attrs, "DEEDBKPG");
+    const deedStr = deed != null ? String(deed).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "PROPDESC") != null
+        ? String(readAttr(attrs, "PROPDESC")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "ASDACRES"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || deedStr) {
+      ownershipHistory.push({
+        id: "bertie-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: deedStr || null,
+        source: "Bertie OWNER / DEEDBKPG",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Bertie",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · TAXVAL $${market?.toLocaleString() ?? "—"} (Bertie).`
+                : "Bertie TAXVAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.bertiecounty.nc.gov/tax",
+        imapLabel: parcelId
+          ? `Bertie Tax ${parcelId}`
+          : "Bertie County Tax",
+        method:
+          "ADDRESS then point on Bertie_Parcel_Viewer — TAXVAL + OWNER (sale $ not on layer).",
+        disclaimer:
+          "Bertie values are educational public records — not a listing price or insurance quote. Sale consideration is not published on this layer.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Bertie NC parcel request failed",
+    };
+  }
+}
+
+/** Pasquotank County NC — PasquotankCountyNC_20260101 (CURTOTAL + owner). */
+const PASQUOTANK_NC_PARCELS_URL =
+  "https://services2.arcgis.com/0sC2n3LxYOcxBOg0/arcgis/rest/services/PasquotankCountyNC_20260101/FeatureServer/0/query";
+const PASQUOTANK_NC_OUT_FIELDS =
+  "PIN,LOCATION,OWNER1,OWNER2,CURTOTAL,CURLAND,CURBLDG,TOTASSD,DEEDBOOK,DEEDPAGE,DEEDDATE,TAXACRES";
+
+async function queryPasquotankNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  // LOCATION often zero-pads house numbers (e.g. 01144 N ROAD ST).
+  const padded = parts.num.padStart(5, "0");
+  const where = `(UPPER(LOCATION) LIKE '${padded} %${stem}%' OR UPPER(LOCATION) LIKE '%${parts.num} %${stem}%')`;
+  const url = new URL(PASQUOTANK_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", PASQUOTANK_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "CURTOTAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPasquotankNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Pasquotank County NC Parcels 2026 (PasquotankCountyNC_20260101/0)";
+  try {
+    const attrs =
+      (await queryPasquotankNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PASQUOTANK_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Pasquotank County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market =
+      num(readAttr(attrs, "CURTOTAL")) ?? num(readAttr(attrs, "TOTASSD"));
+    const land = num(readAttr(attrs, "CURLAND"));
+    const bldg = num(readAttr(attrs, "CURBLDG"));
+    const o1 = readAttr(attrs, "OWNER1");
+    const o2 = readAttr(attrs, "OWNER2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "LOCATION");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const book = readAttr(attrs, "DEEDBOOK");
+    const page = readAttr(attrs, "DEEDPAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const deedDateRaw = readAttr(attrs, "DEEDDATE");
+    let deedDate: string | null = null;
+    if (typeof deedDateRaw === "number" && deedDateRaw > Date.UTC(1950, 0, 1)) {
+      deedDate = new Date(deedDateRaw).toISOString().slice(0, 10);
+    } else if (deedDateRaw != null && String(deedDateRaw).trim()) {
+      deedDate = String(deedDateRaw).trim().slice(0, 10);
+    }
+    const acres = num(readAttr(attrs, "TAXACRES"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || bookStr || pageStr || deedDate) {
+      ownershipHistory.push({
+        id: "pasquotank-owner",
+        dateLabel: deedDate,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Pasquotank OWNER1 / DEEDBOOK",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Pasquotank",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · CURTOTAL $${market?.toLocaleString() ?? "—"} (Pasquotank).`
+                : "Pasquotank CURTOTAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.pasquotankcountync.gov/tax",
+        imapLabel: parcelId
+          ? `Pasquotank Tax ${parcelId}`
+          : "Pasquotank County Tax",
+        method:
+          "ADDRESS then point on PasquotankCountyNC_20260101 — CURTOTAL + OWNER1 (sale $ not on annual extract).",
+        disclaimer:
+          "Pasquotank values are educational public records — not a listing price or insurance quote. Sale consideration is not published on this annual extract.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Pasquotank NC parcel request failed",
+    };
+  }
+}
+
+
+/** Shared NC eastern county parcels — NC_County_Parcels_WFL1 (PARVAL + OWNNAME). */
+const NC_WFL1_PARCELS_BASE =
+  "https://services8.arcgis.com/eJ9GuQwMsO1iIOw1/arcgis/rest/services/NC_County_Parcels_WFL1/FeatureServer";
+const NC_WFL1_OUT_FIELDS =
+  "PARNO,ALTPARNO,SITEADD,OWNNAME,OWNNAME2,PARVAL,LANDVAL,IMPROVVAL,SALEDATE,SALEDATETX,LEGDECFULL,GISACRES,PARUSEDESC,PARVALTYPE,CNTYNAME";
+
+async function queryNcWfl1ByAddress(
+  layerId: number,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(SITEADD) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(`${NC_WFL1_PARCELS_BASE}/${layerId}/query`);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", NC_WFL1_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "PARVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupNcWfl1County(
+  lat: number,
+  lng: number,
+  address: string,
+  opts: {
+    layerId: number;
+    county: string;
+    imapUrl: string;
+  },
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = `${opts.county} County NC Parcels (NC_County_Parcels_WFL1/${opts.layerId})`;
+  const queryUrl = `${NC_WFL1_PARCELS_BASE}/${opts.layerId}/query`;
+  try {
+    const attrs =
+      (await queryNcWfl1ByAddress(opts.layerId, address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(queryUrl, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: `No ${opts.county} County NC parcel matched this address/point.`,
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PARNO") ?? readAttr(attrs, "ALTPARNO");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "PARVAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const bldg = num(readAttr(attrs, "IMPROVVAL"));
+    const o1 = readAttr(attrs, "OWNNAME");
+    const o2 = readAttr(attrs, "OWNNAME2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "SITEADD");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const saleDateRaw = readAttr(attrs, "SALEDATE");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else {
+      const tx = readAttr(attrs, "SALEDATETX");
+      if (tx != null && String(tx).trim()) {
+        saleDate = String(tx).trim().slice(0, 10);
+      }
+    }
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LEGDECFULL") != null &&
+      String(readAttr(attrs, "LEGDECFULL")).trim() &&
+      String(readAttr(attrs, "LEGDECFULL")).trim() !== "0"
+        ? String(readAttr(attrs, "LEGDECFULL")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "GISACRES"));
+    const landUseRaw = readAttr(attrs, "PARUSEDESC");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleDate) {
+      ownershipHistory.push({
+        id: `${opts.county.toLowerCase()}-owner`,
+        dateLabel: saleDate,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: `${opts.county} OWNNAME / SALEDATE`,
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: opts.county,
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} · PARVAL $${market?.toLocaleString() ?? "—"} (${opts.county}).`
+                : `${opts.county} PARVAL — educational, not a listing price.`,
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: opts.imapUrl,
+        imapLabel: parcelId
+          ? `${opts.county} Tax ${parcelId}`
+          : `${opts.county} County Tax`,
+        method: `ADDRESS then point on NC_County_Parcels_WFL1/${opts.layerId} — PARVAL + OWNNAME (sale $ not on extract).`,
+        disclaimer: `${opts.county} values are educational public records — not a listing price or insurance quote. Sale consideration is not published on this extract.`,
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${opts.county} NC parcel request failed`,
+    };
+  }
+}
+
+async function lookupNorthamptonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcWfl1County(lat, lng, address, {
+    layerId: 1,
+    county: "Northampton",
+    imapUrl: "https://www.northamptonnc.com/tax",
+  });
+}
+
+async function lookupNashNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcWfl1County(lat, lng, address, {
+    layerId: 2,
+    county: "Nash",
+    imapUrl: "https://www.nashcountync.gov/tax",
+  });
+}
+
+async function lookupEdgecombeNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcWfl1County(lat, lng, address, {
+    layerId: 4,
+    county: "Edgecombe",
+    imapUrl: "https://www.edgecombecountync.gov/tax",
+  });
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -51626,6 +52334,117 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.5));
   if (hertfordNcHint) {
     return lookupHertfordNc(input.lat, input.lng, input.address);
+  }
+
+  const sampsonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("SAMPSON") ||
+      addr.includes("CLINTON") ||
+      addr.includes("ROSEBORO") ||
+      addr.includes("GARLAND") ||
+      addr.includes("SALEMBURG") ||
+      addr.includes("TURKEY") ||
+      /\b2832[8]\b/.test(addr) ||
+      /\b2838[2]\b/.test(addr) ||
+      /\b2844[1]\b/.test(addr) ||
+      /\b2838[5]\b/.test(addr) ||
+      (input.lng >= -78.55 &&
+        input.lng <= -78.05 &&
+        input.lat >= 34.7 &&
+        input.lat <= 35.2));
+  if (sampsonNcHint) {
+    return lookupSampsonNc(input.lat, input.lng, input.address);
+  }
+
+  const bertieNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("BERTIE") ||
+      addr.includes("WINDSOR") ||
+      addr.includes("AULANDER") ||
+      addr.includes("LEWISTON") ||
+      addr.includes("WOODVILLE") ||
+      addr.includes("ROXOBEL") ||
+      /\b2798[3]\b/.test(addr) ||
+      /\b2780[5]\b/.test(addr) ||
+      /\b2784[9]\b/.test(addr) ||
+      (input.lng >= -77.25 &&
+        input.lng <= -76.75 &&
+        input.lat >= 35.85 &&
+        input.lat <= 36.25));
+  if (bertieNcHint) {
+    return lookupBertieNc(input.lat, input.lng, input.address);
+  }
+
+  const pasquotankNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("PASQUOTANK") ||
+      addr.includes("ELIZABETH CITY") ||
+      addr.includes("WEEKSVILLE") ||
+      /\b2790[9]\b/.test(addr) ||
+      /\b2790[6]\b/.test(addr) ||
+      /\b2790[7]\b/.test(addr) ||
+      (input.lng >= -76.45 &&
+        input.lng <= -76.1 &&
+        input.lat >= 36.15 &&
+        input.lat <= 36.4));
+  if (pasquotankNcHint) {
+    return lookupPasquotankNc(input.lat, input.lng, input.address);
+  }
+
+  const northamptonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("NORTHAMPTON") ||
+      addr.includes("GARYSBURG") ||
+      addr.includes("RICH SQUARE") ||
+      addr.includes("CONWAY") ||
+      addr.includes("WOODLAND") ||
+      /\b2783[1]\b/.test(addr) ||
+      /\b2786[9]\b/.test(addr) ||
+      /\b2782[0]\b/.test(addr) ||
+      (input.lng >= -77.7 &&
+        input.lng <= -77.15 &&
+        input.lat >= 36.25 &&
+        input.lat <= 36.55));
+  if (northamptonNcHint) {
+    return lookupNorthamptonNc(input.lat, input.lng, input.address);
+  }
+
+  const nashNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("NASH") ||
+      addr.includes("ROCKY MOUNT") ||
+      addr.includes("SPRING HOPE") ||
+      addr.includes("BAILEY") ||
+      addr.includes("MIDDLESEX") ||
+      (addr.includes("NASHVILLE") && !addr.includes("TN")) ||
+      /\b2780[4]\b/.test(addr) ||
+      /\b2785[6]\b/.test(addr) ||
+      /\b2780[3]\b/.test(addr) ||
+      /\b2780[1]\b/.test(addr) ||
+      (input.lng >= -78.15 &&
+        input.lng <= -77.7 &&
+        input.lat >= 35.8 &&
+        input.lat <= 36.1));
+  if (nashNcHint) {
+    return lookupNashNc(input.lat, input.lng, input.address);
+  }
+
+  const edgecombeNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("EDGECOMBE") ||
+      addr.includes("TARBORO") ||
+      addr.includes("PRINCEVILLE") ||
+      addr.includes("PINETOPS") ||
+      addr.includes("MACCLESFIELD") ||
+      /\b2788[6]\b/.test(addr) ||
+      /\b2786[4]\b/.test(addr) ||
+      /\b2782[9]\b/.test(addr) ||
+      (input.lng >= -77.75 &&
+        input.lng <= -77.4 &&
+        input.lat >= 35.75 &&
+        input.lat <= 36.05));
+  if (edgecombeNcHint) {
+    return lookupEdgecombeNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
