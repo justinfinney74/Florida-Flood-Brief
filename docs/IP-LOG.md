@@ -4069,3 +4069,27 @@ Warren/Franklin/Surry countywide hosts unresolved; Stokes outside King; Knox/Spa
 
 ### Still blocked
 Warren/Franklin NC countywide; Stokes outside King; Knox/Spartanburg 403; El Paso CAD Cloudflare; Riverside/Sac hosts unresolved this pass.
+
+## 2026-12-11 — NC OneMap PARVAL unlock (Warren/Franklin/Stokes + 8)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupNcOneMapCounty` on NC1Map_Parcels/1 |
+| `src/lib/data/parcel-tax.ts` | Wrappers: Warren, Franklin (point-first), Stokes countywide, Mitchell, Dare, Beaufort, Lincoln, Bladen/Columbus (point-first), Lee, Madison |
+
+### Data-sourcing methods
+- Public NC OneMap `services.nconemap.gov/secure/.../NC1Map_Parcels` — `parval`/`landval`/`improvval` + `ownname`/`siteadd`/`legdecfull`/`saledatetx`.
+- Address: `cntyname` + `UPPER(siteadd) LIKE`; skip address when situs thin (Franklin/Bladen/Columbus).
+- Rejects cross-county point hits via `cntyname` check; skips zero PARVAL.
+- Unblocks prior county-host gaps; Madison OneMap supersedes VacantProperties PARVAL=0 skip for Madison NC.
+- Still zero/null on OneMap (not wired): Yancey, Duplin, Camden, Alleghany.
+
+### Samples
+- Warren `100 CAMERON PL` → PARVAL 488583.
+- Stokes `2285 LOCUST GROVE RD` → PARVAL 321500.
+- Mitchell `9562 N 226 HWY` → PARVAL 492600.
+- Lee `400 CHARLOTTE AVE` → PARVAL 124500.
+
+### Still blocked
+Yancey/Duplin/Camden/Alleghany OneMap empty; Knox/Spartanburg 403; El Paso CAD Cloudflare; Riverside/Sac unresolved.

@@ -15395,6 +15395,357 @@ async function lookupSurryNc(
   }
 }
 
+/** NC OneMap statewide parcels — PARVAL when county hosts are down. */
+const NC_ONEMAP_PARCELS_URL =
+  "https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/MapServer/1/query";
+const NC_ONEMAP_OUT_FIELDS =
+  "parno,altparno,ownname,ownname2,parval,landval,improvval,siteadd,mailadd,saledate,saledatetx,legdecfull,gisacres,cntyname,parusedesc,structyear";
+
+async function queryNcOneMapByAddress(
+  county: string,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const countyEsc = county.replace(/'/g, "''");
+  const where = `cntyname='${countyEsc}' AND UPPER(siteadd) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(NC_ONEMAP_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", NC_ONEMAP_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "parval DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(14_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const attrs = json.features?.[0]?.attributes ?? null;
+    if (!attrs) return null;
+    const market = num(readAttr(attrs, "parval"));
+    if (market == null || market <= 0) return null;
+    return attrs;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupNcOneMapCounty(
+  lat: number,
+  lng: number,
+  address: string,
+  opts: {
+    county: string;
+    imapUrl: string;
+    /** When true, skip SITEADD address query (thin/missing situs). */
+    pointFirst?: boolean;
+  },
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = `${opts.county} County NC Parcels (NC OneMap NC1Map_Parcels)`;
+  try {
+    const attrs =
+      (opts.pointFirst
+        ? null
+        : await queryNcOneMapByAddress(opts.county, address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        NC_ONEMAP_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: `No ${opts.county} County NC parcel matched this address/point on NC OneMap.`,
+      };
+    }
+    const cnty = readAttr(attrs, "cntyname");
+    if (
+      cnty != null &&
+      String(cnty).trim().toLowerCase() !== opts.county.toLowerCase()
+    ) {
+      return {
+        status: "unavailable",
+        source,
+        note: `NC OneMap point matched ${String(cnty).trim()}, not ${opts.county}.`,
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "parno") ?? readAttr(attrs, "altparno");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "parval"));
+    const land = num(readAttr(attrs, "landval"));
+    const bldg = num(readAttr(attrs, "improvval"));
+    const marketUsd = market != null && market > 0 ? market : null;
+    if (marketUsd == null) {
+      return {
+        status: "unavailable",
+        source,
+        note: `${opts.county} NC OneMap parcel has no positive PARVAL.`,
+      };
+    }
+    const o1 = readAttr(attrs, "ownname");
+    const o2 = readAttr(attrs, "ownname2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "siteadd");
+    const situs =
+      situsRaw != null && String(situsRaw).trim()
+        ? String(situsRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const saleDateRaw = readAttr(attrs, "saledate");
+    let saleDate: string | null = null;
+    if (
+      typeof saleDateRaw === "number" &&
+      saleDateRaw > Date.UTC(1950, 0, 1)
+    ) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else {
+      const tx = readAttr(attrs, "saledatetx");
+      if (tx != null && String(tx).trim()) {
+        const s = String(tx).trim();
+        if (/^\d{8}$/.test(s)) {
+          saleDate = `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+        } else if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+          saleDate = s.slice(0, 10);
+        } else if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(s)) {
+          const [m, d, y] = s.split("/");
+          saleDate = `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+        } else if (/^\d{4}$/.test(s)) {
+          saleDate = `${s}-01-01`;
+        } else {
+          saleDate = s.slice(0, 10);
+        }
+      }
+    }
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "legdecfull") != null &&
+      String(readAttr(attrs, "legdecfull")).trim() &&
+      String(readAttr(attrs, "legdecfull")).trim() !== "0"
+        ? String(readAttr(attrs, "legdecfull")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "gisacres"));
+    const landUseRaw = readAttr(attrs, "parusedesc");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    const yearBuilt = num(readAttr(attrs, "structyear"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleDate) {
+      ownershipHistory.push({
+        id: `${opts.county.toLowerCase()}-onemap-owner`,
+        dateLabel: saleDate,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: `${opts.county} OneMap OWNNAME / SALEDATETX`,
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: opts.county,
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} · PARVAL $${marketUsd.toLocaleString()} (${opts.county} OneMap).`
+                : `${opts.county} OneMap PARVAL — educational, not a listing price.`,
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: opts.imapUrl,
+        imapLabel: parcelId
+          ? `${opts.county} Tax ${parcelId}`
+          : `${opts.county} County Tax`,
+        method: opts.pointFirst
+          ? `Point on NC OneMap NC1Map_Parcels (cntyname=${opts.county}; situs thin) — PARVAL + OWNNAME.`
+          : `SITEADD then point on NC OneMap NC1Map_Parcels (cntyname=${opts.county}) — PARVAL + OWNNAME (sale $ often absent).`,
+        disclaimer: `${opts.county} NC OneMap values are educational public records — not a listing price or insurance quote. Sale consideration is often missing on this statewide extract.`,
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${opts.county} NC OneMap parcel request failed`,
+    };
+  }
+}
+
+async function lookupWarrenNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Warren",
+    imapUrl: "https://www.warrencountync.com/",
+  });
+}
+
+async function lookupFranklinNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Franklin",
+    imapUrl: "https://www.franklincountync.gov/",
+    pointFirst: true,
+  });
+}
+
+async function lookupStokesNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Stokes",
+    imapUrl: "https://www.stokescountync.gov/",
+  });
+}
+
+async function lookupMitchellNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Mitchell",
+    imapUrl: "https://mitchellcounty.org/",
+  });
+}
+
+async function lookupDareNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Dare",
+    imapUrl: "https://www.darenc.com/",
+  });
+}
+
+async function lookupBeaufortNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Beaufort",
+    imapUrl: "https://www.beaufortcountync.gov/",
+  });
+}
+
+async function lookupLincolnNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Lincoln",
+    imapUrl: "https://www.lincolncounty.org/",
+  });
+}
+
+async function lookupBladenNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Bladen",
+    imapUrl: "https://www.bladenco.org/",
+    pointFirst: true,
+  });
+}
+
+async function lookupColumbusNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Columbus",
+    imapUrl: "https://www.columbusco.org/",
+    pointFirst: true,
+  });
+}
+
+async function lookupLeeNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Lee",
+    imapUrl: "https://www.leecountync.gov/",
+  });
+}
+
+async function lookupMadisonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Madison",
+    imapUrl: "https://www.madisoncountync.gov/",
+  });
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -57525,6 +57876,202 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.6));
   if (surryNcHint) {
     return lookupSurryNc(input.lat, input.lng, input.address);
+  }
+
+  const warrenNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("WARREN") ||
+      addr.includes("WARRENTON") ||
+      addr.includes("NORLINA") ||
+      (addr.includes("LITTLETON") && /\b2785[0]\b/.test(addr)) ||
+      /\b2758[9]\b/.test(addr) ||
+      /\b2756[3]\b/.test(addr) ||
+      /\b2755[1]\b/.test(addr) ||
+      (input.lng >= -78.35 &&
+        input.lng <= -77.85 &&
+        input.lat >= 36.25 &&
+        input.lat <= 36.55));
+  if (warrenNcHint) {
+    return lookupWarrenNc(input.lat, input.lng, input.address);
+  }
+
+  const franklinNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("FRANKLIN") ||
+      addr.includes("LOUISBURG") ||
+      addr.includes("FRANKLINTON") ||
+      addr.includes("YOUNGSVILLE") ||
+      addr.includes("BUNN") ||
+      /\b2754[9]\b/.test(addr) ||
+      /\b2752[5]\b/.test(addr) ||
+      /\b2759[6]\b/.test(addr) ||
+      /\b2750[8]\b/.test(addr) ||
+      (input.lng >= -78.55 &&
+        input.lng <= -78.1 &&
+        input.lat >= 35.85 &&
+        input.lat <= 36.25));
+  if (franklinNcHint) {
+    return lookupFranklinNc(input.lat, input.lng, input.address);
+  }
+
+  const stokesNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("STOKES") ||
+      addr.includes("DANBURY") ||
+      addr.includes("WALNUT COVE") ||
+      addr.includes("PINNACLE") ||
+      addr.includes("GERMANTON") ||
+      /\b2701[6]\b/.test(addr) ||
+      /\b2705[2]\b/.test(addr) ||
+      /\b2704[3]\b/.test(addr) ||
+      /\b2701[9]\b/.test(addr) ||
+      (input.lng >= -80.55 &&
+        input.lng <= -80.15 &&
+        input.lat >= 36.25 &&
+        input.lat <= 36.55));
+  if (stokesNcHint) {
+    return lookupStokesNc(input.lat, input.lng, input.address);
+  }
+
+  const mitchellNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("MITCHELL") ||
+      addr.includes("BAKERSVILLE") ||
+      addr.includes("SPRUCE PINE") ||
+      addr.includes("LEDGER") ||
+      /\b2870[5]\b/.test(addr) ||
+      /\b2877[7]\b/.test(addr) ||
+      (input.lng >= -82.3 &&
+        input.lng <= -82.0 &&
+        input.lat >= 35.85 &&
+        input.lat <= 36.15));
+  if (mitchellNcHint) {
+    return lookupMitchellNc(input.lat, input.lng, input.address);
+  }
+
+  const dareNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("DARE") ||
+      addr.includes("MANTEO") ||
+      addr.includes("KILL DEVIL") ||
+      addr.includes("NAGS HEAD") ||
+      addr.includes("KITTY HAWK") ||
+      addr.includes("OUTER BANKS") ||
+      addr.includes("HATTERAS") ||
+      /\b2794[89]\b/.test(addr) ||
+      /\b2795[49]\b/.test(addr) ||
+      /\b2791[5]\b/.test(addr) ||
+      /\b2798[12]\b/.test(addr) ||
+      (input.lng >= -76.0 &&
+        input.lng <= -75.4 &&
+        input.lat >= 35.15 &&
+        input.lat <= 36.25));
+  if (dareNcHint) {
+    return lookupDareNc(input.lat, input.lng, input.address);
+  }
+
+  const beaufortNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("BEAUFORT") ||
+      (addr.includes("WASHINGTON") && /\b278\d{2}\b/.test(addr)) ||
+      addr.includes("CHOCOWINITY") ||
+      addr.includes("BELHAVEN") ||
+      addr.includes("AURORA") ||
+      /\b2788[9]\b/.test(addr) ||
+      /\b2781[7]\b/.test(addr) ||
+      /\b2781[0]\b/.test(addr) ||
+      /\b2780[6]\b/.test(addr) ||
+      (input.lng >= -77.15 &&
+        input.lng <= -76.55 &&
+        input.lat >= 35.25 &&
+        input.lat <= 35.7));
+  if (beaufortNcHint) {
+    return lookupBeaufortNc(input.lat, input.lng, input.address);
+  }
+
+  const lincolnNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("LINCOLN") ||
+      addr.includes("LINCOLNTON") ||
+      (addr.includes("DENVER") && /\b2803[7]\b/.test(addr)) ||
+      addr.includes("MAIDEN") ||
+      /\b2809[2]\b/.test(addr) ||
+      /\b2803[7]\b/.test(addr) ||
+      /\b2865[0]\b/.test(addr) ||
+      (input.lng >= -81.45 &&
+        input.lng <= -80.95 &&
+        input.lat >= 35.35 &&
+        input.lat <= 35.6));
+  if (lincolnNcHint) {
+    return lookupLincolnNc(input.lat, input.lng, input.address);
+  }
+
+  const bladenNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("BLADEN") ||
+      addr.includes("ELIZABETHTOWN") ||
+      addr.includes("BLADENBORO") ||
+      addr.includes("DUBLIN") ||
+      /\b2833[7]\b/.test(addr) ||
+      /\b2832[0]\b/.test(addr) ||
+      /\b2833[2]\b/.test(addr) ||
+      (input.lng >= -78.9 &&
+        input.lng <= -78.35 &&
+        input.lat >= 34.45 &&
+        input.lat <= 34.85));
+  if (bladenNcHint) {
+    return lookupBladenNc(input.lat, input.lng, input.address);
+  }
+
+  const columbusNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("COLUMBUS") ||
+      addr.includes("WHITEVILLE") ||
+      addr.includes("TABOR CITY") ||
+      addr.includes("CHADBOURN") ||
+      addr.includes("FAIR BLUFF") ||
+      /\b2847[2]\b/.test(addr) ||
+      /\b2846[3]\b/.test(addr) ||
+      /\b2843[1]\b/.test(addr) ||
+      /\b2843[9]\b/.test(addr) ||
+      (input.lng >= -79.05 &&
+        input.lng <= -78.35 &&
+        input.lat >= 33.95 &&
+        input.lat <= 34.45));
+  if (columbusNcHint) {
+    return lookupColumbusNc(input.lat, input.lng, input.address);
+  }
+
+  const leeNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("LEE") ||
+      addr.includes("SANFORD") ||
+      addr.includes("BROADWAY") ||
+      /\b2733[0-2]\b/.test(addr) ||
+      /\b2750[5]\b/.test(addr) ||
+      (input.lng >= -79.35 &&
+        input.lng <= -79.0 &&
+        input.lat >= 35.35 &&
+        input.lat <= 35.55));
+  if (leeNcHint) {
+    return lookupLeeNc(input.lat, input.lng, input.address);
+  }
+
+  const madisonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("MADISON") ||
+      addr.includes("MARSHALL") ||
+      addr.includes("MARS HILL") ||
+      addr.includes("HOT SPRINGS") ||
+      /\b2875[3]\b/.test(addr) ||
+      /\b2875[4]\b/.test(addr) ||
+      /\b2874[3]\b/.test(addr) ||
+      (input.lng >= -82.9 &&
+        input.lng <= -82.5 &&
+        input.lat >= 35.7 &&
+        input.lat <= 36.05));
+  if (madisonNcHint) {
+    return lookupMadisonNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
