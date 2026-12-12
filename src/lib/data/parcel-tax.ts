@@ -13189,14 +13189,13 @@ async function lookupGranvilleNc(
 /** Vance County NC — VanceRevalCheck Vance_Parcels (TOTAL_FMV_CURRENT + sale). */
 const VANCE_NC_PARCELS_URL =
   "https://services3.arcgis.com/nJbIFHiSnaX0z0hS/arcgis/rest/services/VanceRevalCheck/FeatureServer/0/query";
-const VANCE_NC_OUT_FIELDS =
-  "PARCEL_NUMBER,TOTAL_FMV_CURRENT,LAND_FMV_CUR,IMPROVE_FMV_CUR,SALES_AMOUNT,DATE_SOLD";
 
 async function lookupVanceNc(
   lat: number,
   lng: number,
-  _address: string,
+  address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
+  void address;
   const source =
     "Vance County NC Parcels (VanceRevalCheck/0)";
   try {
