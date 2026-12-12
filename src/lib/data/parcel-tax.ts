@@ -44146,6 +44146,343 @@ async function lookupReddingCa(
   }
 }
 
+/** City of Turlock CA (Stanislaus) — AGOL TURLOCKPARCELS rollland+rollstruct + owner. */
+const TURLOCK_CA_PARCELS_URL =
+  "https://services7.arcgis.com/PF9MJiaP5KT319Md/arcgis/rest/services/TURLOCKPARCELS3123_WFL1/FeatureServer/0/query";
+const TURLOCK_CA_OUT_FIELDS =
+  "apn,feeparcel,owner,situs_addr,situs_city,situs_numb,situs_stre,situs_suff,situs_dir,situs_zip,rollland,rollstruct,taxyear";
+
+async function queryTurlockCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `situs_numb='${numStr}' AND UPPER(situs_stre) LIKE '%${stem}%'`;
+  const url = new URL(TURLOCK_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", TURLOCK_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "rollstruct DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupTurlockCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Turlock CA Parcels (AGOL TURLOCKPARCELS rollland+rollstruct)";
+  try {
+    const attrs =
+      (await queryTurlockCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        TURLOCK_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Turlock CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "apn") ?? readAttr(attrs, "feeparcel");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "rollland"));
+    const impr = num(readAttr(attrs, "rollstruct"));
+    const market =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const assessedUsd = market != null && market > 0 ? market : null;
+    const situsAddr = readAttr(attrs, "situs_addr");
+    const city = readAttr(attrs, "situs_city");
+    const situs =
+      [
+        situsAddr != null && String(situsAddr).trim()
+          ? String(situsAddr).trim()
+          : null,
+        city != null && String(city).trim()
+          ? String(city).trim()
+          : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const taxYear = num(readAttr(attrs, "taxyear"));
+    const ownerRaw = readAttr(attrs, "owner");
+    const ownerName =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null && String(ownerRaw).trim()
+        ? String(ownerRaw).trim()
+        : null);
+    const ownershipHistory: ParcelTransferRow[] = ownerName
+      ? [
+          {
+            id: "turlock-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: ownerName,
+            deedRef: null,
+            source:
+              "Turlock owner (sale consideration not on this extract)",
+          },
+        ]
+      : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Stanislaus",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1900
+                ? Math.round(taxYear)
+                : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Turlock roll / Prop 13 assessed).`
+                : "Turlock rollland+rollstruct — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.stancounty.com/assessor/",
+        imapLabel: parcelId
+          ? `Turlock APN ${parcelId}`
+          : "Stanislaus County Assessor (Turlock)",
+        method:
+          "situs_numb+situs_stre then point on TURLOCKPARCELS3123_WFL1 — rollland+rollstruct + owner. City of Turlock only (~21k). Sale $ not on extract.",
+        disclaimer:
+          "Turlock rollland/rollstruct are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Extract is city-scoped (not countywide Stanislaus).",
+        ownerName,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Turlock CA parcel request failed",
+    };
+  }
+}
+
+/** City of Shasta Lake CA — AGOL Parcel_Boundaries Land+Structure. */
+const SHASTA_LAKE_CA_PARCELS_URL =
+  "https://services9.arcgis.com/jlS3bBZGj44UAM9Z/arcgis/rest/services/Parcel_Boundaries/FeatureServer/0/query";
+const SHASTA_LAKE_CA_OUT_FIELDS =
+  "ASMT,PhysicalAddress,StreetZIP,Land,Structure,ACRES,YearBuilt,BuildingSize,ExistingUse,City";
+
+async function queryShastaLakeCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `UPPER(PhysicalAddress) LIKE '${numStr}%${stem}%'`;
+  const url = new URL(SHASTA_LAKE_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", SHASTA_LAKE_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Structure DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupShastaLakeCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Shasta Lake CA Parcels (AGOL Land+Structure)";
+  try {
+    const attrs =
+      (await queryShastaLakeCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SHASTA_LAKE_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Shasta Lake CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "ASMT");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "Land"));
+    const impr = num(readAttr(attrs, "Structure"));
+    const market =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const assessedUsd = market != null && market > 0 ? market : null;
+    const street = readAttr(attrs, "PhysicalAddress");
+    const zip = readAttr(attrs, "StreetZIP");
+    const city = readAttr(attrs, "City");
+    const situs =
+      [
+        street != null && String(street).trim()
+          ? String(street).trim()
+          : null,
+        [
+          city != null && String(city).trim()
+            ? String(city).trim().replace(/^CITY OF\s+/i, "")
+            : "Shasta Lake",
+          zip != null && String(zip).trim() ? String(zip).trim() : null,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const acres = num(readAttr(attrs, "ACRES"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const sqft = num(readAttr(attrs, "BuildingSize"));
+    const landUseRaw = readAttr(attrs, "ExistingUse");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Shasta",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Shasta Lake assessed).`
+                : "Shasta Lake Land+Structure — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1900
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.shasta.ca.us/index.php/departments/assessor",
+        imapLabel: parcelId
+          ? `Shasta Lake ASMT ${parcelId}`
+          : "Shasta County Assessor (Shasta Lake)",
+        method:
+          "PhysicalAddress then point on City of Shasta Lake Parcel_Boundaries — Land+Structure + YearBuilt. City-scoped (~6.6k). Owner/sale $ not on extract.",
+        disclaimer:
+          "Shasta Lake Land/Structure are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Extract is city-scoped.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Shasta Lake CA parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -53895,6 +54232,19 @@ async function lookupParcelTaxAdapters(input: {
     return lookupKernCa(input.lat, input.lng, input.address);
   }
 
+  // Shasta Lake before Redding: 96019 must not hit Redding city extract.
+  const shastaLakeCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("SHASTA LAKE") ||
+      /\b9601[9]\b/.test(addr) ||
+      (input.lng >= -122.4 &&
+        input.lng <= -122.3 &&
+        input.lat >= 40.65 &&
+        input.lat <= 40.72));
+  if (shastaLakeCaHint) {
+    return lookupShastaLakeCa(input.lat, input.lng, input.address);
+  }
+
   // Redding (Shasta city) — city extract only (not Anderson / Shasta Lake).
   const reddingCaHint =
     input.regionCode === "CA" &&
@@ -53907,6 +54257,19 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.65));
   if (reddingCaHint) {
     return lookupReddingCa(input.lat, input.lng, input.address);
+  }
+
+  // Turlock (Stanislaus city) — city roll extract.
+  const turlockCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("TURLOCK") ||
+      /\b9538[0-2]\b/.test(addr) ||
+      (input.lng >= -120.9 &&
+        input.lng <= -120.75 &&
+        input.lat >= 37.45 &&
+        input.lat <= 37.55));
+  if (turlockCaHint) {
+    return lookupTurlockCa(input.lat, input.lng, input.address);
   }
 
   // Sonoma (Santa Rosa Area) before Napa: 954xx / Rohnert Park must not fall into Napa bbox.

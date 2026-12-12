@@ -4287,3 +4287,24 @@ Camden/Alleghany NC; Knox TN; Sacramento assessed REST; Anderson SC 500.
 
 ### Still blocked
 Camden/Alleghany NC assessed; Knox TN; Sacramento assessed REST; Anderson SC 500.
+
+## 2026-12-11 — Turlock + Shasta Lake CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupTurlockCa` AGOL TURLOCKPARCELS rollland+rollstruct + owner |
+| `src/lib/data/parcel-tax.ts` | `lookupShastaLakeCa` AGOL Parcel_Boundaries Land+Structure |
+| `src/lib/data/parcel-tax.ts` | Routing: Shasta Lake (96019) before Redding; Turlock 95380–82 |
+
+### Data-sourcing methods
+- **Turlock:** situs_numb+situs_stre then point; ~21k rollland+rollstruct; owner; taxyear on extract (often 2022); Stanislaus city fill (countywide Stanislaus still value-less).
+- **Shasta Lake:** PhysicalAddress then point; ~6.6k Land+Structure; YearBuilt/BuildingSize; city-scoped; owner/sale absent.
+- Gap hunt: Sumter SC already live; Fairfield Assessed_* is CT (skipped); Tracy AGOL parcels are FL mislabel; Colusa LAND_VAL null; Merced/Lake still no public assessed FS; Camden/Alleghany/Knox/Sac unchanged.
+
+### Samples
+- Turlock `1220 HARVEST DR` → Land 78871 + Structure 268783.
+- Shasta Lake `5213 FRONT ST` → Land 45191 + Structure 50465.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN; Sacramento assessed REST; Anderson SC 500.
