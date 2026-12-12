@@ -4533,3 +4533,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLIX: Grant / Arthur / Logan NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGrantNe` 075; `lookupArthurNe` 005; `lookupLoganNe` 113 via shared statewide helper |
+
+### Data-sourcing methods
+- Grant County NE (Hyannis) — StatewideParcelsExternal County_ID=075.
+- Arthur County NE (Arthur) — StatewideParcelsExternal County_ID=005.
+- Logan County NE (Stapleton) — StatewideParcelsExternal County_ID=113.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

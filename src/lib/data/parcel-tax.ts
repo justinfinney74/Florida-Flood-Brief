@@ -22116,6 +22116,57 @@ async function lookupHookerNe(
   );
 }
 
+async function lookupGrantNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Grant",
+      countyId: "075",
+      imapUrl: "https://www.grantcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupArthurNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Arthur",
+      countyId: "005",
+      imapUrl: "https://www.arthurcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupLoganNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Logan",
+      countyId: "113",
+      imapUrl: "https://www.logancounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -54916,6 +54967,39 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 42.05);
     if (hookerNeHint) {
       return lookupHookerNe(input.lat, input.lng, input.address);
+    }
+    const grantNeHint =
+      county.includes("GRANT") ||
+      addr.includes("HYANNIS") ||
+      /\b6935[0]\b/.test(addr) ||
+      (input.lng >= -101.77 &&
+        input.lng <= -101.76 &&
+        input.lat >= 42.00 &&
+        input.lat <= 42.01);
+    if (grantNeHint) {
+      return lookupGrantNe(input.lat, input.lng, input.address);
+    }
+    const arthurNeHint =
+      county.includes("ARTHUR") ||
+      /\bARTHUR,\s*NE\b/.test(addr) ||
+      /\b6912[1]\b/.test(addr) ||
+      (input.lng >= -101.72 &&
+        input.lng <= -101.71 &&
+        input.lat >= 41.56 &&
+        input.lat <= 41.57);
+    if (arthurNeHint) {
+      return lookupArthurNe(input.lat, input.lng, input.address);
+    }
+    const loganNeHint =
+      county.includes("LOGAN") ||
+      addr.includes("STAPLETON") ||
+      /\b6916[3]\b/.test(addr) ||
+      (input.lng >= -100.52 &&
+        input.lng <= -100.51 &&
+        input.lat >= 41.48 &&
+        input.lat <= 41.49);
+    if (loganNeHint) {
+      return lookupLoganNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
