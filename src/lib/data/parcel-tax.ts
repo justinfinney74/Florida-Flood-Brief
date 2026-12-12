@@ -49135,6 +49135,276 @@ async function lookupPickensSc(
   }
 }
 
+/**
+ * City of Beaufort SC — CityOfBeaufort_Parcels (Appraised + Assessed + SalePrice).
+ * City footprint only (not county-wide Beaufort / Hilton Head).
+ */
+const BEAUFORT_SC_CITY_PARCELS_URL =
+  "https://services9.arcgis.com/NpTdr5u1ft9aY31O/arcgis/rest/services/CityOfBeaufort_Parcels/FeatureServer/21/query";
+const BEAUFORT_SC_CITY_OUT_FIELDS =
+  "sde_SDE_Gisfile_PIN,sde_SDE_Parcels_PIN_,sde_SDE_Gisfile_SitusAddre,sde_SDE_Gisfile_Owner1,sde_SDE_Gisfile_Owner2,sde_SDE_Gisfile_City,sde_SDE_Gisfile_State,sde_SDE_Gisfile_ZIP,sde_SDE_Gisfile_SaleDate,sde_SDE_Gisfile_SalePrice,sde_SDE_Gisfile_Book,sde_SDE_Gisfile_Page,sde_SDE_Gisfile_Appraised,sde_SDE_Gisfile_Assessed,sde_SDE_Gisfile_Taxable,sde_SDE_Gisfile_Land,sde_SDE_Gisfile_Improvemen,sde_SDE_Gisfile_Acres,sde_SDE_Gisfile_ResSquareF,sde_SDE_Gisfile_MinYrBuilt,sde_SDE_Gisfile_MaxYrBuilt,sde_SDE_Gisfile_ClassCode,sde_SDE_Gisfile_LegalDescr,sde_SDE_Parcels_GIS_ACRES";
+
+async function queryBeaufortScCityByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(BEAUFORT_SC_CITY_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(sde_SDE_Gisfile_SitusAddre) LIKE '${parts.num} %${stem}%' AND sde_SDE_Gisfile_Appraised>0`,
+  );
+  url.searchParams.set("outFields", BEAUFORT_SC_CITY_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "sde_SDE_Gisfile_Appraised DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.sde_SDE_Gisfile_SitusAddre ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        if (dir) {
+          if (
+            site.startsWith(`${parts.num} ${dir} `) ||
+            site.includes(` ${dir} `)
+          ) {
+            score += 5;
+          }
+        }
+        const tot = num(f.attributes.sde_SDE_Gisfile_Appraised) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupBeaufortScCity(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Beaufort SC Parcels (Appraised + Assessed + SalePrice)";
+  try {
+    const attrs =
+      (await queryBeaufortScCityByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        BEAUFORT_SC_CITY_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: BEAUFORT_SC_CITY_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "sde_SDE_Gisfile_Appraised DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BEAUFORT_SC_CITY_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (
+      !attrs ||
+      (num(readAttr(attrs, "sde_SDE_Gisfile_Appraised")) ?? 0) <= 0
+    ) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No City of Beaufort SC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "sde_SDE_Gisfile_PIN") ??
+      readAttr(attrs, "sde_SDE_Parcels_PIN_");
+    const idStr = pin != null ? String(pin).replace(/\s+/g, " ").trim() : null;
+    const site = readAttr(attrs, "sde_SDE_Gisfile_SitusAddre");
+    const city = readAttr(attrs, "sde_SDE_Gisfile_City");
+    const st = readAttr(attrs, "sde_SDE_Gisfile_State");
+    const zip = readAttr(attrs, "sde_SDE_Gisfile_ZIP");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "SC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "sde_SDE_Gisfile_Appraised"));
+    const assessed = num(readAttr(attrs, "sde_SDE_Gisfile_Assessed"));
+    const taxable = num(readAttr(attrs, "sde_SDE_Gisfile_Taxable"));
+    const land = num(readAttr(attrs, "sde_SDE_Gisfile_Land"));
+    const bldg = num(readAttr(attrs, "sde_SDE_Gisfile_Improvemen"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const taxableUsd =
+      taxable != null && taxable > 0 ? Math.round(taxable) : assessedUsd;
+    const sale = num(readAttr(attrs, "sde_SDE_Gisfile_SalePrice"));
+    const lastSale =
+      sale != null &&
+      sale > 100 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(
+      readAttr(attrs, "sde_SDE_Gisfile_SaleDate"),
+    );
+    const yearBuilt =
+      num(readAttr(attrs, "sde_SDE_Gisfile_MaxYrBuilt")) ??
+      num(readAttr(attrs, "sde_SDE_Gisfile_MinYrBuilt"));
+    const living = num(readAttr(attrs, "sde_SDE_Gisfile_ResSquareF"));
+    const acres =
+      num(readAttr(attrs, "sde_SDE_Gisfile_Acres")) ??
+      num(readAttr(attrs, "sde_SDE_Parcels_GIS_ACRES"));
+    const landUseRaw = readAttr(attrs, "sde_SDE_Gisfile_ClassCode");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const o1 = readAttr(attrs, "sde_SDE_Gisfile_Owner1");
+    const o2 = readAttr(attrs, "sde_SDE_Gisfile_Owner2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "sde_SDE_Gisfile_Book");
+    const deedPageRaw = readAttr(attrs, "sde_SDE_Gisfile_Page");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const legal = readAttr(attrs, "sde_SDE_Gisfile_LegalDescr");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "beaufort-sc-city-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Beaufort SalePrice / Owner1",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Beaufort",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Beaufort city Appraised $${marketUsd.toLocaleString()}${assessedUsd != null && assessedUsd !== marketUsd ? ` · Assessed $${assessedUsd.toLocaleString()}` : ""}${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · improv $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price. City footprint only; SC assessed often fractional vs appraisal.`
+                : "Beaufort city parcel matched; appraisal unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt >= 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft:
+          living != null && living > 100 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.cityofbeaufort.org/",
+        imapLabel: idStr
+          ? `City of Beaufort parcel ${idStr}`
+          : "City of Beaufort GIS",
+        method:
+          "SitusAddre then envelope/point on CityOfBeaufort_Parcels FeatureServer/21; Appraised + Assessed + SalePrice/SaleDate + Book/Page. City footprint only — not county-wide Beaufort/Hilton Head.",
+        disclaimer:
+          "City of Beaufort appraisal/assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Layer covers city parcels only. SC assessed value is often a fraction of appraisal. Confirm with Beaufort County Assessor / ROD.",
+        ownerName: owner,
+        legalDescription:
+          legal != null && String(legal).trim()
+            ? String(legal).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "City of Beaufort SC parcel request failed",
+    };
+  }
+}
+
 const EBR_TAX_PARCELS_URL =
   "https://services.arcgis.com/KYvXadMcgf0K1EzK/arcgis/rest/services/Tax_Parcels_2026/FeatureServer/0/query";
 const EBR_OUT_FIELDS =
@@ -51577,6 +51847,36 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("CHARLESTON"));
     if (sumterScHint) {
       return lookupSumterSc(input.lat, input.lng, input.address);
+    }
+
+    // City of Beaufort only (not Hilton Head / Bluffton county-wide) before Berkeley/Charleston.
+    const beaufortScCityHint =
+      (addr.includes("BEAUFORT, SC") ||
+        addr.includes("BEAUFORT SC") ||
+        (addr.includes("BEAUFORT") &&
+          !addr.includes("NORTH CAROLINA") &&
+          !/\b2851[6]\b/.test(addr) &&
+          (/\b2990[27]\b/.test(addr) ||
+            /\b29901\b/.test(addr) ||
+            /\b29906\b/.test(addr) ||
+            county.includes("BEAUFORT")))) ||
+      (county.includes("BEAUFORT") &&
+        !addr.includes("HILTON HEAD") &&
+        !addr.includes("BLUFFTON") &&
+        !addr.includes("OKATIE") &&
+        (/\b2990[27]\b/.test(addr) ||
+          /\b29901\b/.test(addr) ||
+          /\b29906\b/.test(addr))) ||
+      /\b29902\b/.test(addr) ||
+      /\b29907\b/.test(addr) ||
+      (input.lng >= -80.75 &&
+        input.lng <= -80.62 &&
+        input.lat >= 32.38 &&
+        input.lat <= 32.48 &&
+        !addr.includes("HILTON HEAD") &&
+        !addr.includes("BLUFFTON"));
+    if (beaufortScCityHint) {
+      return lookupBeaufortScCity(input.lat, input.lng, input.address);
     }
 
     // Berkeley (Moncks Corner / Goose Creek / Summerville / Daniel Island) before Charleston catch-all.

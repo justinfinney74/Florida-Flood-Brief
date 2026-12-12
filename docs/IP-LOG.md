@@ -4555,3 +4555,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ACTUALVAL; fractional assessed N/A on extract.
+
+## 2026-12-11 — City of Beaufort SC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBeaufortScCity` Appraised + Assessed + SalePrice; city footprint routing (29902/29907) before Berkeley/Charleston |
+
+### Data-sourcing methods
+- CityOfBeaufort_Parcels FeatureServer/21 — SitusAddre then envelope/point; Appraised + Assessed/Taxable + SalePrice/SaleDate + Book/Page + year built / ResSquareF. City footprint only (~7k parcels) — not county-wide Beaufort/Hilton Head. SC Assessed often fractional vs Appraised.
+- Smoke: 1506 Sycamore St, Beaufort SC → PIN R120 001 000 011D 0000, Appraised $292,800, Assessed $6,070, SalePrice $85,000 / 2020-04-29, deed 3862/121, owners WOLFF. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Appraised; disclose fractional Assessed + city-only coverage.
