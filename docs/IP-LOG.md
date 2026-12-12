@@ -3862,3 +3862,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer envelope + attribute; Lane before Marion Salem cluster; Nez Perce before Ada fallback.
+
+## 2026-12-12 — Plains/metro deepen XIII: Jackson OR + Gallatin/Flathead MT
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJacksonOr` Taxlots2 LANDRMV+IMPRMV; shared `lookupMontanaDnrcCounty` + `lookupGallatinMt` (COUNTYCD=6) / `lookupFlatheadMt` (COUNTYCD=7); OR Jackson + MT Gallatin/Flathead routing |
+
+### Data-sourcing methods
+- Jackson County OR jcportal Property/Taxlots2 FeatureServer/1 — SITEADD / ADDRESSNUM+STREETNAME then point (State Plane 6827 address-primary); LANDRMV+IMPRMV as RMV, ASSESSEDVALUE, FEEOWNER.
+- Gallatin (Bozeman) + Flathead (Kalispell) via Montana DNRC DNRALL/Cadastral FeatureServer — COUNTYCD filter + AddressLine1 then envelope; TotalValue / TotalLandValue / TotalBuildingValue + OwnerName + LegalDescriptionShort. Prefer before statewide MT cadastral / Missoula.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Jackson before Josephine; Gallatin/Flathead before Missoula statewide fallback.

@@ -25172,6 +25172,394 @@ async function lookupNezPerceId(
   }
 }
 
+/** Jackson County OR Taxlots2 — LANDRMV+IMPRMV + ASSESSEDVALUE (Medford / Ashland). */
+const JACKSON_OR_TAXLOTS_URL =
+  "https://jcportal.jacksoncountyor.gov/server/rest/services/Property/Taxlots2/FeatureServer/1/query";
+const JACKSON_OR_OUT_FIELDS =
+  "MAPTAXLOT,ACCOUNT,FEEOWNER,SITEADD,ADDRESSNUM,STREETNAME,LANDRMV,IMPRMV,ASSESSEDVALUE,LANDAV,IMPRAV,ACREAGE,PROPCLASS,TAXCODE";
+
+async function queryJacksonOrByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(JACKSON_OR_TAXLOTS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADD) LIKE '${parts.num} %${stem}%' OR (ADDRESSNUM='${parts.num}' AND UPPER(STREETNAME) LIKE '%${stem}%')`,
+  );
+  url.searchParams.set("outFields", JACKSON_OR_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ASSESSEDVALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const land = num(readAttr(f.attributes, "LANDRMV"));
+      const bldg = num(readAttr(f.attributes, "IMPRMV"));
+      const assessed = num(readAttr(f.attributes, "ASSESSEDVALUE"));
+      const rmv =
+        land != null || bldg != null
+          ? (land ?? 0) + (bldg ?? 0)
+          : null;
+      return (rmv != null && rmv > 0) || (assessed != null && assessed > 0);
+    });
+    return feats[0]?.attributes ?? json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupJacksonOr(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Jackson County OR Taxlots2 (LANDRMV+IMPRMV)";
+  try {
+    // State Plane (WKID 6827) — address-primary; point as last resort.
+    const attrs =
+      (await queryJacksonOrByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JACKSON_OR_TAXLOTS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Jackson County OR taxlot matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "MAPTAXLOT") ?? readAttr(attrs, "ACCOUNT");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADD");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const landRmv = num(readAttr(attrs, "LANDRMV"));
+    const bldgRmv = num(readAttr(attrs, "IMPRMV"));
+    const rmvTotal =
+      landRmv != null || bldgRmv != null
+        ? Math.round((landRmv ?? 0) + (bldgRmv ?? 0))
+        : null;
+    const assessed = num(readAttr(attrs, "ASSESSEDVALUE"));
+    const marketUsd =
+      rmvTotal != null && rmvTotal > 0
+        ? rmvTotal
+        : assessed != null && assessed > 0
+          ? Math.round(assessed)
+          : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const use = readAttr(attrs, "PROPCLASS");
+    const ownerRaw = readAttr(attrs, "FEEOWNER");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "jackson-or-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Jackson Taxlots2 FEEOWNER",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Jackson",
+        regionCode: "OR",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              landRmv != null || bldgRmv != null
+                ? `Land RMV $${landRmv?.toLocaleString() ?? "—"} · improvement RMV $${bldgRmv?.toLocaleString() ?? "—"} (Jackson Taxlots2).`
+                : "Jackson County OR RMV/assessed — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.jacksoncountyor.gov/departments/assessment_taxation/",
+        imapLabel: idStr
+          ? `Jackson taxlot ${idStr}`
+          : "Jackson County Assessment & Taxation",
+        method:
+          "SITEADD/ADDRESSNUM+STREETNAME then point on Property/Taxlots2 (LANDRMV+IMPRMV / ASSESSEDVALUE). State Plane — address-primary.",
+        disclaimer:
+          "Jackson County OR real-market and assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Jackson County Assessment & Taxation.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Jackson County OR parcel request failed",
+    };
+  }
+}
+
+const MONTANA_DNRC_OUT_FIELDS =
+  "PARCELID,OwnerName,AddressLine1,CityStateZip,TotalValue,TotalLandValue,TotalBuildingValue,TaxYear,COUNTYCD,TotalAcres,PropType,LegalDescriptionShort";
+
+async function queryMontanaCountyByAddress(
+  countyCd: number,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(MONTANA_CADASTRAL_URL);
+  url.searchParams.set(
+    "where",
+    `COUNTYCD=${countyCd} AND TotalValue>0 AND UPPER(AddressLine1) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", MONTANA_DNRC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMontanaDnrcCounty(
+  lat: number,
+  lng: number,
+  address: string,
+  opts: {
+    countyCd: number;
+    countyName: string;
+    source: string;
+    imapUrl: string;
+  },
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const { countyCd, countyName, source, imapUrl } = opts;
+  try {
+    const attrs =
+      (await queryMontanaCountyByAddress(countyCd, address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MONTANA_CADASTRAL_URL,
+        lat,
+        lng,
+        {
+          outFields: MONTANA_DNRC_OUT_FIELDS,
+          where: `COUNTYCD=${countyCd} AND TotalValue>0`,
+          resultRecordCount: 5,
+          orderByFields: "TotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MONTANA_CADASTRAL_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: `No ${countyName} County MT parcel matched this address/point.`,
+      };
+    }
+    const pid = readAttr(attrs, "PARCELID");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const site = readAttr(attrs, "AddressLine1");
+    const cityZip = readAttr(attrs, "CityStateZip");
+    const situs =
+      site != null
+        ? `${String(site).trim()}${cityZip != null ? `, ${String(cityZip).trim()}` : ""}`
+            .replace(/\s+,/g, ",")
+            .replace(/,\s*,/g, ",")
+        : null;
+    const market = num(readAttr(attrs, "TotalValue"));
+    const land = num(readAttr(attrs, "TotalLandValue"));
+    const bldg = num(readAttr(attrs, "TotalBuildingValue"));
+    const year = num(readAttr(attrs, "TaxYear"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const acres = num(readAttr(attrs, "TotalAcres"));
+    const use = readAttr(attrs, "PropType");
+    const legalRaw = readAttr(attrs, "LegalDescriptionShort");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const ownerRaw = readAttr(attrs, "OwnerName");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: `${countyName.toLowerCase().replace(/\s+/g, "-")}-mt-owner`,
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: `Montana DNRC OwnerName (${countyName})`,
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: countyName,
+        regionCode: "MT",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null ? Math.trunc(year) : null,
+        history: [
+          {
+            year: year != null ? Math.trunc(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (DNRC TotalValue; ${countyName}).`
+                : `${countyName} DNRC TotalValue — educational, not a listing price.`,
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl,
+        imapLabel: idStr
+          ? `${countyName} parcel ${idStr}`
+          : `${countyName} County Assessor`,
+        method: `AddressLine1 then envelope on DNRC DNRALL/Cadastral (COUNTYCD=${countyCd}, TotalValue) with OwnerName.`,
+        disclaimer: `${countyName} County / Montana DNRC cadastral values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county or MT Department of Revenue.`,
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${countyName} County MT parcel request failed`,
+    };
+  }
+}
+
+async function lookupGallatinMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMontanaDnrcCounty(lat, lng, address, {
+    countyCd: 6,
+    countyName: "Gallatin",
+    source: "Gallatin County MT DNRC cadastral (TotalValue)",
+    imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+  });
+}
+
+async function lookupFlatheadMt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMontanaDnrcCounty(lat, lng, address, {
+    countyCd: 7,
+    countyName: "Flathead",
+    source: "Flathead County MT DNRC cadastral (TotalValue)",
+    imapUrl: "https://svc.mt.gov/msl/mtcadastral/",
+  });
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -46947,6 +47335,42 @@ async function lookupParcelTaxAdapters(input: {
     if (billingsMtHint) {
       return lookupBillingsMt(input.lat, input.lng, input.address);
     }
+    const gallatinMtHint =
+      county.includes("GALLATIN") ||
+      addr.includes("BOZEMAN") ||
+      addr.includes("BELGRADE") ||
+      addr.includes("FOUR CORNERS") ||
+      addr.includes("MANHATTAN") ||
+      addr.includes("THREE FORKS") ||
+      addr.includes("WEST YELLOWSTONE") ||
+      /\b5971[4-8]\b/.test(addr) ||
+      /\b5971[5]\b/.test(addr) ||
+      /\b5975[8]\b/.test(addr) ||
+      /\b5973[0]\b/.test(addr) ||
+      (input.lng >= -111.35 &&
+        input.lng <= -110.85 &&
+        input.lat >= 45.55 &&
+        input.lat <= 45.9);
+    if (gallatinMtHint) {
+      return lookupGallatinMt(input.lat, input.lng, input.address);
+    }
+    const flatheadMtHint =
+      county.includes("FLATHEAD") ||
+      addr.includes("KALISPELL") ||
+      addr.includes("WHITEFISH") ||
+      addr.includes("COLUMBIA FALLS") ||
+      addr.includes("BIGFORK") ||
+      addr.includes("HUNGRY HORSE") ||
+      /\b5990[1-4]\b/.test(addr) ||
+      /\b5991[1-2]\b/.test(addr) ||
+      /\b5993[7]\b/.test(addr) ||
+      (input.lng >= -114.55 &&
+        input.lng <= -113.9 &&
+        input.lat >= 48.05 &&
+        input.lat <= 48.55);
+    if (flatheadMtHint) {
+      return lookupFlatheadMt(input.lat, input.lng, input.address);
+    }
     const missoulaMtHint =
       county.includes("MISSOULA") ||
       addr.includes("MISSOULA") ||
@@ -50886,6 +51310,30 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 44.75));
   if (bentonOrHint) {
     return lookupBentonOr(input.lat, input.lng, input.address);
+  }
+
+  // Jackson (Medford / Ashland / Central Point) — southern OR RMV.
+  const jacksonOrHint =
+    input.regionCode === "OR" &&
+    (county.includes("JACKSON") ||
+      addr.includes("MEDFORD") ||
+      addr.includes("ASHLAND") ||
+      addr.includes("CENTRAL POINT") ||
+      addr.includes("WHITE CITY") ||
+      addr.includes("EAGLE POINT") ||
+      addr.includes("PHOENIX") ||
+      addr.includes("TALENT") ||
+      addr.includes("SHADY COVE") ||
+      /\b9750[1-4]\b/.test(addr) ||
+      /\b9752[0]\b/.test(addr) ||
+      /\b9752[4]\b/.test(addr) ||
+      /\b9753[5]\b/.test(addr) ||
+      (input.lng >= -123.1 &&
+        input.lng <= -122.6 &&
+        input.lat >= 42.15 &&
+        input.lat <= 42.55));
+  if (jacksonOrHint) {
+    return lookupJacksonOr(input.lat, input.lng, input.address);
   }
 
   // Josephine (Grants Pass / Cave Junction) — southern OR.
