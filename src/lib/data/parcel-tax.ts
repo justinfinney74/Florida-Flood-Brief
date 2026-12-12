@@ -48645,6 +48645,268 @@ async function lookupYorkSc(
   }
 }
 
+/**
+ * Sumter County SC (Sumter / Rembert / Pinewood / Dalzell) — City/County Parcel
+ * (market_value_total + fractional assessed_value_*).
+ */
+const SUMTER_SC_PARCELS_URL =
+  "https://gis.sumter-sc.com/server/rest/services/BaseMaps/Sumter_City_County/FeatureServer/7/query";
+const SUMTER_SC_OUT_FIELDS =
+  "parid,parcel_number,parcel_address_one,owner_name,owner_city,owner_state,owner_zip,assessed_value_land,assessed_value_building,market_value_land,market_value_building,market_value_total,deed_book,deed_page,deedacre,legal_description,WebURL";
+
+async function querySumterScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(SUMTER_SC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(parcel_address_one) LIKE '${parts.num} %${stem}%' AND market_value_total>0`,
+  );
+  url.searchParams.set("outFields", SUMTER_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "market_value_total DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.parcel_address_one ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        if (dir) {
+          if (
+            site.startsWith(`${parts.num} ${dir} `) ||
+            site.includes(` ${dir} `)
+          ) {
+            score += 5;
+          }
+        }
+        const tot = num(f.attributes.market_value_total) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSumterSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Sumter County SC Parcels (market_value_total + assessed)";
+  try {
+    const attrs =
+      (await querySumterScByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SUMTER_SC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SUMTER_SC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "market_value_total DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SUMTER_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "market_value_total")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Sumter County SC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "parid") ?? readAttr(attrs, "parcel_number");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "parcel_address_one");
+    const city = readAttr(attrs, "owner_city");
+    const st = readAttr(attrs, "owner_state");
+    const zip = readAttr(attrs, "owner_zip");
+    // owner_* city/zip are mailing — keep situs as street only when mailing city differs.
+    const siteStr =
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null;
+    const cityStr =
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null;
+    const zipStr =
+      zip != null ? String(zip).split("-")[0].trim() : null;
+    const sumterZip =
+      zipStr != null &&
+      /^(29150|29151|29152|29153|29154|29125|29128|29168|29040|29104|29114|29148)$/.test(
+        zipStr,
+      );
+    const situs = [
+      siteStr,
+      sumterZip && cityStr ? cityStr : null,
+      st != null && String(st).trim()
+        ? String(st).trim()
+        : sumterZip
+          ? "SC"
+          : null,
+      sumterZip ? zipStr : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "market_value_total"));
+    const landAssessed = num(readAttr(attrs, "assessed_value_land"));
+    const bldgAssessed = num(readAttr(attrs, "assessed_value_building"));
+    const assessedSum =
+      (landAssessed != null && landAssessed > 0 ? landAssessed : 0) +
+      (bldgAssessed != null && bldgAssessed > 0 ? bldgAssessed : 0);
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessedSum > 0 ? Math.round(assessedSum) : marketUsd;
+    const landMkt = num(readAttr(attrs, "market_value_land"));
+    const bldgMkt = num(readAttr(attrs, "market_value_building"));
+    const acres = num(readAttr(attrs, "deedacre"));
+    const owner = pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "deed_book");
+    const deedPageRaw = readAttr(attrs, "deed_page");
+    const deedBook =
+      deedBookRaw != null &&
+      String(deedBookRaw).trim() &&
+      !/^N\/?A$/i.test(String(deedBookRaw).trim())
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null &&
+      String(deedPageRaw).trim() &&
+      !/^N\/?A$/i.test(String(deedPageRaw).trim())
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage
+        ? `Book ${deedBook} / Page ${deedPage}`
+        : deedPage
+          ? `Page ${deedPage}`
+          : null;
+    const webUrl = readAttr(attrs, "WebURL");
+    const legal = readAttr(attrs, "legal_description");
+    const sales: ParcelTransferRow[] =
+      owner != null || deedRef != null
+        ? [
+            {
+              id: "sumter-sc-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Sumter owner_name / deed_book+page",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Sumter",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress: situs || siteStr,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Sumter market_value_total $${marketUsd.toLocaleString()}${assessedUsd != null && assessedUsd !== marketUsd ? ` · assessed land+bldg $${assessedUsd.toLocaleString()}` : ""}${landMkt != null ? ` · mkt land $${Math.round(landMkt).toLocaleString()}` : ""}${bldgMkt != null ? ` · mkt bldg $${Math.round(bldgMkt).toLocaleString()}` : ""} — educational, not a listing price. SC assessed often fractional vs market.`
+                : "Sumter parcel matched; market value unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook,
+        deedPage,
+        imapUrl:
+          webUrl != null && String(webUrl).trim().startsWith("http")
+            ? String(webUrl).trim()
+            : "https://www.sumtercountysc.org/",
+        imapLabel: idStr
+          ? `Sumter County parcel ${idStr}`
+          : "Sumter County GIS",
+        method:
+          "parcel_address_one then envelope/point on Sumter City/County FeatureServer/7; market_value_total + assessed_value_land/building + deed_book/page. owner_city/zip may be mailing.",
+        disclaimer:
+          "Sumter County market/assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. SC assessed value is often a fraction of market. Sale $ not on this extract. Confirm with Sumter County Assessor / ROD.",
+        ownerName: owner,
+        legalDescription:
+          legal != null && String(legal).trim()
+            ? String(legal).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Sumter County SC parcel request failed",
+    };
+  }
+}
+
 const EBR_TAX_PARCELS_URL =
   "https://services.arcgis.com/KYvXadMcgf0K1EzK/arcgis/rest/services/Tax_Parcels_2026/FeatureServer/0/query";
 const EBR_OUT_FIELDS =
@@ -51013,6 +51275,44 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("CHARLESTON"));
     if (horryScHint) {
       return lookupHorrySc(input.lat, input.lng, input.address);
+    }
+
+    // Sumter (Sumter / Rembert / Pinewood / Dalzell) before Berkeley/Charleston.
+    const sumterScHint =
+      county.includes("SUMTER") ||
+      addr.includes("SUMTER, SC") ||
+      addr.includes("SUMTER SC") ||
+      (addr.includes("SUMTER") &&
+        (/\b2915[0-4]\b/.test(addr) || county.includes("SUMTER"))) ||
+      addr.includes("REMBERT") ||
+      addr.includes("PINEWOOD, SC") ||
+      addr.includes("PINEWOOD SC") ||
+      (addr.includes("PINEWOOD") && /\b29125\b/.test(addr)) ||
+      addr.includes("DALZELL") ||
+      addr.includes("WEDGEFIELD") ||
+      addr.includes("MAYESVILLE") ||
+      addr.includes("PAXVILLE") ||
+      addr.includes("SHAW AFB") ||
+      addr.includes("SHAW AIR") ||
+      /\b2915[0-4]\b/.test(addr) ||
+      /\b29125\b/.test(addr) ||
+      /\b29128\b/.test(addr) ||
+      /\b29168\b/.test(addr) ||
+      /\b29040\b/.test(addr) ||
+      /\b29104\b/.test(addr) ||
+      /\b29114\b/.test(addr) ||
+      (input.lng >= -80.65 &&
+        input.lng <= -80.15 &&
+        input.lat >= 33.75 &&
+        input.lat <= 34.25 &&
+        !county.includes("RICHLAND") &&
+        !county.includes("LEE") &&
+        !county.includes("CLARENDON") &&
+        !county.includes("CALHOUN") &&
+        !addr.includes("COLUMBIA") &&
+        !addr.includes("CHARLESTON"));
+    if (sumterScHint) {
+      return lookupSumterSc(input.lat, input.lng, input.address);
     }
 
     // Berkeley (Moncks Corner / Goose Creek / Summerville / Daniel Island) before Charleston catch-all.
