@@ -15700,6 +15700,255 @@ async function lookupPersonNc(
   }
 }
 
+/**
+ * Edgecombe County NC (Tarboro / Pinetops / Princeville) — webmap Parcels
+ * (netval + salepr + owner + deeddate).
+ */
+const EDGECOMBE_NC_PARCELS_URL =
+  "https://gis.edgecombecountync.gov/arcgis/rest/services/webmap/MapServer/10/query";
+const EDGECOMBE_NC_OUT_FIELDS =
+  "parcel,owner,address,city,st,zip,salepr,deeddate,deeddatestr,landval,bldgval,netval,acreage,pin,pinsuf,altpin,bk_pg,propdescr,pclass,isPrimaryParcel";
+
+async function queryEdgecombeNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(EDGECOMBE_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(address) LIKE '${parts.num} %${stem}%' AND netval>0`,
+  );
+  url.searchParams.set("outFields", EDGECOMBE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "netval DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.address ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        const net = num(f.attributes.netval) ?? 0;
+        return { f, score: score * 1_000_000 + net };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupEdgecombeNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Edgecombe County NC Parcels (netval + salepr + owner)";
+  try {
+    const attrs =
+      (await queryEdgecombeNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        EDGECOMBE_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: EDGECOMBE_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "netval DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        EDGECOMBE_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "netval")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Edgecombe County NC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "pin") ??
+      readAttr(attrs, "parcel") ??
+      readAttr(attrs, "altpin");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "address");
+    const city = readAttr(attrs, "city");
+    const st = readAttr(attrs, "st");
+    const zip = readAttr(attrs, "zip");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "netval"));
+    const land = num(readAttr(attrs, "landval"));
+    const bldg = num(readAttr(attrs, "bldgval"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const sale = num(readAttr(attrs, "salepr"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "deeddate")) ||
+      (() => {
+        const raw = readAttr(attrs, "deeddatestr");
+        if (raw == null) return null;
+        const s = String(raw).trim();
+        return s.length >= 8 ? s.slice(0, 10) : s || null;
+      })();
+    const acres = num(readAttr(attrs, "acreage"));
+    const landUseRaw = readAttr(attrs, "pclass");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const ownerRaw = readAttr(attrs, "owner");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const bkPg = readAttr(attrs, "bk_pg");
+    let deedBook: string | null = null;
+    let deedPage: string | null = null;
+    let deedRef: string | null = null;
+    if (bkPg != null && String(bkPg).trim()) {
+      const m = String(bkPg)
+        .trim()
+        .match(/^([^/]+)\/(.+)$/);
+      if (m) {
+        deedBook = m[1].replace(/^0+/, "") || m[1];
+        deedPage = m[2].replace(/^0+/, "") || m[2];
+        deedRef = `Book ${deedBook} / Page ${deedPage}`;
+      } else {
+        deedRef = String(bkPg).trim();
+      }
+    }
+    const legalRaw = readAttr(attrs, "propdescr");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "edgecombe-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Edgecombe salepr / owner",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Edgecombe",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Edgecombe netval${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · building $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Edgecombe parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.edgecombecountync.gov/departments/tax/",
+        imapLabel: idStr
+          ? `Edgecombe County parcel ${idStr}`
+          : "Edgecombe County Tax",
+        method:
+          "address then envelope/point on webmap MapServer/10 Parcels; netval + landval/bldgval + salepr/deeddate + owner + bk_pg. Tax bill $ not on this extract.",
+        disclaimer:
+          "Edgecombe County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Edgecombe County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Edgecombe County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -47807,6 +48056,35 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("CHAPEL HILL")));
   if (personNcHint) {
     return lookupPersonNc(input.lat, input.lng, input.address);
+  }
+
+  // Edgecombe (Tarboro / Pinetops / Princeville) — E coastal plain; avoid Nash Rocky Mount steal.
+  const edgecombeNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("EDGECOMBE") ||
+      addr.includes("TARBORO") ||
+      addr.includes("PINETOPS") ||
+      addr.includes("PRINCEVILLE") ||
+      addr.includes("MACCLESFIELD") ||
+      addr.includes("CONETOE") ||
+      addr.includes("SPEED, NC") ||
+      /\b27886\b/.test(addr) ||
+      /\b27864\b/.test(addr) ||
+      /\b2787[2]\b/.test(addr) ||
+      /\b2785[2]\b/.test(addr) ||
+      /\b2781[9]\b/.test(addr) ||
+      (addr.includes("ROCKY MOUNT") && county.includes("EDGECOMBE")) ||
+      (input.lng >= -77.85 &&
+        input.lng <= -77.45 &&
+        input.lat >= 35.75 &&
+        input.lat <= 36.05 &&
+        !county.includes("NASH") &&
+        !county.includes("PITT") &&
+        !county.includes("WILSON") &&
+        !addr.includes("WILSON, NC") &&
+        !addr.includes("GREENVILLE")));
+  if (edgecombeNcHint) {
+    return lookupEdgecombeNc(input.lat, input.lng, input.address);
   }
 
   // Rowan (Salisbury / Spencer / China Grove) — before Mecklenburg catch-all.

@@ -3989,3 +3989,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Edgecombe County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupEdgecombeNc` netval + salepr + owner; Tarboro/Pinetops/Princeville routing (avoid Nash Rocky Mount steal) |
+
+### Data-sourcing methods
+- Edgecombe `gis.edgecombecountync.gov` webmap MapServer/10 Parcels — address then envelope/point; netval + landval/bldgval + salepr/deeddate + owner + bk_pg + propdescr. Tax bill $ not on extract.
+- Smoke: 300 Barrington Drive, Tarboro → PIN 4709969481, assessed $722,251, sale $500,000 / 2016-01-06, owner BARNHILL, deed Book 1639 / Page 930. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
