@@ -21196,6 +21196,57 @@ async function lookupGageNe(
   );
 }
 
+async function lookupSewardNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Seward",
+      countyId: "159",
+      imapUrl: "https://www.sewardcountyne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupYorkNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "York",
+      countyId: "185",
+      imapUrl: "https://www.yorkcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupDawsonNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Dawson",
+      countyId: "047",
+      imapUrl: "https://www.dawsoncountyne.net/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -53197,6 +53248,57 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.27);
     if (gageNeHint) {
       return lookupGageNe(input.lat, input.lng, input.address);
+    }
+    const sewardNeHint =
+      county.includes("SEWARD") ||
+      addr.includes("SEWARD") ||
+      addr.includes("MILFORD") ||
+      addr.includes("UTICA") ||
+      addr.includes("GARLAND") ||
+      /\b6843[4]\b/.test(addr) ||
+      /\b6840[5]\b/.test(addr) ||
+      /\b6845[6]\b/.test(addr) ||
+      /\b6836[0]\b/.test(addr) ||
+      (input.lng >= -97.12 &&
+        input.lng <= -97.09 &&
+        input.lat >= 41.0 &&
+        input.lat <= 41.02);
+    if (sewardNeHint) {
+      return lookupSewardNe(input.lat, input.lng, input.address);
+    }
+    const yorkNeHint =
+      county.includes("YORK") ||
+      addr.includes("YORK") ||
+      addr.includes("HENDERSON") ||
+      addr.includes("MCCOOL JUNCTION") ||
+      addr.includes("BRADSHAW") ||
+      /\b6846[7]\b/.test(addr) ||
+      /\b6837[1]\b/.test(addr) ||
+      /\b6840[1]\b/.test(addr) ||
+      /\b6831[9]\b/.test(addr) ||
+      (input.lng >= -97.69 &&
+        input.lng <= -97.67 &&
+        input.lat >= 40.88 &&
+        input.lat <= 40.9);
+    if (yorkNeHint) {
+      return lookupYorkNe(input.lat, input.lng, input.address);
+    }
+    const dawsonNeHint =
+      county.includes("DAWSON") ||
+      addr.includes("LEXINGTON") ||
+      addr.includes("COZAD") ||
+      addr.includes("GOTHENBURG") ||
+      addr.includes("OVERTON") ||
+      /\b6885[0]\b/.test(addr) ||
+      /\b6913[0]\b/.test(addr) ||
+      /\b6913[8]\b/.test(addr) ||
+      /\b6886[3]\b/.test(addr) ||
+      (input.lng >= -99.76 &&
+        input.lng <= -99.73 &&
+        input.lat >= 40.74 &&
+        input.lat <= 40.77);
+    if (dawsonNeHint) {
+      return lookupDawsonNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }

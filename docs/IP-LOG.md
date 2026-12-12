@@ -4193,3 +4193,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXI: Seward / York / Dawson NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSewardNe` 159; `lookupYorkNe` 185; `lookupDawsonNe` 047 via shared statewide helper |
+
+### Data-sourcing methods
+- Seward County NE (Seward / Milford) — StatewideParcelsExternal County_ID=159.
+- York County NE (York) — StatewideParcelsExternal County_ID=185.
+- Dawson County NE (Lexington / Cozad / Gothenburg) — StatewideParcelsExternal County_ID=047.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
