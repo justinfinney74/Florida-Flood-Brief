@@ -212,3 +212,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Pender NC (TOTAL_VALUE/SALE_PRICE) + Hertford NC (TOTAL_PROP_VALUE). Graham Tax_View token-gated.
 - **2026-12-11** — Wired Sampson NC (ASSESSED_V/SALE_PRICE), Bertie NC (TAXVAL), Pasquotank NC (CURTOTAL). Duplin/Dare/Beaufort hosts still unresolved; Graham token-gated.
 - **2026-12-11** — Wired Northampton/Nash/Edgecombe NC via NC_County_Parcels_WFL1 PARVAL. Halifax WFL1 PARVAL truncated (~997 max) — skipped.
+- **2026-12-11** — Wired Henderson NC (TOTAL_PROP_VALUE/sale), Stanly NC (TotalFMVCurrent), Cherokee NC (TotalAsses). Pickens SC sale-only; Lee/Lincoln/Duplin still unresolved.

@@ -3896,3 +3896,25 @@ Graham Tax_View token; Anderson SC; Davidson/Brunswick/Robeson/Duplin hosts unre
 
 ### Still blocked
 Halifax WFL1 PARVAL truncated; Duplin/Dare/Beaufort/Anderson/Graham still blocked.
+
+## 2026-12-11 — Henderson + Stanly + Cherokee NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHendersonNc` on gisweb Parcels (TOTAL_PROP_VALUE + PKG_SALE_PRICE) |
+| `src/lib/data/parcel-tax.ts` | `lookupStanlyNc` on parcel_records_base/3 (TotalFMVCurrent + SaleAmount) |
+| `src/lib/data/parcel-tax.ts` | `lookupCherokeeNc` on AGOL Parcels (TotalAsses + SalePrice) |
+
+### Data-sourcing methods
+- **Henderson:** LOCATION_ADDR then point; TOTAL_PROP_VALUE + land/bldg assessed; PROPERTY_OWNER; PKG_SALE_PRICE/DATE; deed.
+- **Stanly:** PhyStreetAddr then point; TotalFMVCurrent/TotalASVCurrent; Name1; SaleAmount/DateSold.
+- **Cherokee NC:** HouseNumbe+StreetName then point; TotalAsses + ParcelLand/Buil; Name1; SalePrice/Year (avoid bare CHEROKEE city routing vs Swain).
+
+### Samples
+- Henderson: `650 LAKESIDE FIVE LN` → TOTAL_PROP_VALUE 54595500 / PKG_SALE_PRICE 26500000.
+- Stanly: `8504 SWIFT RD` → TotalFMVCurrent 86444773.
+- Cherokee: valued query → TotalAsses 151207330 (USFS).
+
+### Still blocked
+Pickens SC AssessorAssessment* sale-only / no assessed $; York SC already wired; Duplin/Dare/Beaufort/Lee/Lincoln hosts unresolved; Graham token; Anderson SC down.

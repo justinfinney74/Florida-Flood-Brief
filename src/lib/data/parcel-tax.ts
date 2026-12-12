@@ -11033,6 +11033,538 @@ async function lookupEdgecombeNc(
   });
 }
 
+
+/** Henderson County NC — Parcels FeatureServer (TOTAL_PROP_VALUE + sale). */
+const HENDERSON_NC_PARCELS_URL =
+  "https://gisweb.hendersoncountync.gov/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const HENDERSON_NC_OUT_FIELDS =
+  "PIN,REID,LOCATION_ADDR,PROPERTY_OWNER,TOTAL_PROP_VALUE,TOTAL_LAND_VALUE_ASSESSED,TOTAL_BLDG_VALUE_ASSESSED,PKG_SALE_PRICE,PKG_SALE_DATE,DEED_BOOK,DEED_PAGE,PROPERTY_DESCR,DEEDED_ACRES,ACREAGE";
+
+async function queryHendersonNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(LOCATION_ADDR) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(HENDERSON_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", HENDERSON_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_PROP_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHendersonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Henderson County NC Parcels (gisweb Parcels/0)";
+  try {
+    const attrs =
+      (await queryHendersonNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HENDERSON_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Henderson County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "REID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TOTAL_PROP_VALUE"));
+    const land = num(readAttr(attrs, "TOTAL_LAND_VALUE_ASSESSED"));
+    const bldg = num(readAttr(attrs, "TOTAL_BLDG_VALUE_ASSESSED"));
+    const ownerRaw = readAttr(attrs, "PROPERTY_OWNER");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "LOCATION_ADDR");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "PKG_SALE_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "PKG_SALE_DATE");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      saleDate = String(saleDateRaw).trim().slice(0, 10);
+    }
+    const book = readAttr(attrs, "DEED_BOOK");
+    const page = readAttr(attrs, "DEED_PAGE");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "PROPERTY_DESCR") != null
+        ? String(readAttr(attrs, "PROPERTY_DESCR")).trim()
+        : null);
+    const acres =
+      num(readAttr(attrs, "DEEDED_ACRES")) ?? num(readAttr(attrs, "ACREAGE"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "henderson-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Henderson PKG_SALE_PRICE / PKG_SALE_DATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Henderson",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land assessed $${land?.toLocaleString() ?? "—"} · building assessed $${bldg?.toLocaleString() ?? "—"} · TOTAL_PROP_VALUE $${market?.toLocaleString() ?? "—"} (Henderson).`
+                : "Henderson TOTAL_PROP_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.hendersoncountync.gov/tax",
+        imapLabel: parcelId
+          ? `Henderson Tax ${parcelId}`
+          : "Henderson County Tax",
+        method:
+          "ADDRESS then point on gisweb Parcels — TOTAL_PROP_VALUE + PROPERTY_OWNER/PKG_SALE_PRICE.",
+        disclaimer:
+          "Henderson assessed/sale values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Henderson NC parcel request failed",
+    };
+  }
+}
+
+/** Stanly County NC — parcel_records_base Parcels (TotalFMVCurrent + sale). */
+const STANLY_NC_PARCELS_URL =
+  "https://services6.arcgis.com/w1igg0Q14weqYXUh/arcgis/rest/services/parcel_records_base/FeatureServer/3/query";
+const STANLY_NC_OUT_FIELDS =
+  "PIN,Name1,Name2,PhyStreetAddr,TotalFMVCurrent,TotalASVCurrent,LandFMVCurrent,SaleAmount,DateSold,DeedBook,DeedPage,DeedAcres,ACRES,YearBuilt,FinishedArea,Description1";
+
+async function queryStanlyNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PhyStreetAddr) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(STANLY_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", STANLY_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalFMVCurrent DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupStanlyNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Stanly County NC Parcels (parcel_records_base/3)";
+  try {
+    const attrs =
+      (await queryStanlyNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        STANLY_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Stanly County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market =
+      num(readAttr(attrs, "TotalFMVCurrent")) ??
+      num(readAttr(attrs, "TotalASVCurrent"));
+    const n1 = readAttr(attrs, "Name1");
+    const n2 = readAttr(attrs, "Name2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [n1, n2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "PhyStreetAddr");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SaleAmount"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "DateSold");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      saleDate = String(saleDateRaw).trim().slice(0, 10);
+    }
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const acres =
+      num(readAttr(attrs, "DeedAcres")) ?? num(readAttr(attrs, "ACRES"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const sqft = num(readAttr(attrs, "FinishedArea"));
+    const landUseRaw = readAttr(attrs, "Description1");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "stanly-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Stanly SaleAmount / DateSold",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Stanly",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note: "Stanly TotalFMVCurrent — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.stanlycountync.gov/tax-administration/",
+        imapLabel: parcelId
+          ? `Stanly Tax ${parcelId}`
+          : "Stanly County Tax",
+        method:
+          "ADDRESS then point on parcel_records_base/3 — TotalFMVCurrent + Name1/SaleAmount.",
+        disclaimer:
+          "Stanly FMV/sale values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Stanly NC parcel request failed",
+    };
+  }
+}
+
+/** Cherokee County NC — AGOL Parcels (TotalAsses + SalePrice). */
+const CHEROKEE_NC_PARCELS_URL =
+  "https://services5.arcgis.com/UmQCfTNQbyTzAV5N/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const CHEROKEE_NC_OUT_FIELDS =
+  "NEWPIN,Name1,Name2,HouseNumbe,StreetDire,StreetName,StreetType,TotalAsses,ParcelLand,ParcelBuil,SalePrice,SaleYear,SaleMonth,DeedBook,DeedPage,LegalDescr,POLY_ACRES,AccountNum";
+
+async function queryCherokeeNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `HouseNumbe='${parts.num}' AND UPPER(StreetName) LIKE '%${stem}%'`;
+  const url = new URL(CHEROKEE_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CHEROKEE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalAsses DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCherokeeNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Cherokee County NC Parcels (AGOL Parcels/0)";
+  try {
+    const attrs =
+      (await queryCherokeeNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CHEROKEE_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cherokee County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "NEWPIN") ?? readAttr(attrs, "AccountNum");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TotalAsses"));
+    const land = num(readAttr(attrs, "ParcelLand"));
+    const bldg = num(readAttr(attrs, "ParcelBuil"));
+    const n1 = readAttr(attrs, "Name1");
+    const n2 = readAttr(attrs, "Name2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [n1, n2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const hn = readAttr(attrs, "HouseNumbe");
+    const dir = readAttr(attrs, "StreetDire");
+    const sn = readAttr(attrs, "StreetName");
+    const st = readAttr(attrs, "StreetType");
+    const situs =
+      [hn, dir, sn, st]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" ") || null;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const sy = num(readAttr(attrs, "SaleYear"));
+    const sm = num(readAttr(attrs, "SaleMonth"));
+    let saleDate: string | null = null;
+    if (sy != null && sy > 1950) {
+      const month = sm != null && sm >= 1 && sm <= 12 ? Math.round(sm) : 1;
+      saleDate = `${Math.round(sy)}-${String(month).padStart(2, "0")}-01`;
+    }
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LegalDescr") != null
+        ? String(readAttr(attrs, "LegalDescr")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "POLY_ACRES"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "cherokee-nc-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Cherokee NC SalePrice / SaleYear",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cherokee",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · TotalAsses $${market?.toLocaleString() ?? "—"} (Cherokee NC).`
+                : "Cherokee NC TotalAsses — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.cherokeecounty-nc.gov/tax",
+        imapLabel: parcelId
+          ? `Cherokee Tax ${parcelId}`
+          : "Cherokee County Tax",
+        method:
+          "ADDRESS then point on AGOL Cherokee Parcels — TotalAsses + Name1/SalePrice.",
+        disclaimer:
+          "Cherokee NC assessed/sale values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Cherokee NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -52445,6 +52977,64 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.05));
   if (edgecombeNcHint) {
     return lookupEdgecombeNc(input.lat, input.lng, input.address);
+  }
+
+  const hendersonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("HENDERSON") ||
+      addr.includes("HENDERSONVILLE") ||
+      addr.includes("FLAT ROCK") ||
+      addr.includes("MILLS RIVER") ||
+      addr.includes("FLETCHER") ||
+      addr.includes("ETOWAH") ||
+      /\b2879[2]\b/.test(addr) ||
+      /\b2873[1-2]\b/.test(addr) ||
+      /\b2873[9]\b/.test(addr) ||
+      /\b2872[6]\b/.test(addr) ||
+      (input.lng >= -82.7 &&
+        input.lng <= -82.25 &&
+        input.lat >= 35.2 &&
+        input.lat <= 35.5));
+  if (hendersonNcHint) {
+    return lookupHendersonNc(input.lat, input.lng, input.address);
+  }
+
+  const stanlyNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("STANLY") ||
+      addr.includes("ALBEMARLE") ||
+      addr.includes("NORWOOD") ||
+      addr.includes("LOCUST") ||
+      addr.includes("OAKBORO") ||
+      addr.includes("BADIN") ||
+      /\b2800[1]\b/.test(addr) ||
+      /\b2812[8]\b/.test(addr) ||
+      /\b2809[7]\b/.test(addr) ||
+      /\b2812[9]\b/.test(addr) ||
+      (input.lng >= -80.5 &&
+        input.lng <= -80.05 &&
+        input.lat >= 35.15 &&
+        input.lat <= 35.5));
+  if (stanlyNcHint) {
+    return lookupStanlyNc(input.lat, input.lng, input.address);
+  }
+
+  // Prefer county name / Murphy-Andrews — avoid bare "CHEROKEE" (Swain town conflict).
+  const cherokeeNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CHEROKEE") ||
+      addr.includes("MURPHY") ||
+      addr.includes("ANDREWS") ||
+      addr.includes("MARBLE") ||
+      /\b2890[6]\b/.test(addr) ||
+      /\b2890[1]\b/.test(addr) ||
+      /\b2890[5]\b/.test(addr) ||
+      (input.lng >= -84.4 &&
+        input.lng <= -83.75 &&
+        input.lat >= 34.95 &&
+        input.lat <= 35.3));
+  if (cherokeeNcHint) {
+    return lookupCherokeeNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
