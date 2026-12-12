@@ -21911,6 +21911,57 @@ async function lookupHowardNe(
   );
 }
 
+async function lookupValleyNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Valley",
+      countyId: "175",
+      imapUrl: "https://www.valleycounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupGreeleyNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Greeley",
+      countyId: "077",
+      imapUrl: "https://www.greeleycounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupGarfieldNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Garfield",
+      countyId: "071",
+      imapUrl: "https://www.garfieldcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -54554,6 +54605,47 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.22);
     if (howardNeHint) {
       return lookupHowardNe(input.lat, input.lng, input.address);
+    }
+    const valleyNeHint =
+      county.includes("VALLEY") ||
+      (addr.includes("ORD") && addr.includes(", NE")) ||
+      addr.includes("ARCADIA") ||
+      addr.includes("NORTH LOUP") ||
+      /\b6886[2]\b/.test(addr) ||
+      /\b6881[5]\b/.test(addr) ||
+      /\b6885[9]\b/.test(addr) ||
+      (input.lng >= -98.91 &&
+        input.lng <= -98.90 &&
+        input.lat >= 41.47 &&
+        input.lat <= 41.48);
+    if (valleyNeHint) {
+      return lookupValleyNe(input.lat, input.lng, input.address);
+    }
+    const greeleyNeHint =
+      county.includes("GREELEY") ||
+      (addr.includes("GREELEY") && addr.includes(", NE")) ||
+      addr.includes("SPALDING") ||
+      addr.includes("SCOTIA") ||
+      /\b6884[2]\b/.test(addr) ||
+      /\b6866[5]\b/.test(addr) ||
+      /\b6887[5]\b/.test(addr) ||
+      (input.lng >= -98.53 &&
+        input.lng <= -98.52 &&
+        input.lat >= 41.55 &&
+        input.lat <= 41.56);
+    if (greeleyNeHint) {
+      return lookupGreeleyNe(input.lat, input.lng, input.address);
+    }
+    const garfieldNeHint =
+      county.includes("GARFIELD") ||
+      addr.includes("BURWELL") ||
+      /\b6882[3]\b/.test(addr) ||
+      (input.lng >= -99.14 &&
+        input.lng <= -99.13 &&
+        input.lat >= 41.78 &&
+        input.lat <= 41.79);
+    if (garfieldNeHint) {
+      return lookupGarfieldNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }

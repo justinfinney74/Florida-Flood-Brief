@@ -4455,3 +4455,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLV: Valley / Greeley / Garfield NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupValleyNe` 175; `lookupGreeleyNe` 077; `lookupGarfieldNe` 071 via shared statewide helper |
+
+### Data-sourcing methods
+- Valley County NE (Ord) — StatewideParcelsExternal County_ID=175.
+- Greeley County NE (Greeley) — StatewideParcelsExternal County_ID=077.
+- Garfield County NE (Burwell) — StatewideParcelsExternal County_ID=071.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
