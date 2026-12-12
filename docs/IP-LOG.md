@@ -4493,3 +4493,23 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLVII: Rock / Brown / Blaine NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRockNe` 149; `lookupBrownNe` 017; `lookupBlaineNe` 009; match `N.0` house-number suffixes in `queryNeStatewideByAddress` |
+
+### Data-sourcing methods
+- Rock County NE (Bassett) — StatewideParcelsExternal County_ID=149.
+- Brown County NE (Ainsworth) — StatewideParcelsExternal County_ID=017.
+- Blaine County NE (Brewster) — StatewideParcelsExternal County_ID=009.
+- Address matcher now accepts `88007.0 …` style NE house numbers.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

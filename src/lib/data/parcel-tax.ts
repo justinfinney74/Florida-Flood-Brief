@@ -20849,9 +20849,10 @@ async function queryNeStatewideByAddress(
   const stem = (tokens[0] || "").replace(/'/g, "''");
   if (!stem || stem.length < 2) return null;
   const url = new URL(NE_STATEWIDE_PARCELS_URL);
+  // Some NE counties store house numbers as "88007.0 …".
   url.searchParams.set(
     "where",
-    `County_ID='${countyId}' AND (UPPER(Ph_Full_Address) LIKE '${parts.num} %${stem}%' OR UPPER(Situs_Address) LIKE '${parts.num} %${stem}%' OR (Ph_Rd_Num='${parts.num}' AND UPPER(Ph_Rd_Name) LIKE '%${stem}%')) AND Total_Assessed_Value>0`,
+    `County_ID='${countyId}' AND (UPPER(Ph_Full_Address) LIKE '${parts.num} %${stem}%' OR UPPER(Ph_Full_Address) LIKE '${parts.num}.0 %${stem}%' OR UPPER(Situs_Address) LIKE '${parts.num} %${stem}%' OR UPPER(Situs_Address) LIKE '${parts.num}.0 %${stem}%' OR (Ph_Rd_Num='${parts.num}' AND UPPER(Ph_Rd_Name) LIKE '%${stem}%')) AND Total_Assessed_Value>0`,
   );
   url.searchParams.set("outFields", NE_STATEWIDE_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
@@ -22006,6 +22007,57 @@ async function lookupKeyaPahaNe(
       county: "Keya Paha",
       countyId: "103",
       imapUrl: "https://www.keyapahacounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupRockNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Rock",
+      countyId: "149",
+      imapUrl: "https://www.rockcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupBrownNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Brown",
+      countyId: "017",
+      imapUrl: "https://www.browncounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupBlaineNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Blaine",
+      countyId: "009",
+      imapUrl: "https://www.blainecounty.ne.gov/",
     },
     lat,
     lng,
@@ -54739,6 +54791,45 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 42.83);
     if (keyaPahaNeHint) {
       return lookupKeyaPahaNe(input.lat, input.lng, input.address);
+    }
+    const rockNeHint =
+      county.includes("ROCK") ||
+      addr.includes("BASSETT") ||
+      addr.includes("NEWPORT") ||
+      /\b6871[4]\b/.test(addr) ||
+      /\b6875[9]\b/.test(addr) ||
+      (input.lng >= -99.62 &&
+        input.lng <= -99.60 &&
+        input.lat >= 42.57 &&
+        input.lat <= 42.59);
+    if (rockNeHint) {
+      return lookupRockNe(input.lat, input.lng, input.address);
+    }
+    const brownNeHint =
+      county.includes("BROWN") ||
+      addr.includes("AINSWORTH") ||
+      addr.includes("JOHNSTOWN") ||
+      /\b6921[0]\b/.test(addr) ||
+      /\b6921[4]\b/.test(addr) ||
+      (input.lng >= -99.86 &&
+        input.lng <= -99.85 &&
+        input.lat >= 42.54 &&
+        input.lat <= 42.55);
+    if (brownNeHint) {
+      return lookupBrownNe(input.lat, input.lng, input.address);
+    }
+    const blaineNeHint =
+      county.includes("BLAINE") ||
+      addr.includes("BREWSTER") ||
+      addr.includes("DUNNING") ||
+      /\b6882[1]\b/.test(addr) ||
+      /\b6883[3]\b/.test(addr) ||
+      (input.lng >= -99.73 &&
+        input.lng <= -99.72 &&
+        input.lat >= 41.97 &&
+        input.lat <= 41.98);
+    if (blaineNeHint) {
+      return lookupBlaineNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
