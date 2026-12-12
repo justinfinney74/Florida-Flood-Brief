@@ -3757,3 +3757,22 @@ Catawba public parcels acreage-only; Florence TOTBDGVAL building-only; Anderson 
 
 ### Still blocked this pass
 Davidson/Nash/Brunswick/Robeson hosts unresolved; Anderson SC timeout; Laurens SC sale-only (no assessed/market); Catawba token.
+
+## 2026-12-11 — Ashe + Wilkes NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAsheNc` on OpenData/TaxParcel (TotalMarketValue + SalePrice) |
+| `src/lib/data/parcel-tax.ts` | `lookupWilkesNc` on LandRecords/Parcels (COSTTOTVA + SALEPRICE) |
+
+### Data-sourcing methods
+- **Ashe:** Address/point on ParcelPropertyAddress; TotalMarketValue/TotalAssessedValue + land/building; Name1; SalePrice/SaleYear; deed.
+- **Wilkes:** Address on PROPLOCAT; COSTTOTVA/COSTLANDVA/COSTBLDGVA; OWNER1; SALEPRICE/SALEDATE; BK/PG. (Reval25 APRTOT available as alternate but LandRecords preferred for situs.)
+
+### Samples
+- Ashe: `757 E MAIN ST` → TotalMarketValue 9269200 / SalePrice 10500000.
+- Wilkes: `100 MAIN ST` → COSTTOTVA 1553660; sale sample SALEPRICE 17094000 (Walmart).
+
+### Still blocked this pass
+Lee/Stanly/Lincoln hosts unresolved; El Paso city EPParcels legal/address only (EPCAD Cloudflare); Knox kgis 403; Sac host unresolved; Anderson/Pickens/Richland/Lexington SC still no public value FS.

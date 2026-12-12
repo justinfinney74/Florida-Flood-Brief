@@ -8412,6 +8412,350 @@ async function lookupWataugaNc(
   }
 }
 
+
+/** Ashe County NC — OpenData/TaxParcel (TotalMarketValue + owner/sale). */
+const ASHE_NC_PARCELS_URL =
+  "https://gis.ashecountygov.com/arcgis/rest/services/OpenData/TaxParcel/FeatureServer/0/query";
+const ASHE_NC_OUT_FIELDS =
+  "ParcelNumber,ParcelID,ParcelPropertyAddress,Name1,TotalMarketValue,TotalAssessedValue,ParcelLandValue,ParcelBuildingValue,SalePrice,SaleYear,DeedBook,DeedPage,LegalDescription,TotalCalculatedAcres";
+
+async function queryAsheNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(ParcelPropertyAddress) LIKE '%${parts.num} %${stem}%' OR UPPER(ParcelPropertyAddress) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(ASHE_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", ASHE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalMarketValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupAsheNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Ashe County NC OpenData TaxParcel (OpenData/TaxParcel/0)";
+  try {
+    const attrs =
+      (await queryAsheNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ASHE_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Ashe County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "ParcelNumber") ?? readAttr(attrs, "ParcelID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "TotalMarketValue"));
+    const assessed = num(readAttr(attrs, "TotalAssessedValue"));
+    const land = num(readAttr(attrs, "ParcelLandValue"));
+    const bldg = num(readAttr(attrs, "ParcelBuildingValue"));
+    const ownerRaw = readAttr(attrs, "Name1");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "ParcelPropertyAddress");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SalePrice"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleYear = readAttr(attrs, "SaleYear");
+    const saleDate =
+      saleYear != null && String(saleYear).trim()
+        ? String(saleYear).trim()
+        : null;
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "LegalDescription") != null
+        ? String(readAttr(attrs, "LegalDescription")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "TotalCalculatedAcres"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "ashe-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Ashe SalePrice / SaleYear",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Ashe",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd:
+          assessed != null && assessed > 0
+            ? assessed
+            : market != null && market > 0
+              ? market
+              : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · market $${market?.toLocaleString() ?? "—"} (Ashe).`
+                : "Ashe TotalMarketValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.ashecountygov.com/tax",
+        imapLabel: parcelId
+          ? `Ashe Tax ${parcelId}`
+          : "Ashe County Tax",
+        method:
+          "ADDRESS then point on OpenData/TaxParcel — TotalMarketValue + Name1/SalePrice.",
+        disclaimer:
+          "Ashe market/assessed values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Ashe NC parcel request failed",
+    };
+  }
+}
+
+/** Wilkes County NC — LandRecords/Parcels (COSTTOTVA + owner/sale). */
+const WILKES_NC_PARCELS_URL =
+  "https://gis.wilkescounty.net/arcgis/rest/services/LandRecords/Parcels/MapServer/0/query";
+const WILKES_NC_OUT_FIELDS =
+  "PIN,PARCEL_ID,PROPLOCAT,OWNER1,COSTTOTVA,COSTLANDVA,COSTBLDGVA,SALEPRICE,SALEDATE,BK,PG,TOTALACRES,YEARBUILT,GRNDFLAREA";
+
+async function queryWilkesNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(PROPLOCAT) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(WILKES_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", WILKES_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "COSTTOTVA DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWilkesNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Wilkes County NC LandRecords Parcels (LandRecords/Parcels/0)";
+  try {
+    const attrs =
+      (await queryWilkesNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WILKES_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wilkes County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "PARCEL_ID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "COSTTOTVA"));
+    const land = num(readAttr(attrs, "COSTLANDVA"));
+    const bldg = num(readAttr(attrs, "COSTBLDGVA"));
+    const ownerRaw = readAttr(attrs, "OWNER1");
+    const owner =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null ? String(ownerRaw).trim() : null);
+    const situsRaw = readAttr(attrs, "PROPLOCAT");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const sale = num(readAttr(attrs, "SALEPRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleDateRaw = readAttr(attrs, "SALEDATE");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else if (saleDateRaw != null && String(saleDateRaw).trim()) {
+      saleDate = String(saleDateRaw).trim().slice(0, 10);
+    }
+    const book = readAttr(attrs, "BK");
+    const page = readAttr(attrs, "PG");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const acres = num(readAttr(attrs, "TOTALACRES"));
+    const yearBuilt = num(readAttr(attrs, "YEARBUILT"));
+    const sqft = num(readAttr(attrs, "GRNDFLAREA"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleUsd != null || saleDate) {
+      ownershipHistory.push({
+        id: "wilkes-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Wilkes SALEPRICE / SALEDATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Wilkes",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · COSTTOTVA $${market?.toLocaleString() ?? "—"} (Wilkes).`
+                : "Wilkes COSTTOTVA — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.wilkescounty.net/195/Tax-Administration",
+        imapLabel: parcelId
+          ? `Wilkes Tax ${parcelId}`
+          : "Wilkes County Tax",
+        method:
+          "ADDRESS then point on LandRecords/Parcels — COSTTOTVA + OWNER1/SALEPRICE.",
+        disclaimer:
+          "Wilkes cost/sale values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter(
+          (h) => h.amountUsd != null || h.dateLabel != null,
+        ),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Wilkes NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -49505,6 +49849,44 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.35));
   if (wataugaNcHint) {
     return lookupWataugaNc(input.lat, input.lng, input.address);
+  }
+
+  const asheNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ASHE") ||
+      addr.includes("JEFFERSON") ||
+      addr.includes("WEST JEFFERSON") ||
+      addr.includes("LANSING") ||
+      addr.includes("GLENDALE SPRINGS") ||
+      /\b2864[0]\b/.test(addr) ||
+      /\b2869[4]\b/.test(addr) ||
+      /\b2864[3]\b/.test(addr) ||
+      (input.lng >= -81.7 &&
+        input.lng <= -81.3 &&
+        input.lat >= 36.3 &&
+        input.lat <= 36.6));
+  if (asheNcHint) {
+    return lookupAsheNc(input.lat, input.lng, input.address);
+  }
+
+  const wilkesNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("WILKES") ||
+      addr.includes("WILKESBORO") ||
+      addr.includes("NORTH WILKESBORO") ||
+      addr.includes("N WILKESBORO") ||
+      addr.includes("RONDA") ||
+      addr.includes("MILLERS CREEK") ||
+      /\b2869[7]\b/.test(addr) ||
+      /\b2865[9]\b/.test(addr) ||
+      /\b2865[1]\b/.test(addr) ||
+      /\b2867[0]\b/.test(addr) ||
+      (input.lng >= -81.45 &&
+        input.lng <= -80.85 &&
+        input.lat >= 36.05 &&
+        input.lat <= 36.4));
+  if (wilkesNcHint) {
+    return lookupWilkesNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).

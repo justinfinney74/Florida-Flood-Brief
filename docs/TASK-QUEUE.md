@@ -205,3 +205,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Wake (TOTAL_VALUE_ASSD), Wilson (TotalFMVCurrent), Harnett (TotalMarketValue), Craven (totval) NC assessor layers.
 - **2026-12-11** — Wired Cleveland (COUNTY_TOTAL_VALUE), Carteret (Total_EMV countywide AGOL), Yadkin (LAND+BLDG FMV) NC assessor layers. Burke values null; Davidson/Catawba/Anderson still blocked.
 - **2026-12-11** — Wired Moore NC (TOTAL_VAL/sale), Sumter SC (market_value_total), Watauga NC (PARVAL). Davidson/Brunswick/Nash/Robeson/Anderson still blocked; Laurens sale-only.
+- **2026-12-11** — Wired Ashe NC (TotalMarketValue) + Wilkes NC (COSTTOTVA/SALEPRICE). Lee/Stanly/Lincoln/El Paso CAD/Knox/Sac/Anderson SC still blocked.
