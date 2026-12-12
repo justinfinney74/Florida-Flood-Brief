@@ -3918,3 +3918,32 @@ Halifax WFL1 PARVAL truncated; Duplin/Dare/Beaufort/Anderson/Graham still blocke
 
 ### Still blocked
 Pickens SC AssessorAssessment* sale-only / no assessed $; York SC already wired; Duplin/Dare/Beaufort/Lee/Lincoln hosts unresolved; Graham token; Anderson SC down.
+
+## 2026-12-11 — NE NC coastal/inland batch (nJb Atlas org)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupChowanNc` TOT_VAL + SALE_PRICE |
+| `src/lib/data/parcel-tax.ts` | `lookupPerquimansNc` TAX_VAL |
+| `src/lib/data/parcel-tax.ts` | `lookupLenoirNc` TotalFMVCu + SalesAmt |
+| `src/lib/data/parcel-tax.ts` | `lookupMartinNc` CURRENT_TOTAL_VALUE + SALE_PRICE |
+| `src/lib/data/parcel-tax.ts` | `lookupGatesNc` marketvalue + saleprice |
+| `src/lib/data/parcel-tax.ts` | `lookupPamlicoNc` TOTAL_VAL + SALE_AMT |
+| `src/lib/data/parcel-tax.ts` | `lookupJonesNc` marketvalue + saleprice |
+| `src/lib/data/parcel-tax.ts` | `lookupAveryNc` TOTAL_VALU |
+| `src/lib/data/parcel-tax.ts` | `lookupHydeNc` Parcel_Total_Value |
+
+### Data-sourcing methods
+Public AGOL FeatureServers under org `nJbIFHiSnaX0z0hS` (Atlas/county extracts). Address then point (Hyde point-first). IMAPS-depth owner + assessed/market; sale when published.
+
+### Samples
+- Chowan: `859 SOUNDSIDE RD` → TOT_VAL 236323 / SALE_PRICE 127500.
+- Martin: Domtar → CURRENT_TOTAL_VALUE 23321580.
+- Pamlico: `601 N THIRD ST` → TOTAL_VAL 40337230 / SALE_AMT 25229000.
+- Jones: `8460 HWY 58 S` → marketvalue 42231550 (geom NC).
+- Avery: `600 AMITY PARK RD` → TOTAL_VALU 38857300.
+- Hyde: USPS → Parcel_Total_Value 479243489.
+
+### Still blocked
+Greene_Service values null/truncated; Tyrrell_parcels empty query; Lee_Service appears MS (Tupelo mall); Lancaster SC sale-only; Duplin/Dare/Beaufort/Lincoln still unresolved.
