@@ -26865,6 +26865,558 @@ async function lookupDallasIa(
   }
 }
 
+/** Jackson County IA Parcels — value_ + location + DEEDHOLD (Maquoketa). */
+const JACKSON_IA_PARCELS_URL =
+  "https://services9.arcgis.com/MwhmgVod3RReV4Us/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const JACKSON_IA_OUT_FIELDS =
+  "PIN,location,city,DEEDHOLD,value_,netacres,class,legaldesc,recbook,recpage";
+
+async function queryJacksonIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(JACKSON_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(location) LIKE '${parts.num} %${stem}%' AND value_>0`,
+  );
+  url.searchParams.set("outFields", JACKSON_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "value_ DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupJacksonIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Jackson County IA Parcels (value_)";
+  try {
+    const attrs =
+      (await queryJacksonIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        JACKSON_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: JACKSON_IA_OUT_FIELDS,
+          where: "value_>0",
+          resultRecordCount: 5,
+          orderByFields: "value_ DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JACKSON_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Jackson County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "location");
+    const city = readAttr(attrs, "city");
+    const situs = [site, city]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "value_"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const acres = num(readAttr(attrs, "netacres"));
+    const use = readAttr(attrs, "class");
+    const legalRaw = readAttr(attrs, "legaldesc");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const ownerRaw = readAttr(attrs, "DEEDHOLD");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const book = readAttr(attrs, "recbook");
+    const page = readAttr(attrs, "recpage");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Bk ${String(book).trim()}${page != null && String(page).trim() ? ` Pg ${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "jackson-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Jackson IA DEEDHOLD",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Jackson",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Jackson County IA value_ — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: book != null ? String(book).trim() || null : null,
+        deedPage: page != null ? String(page).trim() || null : null,
+        imapUrl: "https://www.jacksoncounty.iowa.gov/assessor",
+        imapLabel: idStr
+          ? `Jackson IA parcel ${idStr}`
+          : "Jackson County Assessor",
+        method:
+          "location then envelope on Jackson IA Parcels FeatureServer (value_ + DEEDHOLD).",
+        disclaimer:
+          "Jackson County IA parcel values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Jackson County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Jackson County IA parcel request failed",
+    };
+  }
+}
+
+/** Cedar County IA Parcels — CURR_TOTAL + ADDRESS/HOUSENUM + DEEDHOLDER. */
+const CEDAR_IA_PARCELS_URL =
+  "https://services.arcgis.com/PFvIQefqmvWD9XbB/ArcGIS/rest/services/Cedar_County_IA_Parcels_and_Muni/FeatureServer/1/query";
+const CEDAR_IA_OUT_FIELDS =
+  "PARCELPIN,HOUSENUM,ADDRESS,CITY,ZIP,DEEDHOLDER,CURR_TOTAL,CURR_LAND,CURR_DWELL,CURR_IMPRO,ACRES,LEGAL";
+
+async function queryCedarIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(CEDAR_IA_PARCELS_URL);
+  // HOUSENUM is space-padded; ADDRESS is street name without house #.
+  url.searchParams.set(
+    "where",
+    `UPPER(HOUSENUM) LIKE '%${parts.num}%' AND UPPER(ADDRESS) LIKE '%${stem}%' AND CURR_TOTAL>0`,
+  );
+  url.searchParams.set("outFields", CEDAR_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "CURR_TOTAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCedarIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Cedar County IA Parcels (CURR_TOTAL)";
+  try {
+    const attrs =
+      (await queryCedarIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CEDAR_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CEDAR_IA_OUT_FIELDS,
+          where: "CURR_TOTAL>0",
+          resultRecordCount: 5,
+          orderByFields: "CURR_TOTAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CEDAR_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cedar County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELPIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const numStr = readAttr(attrs, "HOUSENUM");
+    const street = readAttr(attrs, "ADDRESS");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIP");
+    const siteLine = [
+      numStr != null ? String(numStr).trim() : null,
+      street != null ? String(street).trim() : null,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const situs = [siteLine || null, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const total = num(readAttr(attrs, "CURR_TOTAL"));
+    const land = num(readAttr(attrs, "CURR_LAND"));
+    const dwell = num(readAttr(attrs, "CURR_DWELL"));
+    const impr = num(readAttr(attrs, "CURR_IMPRO"));
+    const marketUsd = total != null && total > 0 ? Math.round(total) : null;
+    const acres = num(readAttr(attrs, "ACRES"));
+    const legalRaw = readAttr(attrs, "LEGAL");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const ownerRaw = readAttr(attrs, "DEEDHOLDER");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "cedar-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Cedar IA DEEDHOLDER",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cedar",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Cedar CURR_*).`
+                : "Cedar County IA CURR_TOTAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.cedarcounty.iowa.gov/assessor",
+        imapLabel: idStr
+          ? `Cedar parcel ${idStr}`
+          : "Cedar County Assessor",
+        method:
+          "HOUSENUM+ADDRESS then envelope on Cedar_County_IA_Parcels_and_Muni (CURR_TOTAL/LAND/DWELL + DEEDHOLDER).",
+        disclaimer:
+          "Cedar County IA current assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Cedar County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Cedar County IA parcel request failed",
+    };
+  }
+}
+
+/** Muscatine County IA MAGIC Parcels — NetValue + SLSAMT + ADDRESS. */
+const MUSCATINE_IA_PARCELS_URL =
+  "https://magic-gis.com/arcgis/rest/services/MAGIC_Landbase/Countywide_ParcelLayers/FeatureServer/44/query";
+const MUSCATINE_IA_OUT_FIELDS =
+  "PIN,HOUSENUM,ADDRESS,DEEDHLDR,NetValue,SLSAMT,SLSDATE,ACRES,LEGAL,CLASS,BOOK_PAGE";
+
+async function queryMuscatineIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(MUSCATINE_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(HOUSENUM='${parts.num}' OR HOUSENUM LIKE '%${parts.num}%') AND UPPER(ADDRESS) LIKE '%${stem}%' AND NetValue>0`,
+  );
+  url.searchParams.set("outFields", MUSCATINE_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "NetValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMuscatineIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Muscatine County IA MAGIC Parcels (NetValue)";
+  try {
+    const attrs =
+      (await queryMuscatineIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MUSCATINE_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MUSCATINE_IA_OUT_FIELDS,
+          where: "NetValue>0",
+          resultRecordCount: 5,
+          orderByFields: "NetValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MUSCATINE_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Muscatine County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const numStr = readAttr(attrs, "HOUSENUM");
+    const street = readAttr(attrs, "ADDRESS");
+    const siteLine = [
+      numStr != null ? String(numStr).trim() : null,
+      street != null ? String(street).trim() : null,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const market = num(readAttr(attrs, "NetValue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "SLSAMT"));
+    const saleDateRaw = readAttr(attrs, "SLSDATE");
+    const saleDate =
+      saleDateRaw == null
+        ? null
+        : typeof saleDateRaw === "number"
+          ? new Date(saleDateRaw).toISOString().slice(0, 10)
+          : String(saleDateRaw).slice(0, 10);
+    const acres = num(readAttr(attrs, "ACRES"));
+    const use = readAttr(attrs, "CLASS");
+    const legalRaw = readAttr(attrs, "LEGAL");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const ownerRaw = readAttr(attrs, "DEEDHLDR");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const bookPage = readAttr(attrs, "BOOK_PAGE");
+    const transfers: ParcelTransferRow[] = [];
+    if (sale != null && sale > 0) {
+      transfers.push({
+        id: "muscatine-ia-sale",
+        dateLabel: saleDate,
+        amountUsd: Math.round(sale),
+        grantor: null,
+        grantee: owner,
+        deedRef: bookPage != null ? String(bookPage).trim() : null,
+        source: "Muscatine MAGIC SLSAMT",
+      });
+    } else if (owner != null) {
+      transfers.push({
+        id: "muscatine-ia-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: bookPage != null ? String(bookPage).trim() : null,
+        source: "Muscatine MAGIC DEEDHLDR",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Muscatine",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: siteLine || null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Muscatine County IA NetValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale != null && sale > 0 ? Math.round(sale) : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.muscatinecounty.iowa.gov/assessor",
+        imapLabel: idStr
+          ? `Muscatine parcel ${idStr}`
+          : "Muscatine County Assessor",
+        method:
+          "HOUSENUM+ADDRESS then envelope on MAGIC Countywide_ParcelLayers/44 (NetValue + SLSAMT + DEEDHLDR).",
+        disclaimer:
+          "Muscatine County IA NetValue and sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Muscatine County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: transfers,
+        priorSaleHistory: transfers.filter((t) => t.amountUsd != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Muscatine County IA parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -48568,6 +49120,20 @@ async function lookupParcelTaxAdapters(input: {
     if (storyIaHint) {
       return lookupStoryIa(input.lat, input.lng, input.address);
     }
+    // Cedar (Tipton / West Branch) before Linn bbox (Lisbon/Mount Vernon overlap risk).
+    const cedarIaHintEarly =
+      county.includes("CEDAR") ||
+      addr.includes("TIPTON") ||
+      addr.includes("WEST BRANCH") ||
+      addr.includes("DURANT") ||
+      addr.includes("MECHANICSVILLE") ||
+      /\b5277[2]\b/.test(addr) ||
+      /\b5233[7]\b/.test(addr) ||
+      /\b5274[7]\b/.test(addr) ||
+      /\b5230[6]\b/.test(addr);
+    if (cedarIaHintEarly) {
+      return lookupCedarIa(input.lat, input.lng, input.address);
+    }
     const linnIaHint =
       county.includes("LINN") ||
       addr.includes("CEDAR RAPIDS") ||
@@ -48657,6 +49223,40 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.75);
     if (dallasIaHint) {
       return lookupDallasIa(input.lat, input.lng, input.address);
+    }
+    const jacksonIaHint =
+      county.includes("JACKSON") ||
+      addr.includes("MAQUOKETA") ||
+      addr.includes("PRESTON") ||
+      addr.includes("SABULA") ||
+      addr.includes("BELLEVUE") ||
+      /\b5206[0]\b/.test(addr) ||
+      /\b5206[9]\b/.test(addr) ||
+      /\b5203[1]\b/.test(addr) ||
+      /\b5207[0]\b/.test(addr) ||
+      (input.lng >= -90.75 &&
+        input.lng <= -90.55 &&
+        input.lat >= 42.05 &&
+        input.lat <= 42.15);
+    if (jacksonIaHint) {
+      return lookupJacksonIa(input.lat, input.lng, input.address);
+    }
+    const muscatineIaHint =
+      county.includes("MUSCATINE") ||
+      addr.includes("MUSCATINE") ||
+      addr.includes("WEST LIBERTY") ||
+      addr.includes("WILTON") ||
+      addr.includes("NICHOLS") ||
+      /\b5276[1]\b/.test(addr) ||
+      /\b5277[6]\b/.test(addr) ||
+      /\b5277[8]\b/.test(addr) ||
+      /\b5276[6]\b/.test(addr) ||
+      (input.lng >= -91.15 &&
+        input.lng <= -90.95 &&
+        input.lat >= 41.4 &&
+        input.lat <= 41.5);
+    if (muscatineIaHint) {
+      return lookupMuscatineIa(input.lat, input.lng, input.address);
     }
     return lookupPolkIa(input.lat, input.lng, input.address);
   }

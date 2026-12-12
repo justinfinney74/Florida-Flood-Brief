@@ -4006,3 +4006,22 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Disclose Dallas situs/owner unavailable on public GIS extract.
+
+## 2026-12-12 — Plains/metro deepen XXI: Jackson / Cedar / Muscatine IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJacksonIa` value_/DEEDHOLD; `lookupCedarIa` CURR_TOTAL + HOUSENUM/ADDRESS; `lookupMuscatineIa` NetValue + SLSAMT; Cedar routed before Linn bbox |
+
+### Data-sourcing methods
+- Jackson County IA (Maquoketa) — Parcels FeatureServer location then envelope; value_ + DEEDHOLD + legal.
+- Cedar County IA (Tipton / West Branch) — Cedar_County_IA_Parcels_and_Muni FeatureServer HOUSENUM+ADDRESS then envelope; CURR_TOTAL/LAND/DWELL + DEEDHOLDER.
+- Muscatine County IA — MAGIC Countywide_ParcelLayers/44 HOUSENUM+ADDRESS then envelope; NetValue + SLSAMT/SLSDATE + DEEDHLDR.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Cedar city/ZIP hints before Linn envelope to avoid Lisbon/Mount Vernon misroute.
