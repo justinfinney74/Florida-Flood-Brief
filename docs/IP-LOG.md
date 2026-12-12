@@ -3844,3 +3844,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer envelope + attribute; Josephine southern OR; Lake IL before Cook.
+
+## 2026-12-12 — Plains/metro deepen XII: Lane OR + Nez Perce ID
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLaneOr` Eugene RLID totval + AT sales join; `lookupNezPerceId` Idaho Public_Idaho_Parcels_ VAL_TOTAL filtered to Nez Perce; OR Lane + ID Nez Perce routing |
+
+### Data-sourcing methods
+- Lane County OR via Eugene gis.eugene-or.gov PDDTaxlots FeatureServer — address then envelope; totval / landval / impval / aav + owner + situs. Related AT AddressParcelSales for last sale when parcel joins.
+- Nez Perce County ID via statewide Idaho Public Parcels FeatureServer (county filter) — PARCEL_ID + VAL_TOTAL + OWNER_NAME + situs; Twin Falls dedicated FS unavailable / statewide lacks Twin Falls coverage so Nez Perce used as northern ID VAL_TOTAL path.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Lane before Marion Salem cluster; Nez Perce before Ada fallback.

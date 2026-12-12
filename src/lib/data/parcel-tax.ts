@@ -24719,6 +24719,459 @@ async function lookupLakeIl(
   }
 }
 
+/** Lane County OR via Eugene PDDTaxlots (RLID totval) + AT AddressParcelSales. */
+const LANE_OR_TAXLOTS_URL =
+  "https://gis.eugene-or.gov/arcgis/rest/services/PDD/PDDTaxlots/MapServer/1/query";
+const LANE_OR_SALES_URL =
+  "https://lcmaps.lanecounty.org/arcgis/rest/services/AT/AddressParcelSales/MapServer/1/query";
+const LANE_OR_TAXLOT_FIELDS =
+  "maptaxlot,acctno,ownname,addr1,ownercity,ownerzip,landval,impval,totval,assdtotval,taxable_value,yearblt,mapacres,rlid_link,geocity_name,propcldes";
+const LANE_OR_SALES_FIELDS =
+  "SalesLayerCityJoin_SalesforGISLayerAll_account,SalesLayerCityJoin_SalesforGISLayerAll_maplot,SalesLayerCityJoin_SalesforGISLayerAll_sale_price,SalesLayerCityJoin_SalesforGISLayerAll_situs_address,SalesLayerCityJoin_SalesforGISLayerAll_deed_transfer_no,DeedDate";
+
+async function queryLaneOrTaxlotByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(LANE_OR_TAXLOTS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(addr1) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", LANE_OR_TAXLOT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "totval DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "totval"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryLaneOrSales(
+  account: string | null,
+  mapTaxlot: string | null,
+): Promise<Record<string, unknown>[]> {
+  const clauses: string[] = [];
+  if (account) {
+    const raw = account.replace(/'/g, "''").trim();
+    const padded = raw.padStart(7, "0");
+    clauses.push(
+      `SalesLayerCityJoin_SalesforGISLayerAll_account='${raw}' OR SalesLayerCityJoin_SalesforGISLayerAll_account='${padded}'`,
+    );
+  }
+  if (mapTaxlot) {
+    const mt = mapTaxlot.replace(/'/g, "''").trim();
+    clauses.push(`SalesLayerCityJoin_SalesforGISLayerAll_maplot='${mt}'`);
+  }
+  if (!clauses.length) return [];
+  const url = new URL(LANE_OR_SALES_URL);
+  url.searchParams.set("where", clauses.join(" OR "));
+  url.searchParams.set("outFields", LANE_OR_SALES_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "12");
+  url.searchParams.set("orderByFields", "DeedDate DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    return (json.features ?? []).map((f) => f.attributes);
+  } catch {
+    return [];
+  }
+}
+
+async function lookupLaneOr(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lane County OR RLID Taxlots (totval) + AT sales";
+  try {
+    const attrs =
+      (await queryLaneOrTaxlotByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        LANE_OR_TAXLOTS_URL,
+        lat,
+        lng,
+        {
+          outFields: LANE_OR_TAXLOT_FIELDS,
+          where: "totval>0",
+          resultRecordCount: 5,
+          orderByFields: "totval DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LANE_OR_TAXLOTS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lane County OR taxlot matched this address/point.",
+      };
+    }
+    const acct = readAttr(attrs, "acctno");
+    const mapTaxlot = readAttr(attrs, "maptaxlot");
+    const idStr =
+      (acct != null ? String(acct).trim() : null) ||
+      (mapTaxlot != null ? String(mapTaxlot).trim() : null);
+    const site = readAttr(attrs, "addr1");
+    const city =
+      readAttr(attrs, "geocity_name") ?? readAttr(attrs, "ownercity");
+    const zip = readAttr(attrs, "ownerzip");
+    const situs = [site, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const tot = num(readAttr(attrs, "totval"));
+    const land = num(readAttr(attrs, "landval"));
+    const bldg = num(readAttr(attrs, "impval"));
+    const assessed = num(readAttr(attrs, "assdtotval"));
+    const taxable = num(readAttr(attrs, "taxable_value"));
+    const marketUsd = tot != null && tot > 0 ? Math.round(tot) : null;
+    const yearBuilt = num(readAttr(attrs, "yearblt"));
+    const acres = num(readAttr(attrs, "mapacres"));
+    const use = readAttr(attrs, "propcldes");
+    const rlid = readAttr(attrs, "rlid_link");
+    const ownerRaw = readAttr(attrs, "ownname");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const salesRows = await queryLaneOrSales(
+      acct != null ? String(acct) : null,
+      mapTaxlot != null ? String(mapTaxlot) : null,
+    );
+    const transfers: ParcelTransferRow[] = [];
+    for (const row of salesRows) {
+      const amt = num(
+        readAttr(row, "SalesLayerCityJoin_SalesforGISLayerAll_sale_price"),
+      );
+      const rawDate = readAttr(row, "DeedDate");
+      const dateLabel =
+        rawDate == null
+          ? null
+          : typeof rawDate === "number"
+            ? new Date(rawDate).toISOString().slice(0, 10)
+            : String(rawDate).slice(0, 10);
+      if ((amt == null || amt <= 0) && !dateLabel) continue;
+      const deed = readAttr(
+        row,
+        "SalesLayerCityJoin_SalesforGISLayerAll_deed_transfer_no",
+      );
+      transfers.push({
+        id: `lane-or-${dateLabel ?? "na"}-${amt ?? 0}-${transfers.length}`,
+        dateLabel,
+        amountUsd: amt != null && amt > 0 ? Math.round(amt) : null,
+        grantor: null,
+        grantee: owner,
+        deedRef: deed != null ? String(deed).trim() : null,
+        source: "Lane AT AddressParcelSales",
+      });
+    }
+    const ownership =
+      transfers.length > 0
+        ? transfers
+        : owner
+          ? [
+              {
+                id: "lane-or-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Lane RLID ownname",
+              },
+            ]
+          : [];
+    const latest = transfers[0] ?? null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lane",
+        regionCode: "OR",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd:
+          assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd,
+        taxableUsd: taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0
+                ? Math.round(assessed)
+                : marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} (Lane RLID totval).`
+                : "Lane County RLID totval — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: latest?.amountUsd ?? null,
+        lastSaleDate: latest?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          rlid != null && String(rlid).startsWith("http")
+            ? String(rlid)
+            : "https://www.rlid.org/",
+        imapLabel: idStr ? `Lane account ${idStr}` : "Lane County RLID",
+        method:
+          "addr1 then envelope on Eugene PDDTaxlots (Lane RLID totval/assdtotval); AT AddressParcelSales by account/maplot (sale_price/DeedDate).",
+        disclaimer:
+          "Lane County RLID market/assessed values and sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Lane County Assessment & Taxation / RLID.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: ownership,
+        priorSaleHistory: transfers,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Lane County OR parcel request failed",
+    };
+  }
+}
+
+/** Nez Perce County ID via State of Idaho Public Parcels (VAL_TOTAL). */
+const IDAHO_PUBLIC_PARCELS_URL =
+  "https://services1.arcgis.com/CNPdEkvnGl65jCX8/arcgis/rest/services/Public_Idaho_Parcels_/FeatureServer/7/query";
+const IDAHO_PUBLIC_OUT_FIELDS =
+  "PARCEL_ID,County,OWNER1,OWNER2,SITE_ADD,SITE_CITY,SITE_ZIP,VAL_LAND,VAL_IMPVTS,VAL_TOTAL,LGL_DESCR,ASR_ACRES,WEBSITE";
+
+async function queryNezPerceIdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(IDAHO_PUBLIC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `County='Nez Perce' AND UPPER(SITE_ADD) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", IDAHO_PUBLIC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "VAL_TOTAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "VAL_TOTAL"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupNezPerceId(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Nez Perce County ID Public Parcels (VAL_TOTAL)";
+  try {
+    const attrs =
+      (await queryNezPerceIdByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        IDAHO_PUBLIC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: IDAHO_PUBLIC_OUT_FIELDS,
+          where: "County='Nez Perce' AND VAL_TOTAL>0",
+          resultRecordCount: 5,
+          orderByFields: "VAL_TOTAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        IDAHO_PUBLIC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Nez Perce County ID parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCEL_ID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITE_ADD");
+    const city = readAttr(attrs, "SITE_CITY");
+    const zip = readAttr(attrs, "SITE_ZIP");
+    const situs = [site, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const total = num(readAttr(attrs, "VAL_TOTAL"));
+    const land = num(readAttr(attrs, "VAL_LAND"));
+    const bldg = num(readAttr(attrs, "VAL_IMPVTS"));
+    const marketUsd = total != null && total > 0 ? Math.round(total) : null;
+    const acres = num(readAttr(attrs, "ASR_ACRES"));
+    const legalRaw = readAttr(attrs, "LGL_DESCR");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const ownerRaw =
+      readAttr(attrs, "OWNER1") ?? readAttr(attrs, "OWNER2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const website = readAttr(attrs, "WEBSITE");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "nez-perce-id-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Idaho Public Parcels OWNER1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Nez Perce",
+        regionCode: "ID",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} (Idaho Public VAL_*). Sale $ not on extract.`
+                : "Nez Perce VAL_TOTAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          website != null && String(website).startsWith("http")
+            ? String(website)
+            : "https://www.co.nezperce.id.us/assessor",
+        imapLabel: idStr
+          ? `Nez Perce parcel ${idStr}`
+          : "Nez Perce County Assessor",
+        method:
+          "SITE_ADD then envelope on State of Idaho Public_Idaho_Parcels_ (County='Nez Perce', VAL_TOTAL). Sale $ not on extract.",
+        disclaimer:
+          "Nez Perce / Idaho Public Parcel values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Nez Perce County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Nez Perce County ID parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -46194,6 +46647,24 @@ async function lookupParcelTaxAdapters(input: {
     if (canyonIdHint) {
       return lookupCanyonId(input.lat, input.lng, input.address);
     }
+    const nezPerceIdHint =
+      county.includes("NEZ PERCE") ||
+      county.includes("NEZPERCE") ||
+      addr.includes("LEWISTON") ||
+      addr.includes("CULDESAC") ||
+      addr.includes("CUL DESAC") ||
+      addr.includes("LAPWAI") ||
+      addr.includes("PECK") ||
+      /\b8350[1]\b/.test(addr) ||
+      /\b8354[0]\b/.test(addr) ||
+      /\b8352[3]\b/.test(addr) ||
+      (input.lng >= -117.15 &&
+        input.lng <= -116.7 &&
+        input.lat >= 46.2 &&
+        input.lat <= 46.55);
+    if (nezPerceIdHint) {
+      return lookupNezPerceId(input.lat, input.lng, input.address);
+    }
     return lookupAdaId(input.lat, input.lng, input.address);
   }
 
@@ -50435,6 +50906,31 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 42.65));
   if (josephineOrHint) {
     return lookupJosephineOr(input.lat, input.lng, input.address);
+  }
+
+  // Lane (Eugene / Springfield / Cottage Grove) — RLID totval.
+  const laneOrHint =
+    input.regionCode === "OR" &&
+    (county.includes("LANE") ||
+      addr.includes("EUGENE") ||
+      addr.includes("SPRINGFIELD") ||
+      addr.includes("COTTAGE GROVE") ||
+      addr.includes("JUNCTION CITY") ||
+      addr.includes("FLORENCE") ||
+      addr.includes("VENETA") ||
+      addr.includes("CRESWELL") ||
+      /\b9740[1-5]\b/.test(addr) ||
+      /\b9740[8]\b/.test(addr) ||
+      /\b9747[7-8]\b/.test(addr) ||
+      /\b9742[4]\b/.test(addr) ||
+      /\b9743[9]\b/.test(addr) ||
+      /\b9745[1]\b/.test(addr) ||
+      (input.lng >= -124.15 &&
+        input.lng <= -122.55 &&
+        input.lat >= 43.7 &&
+        input.lat <= 44.3));
+  if (laneOrHint) {
+    return lookupLaneOr(input.lat, input.lng, input.address);
   }
 
   const marionOrHint =
