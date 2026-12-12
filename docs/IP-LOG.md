@@ -3972,3 +3972,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Person County NC Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPersonNc` Current_Assessed_Value + Sale_Price + Primary_Owner; Roxboro routing N of Durham |
+
+### Data-sourcing methods
+- Person `gis.personcountync.gov` Tax/BitekParcelInfo MapServer/1 — Site_Address then envelope/point; Current_Assessed_Value + Land/Structure + Sale_Price/Date + Primary_Owner + Property_Description. Tax bill $ not on extract.
+- Smoke: 123 White Oak Dr, Roxboro → PIN 9996-16-94-6977.000, assessed $183,005, sale $155,000 / 2022-06-13, owners PARHAM. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

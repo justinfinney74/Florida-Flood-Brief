@@ -15453,6 +15453,253 @@ async function lookupCaldwellNc(
   }
 }
 
+/**
+ * Person County NC (Roxboro) — Tax/BitekParcelInfo Tax Parcels
+ * (Current_Assessed_Value + Sale_Price + Primary_Owner).
+ */
+const PERSON_NC_PARCELS_URL =
+  "https://gis.personcountync.gov/arcgis/rest/services/Tax/BitekParcelInfo/MapServer/1/query";
+const PERSON_NC_OUT_FIELDS =
+  "PIN,TaxMapParcel,Site_Address,Primary_Owner,Secondary_Owner,Current_Assessed_Value,Land_Value,Current_Structure_Value,Previous_Structure_Value,Other_Building_Value,Sale_Price,Sale_Date,DeedBook,DeedPage,Property_Description,Residential_Year_Built,Calculated_Area_in_Acres,Property_Class,Postal_City,Postal_Zip,Assessing_Use_Description";
+
+async function queryPersonNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(PERSON_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Site_Address) LIKE '${parts.num} %${stem}%' AND Current_Assessed_Value>0`,
+  );
+  url.searchParams.set("outFields", PERSON_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Current_Assessed_Value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.Site_Address ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        return { f, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPersonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Person County NC Tax Parcels (Current_Assessed_Value + Sale_Price)";
+  try {
+    const attrs =
+      (await queryPersonNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        PERSON_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: PERSON_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "Current_Assessed_Value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PERSON_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (
+      !attrs ||
+      (num(readAttr(attrs, "Current_Assessed_Value")) ?? 0) <= 0
+    ) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Person County NC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "TaxMapParcel");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "Site_Address");
+    const city = readAttr(attrs, "Postal_City");
+    const zip = readAttr(attrs, "Postal_Zip");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "Current_Assessed_Value"));
+    const land = num(readAttr(attrs, "Land_Value"));
+    const bldg = num(readAttr(attrs, "Current_Structure_Value"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const sale = num(readAttr(attrs, "Sale_Price"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "Sale_Date"));
+    const yearBuilt = num(readAttr(attrs, "Residential_Year_Built"));
+    const acres = num(readAttr(attrs, "Calculated_Area_in_Acres"));
+    const landUseRaw =
+      readAttr(attrs, "Property_Class") ??
+      readAttr(attrs, "Assessing_Use_Description");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const o1 = readAttr(attrs, "Primary_Owner");
+    const o2 = readAttr(attrs, "Secondary_Owner");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBook = readAttr(attrs, "DeedBook");
+    const deedPage = readAttr(attrs, "DeedPage");
+    const deedRef =
+      deedBook != null &&
+      String(deedBook).trim() &&
+      deedPage != null &&
+      String(deedPage).trim()
+        ? `Book ${String(deedBook).trim()} / Page ${String(deedPage).trim()}`
+        : null;
+    const legalRaw = readAttr(attrs, "Property_Description");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "person-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Person Sale_Price / Primary_Owner",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Person",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Person Current_Assessed_Value${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · structure $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Person parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook:
+          deedBook != null && String(deedBook).trim()
+            ? String(deedBook).trim()
+            : null,
+        deedPage:
+          deedPage != null && String(deedPage).trim()
+            ? String(deedPage).trim()
+            : null,
+        imapUrl: "https://www.personcountync.gov/government/departments_a-z/tax",
+        imapLabel: idStr
+          ? `Person County parcel ${idStr}`
+          : "Person County Tax",
+        method:
+          "Site_Address then envelope/point on Tax/BitekParcelInfo MapServer/1; Current_Assessed_Value + Sale_Price + Primary_Owner + Property_Description. Tax bill $ not on this extract.",
+        disclaimer:
+          "Person County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Person County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Person County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -47538,6 +47785,28 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("MORGANTON")));
   if (caldwellNcHint) {
     return lookupCaldwellNc(input.lat, input.lng, input.address);
+  }
+
+  // Person (Roxboro) — N of Durham, before Durham/Wake catch-alls.
+  const personNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("PERSON") ||
+      addr.includes("ROXBORO") ||
+      addr.includes("TIMBERLAKE") ||
+      addr.includes("HURDLE MILLS") ||
+      /\b2757[3-4]\b/.test(addr) ||
+      /\b2758[3]\b/.test(addr) ||
+      /\b2754[1]\b/.test(addr) ||
+      (input.lng >= -79.2 &&
+        input.lng <= -78.8 &&
+        input.lat >= 36.25 &&
+        input.lat <= 36.55 &&
+        !county.includes("DURHAM") &&
+        !county.includes("ORANGE") &&
+        !addr.includes("DURHAM") &&
+        !addr.includes("CHAPEL HILL")));
+  if (personNcHint) {
+    return lookupPersonNc(input.lat, input.lng, input.address);
   }
 
   // Rowan (Salisbury / Spencer / China Grove) — before Mecklenburg catch-all.
