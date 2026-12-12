@@ -3753,3 +3753,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Prefer envelope + attribute; Tulsa before Oklahoma County; Douglas KS before Sedgwick/Shawnee; Spokane County after Spokane Valley city.
+
+## 2026-12-12 — Plains/metro deepen VII: Utah County UT + Deschutes OR
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupUtahCountyUt` MKT_CUR_VALUE via Provo FS layers 1/2; `lookupDeschutesOr` taxlot + GIS_ROLLVALUES/OWNERS/SALES joins; routing before Weber/Salt Lake/LIR and Portland-metro OR |
+
+### Data-sourcing methods
+- Utah County UT — Provo City Parcel FeatureServer/1 (Provo) + /2 (Outside Provo); SITE_HOUSE_NUM+SITE_STREET_NAME then envelope; MKT_CUR_VALUE/MKT_LAND_VALUE/MKT_IMP_VALUE + OWNER_NAME + LEGAL_DESCR (sale $ not on extract). Prefer before Utah AGRC LIR.
+- Deschutes County OR Hosted/Taxlots — GIS_ASSESSOR_ACCOUNT address → taxlot; join GIS_ROLLVALUES (rmv_total/av_total), GIS_OWNERS, GIS_SALES (total_sales_price_*); geometry envelope/point fallback on Taxlots/0.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Prefer envelope + attribute; Utah County before Weber/Salt Lake; Deschutes before Washington/Multnomah OR cluster.

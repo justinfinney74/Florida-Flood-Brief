@@ -21985,6 +21985,491 @@ async function lookupSpokaneWa(
 }
 
 
+
+/** Utah County UT parcels via Provo FeatureServer (Provo + Outside) — MKT_CUR_VALUE. */
+const UTAH_COUNTY_PROVO_URL =
+  "https://gispublicweb.provo.gov/ArcGIS/rest/services/Parcel/FeatureServer/1/query";
+const UTAH_COUNTY_OUTSIDE_URL =
+  "https://gispublicweb.provo.gov/ArcGIS/rest/services/Parcel/FeatureServer/2/query";
+const UTAH_COUNTY_OUT_FIELDS =
+  "PARCELID,SITE_FULL_ADDRESS,SITE_HOUSE_NUM,SITE_STREET_NAME,SITE_CITY,SITE_ZIP5,OWNER_NAME,MKT_CUR_VALUE,MKT_LAND_VALUE,MKT_IMP_VALUE,ASMT_YEAR,LEGAL_DESCR";
+
+async function queryUtahCountyUtLayerByAddress(
+  queryUrl: string,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(queryUrl);
+  url.searchParams.set(
+    "where",
+    `SITE_HOUSE_NUM='${parts.num}' AND UPPER(SITE_STREET_NAME) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", UTAH_COUNTY_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MKT_CUR_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "MKT_CUR_VALUE"));
+      return v != null && v > 0;
+    });
+    return (feats[0] ?? json.features?.[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupUtahCountyUt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Utah County UT Parcels (MKT_CUR_VALUE via Provo FS)";
+  try {
+    const attrs =
+      (await queryUtahCountyUtLayerByAddress(UTAH_COUNTY_PROVO_URL, address)) ||
+      (await queryUtahCountyUtLayerByAddress(
+        UTAH_COUNTY_OUTSIDE_URL,
+        address,
+      )) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        UTAH_COUNTY_OUTSIDE_URL,
+        lat,
+        lng,
+        {
+          outFields: UTAH_COUNTY_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "MKT_CUR_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        UTAH_COUNTY_PROVO_URL,
+        lat,
+        lng,
+        {
+          outFields: UTAH_COUNTY_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "MKT_CUR_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        UTAH_COUNTY_OUTSIDE_URL,
+        lat,
+        lng,
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        UTAH_COUNTY_PROVO_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Utah County UT parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITE_FULL_ADDRESS");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const market = num(readAttr(attrs, "MKT_CUR_VALUE"));
+    const land = num(readAttr(attrs, "MKT_LAND_VALUE"));
+    const impr = num(readAttr(attrs, "MKT_IMP_VALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const year = num(readAttr(attrs, "ASMT_YEAR"));
+    const ownerRaw = readAttr(attrs, "OWNER_NAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LEGAL_DESCR");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "utah-county-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Utah County OWNER_NAME",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Utah",
+        regionCode: "UT",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1990 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1990 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Utah County MKT_CUR_VALUE). Sale $ not on extract.`
+                : "Utah County market values — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.utahcounty.gov/Dept/Assess/",
+        imapLabel: idStr
+          ? `Utah County parcel ${idStr}`
+          : "Utah County Assessor",
+        method:
+          "SITE_HOUSE_NUM+SITE_STREET_NAME then envelope on Provo Parcel FS layers 1/2 (MKT_CUR_VALUE). Sale $ not on extract.",
+        disclaimer:
+          "Utah County market values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Utah County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Utah County UT parcel request failed",
+    };
+  }
+}
+
+/** Deschutes County OR (Bend) Taxlots + roll/owner/sale related tables. */
+const DESCHUTES_OR_TAXLOTS_URL =
+  "https://maps.deschutes.org/server/rest/services/Hosted/Taxlots/FeatureServer/0/query";
+const DESCHUTES_OR_ACCOUNT_URL =
+  "https://maps.deschutes.org/server/rest/services/Hosted/Taxlots/FeatureServer/1/query";
+const DESCHUTES_OR_ROLL_URL =
+  "https://maps.deschutes.org/server/rest/services/Hosted/Taxlots/FeatureServer/7/query";
+const DESCHUTES_OR_OWNERS_URL =
+  "https://maps.deschutes.org/server/rest/services/Hosted/Taxlots/FeatureServer/5/query";
+const DESCHUTES_OR_SALES_URL =
+  "https://maps.deschutes.org/server/rest/services/Hosted/Taxlots/FeatureServer/8/query";
+
+async function queryDeschutesOrTaxlotByAddress(
+  address: string,
+): Promise<string | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(DESCHUTES_OR_ACCOUNT_URL);
+  url.searchParams.set(
+    "where",
+    `house_number=${parts.num} AND UPPER(street_name) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", "taxlot,address,house_number,street_name,city,zip");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const tl = readAttr(json.features?.[0]?.attributes ?? {}, "taxlot");
+    return tl != null ? String(tl).trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryDeschutesOrTable(
+  queryUrl: string,
+  where: string,
+  outFields: string,
+): Promise<Record<string, unknown> | null> {
+  const url = new URL(queryUrl);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", outFields);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "3");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function deschutesOrEpochDate(raw: unknown): string | null {
+  const n = num(raw);
+  if (n == null || n <= 0) return null;
+  try {
+    return new Date(n).toISOString().slice(0, 10);
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDeschutesOr(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Deschutes County OR Taxlots (rmv_total + sales)";
+  try {
+    let taxlot = await queryDeschutesOrTaxlotByAddress(address);
+    if (!taxlot) {
+      const geomAttrs =
+        (await queryArcGisEnvelope<Record<string, unknown>>(
+          DESCHUTES_OR_TAXLOTS_URL,
+          lat,
+          lng,
+          {
+            outFields: "taxlot",
+            resultRecordCount: 3,
+            timeoutMs: 15000,
+          },
+        )) ||
+        (await queryArcGisPoint<Record<string, unknown>>(
+          DESCHUTES_OR_TAXLOTS_URL,
+          lat,
+          lng,
+        ));
+      const tl = readAttr(geomAttrs ?? {}, "taxlot");
+      taxlot = tl != null ? String(tl).trim() : null;
+    }
+    if (!taxlot) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Deschutes County OR taxlot matched this address/point.",
+      };
+    }
+    const safe = taxlot.replace(/'/g, "''");
+    const [acct, roll, ownerRow, saleRow] = await Promise.all([
+      queryDeschutesOrTable(
+        DESCHUTES_OR_ACCOUNT_URL,
+        `taxlot='${safe}'`,
+        "taxlot,address,house_number,street_name,city,zip,subdivision",
+      ),
+      queryDeschutesOrTable(
+        DESCHUTES_OR_ROLL_URL,
+        `taxlot='${safe}'`,
+        "taxlot,rmv_land,rmv_impr,rmv_total,av_total",
+      ),
+      queryDeschutesOrTable(
+        DESCHUTES_OR_OWNERS_URL,
+        `map_taxlot='${safe}'`,
+        "map_taxlot,name,name_type,ownership_type",
+      ),
+      queryDeschutesOrTable(
+        DESCHUTES_OR_SALES_URL,
+        `taxlot='${safe}'`,
+        "taxlot,total_sales_price_1,sales_date_1,seller_1,buyer_1,book_page_1,total_sales_price_2,sales_date_2,seller_2,buyer_2,book_page_2",
+      ),
+    ]);
+    const market = num(readAttr(roll ?? {}, "rmv_total"));
+    const assessed = num(readAttr(roll ?? {}, "av_total"));
+    const land = num(readAttr(roll ?? {}, "rmv_land"));
+    const impr = num(readAttr(roll ?? {}, "rmv_impr"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const site = readAttr(acct ?? {}, "address");
+    const city = readAttr(acct ?? {}, "city");
+    const zip = readAttr(acct ?? {}, "zip");
+    const situs = [site, city, zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const ownerRaw = readAttr(ownerRow ?? {}, "name");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(ownerRow ?? {});
+    const sale1 = num(readAttr(saleRow ?? {}, "total_sales_price_1"));
+    const sale2 = num(readAttr(saleRow ?? {}, "total_sales_price_2"));
+    const saleUsd =
+      sale1 != null && sale1 > 100
+        ? Math.round(sale1)
+        : sale2 != null && sale2 > 100
+          ? Math.round(sale2)
+          : null;
+    const saleDate =
+      sale1 != null && sale1 > 100
+        ? deschutesOrEpochDate(readAttr(saleRow ?? {}, "sales_date_1"))
+        : deschutesOrEpochDate(readAttr(saleRow ?? {}, "sales_date_2"));
+    const buyer =
+      sale1 != null && sale1 > 100
+        ? readAttr(saleRow ?? {}, "buyer_1")
+        : readAttr(saleRow ?? {}, "buyer_2");
+    const seller =
+      sale1 != null && sale1 > 100
+        ? readAttr(saleRow ?? {}, "seller_1")
+        : readAttr(saleRow ?? {}, "seller_2");
+    const bookPage =
+      sale1 != null && sale1 > 100
+        ? readAttr(saleRow ?? {}, "book_page_1")
+        : readAttr(saleRow ?? {}, "book_page_2");
+    const sales: ParcelTransferRow[] = [];
+    if (saleUsd != null || saleDate) {
+      sales.push({
+        id: "deschutes-or-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor:
+          seller != null && String(seller).trim()
+            ? String(seller).replace(/\s+/g, " ").trim()
+            : null,
+        grantee:
+          buyer != null && String(buyer).trim()
+            ? String(buyer).replace(/\s+/g, " ").trim()
+            : owner,
+        deedRef:
+          bookPage != null && String(bookPage).trim()
+            ? String(bookPage).trim()
+            : null,
+        source: "Deschutes GIS_SALES",
+      });
+    } else if (owner != null) {
+      sales.push({
+        id: "deschutes-or-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Deschutes GIS_OWNERS",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Deschutes",
+        regionCode: "OR",
+        parcelId: taxlot,
+        situsAddress: situs || null,
+        assessedUsd:
+          assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd,
+        taxableUsd:
+          assessed != null && assessed > 0 ? Math.round(assessed) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessed != null && assessed > 0
+                ? Math.round(assessed)
+                : marketUsd,
+            taxableUsd:
+              assessed != null && assessed > 0 ? Math.round(assessed) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land RMV $${land?.toLocaleString() ?? "—"} · impr RMV $${impr?.toLocaleString() ?? "—"} (Deschutes rmv_total).`
+                : "Deschutes County RMV — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.deschutes.org/assessor",
+        imapLabel: `Deschutes taxlot ${taxlot}`,
+        method:
+          "GIS_ASSESSOR_ACCOUNT address → taxlot; join GIS_ROLLVALUES/OWNERS/SALES. Envelope/point on Taxlots geometry fallback.",
+        disclaimer:
+          "Deschutes County RMV/sale figures are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Deschutes County Assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(acct ?? {}),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Deschutes County OR parcel request failed",
+    };
+  }
+}
+
+
 /** Whatcom County WA Public Tax Parcels — market + appraised_val_total. */
 const WHATCOM_WA_PARCELS_URL =
   "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
@@ -43447,6 +43932,28 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "UT") {
+    const utahCountyUtHint =
+      county.includes("UTAH") ||
+      addr.includes("PROVO") ||
+      addr.includes("OREM") ||
+      addr.includes("AMERICAN FORK") ||
+      addr.includes("LEHI") ||
+      addr.includes("SPANISH FORK") ||
+      addr.includes("SPRINGVILLE") ||
+      addr.includes("PLEASANT GROVE") ||
+      addr.includes("SARATOGA SPRINGS") ||
+      /\b8460[1-6]\b/.test(addr) ||
+      /\b8405[7-8]\b/.test(addr) ||
+      /\b8404[3]\b/.test(addr) ||
+      /\b8400[3]\b/.test(addr) ||
+      /\b8466[0]\b/.test(addr) ||
+      (input.lng >= -111.85 &&
+        input.lng <= -111.55 &&
+        input.lat >= 40.2 &&
+        input.lat <= 40.55);
+    if (utahCountyUtHint) {
+      return lookupUtahCountyUt(input.lat, input.lng, input.address);
+    }
     const weberUtHint =
       county.includes("WEBER") ||
       addr.includes("OGDEN") ||
@@ -47623,6 +48130,25 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   // Marion OR (Salem) — distinct from Marion IN (Indianapolis); Metro RLIS does not cover Salem
+  // Deschutes (Bend / Redmond) before Portland-metro OR cluster.
+  const deschutesOrHint =
+    input.regionCode === "OR" &&
+    (county.includes("DESCHUTES") ||
+      addr.includes("BEND") ||
+      addr.includes("REDMOND") ||
+      addr.includes("SISTERS") ||
+      addr.includes("LA PINE") ||
+      /\b9770[1-3]\b/.test(addr) ||
+      /\b9770[7-9]\b/.test(addr) ||
+      /\b9775[6]\b/.test(addr) ||
+      (input.lng >= -121.45 &&
+        input.lng <= -121.1 &&
+        input.lat >= 43.95 &&
+        input.lat <= 44.2));
+  if (deschutesOrHint) {
+    return lookupDeschutesOr(input.lat, input.lng, input.address);
+  }
+
   // Washington (Beaverton / Hillsboro / Tigard) before Multnomah/Clackamas.
   const washingtonOrHint =
     input.regionCode === "OR" &&
