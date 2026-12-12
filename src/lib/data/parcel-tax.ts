@@ -44191,6 +44191,256 @@ async function lookupDavisUt(
 }
 
 
+
+/** NC OneMap statewide parcels — county-filtered parval + ownname/siteadd. */
+const NC_ONEMAP_PARCELS_URL =
+  "https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/FeatureServer/1/query";
+const NC_ONEMAP_OUT_FIELDS =
+  "parno,ownname,siteadd,scity,parval,landval,improvval,saledate,saledatetx,legdecfull,cntyname,parvaltype";
+
+async function queryNcOneMapByCountyAddress(
+  countyName: string,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const county = countyName.replace(/'/g, "''").toUpperCase();
+  const url = new URL(NC_ONEMAP_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(cntyname)='${county}' AND UPPER(siteadd) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", NC_ONEMAP_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "parval DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "parval"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryNcOneMapByCountyPoint(
+  countyName: string,
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  const county = countyName.replace(/'/g, "''").toUpperCase();
+  return (
+    (await queryArcGisEnvelope<Record<string, unknown>>(
+      NC_ONEMAP_PARCELS_URL,
+      lat,
+      lng,
+      {
+        outFields: NC_ONEMAP_OUT_FIELDS,
+        where: `UPPER(cntyname)='${county}' AND parval>0`,
+        resultRecordCount: 5,
+        orderByFields: "parval DESC",
+        timeoutMs: 20000,
+      },
+    )) ||
+    (await queryArcGisPoint<Record<string, unknown>>(
+      NC_ONEMAP_PARCELS_URL,
+      lat,
+      lng,
+    ))
+  );
+}
+
+async function lookupNcOneMapCounty(opts: {
+  county: string;
+  lat: number;
+  lng: number;
+  address: string;
+}): Promise<SourceResult<ParcelTaxRecord>> {
+  const { county, lat, lng, address } = opts;
+  const source = `NC OneMap Parcels (${county} parval)`;
+  try {
+    const attrs =
+      (await queryNcOneMapByCountyAddress(county, address)) ||
+      (await queryNcOneMapByCountyPoint(county, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: `No ${county} County NC OneMap parcel matched this address/point.`,
+      };
+    }
+    const pin = readAttr(attrs, "parno");
+    const idStr = pin != null && String(pin).trim() ? String(pin).trim() : null;
+    const site = readAttr(attrs, "siteadd");
+    const city = readAttr(attrs, "scity");
+    const situs = [site, city, "NC"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "parval"));
+    const land = num(readAttr(attrs, "landval"));
+    const imps = num(readAttr(attrs, "improvval"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "saledate")) ||
+      (() => {
+        const tx = readAttr(attrs, "saledatetx");
+        if (tx == null) return null;
+        const m = String(tx).match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+        if (!m) return null;
+        return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+      })();
+    // Prefer sale amount from nothing dedicated — OneMap has no separate sale price amount field in outFields; skip amount unless present later
+    const saleAmt = null as number | null;
+    const ownerRaw = readAttr(attrs, "ownname");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "legdecfull");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const valType = readAttr(attrs, "parvaltype");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: `nc-onemap-${county.toLowerCase()}-owner`,
+        dateLabel: saleDate,
+        amountUsd: saleAmt,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "NC OneMap ownname",
+      });
+    }
+    if (saleDate != null) {
+      priorSaleHistory.push({
+        id: `nc-onemap-${county.toLowerCase()}-sale`,
+        dateLabel: saleDate,
+        amountUsd: saleAmt,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "NC OneMap saledate",
+      });
+    }
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county,
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `${valType != null ? String(valType) : "Value"} $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (NC OneMap ${county} parval).`
+                : `NC OneMap ${county} parval unavailable on this feature.`,
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleAmt,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.nconemap.gov/pages/parcels",
+        imapLabel: idStr
+          ? `${county} ${idStr}`
+          : `${county} County (NC OneMap)`,
+        method:
+          `cntyname='${county}' + siteadd LIKE then envelope/point on NC1Map_Parcels/1 (parval + ownname/legal).`,
+        disclaimer:
+          `${county} County values via NC OneMap are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.`,
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${county} County NC OneMap request failed`,
+    };
+  }
+}
+
+async function lookupGastonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Gaston", lat, lng, address });
+}
+
+async function lookupCatawbaNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Catawba", lat, lng, address });
+}
+
+async function lookupCumberlandNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Cumberland", lat, lng, address });
+}
+
+async function lookupDavidsonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty({ county: "Davidson", lat, lng, address });
+}
+
+
 /**
  * After a county assessor adapter returns, auto-discover an official tax bill
  * when the GIS layer did not publish one. Fresh on every lookup.
@@ -50221,6 +50471,29 @@ async function lookupParcelTaxAdapters(input: {
     return lookupBuncombeNc(input.lat, input.lng, input.address);
   }
 
+  // Davidson (Lexington / Thomasville) before Guilford/Forsyth — Triad south.
+  const davidsonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("DAVIDSON") ||
+      (addr.includes("LEXINGTON") && /\b272\d{2}\b/.test(addr)) ||
+      addr.includes("THOMASVILLE") ||
+      (addr.includes("DENTON") && /\b272\d{2}\b/.test(addr)) ||
+      /\b2729[2-5]\b/.test(addr) ||
+      /\b2736[0]\b/.test(addr) ||
+      /\b2723[9]\b/.test(addr) ||
+      (input.lng >= -80.35 &&
+        input.lng <= -80.0 &&
+        input.lat >= 35.7 &&
+        input.lat <= 35.95 &&
+        !county.includes("FORSYTH") &&
+        !county.includes("GUILFORD") &&
+        !addr.includes("WINSTON") &&
+        !addr.includes("GREENSBORO") &&
+        !addr.includes("HIGH POINT")));
+  if (davidsonNcHint) {
+    return lookupDavidsonNc(input.lat, input.lng, input.address);
+  }
+
   // Guilford (Greensboro / High Point) before Forsyth — Triad; ZIP order matters.
   const guilfordNcHint =
     input.regionCode === "NC" &&
@@ -50332,6 +50605,52 @@ async function lookupParcelTaxAdapters(input: {
     return lookupRowanNc(input.lat, input.lng, input.address);
   }
 
+  // Gaston (Gastonia / Belmont / Mount Holly) before Meck/Cabarrus — Charlotte west.
+  const gastonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("GASTON") ||
+      addr.includes("GASTONIA") ||
+      (addr.includes("BELMONT") && /\b280\d{2}\b/.test(addr)) ||
+      addr.includes("MOUNT HOLLY") ||
+      addr.includes("MCADENVILLE") ||
+      (addr.includes("LOWELL") && /\b280\d{2}\b/.test(addr)) ||
+      /\b2805[246]\b/.test(addr) ||
+      /\b2801[2]\b/.test(addr) ||
+      /\b2809[8]\b/.test(addr) ||
+      /\b2803[2]\b/.test(addr) ||
+      (input.lng >= -81.35 &&
+        input.lng <= -80.95 &&
+        input.lat >= 35.15 &&
+        input.lat <= 35.45 &&
+        !county.includes("MECKLENBURG") &&
+        !county.includes("CLEVELAND") &&
+        !addr.includes("CHARLOTTE")));
+  if (gastonNcHint) {
+    return lookupGastonNc(input.lat, input.lng, input.address);
+  }
+
+  // Catawba (Hickory / Newton / Conover) before Meck — northwest Piedmont.
+  const catawbaNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CATAWBA") ||
+      addr.includes("HICKORY") ||
+      (addr.includes("NEWTON") && /\b286\d{2}\b/.test(addr)) ||
+      addr.includes("CONOVER") ||
+      addr.includes("MAIDEN") ||
+      /\b2860[1-3]\b/.test(addr) ||
+      /\b2861[3]\b/.test(addr) ||
+      /\b2865[8]\b/.test(addr) ||
+      /\b2865[0]\b/.test(addr) ||
+      (input.lng >= -81.45 &&
+        input.lng <= -81.05 &&
+        input.lat >= 35.6 &&
+        input.lat <= 35.85 &&
+        !county.includes("IREDELL") &&
+        !county.includes("CALDWELL")));
+  if (catawbaNcHint) {
+    return lookupCatawbaNc(input.lat, input.lng, input.address);
+  }
+
   // Cabarrus (Concord / Kannapolis / Harrisburg) before Mecklenburg — Charlotte east.
   const cabarrusNcHint =
     input.regionCode === "NC" &&
@@ -50395,6 +50714,28 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.5));
   if (meckHint) {
     return lookupMeckNc(input.lat, input.lng, input.address);
+  }
+
+  // Cumberland (Fayetteville / Hope Mills) before Wake — Sandhills.
+  const cumberlandNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CUMBERLAND") ||
+      addr.includes("FAYETTEVILLE") ||
+      addr.includes("HOPE MILLS") ||
+      addr.includes("SPRING LAKE") ||
+      addr.includes("FORT BRAGG") ||
+      (addr.includes("POPE") && /\b283\d{2}\b/.test(addr)) ||
+      /\b2830[1-9]\b/.test(addr) ||
+      /\b2831[0-4]\b/.test(addr) ||
+      /\b2839[05]\b/.test(addr) ||
+      (input.lng >= -79.15 &&
+        input.lng <= -78.7 &&
+        input.lat >= 34.95 &&
+        input.lat <= 35.25 &&
+        !county.includes("WAKE") &&
+        !addr.includes("RALEIGH")));
+  if (cumberlandNcHint) {
+    return lookupCumberlandNc(input.lat, input.lng, input.address);
   }
 
   const wakeHint =
