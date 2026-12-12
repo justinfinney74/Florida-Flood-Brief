@@ -28974,6 +28974,534 @@ async function lookupButlerIa(
   }
 }
 
+/** Mahaska County IA Schneider WFS — Value + LOCATION (Oskaloosa / Rose Hill). */
+const MAHASKA_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/MahaskaCountyIA_WFS/MapServer/0/query";
+const MAHASKA_IA_OUT_FIELDS =
+  "PARCELID,LOCATION,STREETNUM,STREETNAME,CITY,Value,DEEDHOLD,LEGALDESC,NetAc";
+
+async function queryMahaskaIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(MAHASKA_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(LOCATION) LIKE '${parts.num} %${stem}%' OR (streetnum='${parts.num}' AND UPPER(streetname) LIKE '%${stem}%')) AND Value>0`,
+  );
+  url.searchParams.set("outFields", MAHASKA_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMahaskaIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Mahaska County IA Schneider WFS (Value)";
+  try {
+    const attrs =
+      (await queryMahaskaIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MAHASKA_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MAHASKA_IA_OUT_FIELDS,
+          where: "Value>0",
+          resultRecordCount: 5,
+          orderByFields: "Value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MAHASKA_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Mahaska County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "LOCATION");
+    const city = readAttr(attrs, "CITY");
+    const situs =
+      site != null && String(site).trim()
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            city != null && String(city).trim()
+              ? String(city).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const value = num(readAttr(attrs, "Value"));
+    const marketUsd = value != null && value > 0 ? Math.round(value) : null;
+    const acres = num(readAttr(attrs, "NetAc"));
+    const ownerRaw = readAttr(attrs, "DEEDHOLD");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LEGALDESC");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "mahaska-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Mahaska IA DEEDHOLD",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Mahaska",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Mahaska County IA Value — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Mahaska IA parcel ${idStr}`
+          : "Mahaska County Assessor",
+        method:
+          "LOCATION/streetnum then envelope on MahaskaCountyIA_WFS MapServer/0 (Value + DEEDHOLD).",
+        disclaimer:
+          "Mahaska County IA assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Mahaska County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Mahaska County IA parcel request failed",
+    };
+  }
+}
+
+/** Harrison County IA Schneider WFS — TOTALVAL + LOCATION (Woodbine / Modale). */
+const HARRISON_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/HarrisonCountyIA_WFS/MapServer/0/query";
+const HARRISON_IA_OUT_FIELDS =
+  "PARCELID,LOCATION,STREETNUM,STREETNAME,DEEDHOLD,LANDVAL,BUILDVAL,DWELLVAL,TOTALVAL,taxablevalue,NETACRES";
+
+async function queryHarrisonIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(HARRISON_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(LOCATION) LIKE '${parts.num} %${stem}%' OR (TRIM(STREETNUM)='${parts.num}' AND UPPER(STREETNAME) LIKE '%${stem}%')) AND TOTALVAL>0`,
+  );
+  url.searchParams.set("outFields", HARRISON_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTALVAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHarrisonIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Harrison County IA Schneider WFS (TOTALVAL)";
+  try {
+    const attrs =
+      (await queryHarrisonIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        HARRISON_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: HARRISON_IA_OUT_FIELDS,
+          where: "TOTALVAL>0",
+          resultRecordCount: 5,
+          orderByFields: "TOTALVAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HARRISON_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Harrison County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "LOCATION");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const total = num(readAttr(attrs, "TOTALVAL"));
+    const marketUsd = total != null && total > 0 ? Math.round(total) : null;
+    const taxable = num(readAttr(attrs, "taxablevalue"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const bldg = num(readAttr(attrs, "BUILDVAL"));
+    const dwell = num(readAttr(attrs, "DWELLVAL"));
+    const acres = num(readAttr(attrs, "NETACRES"));
+    const ownerRaw = readAttr(attrs, "DEEDHOLD");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "harrison-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Harrison IA DEEDHOLD",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Harrison",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd:
+          taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Harrison TOTALVAL).`
+                : "Harrison County IA TOTALVAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Harrison IA parcel ${idStr}`
+          : "Harrison County Assessor",
+        method:
+          "LOCATION/STREETNUM then envelope on HarrisonCountyIA_WFS MapServer/0 (TOTALVAL + DEEDHOLD).",
+        disclaimer:
+          "Harrison County IA assessed/taxable values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Harrison County Assessor.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Harrison County IA parcel request failed",
+    };
+  }
+}
+
+/** Guthrie County IA Schneider WFS — land+dwellings+buildings (Coon Rapids area). */
+const GUTHRIE_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/GuthrieCountyIA_WFS/MapServer/1/query";
+const GUTHRIE_IA_OUT_FIELDS =
+  "PARCELID,land,dwellings,buildings,deedhold,deedaddr1,deedaddr3,NETACRES,NAME";
+
+async function queryGuthrieIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(GUTHRIE_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(deedaddr1) LIKE '${parts.num} %${stem}%' AND (land>0 OR dwellings>0 OR buildings>0)`,
+  );
+  url.searchParams.set("outFields", GUTHRIE_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "dwellings DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupGuthrieIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Guthrie County IA Schneider WFS (land/dwellings/buildings)";
+  try {
+    const attrs =
+      (await queryGuthrieIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        GUTHRIE_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: GUTHRIE_IA_OUT_FIELDS,
+          where: "land>0 OR dwellings>0 OR buildings>0",
+          resultRecordCount: 5,
+          orderByFields: "dwellings DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GUTHRIE_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Guthrie County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "deedaddr1");
+    const cityLine = readAttr(attrs, "deedaddr3");
+    const situs =
+      site != null && String(site).trim()
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            cityLine != null && String(cityLine).trim()
+              ? String(cityLine).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const land = num(readAttr(attrs, "land"));
+    const dwell = num(readAttr(attrs, "dwellings"));
+    const bldg = num(readAttr(attrs, "buildings"));
+    const summed = (land ?? 0) + (dwell ?? 0) + (bldg ?? 0);
+    const marketUsd = summed > 0 ? Math.round(summed) : null;
+    const acres = num(readAttr(attrs, "NETACRES"));
+    const ownerRaw = readAttr(attrs, "deedhold") ?? readAttr(attrs, "NAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "guthrie-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Guthrie IA deedhold",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Guthrie",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Guthrie component sum).`
+                : "Guthrie County IA assessed components — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Guthrie IA parcel ${idStr}`
+          : "Guthrie County Assessor",
+        method:
+          "deedaddr1 then envelope on GuthrieCountyIA_WFS MapServer/1 (land+dwellings+buildings + deedhold).",
+        disclaimer:
+          "Guthrie County IA assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Guthrie County Assessor. Situs may reflect deed/mailing address on this extract.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Guthrie County IA parcel request failed",
+    };
+  }
+}
+
 const HILLSBOROUGH_PARCELS_URL =
   "https://maps.hillsboroughcounty.org/arcgis/rest/services/InfoLayers/HC_Parcels/FeatureServer/0/query";
 const HILLSBOROUGH_OUT_FIELDS =
@@ -50965,6 +51493,58 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 42.92);
     if (butlerIaHint) {
       return lookupButlerIa(input.lat, input.lng, input.address);
+    }
+    const mahaskaIaHint =
+      county.includes("MAHASKA") ||
+      addr.includes("OSKALOOSA") ||
+      addr.includes("ROSE HILL") ||
+      addr.includes("NEW SHARON") ||
+      addr.includes("FREMONT") ||
+      /\b5257[7]\b/.test(addr) ||
+      /\b5256[9]\b/.test(addr) ||
+      /\b5020[7]\b/.test(addr) ||
+      /\b5254[4]\b/.test(addr) ||
+      (input.lng >= -92.65 &&
+        input.lng <= -92.45 &&
+        input.lat >= 41.29 &&
+        input.lat <= 41.33);
+    if (mahaskaIaHint) {
+      return lookupMahaskaIa(input.lat, input.lng, input.address);
+    }
+    const harrisonIaHint =
+      county.includes("HARRISON") ||
+      addr.includes("WOODBINE") ||
+      addr.includes("MISSOURI VALLEY") ||
+      addr.includes("LOGAN") ||
+      addr.includes("MODALE") ||
+      addr.includes("DUNLAP") ||
+      /\b5157[9]\b/.test(addr) ||
+      /\b5155[5]\b/.test(addr) ||
+      /\b5154[6]\b/.test(addr) ||
+      /\b5155[6]\b/.test(addr) ||
+      (input.lng >= -96.05 &&
+        input.lng <= -95.95 &&
+        input.lat >= 41.61 &&
+        input.lat <= 41.63);
+    if (harrisonIaHint) {
+      return lookupHarrisonIa(input.lat, input.lng, input.address);
+    }
+    const guthrieIaHint =
+      county.includes("GUTHRIE") ||
+      addr.includes("GUTHRIE CENTER") ||
+      addr.includes("COON RAPIDS") ||
+      addr.includes("PANORA") ||
+      addr.includes("JAMAICA") ||
+      /\b5011[5]\b/.test(addr) ||
+      /\b5005[8]\b/.test(addr) ||
+      /\b5021[6]\b/.test(addr) ||
+      /\b5012[8]\b/.test(addr) ||
+      (input.lng >= -94.75 &&
+        input.lng <= -94.65 &&
+        input.lat >= 41.75 &&
+        input.lat <= 41.8);
+    if (guthrieIaHint) {
+      return lookupGuthrieIa(input.lat, input.lng, input.address);
     }
     return lookupPolkIa(input.lat, input.lng, input.address);
   }

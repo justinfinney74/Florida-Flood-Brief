@@ -4081,3 +4081,22 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Disclose Butler IA situs unavailable on public GIS extract.
+
+## 2026-12-12 — Plains/metro deepen XXV: Mahaska / Harrison / Guthrie IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMahaskaIa` Value + LOCATION; `lookupHarrisonIa` TOTALVAL + taxablevalue; `lookupGuthrieIa` land+dwellings+buildings sum via deedaddr1 |
+
+### Data-sourcing methods
+- Mahaska County IA (Oskaloosa / Rose Hill) — Schneider MahaskaCountyIA_WFS LOCATION/streetnum then envelope; Value + DEEDHOLD/LEGALDESC.
+- Harrison County IA (Woodbine / Modale) — Schneider HarrisonCountyIA_WFS LOCATION/STREETNUM then envelope; TOTALVAL + LANDVAL/BUILDVAL/DWELLVAL + taxablevalue + DEEDHOLD.
+- Guthrie County IA (Coon Rapids / Guthrie Center) — Schneider GuthrieCountyIA_WFS MapServer/1 deedaddr1 then envelope; land+dwellings+buildings component sum + deedhold (situs may be deed/mailing).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Disclose Guthrie situs may be deed/mailing on public extract.
