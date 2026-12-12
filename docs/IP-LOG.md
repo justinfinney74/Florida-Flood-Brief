@@ -4175,3 +4175,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXX: Scotts Bluff / Dakota / Gage NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupScottsBluffNe` 157; `lookupDakotaNe` 043; `lookupGageNe` 067 via shared statewide helper |
+
+### Data-sourcing methods
+- Scotts Bluff County NE (Scottsbluff / Minatare) — StatewideParcelsExternal County_ID=157.
+- Dakota County NE (South Sioux City / Emerson) — StatewideParcelsExternal County_ID=043.
+- Gage County NE (Beatrice) — StatewideParcelsExternal County_ID=067.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

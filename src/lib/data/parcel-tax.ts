@@ -21145,6 +21145,57 @@ async function lookupLincolnNe(
   );
 }
 
+async function lookupScottsBluffNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Scotts Bluff",
+      countyId: "157",
+      imapUrl: "https://www.scottsbluffcounty.org/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupDakotaNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Dakota",
+      countyId: "043",
+      imapUrl: "https://www.dakotacountyne.org/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupGageNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Gage",
+      countyId: "067",
+      imapUrl: "https://www.gagecountynebraska.us/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -53095,6 +53146,57 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.03);
     if (lincolnNeHint) {
       return lookupLincolnNe(input.lat, input.lng, input.address);
+    }
+    const scottsBluffNeHint =
+      county.includes("SCOTTS BLUFF") ||
+      county.includes("SCOTTSBLUFF") ||
+      addr.includes("SCOTTSBLUFF") ||
+      addr.includes("SCOTTS BLUFF") ||
+      addr.includes("GERING") ||
+      addr.includes("MINATARE") ||
+      addr.includes("MITCHELL") ||
+      /\b6936[1]\b/.test(addr) ||
+      /\b6934[1]\b/.test(addr) ||
+      /\b6935[6]\b/.test(addr) ||
+      /\b6935[7]\b/.test(addr) ||
+      (input.lng >= -103.52 &&
+        input.lng <= -103.5 &&
+        input.lat >= 41.8 &&
+        input.lat <= 41.82);
+    if (scottsBluffNeHint) {
+      return lookupScottsBluffNe(input.lat, input.lng, input.address);
+    }
+    const dakotaNeHint =
+      county.includes("DAKOTA") ||
+      addr.includes("SOUTH SIOUX CITY") ||
+      addr.includes("DAKOTA CITY") ||
+      addr.includes("EMERSON") ||
+      addr.includes("HOMER") ||
+      /\b6877[6]\b/.test(addr) ||
+      /\b6873[1]\b/.test(addr) ||
+      /\b6873[3]\b/.test(addr) ||
+      /\b6803[0]\b/.test(addr) ||
+      (input.lng >= -96.74 &&
+        input.lng <= -96.72 &&
+        input.lat >= 42.28 &&
+        input.lat <= 42.29);
+    if (dakotaNeHint) {
+      return lookupDakotaNe(input.lat, input.lng, input.address);
+    }
+    const gageNeHint =
+      county.includes("GAGE") ||
+      addr.includes("BEATRICE") ||
+      addr.includes("WYMORE") ||
+      addr.includes("CORTLAND") ||
+      /\b6831[0]\b/.test(addr) ||
+      /\b6846[6]\b/.test(addr) ||
+      /\b6833[1]\b/.test(addr) ||
+      (input.lng >= -96.91 &&
+        input.lng <= -96.89 &&
+        input.lat >= 40.25 &&
+        input.lat <= 40.27);
+    if (gageNeHint) {
+      return lookupGageNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
