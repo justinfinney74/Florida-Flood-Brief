@@ -48011,6 +48011,916 @@ async function lookupCherokeeGa(
 }
 
 
+
+/** ---- Wave18: Boone·Hamilton IN / St. Clair·DeKalb·Rock Island IL ---- */
+
+/** Boone County IN (Zionsville / Whitestown / Lebanon) — avalue + transfer history. */
+const BOONE_IN_PARCELS_URL =
+  "https://services3.arcgis.com/KJPL6pyHyEhFAxWN/arcgis/rest/services/Boone_County_Parcel/FeatureServer/1/query";
+const BOONE_IN_OUT_FIELDS =
+  "stpin,newpin,oldpin,site,name,avalue,pvalue,leg1,leg2,leg3,trn1,trn2,trn3,trn4,acreage";
+
+async function queryBooneInByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(BOONE_IN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(site) LIKE '${parts.num} %${stem}%' AND avalue > 0`,
+  );
+  url.searchParams.set("outFields", BOONE_IN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "avalue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupBooneIn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Boone County IN Parcels (avalue)";
+  try {
+    const attrs =
+      (await queryBooneInByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        BOONE_IN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: BOONE_IN_OUT_FIELDS,
+          where: "avalue > 0",
+          resultRecordCount: 5,
+          orderByFields: "avalue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BOONE_IN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Boone County IN parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "avalue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const ownerRaw = readAttr(attrs, "name") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legal = [readAttr(attrs, "leg1"), readAttr(attrs, "leg2"), readAttr(attrs, "leg3")]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ")
+      .trim() || pickLegalDescription(attrs);
+    const pid =
+      readAttr(attrs, "stpin") ??
+      readAttr(attrs, "newpin") ??
+      readAttr(attrs, "oldpin");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "site");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "boone-in-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Boone IN name",
+      });
+    }
+    for (const [i, key] of (["trn1", "trn2", "trn3", "trn4"] as const).entries()) {
+      const raw = readAttr(attrs, key);
+      if (raw == null || !String(raw).trim()) continue;
+      const s = String(raw).replace(/\s+/g, " ").trim();
+      const m = s.match(/^(\d{1,2}\/\d{1,2}\/\d{4})\s+(.+)$/);
+      const dateLabel = m
+        ? (() => {
+            const p = m[1].split("/");
+            return `${p[2]}-${p[0].padStart(2, "0")}-${p[1].padStart(2, "0")}`;
+          })()
+        : null;
+      const grantor = m ? m[2].trim() : s;
+      priorSaleHistory.push({
+        id: `boone-in-trn${i + 1}`,
+        dateLabel,
+        amountUsd: null,
+        grantor,
+        grantee: owner,
+        deedRef: null,
+        source: `Boone IN ${key}`,
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Boone",
+        regionCode: "IN",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, IN`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Assessed $${marketUsd.toLocaleString()} (Boone IN avalue).`
+                : "Boone IN avalue unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "acreage")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: priorSaleHistory[0]?.dateLabel ?? null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.boonecounty.in.gov/departments/assessor/",
+        imapLabel: idStr ? `Boone ${idStr}` : "Boone County Assessor",
+        method:
+          "site LIKE then envelope/point on Boone_County_Parcel (avalue + name/legal/trn transfers).",
+        disclaimer:
+          "Boone County IN assessed values and transfer notes are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: owner,
+        legalDescription: legal || null,
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Boone County IN parcel request failed",
+    };
+  }
+}
+
+/** Hamilton County IN (Carmel / Fishers / Noblesville) — AVTOTGROSS. */
+const HAMILTON_IN_PARCELS_URL =
+  "https://gis1.hamiltoncounty.in.gov/arcgis/rest/services/HamCoParcelsPublic/FeatureServer/0/query";
+const HAMILTON_IN_OUT_FIELDS =
+  "FMTPRCLNO,LOCADDRESS,LOCCITY,OWNNAME,AVTOTGROSS,AVLAND,AVIMPROVE,LEGALDESC,AVTAXYR";
+
+async function queryHamiltonInByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(HAMILTON_IN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(LOCADDRESS) LIKE '${parts.num} %${stem}%' AND AVTOTGROSS > 0`,
+  );
+  url.searchParams.set("outFields", HAMILTON_IN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "AVTOTGROSS DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHamiltonIn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Hamilton County IN HamCoParcelsPublic (AVTOTGROSS)";
+  try {
+    const attrs =
+      (await queryHamiltonInByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        HAMILTON_IN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: HAMILTON_IN_OUT_FIELDS,
+          where: "AVTOTGROSS > 0",
+          resultRecordCount: 5,
+          orderByFields: "AVTOTGROSS DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HAMILTON_IN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hamilton County IN parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "AVTOTGROSS"));
+    const land = num(readAttr(attrs, "AVLAND"));
+    const imps = num(readAttr(attrs, "AVIMPROVE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const year = num(readAttr(attrs, "AVTAXYR"));
+    const ownerRaw = readAttr(attrs, "OWNNAME") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw =
+      readAttr(attrs, "LEGALDESC") ?? pickLegalDescription(attrs);
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid = readAttr(attrs, "FMTPRCLNO");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "LOCADDRESS");
+    const city = readAttr(attrs, "LOCCITY");
+    const situs = [site, city, "IN"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "hamilton-in-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Hamilton IN OWNNAME",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hamilton",
+        regionCode: "IN",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          year != null && year > 1900 && year < 2100 ? Math.trunc(year) : null,
+        history: [
+          {
+            year:
+              year != null && year > 1900 && year < 2100
+                ? Math.trunc(year)
+                : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Gross AV $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (Hamilton IN).`
+                : "Hamilton IN AVTOTGROSS unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.hamiltoncounty.in.gov/236/Assessor",
+        imapLabel: idStr ? `Hamilton IN ${idStr}` : "Hamilton County IN Assessor",
+        method:
+          "LOCADDRESS LIKE then envelope/point on HamCoParcelsPublic (AVTOTGROSS + OWNNAME/LEGALDESC).",
+        disclaimer:
+          "Hamilton County IN assessed values are educational public records for flood-risk context — not a listing price, appraisal quote, insurance quote, or mailing list. Do not use for commercial solicitation. Confirm with the county assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Hamilton County IN parcel request failed",
+    };
+  }
+}
+
+/** St. Clair County IL (Belleville / O'Fallon / East St. Louis) — totamt. */
+const ST_CLAIR_IL_PARCELS_URL =
+  "https://arcgispublicmap.co.st-clair.il.us/server/rest/services/SCC_parcel_map_data/MapServer/29/query";
+const ST_CLAIR_IL_OUT_FIELDS =
+  "parcelid,parcel_number,siteadr1,sitecity,owner,landval,bldgval,totamt,legal1,legal2,totacre,paryear,class";
+
+async function queryStClairIlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ST_CLAIR_IL_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(siteadr1) LIKE '${parts.num} %${stem}%' AND totamt > 0`,
+  );
+  url.searchParams.set("outFields", ST_CLAIR_IL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "totamt DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupStClairIl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "St. Clair County IL SCC_parcel_map_data (totamt)";
+  try {
+    const attrs =
+      (await queryStClairIlByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ST_CLAIR_IL_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ST_CLAIR_IL_OUT_FIELDS,
+          where: "totamt > 0",
+          resultRecordCount: 5,
+          orderByFields: "totamt DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ST_CLAIR_IL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No St. Clair County IL parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "totamt"));
+    const land = num(readAttr(attrs, "landval"));
+    const bldg = num(readAttr(attrs, "bldgval"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const year = num(readAttr(attrs, "paryear"));
+    const ownerRaw = readAttr(attrs, "owner") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legal = [readAttr(attrs, "legal1"), readAttr(attrs, "legal2")]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ")
+      .trim() || pickLegalDescription(attrs);
+    const pid =
+      readAttr(attrs, "parcelid") ?? readAttr(attrs, "parcel_number");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "siteadr1");
+    const city = readAttr(attrs, "sitecity");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "stclair-il-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "St. Clair IL owner",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "St. Clair",
+        regionCode: "IL",
+        parcelId: idStr,
+        situsAddress: [site, city, "IL"]
+          .filter((x) => x != null && String(x).trim())
+          .map((x) => String(x).replace(/\s+/g, " ").trim())
+          .join(", ") || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          year != null && year > 1900 && year < 2100 ? Math.trunc(year) : null,
+        history: [
+          {
+            year:
+              year != null && year > 1900 && year < 2100
+                ? Math.trunc(year)
+                : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Total $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · bldg $${bldg?.toLocaleString() ?? "—"} (St. Clair IL totamt).`
+                : "St. Clair IL totamt unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "totacre")),
+        landUse: (() => {
+          const s = readAttr(attrs, "class");
+          return s != null && String(s).trim() ? String(s).trim() : null;
+        })(),
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.stclaircountyil.gov/assessor",
+        imapLabel: idStr ? `St. Clair ${idStr}` : "St. Clair County Assessor",
+        method:
+          "siteadr1 LIKE then envelope/point on SCC_parcel_map_data/29 (totamt + owner/legal).",
+        disclaimer:
+          "St. Clair County IL assessed totals are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: owner,
+        legalDescription: legal || null,
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "St. Clair County IL parcel request failed",
+    };
+  }
+}
+
+/** DeKalb County IL (Sycamore / DeKalb) — net_taxable_value + tax_billed. */
+const DEKALB_IL_PARCELS_URL =
+  "https://services7.arcgis.com/hEXJrPwm89CLXBYe/arcgis/rest/services/DeKalbIL_Parcels/FeatureServer/0/query";
+const DEKALB_IL_OUT_FIELDS =
+  "Parcel_Number,Owner,SiteAddress,net_taxable_value,tax_billed,tax_rate,gross_current_acres,QTAS_Link,Zone_Code";
+
+async function queryDekalbIlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(DEKALB_IL_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SiteAddress) LIKE '${parts.num} %${stem}%' AND net_taxable_value > 0`,
+  );
+  url.searchParams.set("outFields", DEKALB_IL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "net_taxable_value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDekalbIl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "DeKalb County IL Parcels (net_taxable_value)";
+  try {
+    const attrs =
+      (await queryDekalbIlByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DEKALB_IL_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: DEKALB_IL_OUT_FIELDS,
+          where: "net_taxable_value > 0",
+          resultRecordCount: 5,
+          orderByFields: "net_taxable_value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DEKALB_IL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No DeKalb County IL parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "net_taxable_value"));
+    const taxAmt = num(readAttr(attrs, "tax_billed"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const taxUsd =
+      taxAmt != null && taxAmt > 0 ? Math.round(taxAmt * 100) / 100 : null;
+    const ownerRaw = readAttr(attrs, "Owner") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid = readAttr(attrs, "Parcel_Number");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "SiteAddress");
+    const qtas = readAttr(attrs, "QTAS_Link");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "dekalb-il-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "DeKalb IL Owner",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "DeKalb",
+        regionCode: "IL",
+        parcelId: idStr,
+        situsAddress: site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: taxUsd,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: taxUsd,
+            note:
+              assessedUsd != null
+                ? `Net taxable $${assessedUsd.toLocaleString()}${taxUsd != null ? ` · tax billed $${taxUsd.toLocaleString()}` : ""} (DeKalb IL).`
+                : "DeKalb IL net_taxable_value unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "gross_current_acres")),
+        landUse: (() => {
+          const s = readAttr(attrs, "Zone_Code");
+          return s != null && String(s).trim() ? String(s).trim() : null;
+        })(),
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          qtas != null && String(qtas).trim()
+            ? String(qtas).trim()
+            : "https://dekalbcounty.org/departments/assessment-office/",
+        imapLabel: idStr ? `DeKalb IL ${idStr}` : "DeKalb County IL Assessor",
+        method:
+          "SiteAddress LIKE then envelope/point on DeKalbIL_Parcels (net_taxable_value + Owner/tax_billed).",
+        disclaimer:
+          "DeKalb County IL net taxable / tax billed figures are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Assessment Office.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "DeKalb County IL parcel request failed",
+    };
+  }
+}
+
+/** Rock Island County IL (Quad Cities) — EAV + owner + sale. */
+const ROCK_ISLAND_IL_PARCELS_URL =
+  "https://services9.arcgis.com/6FnscPPlUa9DXXOk/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const ROCK_ISLAND_IL_OUT_FIELDS =
+  "parcel_number,PIN,site_address,Site_City,owner1_name,EAV,EMV,farm_land,non_farm_land,non_farm_building,farm_building,gross_sale_price,net_sale_price,date_last_sale,legal,taxbill_year,gross_acres";
+
+async function queryRockIslandIlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ROCK_ISLAND_IL_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(site_address) LIKE '${parts.num} %${stem}%' AND EAV > 0`,
+  );
+  url.searchParams.set("outFields", ROCK_ISLAND_IL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "EAV DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRockIslandIl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Rock Island County IL Parcels (EAV)";
+  try {
+    const attrs =
+      (await queryRockIslandIlByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ROCK_ISLAND_IL_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ROCK_ISLAND_IL_OUT_FIELDS,
+          where: "EAV > 0",
+          resultRecordCount: 5,
+          orderByFields: "EAV DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ROCK_ISLAND_IL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Rock Island County IL parcel matched this address/point.",
+      };
+    }
+    const assessed = num(readAttr(attrs, "EAV"));
+    const market = num(readAttr(attrs, "EMV"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd =
+      market != null && market > 0 ? Math.round(market) : assessedUsd;
+    const ownerRaw =
+      readAttr(attrs, "owner1_name") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw = readAttr(attrs, "legal") ?? pickLegalDescription(attrs);
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid =
+      readAttr(attrs, "parcel_number") ?? readAttr(attrs, "PIN");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "site_address");
+    const city = readAttr(attrs, "Site_City");
+    const saleAmt =
+      num(readAttr(attrs, "net_sale_price")) ??
+      num(readAttr(attrs, "gross_sale_price"));
+    const saleUsd =
+      saleAmt != null && saleAmt > 100 ? Math.round(saleAmt) : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "date_last_sale"));
+    const year = num(readAttr(attrs, "taxbill_year"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "rockisland-il-owner",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Rock Island IL owner1_name",
+      });
+    }
+    if (saleDate != null || saleUsd != null) {
+      priorSaleHistory.push({
+        id: "rockisland-il-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Rock Island IL date_last_sale/sale_price",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Rock Island",
+        regionCode: "IL",
+        parcelId: idStr,
+        situsAddress: [site, city, "IL"]
+          .filter((x) => x != null && String(x).trim())
+          .map((x) => String(x).replace(/\s+/g, " ").trim())
+          .join(", ") || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          year != null && year > 1900 && year < 2100 ? Math.trunc(year) : null,
+        history: [
+          {
+            year:
+              year != null && year > 1900 && year < 2100
+                ? Math.trunc(year)
+                : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `EAV $${assessedUsd.toLocaleString()}${marketUsd != null && marketUsd !== assessedUsd ? ` · EMV $${marketUsd.toLocaleString()}` : ""} (Rock Island IL).`
+                : "Rock Island IL EAV unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "gross_acres")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.rockislandcountyil.gov/155/Assessor",
+        imapLabel: idStr ? `Rock Island ${idStr}` : "Rock Island County Assessor",
+        method:
+          "site_address LIKE then envelope/point on Rock Island Parcels (EAV + owner1_name/legal/sale).",
+        disclaimer:
+          "Rock Island County IL EAV/EMV and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Rock Island County IL parcel request failed",
+    };
+  }
+}
+
+
 /**
  * After a county assessor adapter returns, auto-discover an official tax bill
  * when the GIS layer did not publish one. Fresh on every lookup.
@@ -49209,6 +50119,64 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "IL") {
+    // St. Clair (Belleville / O'Fallon / East St. Louis) — Metro East.
+    const stClairIlHint =
+      county.includes("ST. CLAIR") ||
+      county.includes("ST CLAIR") ||
+      county.includes("SAINT CLAIR") ||
+      addr.includes("BELLEVILLE") ||
+      addr.includes("O'FALLON") ||
+      addr.includes("OFALLON") ||
+      addr.includes("EAST ST LOUIS") ||
+      addr.includes("EAST SAINT LOUIS") ||
+      (addr.includes("COLLINSVILLE") && (/\b6223[4]\b/.test(addr) || /\bIL\b/.test(addr))) ||
+      /\b6222[0-9]\b/.test(addr) ||
+      /\b6223[2-6]\b/.test(addr) ||
+      /\b6220[1-8]\b/.test(addr) ||
+      (input.lng >= -90.25 &&
+        input.lng <= -89.8 &&
+        input.lat >= 38.4 &&
+        input.lat <= 38.75);
+    if (stClairIlHint) {
+      return lookupStClairIl(input.lat, input.lng, input.address);
+    }
+
+    // Rock Island (Quad Cities) before Cook/DuPage.
+    const rockIslandIlHint =
+      county.includes("ROCK ISLAND") ||
+      addr.includes("ROCK ISLAND") ||
+      addr.includes("MOLINE") ||
+      addr.includes("EAST MOLINE") ||
+      addr.includes("SILVIS") ||
+      /\b6120[1]\b/.test(addr) ||
+      /\b6124[4]\b/.test(addr) ||
+      /\b6126[5]\b/.test(addr) ||
+      /\b6128[2]\b/.test(addr) ||
+      (input.lng >= -90.7 &&
+        input.lng <= -90.3 &&
+        input.lat >= 41.4 &&
+        input.lat <= 41.6);
+    if (rockIslandIlHint) {
+      return lookupRockIslandIl(input.lat, input.lng, input.address);
+    }
+
+    // DeKalb IL (Sycamore / DeKalb) — distinct from DeKalb GA.
+    const dekalbIlHint =
+      county.includes("DEKALB") ||
+      county.includes("DE KALB") ||
+      addr.includes("SYCAMORE") ||
+      (addr.includes("DEKALB") && (/\bIL\b/.test(addr) || /\b6011[5]\b/.test(addr))) ||
+      /\b6011[5]\b/.test(addr) ||
+      /\b6017[8]\b/.test(addr) ||
+      /\b6013[5]\b/.test(addr) ||
+      (input.lng >= -89.0 &&
+        input.lng <= -88.5 &&
+        input.lat >= 41.7 &&
+        input.lat <= 42.05);
+    if (dekalbIlHint) {
+      return lookupDekalbIl(input.lat, input.lng, input.address);
+    }
+
     // Peoria before Cook/DuPage fallback — central IL metro.
     const peoriaHint =
       county.includes("PEORIA") ||
@@ -54414,6 +55382,46 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 38.2));
   if (vanderburghHint) {
     return lookupVanderburghIn(input.lat, input.lng, input.address);
+  }
+
+  // Boone (Zionsville / Whitestown / Lebanon IN) before Marion — NW Indy fringe.
+  const booneInHint =
+    input.regionCode === "IN" &&
+    (county.includes("BOONE") ||
+      addr.includes("ZIONSVILLE") ||
+      addr.includes("WHITESTOWN") ||
+      (addr.includes("LEBANON") && (/\b4605[2]\b/.test(addr) || /\bIN\b/.test(addr))) ||
+      /\b4607[57]\b/.test(addr) ||
+      /\b4605[2]\b/.test(addr) ||
+      /\b4607[1]\b/.test(addr) ||
+      (input.lng >= -86.6 &&
+        input.lng <= -86.25 &&
+        input.lat >= 39.95 &&
+        input.lat <= 40.15));
+  if (booneInHint) {
+    return lookupBooneIn(input.lat, input.lng, input.address);
+  }
+
+  // Hamilton IN (Carmel / Fishers / Noblesville) before Marion — NE Indy metro.
+  // Distinct from Hamilton TN/OH/TX/FL.
+  const hamiltonInHint =
+    input.regionCode === "IN" &&
+    (county.includes("HAMILTON") ||
+      addr.includes("CARMEL") ||
+      addr.includes("FISHERS") ||
+      addr.includes("NOBLESVILLE") ||
+      (addr.includes("WESTFIELD") && (/\bIN\b/.test(addr) || /\b4607[4]\b/.test(addr))) ||
+      /\b4603[2-3]\b/.test(addr) ||
+      /\b4603[7-8]\b/.test(addr) ||
+      /\b4604[0]\b/.test(addr) ||
+      /\b4606[02]\b/.test(addr) ||
+      /\b4607[4]\b/.test(addr) ||
+      (input.lng >= -86.2 &&
+        input.lng <= -85.85 &&
+        input.lat >= 39.9 &&
+        input.lat <= 40.15));
+  if (hamiltonInHint) {
+    return lookupHamiltonIn(input.lat, input.lng, input.address);
   }
 
   const marionHint =

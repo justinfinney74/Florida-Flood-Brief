@@ -3988,3 +3988,24 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave18: Boone·Hamilton IN / St. Clair·DeKalb·Rock Island IL
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Five NEW Midwest dedicated adapters + neighbor-safe ZIP/bbox routing (Boone·Hamilton IN before Marion; St. Clair / Rock Island / DeKalb IL before Peoria·DuPage·Cook; DeKalb IL ≠ DeKalb GA) |
+
+### Data-sourcing methods
+- **Boone IN** AGO Boone_County_Parcel/1 — site LIKE → avalue + name/legal + trn1–4 transfer history.
+- **Hamilton IN** HamCoParcelsPublic/0 — LOCADDRESS LIKE → AVTOTGROSS + OWNNAME/LEGALDESC (educational-use disclaimer; not for solicitation).
+- **St. Clair IL** SCC_parcel_map_data/29 — siteadr1 LIKE → totamt + owner/legal.
+- **DeKalb IL** DeKalbIL_Parcels/0 — SiteAddress LIKE → net_taxable_value + tax_billed + Owner.
+- **Rock Island IL** Parcels/0 — site_address LIKE → EAV/EMV + owner1_name + sale fields.
+- Smokes: Zionsville Main → $627.7k; Hamilton Main → $251.5k; Mascoutah Main → $71.8k; Kirkland Main → $54.5k + $5.05k tax; Moline 5th → $124.6k EAV / $373.7k EMV.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
