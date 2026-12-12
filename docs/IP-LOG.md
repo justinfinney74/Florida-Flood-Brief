@@ -4118,3 +4118,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXVII: Franklin / Jasper IA + Hall NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFranklinIa` ASSESSED_VALUE; `lookupJasperIa` AssessedTotalValue (before Story ZIP 50208); `lookupHallNe` NE StatewideParcels County_ID=079 |
+
+### Data-sourcing methods
+- Franklin County IA (Hampton) — Schneider FranklinCountyIA_WFS MapServer/4 PRIMARY_ADDRESS/Property_A then envelope; ASSESSED_VALUE + TAXABLE_VALUE + PRIMARY_NAME.
+- Jasper County IA (Newton) — Schneider JasperCountyIA_WFS MapServer/12 FullSitus then envelope; AssessedTotalValue + Land/Dwell/Bldg + DeedHold; routed before Story (ZIP 50208 was misclaimed by Story).
+- Hall County NE (Grand Island / Wood River) — Nebraska StatewideParcelsExternal MapServer/0 filtered County_ID=079; Total_Assessed_Value + Land/Improvements + Sales_Value (owner not on statewide extract).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Disclose Hall NE owner name unavailable on statewide parcel extract.

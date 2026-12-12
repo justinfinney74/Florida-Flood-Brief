@@ -20829,6 +20829,194 @@ async function lookupLancasterNe(
   }
 }
 
+/** Hall County NE via statewide parcels — Total_Assessed_Value (Grand Island / Wood River). */
+const HALL_NE_PARCELS_URL =
+  "https://gis.ne.gov/enterprise/rest/services/StatewideParcelsExternal/MapServer/0/query";
+const HALL_NE_OUT_FIELDS =
+  "State_PID,Parcel_ID,County_ID,Situs_Address,Ph_Full_Address,Ph_City,Ph_Zip5,Ph_Rd_Num,Ph_Rd_Name,Total_Assessed_Value,Land_Value,Improvements_Value,Sales_Value,Sales_Date,Legal_Description,GIS_Acres,BuildingYear";
+const HALL_NE_COUNTY_ID = "079";
+
+async function queryHallNeByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(HALL_NE_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `County_ID='${HALL_NE_COUNTY_ID}' AND (UPPER(Ph_Full_Address) LIKE '${parts.num} %${stem}%' OR UPPER(Situs_Address) LIKE '${parts.num} %${stem}%' OR (Ph_Rd_Num='${parts.num}' AND UPPER(Ph_Rd_Name) LIKE '%${stem}%')) AND Total_Assessed_Value>0`,
+  );
+  url.searchParams.set("outFields", HALL_NE_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Total_Assessed_Value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHallNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Hall County NE statewide parcels (Total_Assessed_Value)";
+  try {
+    const attrs =
+      (await queryHallNeByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        HALL_NE_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: HALL_NE_OUT_FIELDS,
+          where: `County_ID='${HALL_NE_COUNTY_ID}' AND Total_Assessed_Value>0`,
+          resultRecordCount: 5,
+          orderByFields: "Total_Assessed_Value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HALL_NE_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hall County NE parcel matched this address/point.",
+      };
+    }
+    const countyId = readAttr(attrs, "County_ID");
+    if (countyId != null && String(countyId).trim() !== HALL_NE_COUNTY_ID) {
+      return {
+        status: "unavailable",
+        source,
+        note: "Matched parcel is outside Hall County NE.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "State_PID") ?? readAttr(attrs, "Parcel_ID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site =
+      readAttr(attrs, "Ph_Full_Address") ?? readAttr(attrs, "Situs_Address");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const total = num(readAttr(attrs, "Total_Assessed_Value"));
+    const marketUsd = total != null && total > 0 ? Math.round(total) : null;
+    const land = num(readAttr(attrs, "Land_Value"));
+    const improv = num(readAttr(attrs, "Improvements_Value"));
+    const acres = num(readAttr(attrs, "GIS_Acres"));
+    const yearBuilt = num(readAttr(attrs, "BuildingYear"));
+    const sale = num(readAttr(attrs, "Sales_Value"));
+    const saleDateRaw = readAttr(attrs, "Sales_Date");
+    const saleDate =
+      saleDateRaw == null
+        ? null
+        : typeof saleDateRaw === "number"
+          ? new Date(saleDateRaw).toISOString().slice(0, 10)
+          : String(saleDateRaw).trim() || null;
+    const legalRaw = readAttr(attrs, "Legal_Description");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const transfers: ParcelTransferRow[] = [];
+    if (sale != null && sale > 0) {
+      transfers.push({
+        id: "hall-ne-sale",
+        dateLabel: saleDate,
+        amountUsd: Math.round(sale),
+        grantor: null,
+        grantee: null,
+        deedRef: null,
+        source: "Hall NE Sales_Value",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hall",
+        regionCode: "NE",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || improv != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${improv?.toLocaleString() ?? "—"} (Hall Total_Assessed_Value).`
+                : "Hall County NE Total_Assessed_Value — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: sale != null && sale > 0 ? Math.round(sale) : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.hallcountyne.gov/",
+        imapLabel: idStr
+          ? `Hall NE parcel ${idStr}`
+          : "Hall County Assessor",
+        method:
+          "Ph_Full_Address/Situs then envelope on NE StatewideParcelsExternal filtered County_ID=079 (Total_Assessed_Value + Sales_Value).",
+        disclaimer:
+          "Hall County NE assessed values and sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Hall County Assessor.",
+        ownerName: null,
+        legalDescription: legal,
+        ownershipHistory: transfers,
+        priorSaleHistory: transfers.filter((t) => t.amountUsd != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Hall County NE parcel request failed",
+    };
+  }
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -30037,6 +30225,387 @@ async function lookupWebsterIa(
         e instanceof Error
           ? e.message
           : "Webster County IA parcel request failed",
+    };
+  }
+}
+
+/** Franklin County IA Schneider WFS — ASSESSED_VALUE + PRIMARY_ADDRESS (Hampton). */
+const FRANKLIN_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/FranklinCountyIA_WFS/MapServer/4/query";
+const FRANKLIN_IA_OUT_FIELDS =
+  "PIN,PRIMARY_ADDRESS,Property_A,PRIMARY_CITY,PRIMARY_NAME,ASSESSED_VALUE,TAXABLE_VALUE,Legal_Desc,Net_Acres";
+
+async function queryFranklinIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(FRANKLIN_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `(UPPER(PRIMARY_ADDRESS) LIKE '${parts.num} %${stem}%' OR UPPER(Property_A) LIKE '${parts.num} %${stem}%') AND ASSESSED_VALUE>0`,
+  );
+  url.searchParams.set("outFields", FRANKLIN_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ASSESSED_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupFranklinIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Franklin County IA Schneider WFS (ASSESSED_VALUE)";
+  try {
+    const attrs =
+      (await queryFranklinIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        FRANKLIN_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: FRANKLIN_IA_OUT_FIELDS,
+          where: "ASSESSED_VALUE>0",
+          resultRecordCount: 5,
+          orderByFields: "ASSESSED_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        FRANKLIN_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Franklin County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const propA = readAttr(attrs, "Property_A");
+    const primary = readAttr(attrs, "PRIMARY_ADDRESS");
+    const site =
+      propA != null && String(propA).trim()
+        ? propA
+        : primary;
+    const city = readAttr(attrs, "PRIMARY_CITY");
+    const situs =
+      site != null && String(site).trim()
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            city != null && String(city).trim()
+              ? String(city).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const assessed = num(readAttr(attrs, "ASSESSED_VALUE"));
+    const marketUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const taxable = num(readAttr(attrs, "TAXABLE_VALUE"));
+    const acres = num(readAttr(attrs, "Net_Acres"));
+    const ownerRaw = readAttr(attrs, "PRIMARY_NAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "Legal_Desc");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "franklin-ia-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Franklin IA PRIMARY_NAME",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Franklin",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd:
+          taxable != null && taxable > 0 ? Math.round(taxable) : null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Franklin County IA ASSESSED_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Franklin IA parcel ${idStr}`
+          : "Franklin County Assessor",
+        method:
+          "PRIMARY_ADDRESS/Property_A then envelope on FranklinCountyIA_WFS MapServer/4 (ASSESSED_VALUE + PRIMARY_NAME).",
+        disclaimer:
+          "Franklin County IA assessed/taxable values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Franklin County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Franklin County IA parcel request failed",
+    };
+  }
+}
+
+/** Jasper County IA Schneider WFS — AssessedTotalValue + FullSitus (Newton). */
+const JASPER_IA_PARCELS_URL =
+  "https://wfs.schneidercorp.com/arcgis/rest/services/JasperCountyIA_WFS/MapServer/12/query";
+const JASPER_IA_OUT_FIELDS =
+  "ParcelID,FullSitus,StreetNum,City,AssessedTotalValue,LandVal,DwellVal,BldgVal,DeedHold,DeedDate,DeedBook,DeedPage,Legal,NetAcres";
+
+async function queryJasperIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
+  const url = new URL(JASPER_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(FullSitus) LIKE '${parts.num} %${stem}%' AND AssessedTotalValue>0`,
+  );
+  url.searchParams.set("outFields", JASPER_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "AssessedTotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupJasperIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Jasper County IA Schneider WFS (AssessedTotalValue)";
+  try {
+    const attrs =
+      (await queryJasperIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        JASPER_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: JASPER_IA_OUT_FIELDS,
+          where: "AssessedTotalValue>0",
+          resultRecordCount: 5,
+          orderByFields: "AssessedTotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JASPER_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Jasper County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "ParcelID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "FullSitus");
+    const city = readAttr(attrs, "City");
+    const situs =
+      site != null && String(site).trim()
+        ? [
+            String(site).replace(/\s+/g, " ").trim(),
+            city != null && String(city).trim()
+              ? String(city).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const total = num(readAttr(attrs, "AssessedTotalValue"));
+    const marketUsd = total != null && total > 0 ? Math.round(total) : null;
+    const land = num(readAttr(attrs, "LandVal"));
+    const dwell = num(readAttr(attrs, "DwellVal"));
+    const bldg = num(readAttr(attrs, "BldgVal"));
+    const acres = num(readAttr(attrs, "NetAcres"));
+    const saleDateRaw = readAttr(attrs, "DeedDate");
+    const saleDate =
+      saleDateRaw == null
+        ? null
+        : typeof saleDateRaw === "number"
+          ? new Date(saleDateRaw).toISOString().slice(0, 10)
+          : String(saleDateRaw).trim() || null;
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const ownerRaw = readAttr(attrs, "DeedHold");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "Legal");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const transfers: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "jasper-ia-owner",
+              dateLabel: saleDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef:
+                book != null || page != null
+                  ? `Book ${book ?? "—"} Page ${page ?? "—"}`
+                  : null,
+              source: "Jasper IA DeedHold",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Jasper",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Jasper AssessedTotalValue).`
+                : "Jasper County IA AssessedTotalValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://beacon.schneidercorp.com/",
+        imapLabel: idStr
+          ? `Jasper IA parcel ${idStr}`
+          : "Jasper County Assessor",
+        method:
+          "FullSitus/StreetNum then envelope on JasperCountyIA_WFS MapServer/12 (AssessedTotalValue + DeedHold).",
+        disclaimer:
+          "Jasper County IA assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Jasper County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: transfers,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Jasper County IA parcel request failed",
     };
   }
 }
@@ -51727,6 +52296,19 @@ async function lookupParcelTaxAdapters(input: {
     if (scottIaHint) {
       return lookupScottIa(input.lat, input.lng, input.address);
     }
+    const jasperIaHintEarly =
+      county.includes("JASPER") ||
+      addr.includes("NEWTON") ||
+      addr.includes("COLFAX") ||
+      addr.includes("PRAIRIE CITY") ||
+      (addr.includes("MONROE") && addr.includes("IA")) ||
+      /\b5020[8]\b/.test(addr) ||
+      /\b5005[4]\b/.test(addr) ||
+      /\b5022[8]\b/.test(addr) ||
+      /\b5017[0]\b/.test(addr);
+    if (jasperIaHintEarly) {
+      return lookupJasperIa(input.lat, input.lng, input.address);
+    }
     const storyIaHint =
       county.includes("STORY") ||
       addr.includes("AMES") ||
@@ -51735,7 +52317,7 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("HUXLEY") ||
       /\b5001[0-4]\b/.test(addr) ||
       /\b5020[1]\b/.test(addr) ||
-      /\b5020[8]\b/.test(addr) ||
+      /\b5024[8]\b/.test(addr) ||
       /\b5023[6]\b/.test(addr) ||
       (input.lng >= -93.8 &&
         input.lng <= -93.35 &&
@@ -52136,6 +52718,23 @@ async function lookupParcelTaxAdapters(input: {
     if (websterIaHint) {
       return lookupWebsterIa(input.lat, input.lng, input.address);
     }
+    const franklinIaHint =
+      county.includes("FRANKLIN") ||
+      addr.includes("HAMPTON") ||
+      addr.includes("SHEFFIELD") ||
+      addr.includes("LATIMER") ||
+      addr.includes("COULTER") ||
+      /\b5044[1]\b/.test(addr) ||
+      /\b5047[5]\b/.test(addr) ||
+      /\b5045[2]\b/.test(addr) ||
+      /\b5043[1]\b/.test(addr) ||
+      (input.lng >= -93.3 &&
+        input.lng <= -93.2 &&
+        input.lat >= 42.55 &&
+        input.lat <= 42.58);
+    if (franklinIaHint) {
+      return lookupFranklinIa(input.lat, input.lng, input.address);
+    }
     return lookupPolkIa(input.lat, input.lng, input.address);
   }
 
@@ -52249,6 +52848,23 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.95);
     if (lancasterNeHint) {
       return lookupLancasterNe(input.lat, input.lng, input.address);
+    }
+    const hallNeHint =
+      county.includes("HALL") ||
+      addr.includes("GRAND ISLAND") ||
+      addr.includes("WOOD RIVER") ||
+      addr.includes("DONIPHAN") ||
+      addr.includes("CAIRO") ||
+      /\b6880[1-3]\b/.test(addr) ||
+      /\b6888[3]\b/.test(addr) ||
+      /\b6883[2]\b/.test(addr) ||
+      /\b6882[4]\b/.test(addr) ||
+      (input.lng >= -98.65 &&
+        input.lng <= -98.55 &&
+        input.lat >= 40.82 &&
+        input.lat <= 40.83);
+    if (hallNeHint) {
+      return lookupHallNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
