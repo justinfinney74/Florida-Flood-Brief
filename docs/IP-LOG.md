@@ -4137,3 +4137,23 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Disclose Hall NE owner name unavailable on statewide parcel extract.
+
+## 2026-12-12 — Plains/metro deepen XXVIII: Buffalo / Dodge / Adams NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupNeStatewideCounty` + `queryNeStatewideByAddress`; `lookupBuffaloNe` 019; `lookupDodgeNe` 053; `lookupAdamsNe` 001; Hall refactored onto shared helper |
+
+### Data-sourcing methods
+- Buffalo County NE (Kearney / Odessa) — StatewideParcelsExternal County_ID=019; Total_Assessed_Value + Sales_Value.
+- Dodge County NE (Fremont) — StatewideParcelsExternal County_ID=053; Total_Assessed_Value + Sales_Value.
+- Adams County NE (Hastings) — StatewideParcelsExternal County_ID=001; Total_Assessed_Value + Sales_Value.
+- Hall NE left behaviorally unchanged via shared helper.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Disclose NE statewide extract omits owner name.

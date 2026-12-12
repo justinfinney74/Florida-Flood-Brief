@@ -20829,14 +20829,14 @@ async function lookupLancasterNe(
   }
 }
 
-/** Hall County NE via statewide parcels — Total_Assessed_Value (Grand Island / Wood River). */
-const HALL_NE_PARCELS_URL =
+/** Nebraska statewide parcels — Total_Assessed_Value by County_ID (FIPS). */
+const NE_STATEWIDE_PARCELS_URL =
   "https://gis.ne.gov/enterprise/rest/services/StatewideParcelsExternal/MapServer/0/query";
-const HALL_NE_OUT_FIELDS =
+const NE_STATEWIDE_OUT_FIELDS =
   "State_PID,Parcel_ID,County_ID,Situs_Address,Ph_Full_Address,Ph_City,Ph_Zip5,Ph_Rd_Num,Ph_Rd_Name,Total_Assessed_Value,Land_Value,Improvements_Value,Sales_Value,Sales_Date,Legal_Description,GIS_Acres,BuildingYear";
-const HALL_NE_COUNTY_ID = "079";
 
-async function queryHallNeByAddress(
+async function queryNeStatewideByAddress(
+  countyId: string,
   address: string,
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
@@ -20847,12 +20847,12 @@ async function queryHallNeByAddress(
     .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
   const stem = (tokens[0] || "").replace(/'/g, "''");
   if (!stem || stem.length < 2 || /^\d+$/.test(stem)) return null;
-  const url = new URL(HALL_NE_PARCELS_URL);
+  const url = new URL(NE_STATEWIDE_PARCELS_URL);
   url.searchParams.set(
     "where",
-    `County_ID='${HALL_NE_COUNTY_ID}' AND (UPPER(Ph_Full_Address) LIKE '${parts.num} %${stem}%' OR UPPER(Situs_Address) LIKE '${parts.num} %${stem}%' OR (Ph_Rd_Num='${parts.num}' AND UPPER(Ph_Rd_Name) LIKE '%${stem}%')) AND Total_Assessed_Value>0`,
+    `County_ID='${countyId}' AND (UPPER(Ph_Full_Address) LIKE '${parts.num} %${stem}%' OR UPPER(Situs_Address) LIKE '${parts.num} %${stem}%' OR (Ph_Rd_Num='${parts.num}' AND UPPER(Ph_Rd_Name) LIKE '%${stem}%')) AND Total_Assessed_Value>0`,
   );
-  url.searchParams.set("outFields", HALL_NE_OUT_FIELDS);
+  url.searchParams.set("outFields", NE_STATEWIDE_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
   url.searchParams.set("orderByFields", "Total_Assessed_Value DESC");
@@ -20874,29 +20874,35 @@ async function queryHallNeByAddress(
   }
 }
 
-async function lookupHallNe(
+async function lookupNeStatewideCounty(
+  opts: {
+    county: string;
+    countyId: string;
+    imapUrl: string;
+  },
   lat: number,
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Hall County NE statewide parcels (Total_Assessed_Value)";
+  const { county, countyId, imapUrl } = opts;
+  const source = `${county} County NE statewide parcels (Total_Assessed_Value)`;
   try {
     const attrs =
-      (await queryHallNeByAddress(address)) ||
+      (await queryNeStatewideByAddress(countyId, address)) ||
       (await queryArcGisEnvelope<Record<string, unknown>>(
-        HALL_NE_PARCELS_URL,
+        NE_STATEWIDE_PARCELS_URL,
         lat,
         lng,
         {
-          outFields: HALL_NE_OUT_FIELDS,
-          where: `County_ID='${HALL_NE_COUNTY_ID}' AND Total_Assessed_Value>0`,
+          outFields: NE_STATEWIDE_OUT_FIELDS,
+          where: `County_ID='${countyId}' AND Total_Assessed_Value>0`,
           resultRecordCount: 5,
           orderByFields: "Total_Assessed_Value DESC",
           timeoutMs: 15000,
         },
       )) ||
       (await queryArcGisPoint<Record<string, unknown>>(
-        HALL_NE_PARCELS_URL,
+        NE_STATEWIDE_PARCELS_URL,
         lat,
         lng,
       ));
@@ -20904,15 +20910,18 @@ async function lookupHallNe(
       return {
         status: "unavailable",
         source,
-        note: "No Hall County NE parcel matched this address/point.",
+        note: `No ${county} County NE parcel matched this address/point.`,
       };
     }
-    const countyId = readAttr(attrs, "County_ID");
-    if (countyId != null && String(countyId).trim() !== HALL_NE_COUNTY_ID) {
+    const matchedCounty = readAttr(attrs, "County_ID");
+    if (
+      matchedCounty != null &&
+      String(matchedCounty).trim() !== countyId
+    ) {
       return {
         status: "unavailable",
         source,
-        note: "Matched parcel is outside Hall County NE.",
+        note: `Matched parcel is outside ${county} County NE.`,
       };
     }
     const pin =
@@ -20943,23 +20952,24 @@ async function lookupHallNe(
       legalRaw != null && String(legalRaw).trim().length >= 4
         ? String(legalRaw).replace(/\s+/g, " ").trim()
         : null;
+    const slug = county.toLowerCase().replace(/\s+/g, "-");
     const transfers: ParcelTransferRow[] = [];
     if (sale != null && sale > 0) {
       transfers.push({
-        id: "hall-ne-sale",
+        id: `${slug}-ne-sale`,
         dateLabel: saleDate,
         amountUsd: Math.round(sale),
         grantor: null,
         grantee: null,
         deedRef: null,
-        source: "Hall NE Sales_Value",
+        source: `${county} NE Sales_Value`,
       });
     }
     return {
       status: "ok",
       source,
       data: {
-        county: "Hall",
+        county,
         regionCode: "NE",
         parcelId: idStr,
         situsAddress: situs,
@@ -20978,8 +20988,8 @@ async function lookupHallNe(
             taxAmountUsd: null,
             note:
               land != null || improv != null
-                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${improv?.toLocaleString() ?? "—"} (Hall Total_Assessed_Value).`
-                : "Hall County NE Total_Assessed_Value — educational, not a listing price.",
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${improv?.toLocaleString() ?? "—"} (${county} Total_Assessed_Value).`
+                : `${county} County NE Total_Assessed_Value — educational, not a listing price.`,
           },
         ],
         acres: acres != null && acres > 0 ? acres : null,
@@ -20991,14 +21001,12 @@ async function lookupHallNe(
         lastSaleDate: saleDate,
         deedBook: null,
         deedPage: null,
-        imapUrl: "https://www.hallcountyne.gov/",
+        imapUrl,
         imapLabel: idStr
-          ? `Hall NE parcel ${idStr}`
-          : "Hall County Assessor",
-        method:
-          "Ph_Full_Address/Situs then envelope on NE StatewideParcelsExternal filtered County_ID=079 (Total_Assessed_Value + Sales_Value).",
-        disclaimer:
-          "Hall County NE assessed values and sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Hall County Assessor.",
+          ? `${county} NE parcel ${idStr}`
+          : `${county} County Assessor`,
+        method: `Ph_Full_Address/Situs then envelope on NE StatewideParcelsExternal filtered County_ID=${countyId} (Total_Assessed_Value + Sales_Value).`,
+        disclaimer: `${county} County NE assessed values and sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the ${county} County Assessor. Owner name is not published on the statewide extract.`,
         ownerName: null,
         legalDescription: legal,
         ownershipHistory: transfers,
@@ -21012,9 +21020,77 @@ async function lookupHallNe(
       note:
         e instanceof Error
           ? e.message
-          : "Hall County NE parcel request failed",
+          : `${county} County NE parcel request failed`,
     };
   }
+}
+
+async function lookupHallNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Hall",
+      countyId: "079",
+      imapUrl: "https://www.hallcountyne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupBuffaloNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Buffalo",
+      countyId: "019",
+      imapUrl: "https://www.buffalocounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupDodgeNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Dodge",
+      countyId: "053",
+      imapUrl: "https://www.dodgecounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupAdamsNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Adams",
+      countyId: "001",
+      imapUrl: "https://www.adamscounty.org/",
+    },
+    lat,
+    lng,
+    address,
+  );
 }
 
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
@@ -52865,6 +52941,57 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.83);
     if (hallNeHint) {
       return lookupHallNe(input.lat, input.lng, input.address);
+    }
+    const buffaloNeHint =
+      county.includes("BUFFALO") ||
+      addr.includes("KEARNEY") ||
+      addr.includes("ODESSA") ||
+      addr.includes("GIBBON") ||
+      addr.includes("SHELTON") ||
+      /\b6884[5-9]\b/.test(addr) ||
+      /\b6886[1]\b/.test(addr) ||
+      /\b6884[0]\b/.test(addr) ||
+      /\b6887[6]\b/.test(addr) ||
+      (input.lng >= -99.3 &&
+        input.lng <= -99.2 &&
+        input.lat >= 40.69 &&
+        input.lat <= 40.71);
+    if (buffaloNeHint) {
+      return lookupBuffaloNe(input.lat, input.lng, input.address);
+    }
+    const dodgeNeHint =
+      county.includes("DODGE") ||
+      addr.includes("FREMONT") ||
+      (addr.includes("AMES") && addr.includes("NE")) ||
+      addr.includes("HOOPER") ||
+      addr.includes("NORTH BEND") ||
+      /\b6802[5]\b/.test(addr) ||
+      /\b6862[1]\b/.test(addr) ||
+      /\b6803[1]\b/.test(addr) ||
+      /\b6864[9]\b/.test(addr) ||
+      (input.lng >= -96.55 &&
+        input.lng <= -96.45 &&
+        input.lat >= 41.4 &&
+        input.lat <= 41.42);
+    if (dodgeNeHint) {
+      return lookupDodgeNe(input.lat, input.lng, input.address);
+    }
+    const adamsNeHint =
+      county.includes("ADAMS") ||
+      addr.includes("HASTINGS") ||
+      addr.includes("KENESAW") ||
+      addr.includes("JUNIATA") ||
+      addr.includes("HOLSTEIN") ||
+      /\b6890[1-2]\b/.test(addr) ||
+      /\b6895[6]\b/.test(addr) ||
+      /\b6895[5]\b/.test(addr) ||
+      /\b6897[0]\b/.test(addr) ||
+      (input.lng >= -98.36 &&
+        input.lng <= -98.35 &&
+        input.lat >= 40.57 &&
+        input.lat <= 40.59);
+    if (adamsNeHint) {
+      return lookupAdamsNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
