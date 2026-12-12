@@ -4398,3 +4398,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XLII: Stanton / Burt / Thurston NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupStantonNe` 167; `lookupBurtNe` 021; `lookupThurstonNe` 173 via shared statewide helper |
+
+### Data-sourcing methods
+- Stanton County NE (Stanton) — StatewideParcelsExternal County_ID=167.
+- Burt County NE (Tekamah) — StatewideParcelsExternal County_ID=021.
+- Thurston County NE (Pender) — StatewideParcelsExternal County_ID=173.
+- SD/KS GIS hosts still egress-blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

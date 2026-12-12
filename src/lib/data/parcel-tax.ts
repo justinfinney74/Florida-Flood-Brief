@@ -21758,6 +21758,57 @@ async function lookupCumingNe(
   );
 }
 
+async function lookupStantonNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Stanton",
+      countyId: "167",
+      imapUrl: "https://www.stantoncounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupBurtNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Burt",
+      countyId: "021",
+      imapUrl: "https://www.burtcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupThurstonNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Thurston",
+      countyId: "173",
+      imapUrl: "https://www.thurstoncounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -54267,6 +54318,49 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.92);
     if (cumingNeHint) {
       return lookupCumingNe(input.lat, input.lng, input.address);
+    }
+    const stantonNeHint =
+      county.includes("STANTON") ||
+      (addr.includes("STANTON") && addr.includes(", NE")) ||
+      addr.includes("PILGER") ||
+      /\b6877[9]\b/.test(addr) ||
+      /\b6876[8]\b/.test(addr) ||
+      (input.lng >= -97.23 &&
+        input.lng <= -97.22 &&
+        input.lat >= 41.94 &&
+        input.lat <= 41.95);
+    if (stantonNeHint) {
+      return lookupStantonNe(input.lat, input.lng, input.address);
+    }
+    const burtNeHint =
+      county.includes("BURT") ||
+      addr.includes("TEKAMAH") ||
+      addr.includes("OAKLAND") ||
+      addr.includes("LYONS") ||
+      /\b6806[1]\b/.test(addr) ||
+      /\b6804[5]\b/.test(addr) ||
+      /\b6803[8]\b/.test(addr) ||
+      (input.lng >= -96.23 &&
+        input.lng <= -96.22 &&
+        input.lat >= 41.78 &&
+        input.lat <= 41.79);
+    if (burtNeHint) {
+      return lookupBurtNe(input.lat, input.lng, input.address);
+    }
+    const thurstonNeHint =
+      county.includes("THURSTON") ||
+      addr.includes("PENDER") ||
+      addr.includes("WALTHILL") ||
+      addr.includes("WINNEBAGO") ||
+      /\b6804[7]\b/.test(addr) ||
+      /\b6806[7]\b/.test(addr) ||
+      /\b6807[1]\b/.test(addr) ||
+      (input.lng >= -96.73 &&
+        input.lng <= -96.72 &&
+        input.lat >= 42.15 &&
+        input.lat <= 42.16);
+    if (thurstonNeHint) {
+      return lookupThurstonNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
