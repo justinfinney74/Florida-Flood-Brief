@@ -189,6 +189,21 @@ const CASES = [
     expectCounty: /collier/i,
   },
   {
+    label: "Monroe Key Largo (not Pinellas LARGO substring)",
+    address: "103400 Overseas Hwy, Key Largo, FL 33037",
+    expectCounty: /monroe/i,
+  },
+  {
+    label: "Levy Williston (not Marion west bbox)",
+    address: "25 SE 1st Ave, Williston, FL 32696",
+    expectCounty: /levy/i,
+  },
+  {
+    label: "Okaloosa Crestview (not Escambia 3253x)",
+    address: "301 W Main St, Crestview, FL 32536",
+    expectCounty: /okaloosa/i,
+  },
+  {
     label: "Glades Moore Haven (not Hendry north bbox)",
     address: "500 Avenue J, Moore Haven, FL 33471",
     expectCounty: /glades/i,

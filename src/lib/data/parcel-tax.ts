@@ -32399,15 +32399,42 @@ async function lookupParcelTaxAdapters(input: {
     return lookupManatee(input.lat, input.lng, input.address);
   }
 
+  // Monroe Keys before Pinellas — "KEY LARGO" contains "LARGO" and was stolen.
+  const monroeBeforePinellasHint =
+    input.regionCode === "FL" &&
+    (county.includes("MONROE") ||
+      county.includes("KEY WEST") ||
+      addr.includes("KEY WEST") ||
+      addr.includes("KEY LARGO") ||
+      addr.includes("MARATHON") ||
+      addr.includes("ISLAMORADA") ||
+      addr.includes("BIG PINE") ||
+      addr.includes("OVERSEAS HWY") ||
+      addr.includes("OVERSEAS HIGHWAY") ||
+      /\b3304[0-9]\b/.test(addr) ||
+      /\b3303[67]\b/.test(addr) ||
+      /\b3305[0-2]\b/.test(addr) ||
+      /\b33070\b/.test(addr) ||
+      (input.lng >= -82.0 &&
+        input.lng <= -80.2 &&
+        input.lat >= 24.4 &&
+        input.lat <= 25.4));
+  if (monroeBeforePinellasHint) {
+    return lookupMonroeFl(input.lat, input.lng, input.address);
+  }
+
   const pinellasHint =
     input.regionCode === "FL" &&
+    !addr.includes("KEY LARGO") &&
+    !/\b3303[67]\b/.test(addr) &&
     (county.includes("PINELLAS") ||
       county.includes("CLEARWATER") ||
-      county.includes("LARGO") ||
+      // City Largo only — not KEY LARGO (Monroe)
+      (county.includes("LARGO") && !county.includes("KEY LARGO")) ||
       addr.includes("ST PETERSBURG") ||
       addr.includes("SAINT PETERSBURG") ||
       addr.includes("CLEARWATER") ||
-      addr.includes("LARGO") ||
+      (addr.includes("LARGO") && !addr.includes("KEY LARGO")) ||
       addr.includes("PINELLAS") ||
       addr.includes("PALM HARBOR") ||
       /\b337[0-9]{2}\b/.test(addr) ||
@@ -33725,8 +33752,28 @@ async function lookupParcelTaxAdapters(input: {
     return lookupNassauFl(input.lat, input.lng, input.address);
   }
 
+  // Levy before Marion — Williston 32696 sat inside Marion's west bbox.
+  const levyBeforeMarionHint =
+    input.regionCode === "FL" &&
+    (county.includes("LEVY") ||
+      addr.includes("WILLISTON") ||
+      addr.includes("CHIEFLAND") ||
+      addr.includes("CEDAR KEY") ||
+      /\b32626\b/.test(addr) ||
+      /\b32696\b/.test(addr) ||
+      /\b34449\b/.test(addr) ||
+      (input.lng >= -83.15 &&
+        input.lng <= -82.55 &&
+        input.lat >= 29.05 &&
+        input.lat <= 29.55));
+  if (levyBeforeMarionHint) {
+    return lookupLevyFl(input.lat, input.lng, input.address);
+  }
+
   const marionFlHint =
     input.regionCode === "FL" &&
+    !addr.includes("WILLISTON") &&
+    !/\b32696\b/.test(addr) &&
     (county.includes("MARION") ||
       addr.includes("OCALA") ||
       addr.includes("BELLEVIEW") ||
@@ -33735,8 +33782,8 @@ async function lookupParcelTaxAdapters(input: {
       /\b3447[0-9]\b/.test(addr) ||
       /\b3448[0-9]\b/.test(addr) ||
       /\b3443[0-9]\b/.test(addr) ||
-      // Marion County approx bbox
-      (input.lng >= -82.55 &&
+      // Marion County approx bbox — west edge stays east of Williston / Levy (~-82.45)
+      (input.lng >= -82.4 &&
         input.lng <= -81.75 &&
         input.lat >= 28.95 &&
         input.lat <= 29.55));
@@ -33852,17 +33899,41 @@ async function lookupParcelTaxAdapters(input: {
     return lookupCharlotteFl(input.lat, input.lng, input.address);
   }
 
+  // Okaloosa Crestview before Escambia — 32536/32539 sat inside Escambia 3253x.
+  const okaloosaBeforeEscambiaHint =
+    input.regionCode === "FL" &&
+    (county.includes("OKALOOSA") ||
+      addr.includes("CRESTVIEW") ||
+      addr.includes("NICEVILLE") ||
+      addr.includes("FORT WALTON") ||
+      addr.includes("DESTIN") ||
+      /\b32536\b/.test(addr) ||
+      /\b32539\b/.test(addr) ||
+      /\b3254[0-9]\b/.test(addr) ||
+      /\b3257[89]\b/.test(addr) ||
+      (input.lng >= -86.8 &&
+        input.lng < -86.4 &&
+        input.lat >= 30.35 &&
+        input.lat <= 30.9));
+  if (okaloosaBeforeEscambiaHint) {
+    return lookupOkaloosaFl(input.lat, input.lng, input.address);
+  }
+
   // Escambia Pensacola city/ZIP before Santa Rosa — downtown Pensacola (~-87.22)
   // sits inside a naive Santa Rosa west bbox and must not be stolen.
+  // Do not use broad 3253x (Crestview Okaloosa is 32536/32539).
   const escambiaPensacolaHint =
     input.regionCode === "FL" &&
+    !addr.includes("CRESTVIEW") &&
+    !/\b32536\b/.test(addr) &&
+    !/\b32539\b/.test(addr) &&
     (county.includes("ESCAMBIA") ||
       county.includes("PENSACOLA") ||
       addr.includes("PENSACOLA") ||
       addr.includes("CANTONMENT") ||
       /\b3250[0-9]\b/.test(addr) ||
       /\b3251[0-9]\b/.test(addr) ||
-      /\b3253[0-9]\b/.test(addr));
+      /\b3253[345]\b/.test(addr));
   if (escambiaPensacolaHint) {
     return lookupEscambiaFl(input.lat, input.lng, input.address);
   }
@@ -34011,9 +34082,10 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("DESTIN") ||
       addr.includes("CRESTVIEW") ||
       addr.includes("NICEVILLE") ||
+      /\b32536\b/.test(addr) ||
+      /\b32539\b/.test(addr) ||
       /\b3254[0-9]\b/.test(addr) ||
       /\b3257[89]\b/.test(addr) ||
-      /\b3254[1-8]\b/.test(addr) ||
       // East edge stops west of Miramar Beach / Walton (~-86.40)
       (input.lng >= -86.8 &&
         input.lng < -86.4 &&

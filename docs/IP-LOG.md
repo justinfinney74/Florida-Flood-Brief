@@ -3492,3 +3492,14 @@ No formula change.
 
 ### Data-sourcing methods
 - Collier via FDOR South District cadastral (existing adapter).
+
+## 2026-12-11 — Monroe/Levy/Okaloosa routing steals
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Monroe Key Largo before Pinellas (`LARGO` substring); Levy Williston before Marion; Okaloosa Crestview 32536/39 before Escambia 3253x |
+| `scripts/smoke-pr2-gaps.ts` | Key Largo / Williston / Crestview soft-bar cases |
+
+### Data-sourcing methods
+- Monroe / Levy / Okaloosa via Florida Health EHWATER MapServers (existing adapters).
