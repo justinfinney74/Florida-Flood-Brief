@@ -3817,3 +3817,22 @@ Oconee SC PARCELDATA — TMS/acres only (no assessed/market). Florence arcportal
 
 ### Still blocked
 Cherokee SC hosts unresolved; Swain has Total_Assessed_Value but situs often null (candidate later); Henderson/Davidson/Anderson still blocked.
+
+## 2026-12-11 — Swain + McDowell NC tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSwainNc` on AGOL Swain_County_Parcels (Total_Assessed_Value; sale $ absent) |
+| `src/lib/data/parcel-tax.ts` | `lookupMcDowellNc` on AGOL McDowell_Parcels (parval; point-first; sale $ absent) |
+
+### Data-sourcing methods
+- **Swain:** Address on ParcelPropertyAddress; Total_Assessed_Value + land/building; Name__1; deed book/page (no sale $).
+- **McDowell:** Point-first (siteadd formatting irregular, e.g. `000021 MAIN  ST`); parval/landval/improvval; ownname; saledate without amount.
+
+### Samples
+- Swain: `270 MAIN ST` → Total_Assessed_Value 5750730.
+- McDowell: `MAIN ST` matches → parval 7414760 (county).
+
+### Still blocked
+Riverside Parcel_Info_Public — no assessed fields; Sac BOE roll layer is boundary changes only; Collierville parcels ID-only; El Paso CAD Cloudflare; Anderson SC still down.

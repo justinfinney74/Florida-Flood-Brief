@@ -9644,6 +9644,346 @@ async function lookupTransylvaniaNc(
   }
 }
 
+
+/** Swain County NC — AGOL Swain_County_Parcels (Total_Assessed_Value + owner). */
+const SWAIN_NC_PARCELS_URL =
+  "https://services3.arcgis.com/bAaHaqP9BvQhS7eE/arcgis/rest/services/Swain_County_Parcels/FeatureServer/0/query";
+const SWAIN_NC_OUT_FIELDS =
+  "PARCEL_ID,ParcelPropertyAddress,Name__1,Name__2,Total_Assessed_Value,Land_Value_Parcel,Building_Value_Parcel,OBXF_Value_Parcel,Deed_Book,Deed_Page,Deed_Date,Legal_Desc,Acreage";
+
+async function querySwainNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const where = `UPPER(ParcelPropertyAddress) LIKE '%${parts.num} %${stem}%' OR UPPER(ParcelPropertyAddress) LIKE '${parts.num} %${stem}%'`;
+  const url = new URL(SWAIN_NC_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", SWAIN_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Total_Assessed_Value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSwainNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Swain County NC Parcels (AGOL Swain_County_Parcels/0)";
+  try {
+    const attrs =
+      (await querySwainNcByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SWAIN_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Swain County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PARCEL_ID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "Total_Assessed_Value"));
+    const land = num(readAttr(attrs, "Land_Value_Parcel"));
+    const bldg = num(readAttr(attrs, "Building_Value_Parcel"));
+    const o1 = readAttr(attrs, "Name__1");
+    const o2 = readAttr(attrs, "Name__2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "ParcelPropertyAddress");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const book = readAttr(attrs, "Deed_Book");
+    const page = readAttr(attrs, "Deed_Page");
+    const bookStr = book != null ? String(book).trim() : "";
+    const pageStr = page != null ? String(page).trim() : "";
+    const deedDateRaw = readAttr(attrs, "Deed_Date");
+    let deedDate: string | null = null;
+    if (typeof deedDateRaw === "number" && deedDateRaw > Date.UTC(1950, 0, 1)) {
+      deedDate = new Date(deedDateRaw).toISOString().slice(0, 10);
+    } else if (deedDateRaw != null && String(deedDateRaw).trim()) {
+      deedDate = String(deedDateRaw).trim().slice(0, 10);
+    }
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "Legal_Desc") != null
+        ? String(readAttr(attrs, "Legal_Desc")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "Acreage"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || bookStr || pageStr || deedDate) {
+      ownershipHistory.push({
+        id: "swain-owner",
+        dateLabel: deedDate,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          bookStr || pageStr
+            ? `${bookStr || "—"}/${pageStr || "—"}`
+            : null,
+        source: "Swain Name__1 / Deed_Book",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Swain",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · Total_Assessed_Value $${market?.toLocaleString() ?? "—"} (Swain).`
+                : "Swain Total_Assessed_Value — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: bookStr || null,
+        deedPage: pageStr || null,
+        imapUrl: "https://www.swaincountync.gov/tax-office",
+        imapLabel: parcelId
+          ? `Swain Tax ${parcelId}`
+          : "Swain County Tax",
+        method:
+          "ADDRESS then point on AGOL Swain_County_Parcels — Total_Assessed_Value + Name__1 (sale $ not published).",
+        disclaimer:
+          "Swain assessed values are educational public records — not a listing price or insurance quote. Sale consideration is not published on this layer.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Swain NC parcel request failed",
+    };
+  }
+}
+
+/** McDowell County NC — AGOL McDowell_Parcels (parval + owner). */
+const MCDOWELL_NC_PARCELS_URL =
+  "https://services9.arcgis.com/ETP7IuCigkUz7iI9/arcgis/rest/services/McDowell_Parcels/FeatureServer/0/query";
+const MCDOWELL_NC_OUT_FIELDS =
+  "parno,siteadd,ownname,ownname2,parval,landval,improvval,saledate,saledatetx,legdecfull,gisacres,structyear";
+
+async function queryMcDowellNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const whereNum = `UPPER(siteadd) LIKE '%${parts.num}%${stem}%'`;
+  const url = new URL(MCDOWELL_NC_PARCELS_URL);
+  url.searchParams.set("where", whereNum);
+  url.searchParams.set("outFields", MCDOWELL_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "parval DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMcDowellNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "McDowell County NC Parcels (AGOL McDowell_Parcels/0)";
+  try {
+    const attrs =
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MCDOWELL_NC_PARCELS_URL,
+        lat,
+        lng,
+      )) || (await queryMcDowellNcByAddress(address));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No McDowell County NC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "parno");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "parval"));
+    const land = num(readAttr(attrs, "landval"));
+    const bldg = num(readAttr(attrs, "improvval"));
+    const o1 = readAttr(attrs, "ownname");
+    const o2 = readAttr(attrs, "ownname2");
+    const owner =
+      pickOwnerName(attrs) ||
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const situsRaw = readAttr(attrs, "siteadd");
+    const situs =
+      situsRaw != null ? String(situsRaw).replace(/\s+/g, " ").trim() : null;
+    const saleDateRaw = readAttr(attrs, "saledate");
+    let saleDate: string | null = null;
+    if (typeof saleDateRaw === "number" && saleDateRaw > Date.UTC(1950, 0, 1)) {
+      saleDate = new Date(saleDateRaw).toISOString().slice(0, 10);
+    } else {
+      const tx = readAttr(attrs, "saledatetx");
+      if (tx != null && String(tx).trim() && !/^0-0-0/.test(String(tx).trim())) {
+        saleDate = String(tx).trim().slice(0, 10);
+      }
+    }
+    const legal =
+      pickLegalDescription(attrs) ||
+      (readAttr(attrs, "legdecfull") != null &&
+      String(readAttr(attrs, "legdecfull")).trim()
+        ? String(readAttr(attrs, "legdecfull")).trim()
+        : null);
+    const acres = num(readAttr(attrs, "gisacres"));
+    const yearBuilt = num(readAttr(attrs, "structyear"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleDate) {
+      ownershipHistory.push({
+        id: "mcdowell-sale",
+        dateLabel: saleDate,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "McDowell ownname / saledate",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "McDowell",
+        regionCode: "NC",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd: market != null && market > 0 ? market : null,
+        taxableUsd: null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: market != null && market > 0 ? market : null,
+            taxableUsd: null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${bldg?.toLocaleString() ?? "—"} · parval $${market?.toLocaleString() ?? "—"} (McDowell).`
+                : "McDowell parval — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.mcdowellgov.com/departments/tax",
+        imapLabel: parcelId
+          ? `McDowell Tax ${parcelId}`
+          : "McDowell County Tax",
+        method:
+          "Point (then address) on AGOL McDowell_Parcels — parval + ownname (sale $ not published).",
+        disclaimer:
+          "McDowell values are educational public records — not a listing price or insurance quote. Sale consideration is not published on this layer.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "McDowell NC parcel request failed",
+    };
+  }
+}
+
 /** Forsyth County NC — CAD/CAD_Parcels (TOTALVALUE + owner + sale). */
 const FORSYTH_NC_PARCELS_URL =
   "https://maps.co.forsyth.nc.us/arcgis/rest/services/CAD/CAD_Parcels/FeatureServer/0/query";
@@ -50875,6 +51215,39 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.35));
   if (transylvaniaNcHint) {
     return lookupTransylvaniaNc(input.lat, input.lng, input.address);
+  }
+
+  const swainNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("SWAIN") ||
+      addr.includes("BRYSON CITY") ||
+      addr.includes("ALMOND") ||
+      /\b2871[3]\b/.test(addr) ||
+      /\b2871[9]\b/.test(addr) ||
+      (input.lng >= -83.7 &&
+        input.lng <= -83.2 &&
+        input.lat >= 35.3 &&
+        input.lat <= 35.55));
+  if (swainNcHint) {
+    return lookupSwainNc(input.lat, input.lng, input.address);
+  }
+
+  const mcdowellNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("MCDOWELL") ||
+      county.includes("MC DOWELL") ||
+      addr.includes("MARION") ||
+      addr.includes("OLD FORT") ||
+      addr.includes("NEBO") ||
+      /\b2875[2]\b/.test(addr) ||
+      /\b2876[2]\b/.test(addr) ||
+      /\b2876[1]\b/.test(addr) ||
+      (input.lng >= -82.25 &&
+        input.lng <= -81.85 &&
+        input.lat >= 35.55 &&
+        input.lat <= 35.85));
+  if (mcdowellNcHint) {
+    return lookupMcDowellNc(input.lat, input.lng, input.address);
   }
 
   // Territory documented-none / structural empty records (final-pass lock 2026-12-07).
