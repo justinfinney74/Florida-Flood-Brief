@@ -3836,3 +3836,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Oakland County MI Open Parcel Data adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOaklandMi` ASSESSEDVALUE + TAXABLEVALUE + living area; Oakland-before-Detroit (bbox overlap) |
+
+### Data-sourcing methods
+- Oakland MI `gisservices.oakgov.com` EnterpriseOpenParcelDataMapService MapServer/1 (Tax Parcel Plus) — SITEADDRESS then envelope/point; ASSESSEDVALUE + TAXABLEVALUE + LIVING_AREA_SQFT / beds / baths / STRUCTURE_DESC. Owner names redacted on public open layer; sale $/tax bill $ not on extract. Disclose assessed ≈ SEV (~½ TCV).
+- Smoke: 1239 E Hayes Ave, Hazel Park → PIN 2536452028, assessed $163,840 / taxable $130,480, 1,703 sqft Colonial. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

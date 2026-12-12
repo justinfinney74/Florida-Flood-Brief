@@ -1426,6 +1426,225 @@ async function lookupOttawaMi(
   }
 }
 
+/**
+ * Oakland County MI — Enterprise Open Parcel Data (ASSESSEDVALUE +
+ * TAXABLEVALUE). Owner names are redacted on the public open layer.
+ */
+const OAKLAND_MI_PARCELS_URL =
+  "https://gisservices.oakgov.com/arcgis/rest/services/Enterprise/EnterpriseOpenParcelDataMapService/MapServer/1/query";
+const OAKLAND_MI_OUT_FIELDS =
+  "PIN,KEYPIN,SITEADDRESS,SITECITY,SITESTATE,SITEZIP5,NAME1,NAME2,ASSESSEDVALUE,TAXABLEVALUE,CVTTAXDESCRIPTION,CLASSCODE,LIVING_AREA_SQFT,NUM_BEDS,NUM_BATHS,STRUCTURE_DESC,POSTALADDRESS";
+
+async function queryOaklandMiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(OAKLAND_MI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADDRESS) LIKE '${parts.num} %${stem}%' AND ASSESSEDVALUE>0`,
+  );
+  url.searchParams.set("outFields", OAKLAND_MI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ASSESSEDVALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.SITEADDRESS ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        return { f, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupOaklandMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Oakland County MI Open Parcel Data (ASSESSEDVALUE + TAXABLEVALUE)";
+  try {
+    const attrs =
+      (await queryOaklandMiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        OAKLAND_MI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: OAKLAND_MI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "ASSESSEDVALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        OAKLAND_MI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const assessed = num(readAttr(attrs ?? {}, "ASSESSEDVALUE"));
+    if (!attrs || (assessed ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Oakland County MI parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "KEYPIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADDRESS");
+    const city = readAttr(attrs, "SITECITY");
+    const zip = readAttr(attrs, "SITEZIP5");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "MI",
+      zip != null ? String(zip).trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const taxable = num(readAttr(attrs, "TAXABLEVALUE"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const taxableUsd =
+      taxable != null && taxable > 0 ? Math.round(taxable) : null;
+    const sqft = num(readAttr(attrs, "LIVING_AREA_SQFT"));
+    const beds = num(readAttr(attrs, "NUM_BEDS"));
+    const baths = num(readAttr(attrs, "NUM_BATHS"));
+    const struct = readAttr(attrs, "STRUCTURE_DESC");
+    const cvt = readAttr(attrs, "CVTTAXDESCRIPTION");
+    const classCode = readAttr(attrs, "CLASSCODE");
+    const landUse =
+      [
+        struct != null && String(struct).trim()
+          ? String(struct).replace(/\s+/g, " ").trim()
+          : null,
+        classCode != null ? `class ${String(classCode).trim()}` : null,
+        cvt != null ? String(cvt).replace(/\s+/g, " ").trim() : null,
+      ]
+        .filter(Boolean)
+        .join(" · ") || null;
+    const o1 = readAttr(attrs, "NAME1");
+    const o2 = readAttr(attrs, "NAME2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "oakland-mi-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef: null,
+            source: "Oakland MI NAME1",
+          },
+        ]
+      : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Oakland",
+        regionCode: "MI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Oakland assessed $${assessedUsd.toLocaleString()}${taxableUsd != null ? ` · taxable $${taxableUsd.toLocaleString()}` : ""}${sqft != null && sqft > 0 ? ` · ${Math.round(sqft)} sqft` : ""}${beds != null ? ` · ${beds}bd` : ""}${baths != null ? `/${baths}ba` : ""} — MI assessed ≈ SEV (~½ TCV); educational, not a listing price.`
+                : "Oakland parcel matched; assessed unavailable on public extract.",
+          },
+        ],
+        acres: null,
+        landUse,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.oakgov.com/government/equalization",
+        imapLabel: idStr
+          ? `Oakland County MI parcel ${idStr}`
+          : "Oakland County MI Equalization",
+        method:
+          "SITEADDRESS then envelope/point on EnterpriseOpenParcelDataMapService MapServer/1 (Tax Parcel Plus); ASSESSEDVALUE + TAXABLEVALUE + living area. Owner names redacted on public open layer; sale $/tax bill $ not on extract.",
+        disclaimer:
+          "Oakland County MI assessed and taxable values are educational public records (assessed ≈ SEV, typically about half of true cash value) — not a listing price, appraisal quote, or insurance quote. Owner names are redacted on this open extract; sale consideration and tax bill amount are not published here — confirm with Oakland County Equalization / Treasurer.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Oakland County MI parcel request failed",
+    };
+  }
+}
+
 const MD_IMAP_PROPERTY_URL =
   "https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_PropertyData/MapServer/0/query";
 const MD_IMAP_OUT_FIELDS =
@@ -43714,6 +43933,47 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 43.15));
   if (ottawaMiHint) {
     return lookupOttawaMi(input.lat, input.lng, input.address);
+  }
+
+  // Oakland (Troy / Royal Oak / Pontiac / Novi / Hazel Park) BEFORE Detroit —
+  // southern Oakland lng/lat overlaps Detroit bbox edge.
+  const oaklandMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("OAKLAND") ||
+      addr.includes("TROY") ||
+      addr.includes("ROYAL OAK") ||
+      addr.includes("PONTIAC") ||
+      addr.includes("SOUTHFIELD") ||
+      addr.includes("FARMINGTON") ||
+      addr.includes("ROCHESTER HILLS") ||
+      addr.includes("ROCHESTER, MI") ||
+      addr.includes("NOVI") ||
+      addr.includes("AUBURN HILLS") ||
+      addr.includes("BIRMINGHAM") ||
+      addr.includes("BLOOMFIELD") ||
+      addr.includes("WATERFORD") ||
+      addr.includes("HAZEL PARK") ||
+      addr.includes("MADISON HEIGHTS") ||
+      addr.includes("FERNDALE") ||
+      addr.includes("OAK PARK") ||
+      addr.includes("CLAWSON") ||
+      addr.includes("BERKLEY") ||
+      /\b480[3][0]\b/.test(addr) ||
+      /\b4806[7-9]\b/.test(addr) ||
+      /\b4807[3]\b/.test(addr) ||
+      /\b4808[3-5]\b/.test(addr) ||
+      /\b4830[2469]\b/.test(addr) ||
+      /\b4832[36]\b/.test(addr) ||
+      /\b4833[1456]\b/.test(addr) ||
+      /\b4834[012]\b/.test(addr) ||
+      /\b4837[457]\b/.test(addr) ||
+      /\b4839[03]\b/.test(addr) ||
+      (input.lng >= -83.7 &&
+        input.lng <= -83.0 &&
+        input.lat >= 42.42 &&
+        input.lat <= 42.9));
+  if (oaklandMiHint) {
+    return lookupOaklandMi(input.lat, input.lng, input.address);
   }
 
   const detroitHint =
