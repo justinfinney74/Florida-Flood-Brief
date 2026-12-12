@@ -16208,6 +16208,314 @@ async function lookupDoorWi(
   }
 }
 
+/**
+ * Waukesha County WI — public Historic 2024 year-end TaxParcel (ESTFMKVALUE +
+ * NETPRPTA). Live Web_Tax_Parcel often has null ESTFMKVALUE without auth; try
+ * Web first when market > 0, else Historic year-end (disclose TAXROLLYEAR).
+ */
+const WAUKESHA_WI_WEB_URL =
+  "https://gis.waukeshacounty.gov/host/rest/services/Web_Tax_Parcel/MapServer/2/query";
+const WAUKESHA_WI_HISTORIC_URL =
+  "https://gis.waukeshacounty.gov/host/rest/services/Historic_Parcels/FeatureServer/3/query";
+const WAUKESHA_WI_OUT_FIELDS =
+  "TAXKEY,SITEADRESS,ADDNUM,STREETNAME,STREETTYPE,PREFIX,OWNERNME1,OWNERNME2,OWNERNAMEFULL,CNTASSDVALUE,ESTFMKVALUE,LNDVALUE,IMPVALUE,NETPRPTA,GRSPRPTA,TAXROLLYEAR,PLACENAME,ZIPCODE,ASSDACRES,DEEDACRES,GISAcres";
+
+function parseWaukeshaWiStreet(
+  address: string,
+): { num: string; name: string; sitePrefix: string | null } | null {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street) return null;
+  // SE WI grid house numbers: N51W17364 MAPLE CREST LN → ADDNUM 17364
+  const grid = street.match(/^([NS]\d+[EW](\d+))\s+(.+)$/);
+  if (grid) {
+    const name = grid[3]
+      .replace(/\bSTREET\b/g, "ST")
+      .replace(/\bAVENUE\b/g, "AVE")
+      .replace(/\bBOULEVARD\b/g, "BLVD")
+      .replace(/\bDRIVE\b/g, "DR")
+      .replace(/\bLANE\b/g, "LN")
+      .replace(/\bROAD\b/g, "RD")
+      .replace(/\bCOURT\b/g, "CT")
+      .replace(/\bPLACE\b/g, "PL")
+      .replace(/\b(ST|AVE|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)\b$/g, "")
+      .trim();
+    if (!name) return null;
+    return { num: grid[2], name, sitePrefix: grid[1] };
+  }
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  return { num: parts.num, name: parts.name, sitePrefix: null };
+}
+
+async function queryWaukeshaWiLayerByAddress(
+  layerUrl: string,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parsed = parseWaukeshaWiStreet(address);
+  if (!parsed) return null;
+  const tokens = parsed.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const clauses = [
+    `ADDNUM='${parsed.num}' AND UPPER(STREETNAME) LIKE '${stem}%' AND ESTFMKVALUE>0`,
+  ];
+  if (parsed.sitePrefix) {
+    const safe = parsed.sitePrefix.replace(/'/g, "''");
+    clauses.unshift(
+      `UPPER(SITEADRESS) LIKE '${safe}%' AND ESTFMKVALUE>0`,
+    );
+  }
+  for (const where of clauses) {
+    const url = new URL(layerUrl);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", WAUKESHA_WI_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "8");
+    url.searchParams.set("orderByFields", "ESTFMKVALUE DESC");
+    url.searchParams.set("f", "json");
+    try {
+      const res = await fetch(url.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+        error?: unknown;
+      };
+      if (json.error) continue;
+      const feats = json.features ?? [];
+      if (feats.length === 0) continue;
+      const stemU = stem.toUpperCase();
+      const scored = feats
+        .map((f) => {
+          const sn = String(f.attributes.STREETNAME ?? "")
+            .toUpperCase()
+            .trim();
+          const site = String(f.attributes.SITEADRESS ?? "")
+            .toUpperCase()
+            .trim();
+          let score = 0;
+          if (sn === stemU || sn.startsWith(stemU)) score += 4;
+          if (site.includes(stemU)) score += 2;
+          if (
+            parsed.sitePrefix &&
+            site.startsWith(parsed.sitePrefix.toUpperCase())
+          ) {
+            score += 5;
+          }
+          return { f, score };
+        })
+        .sort((a, b) => b.score - a.score);
+      const best = scored[0];
+      if (best && best.score > 0) return best.f.attributes;
+      return feats[0].attributes;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+async function queryWaukeshaWiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  return (
+    (await queryWaukeshaWiLayerByAddress(WAUKESHA_WI_WEB_URL, address)) ||
+    (await queryWaukeshaWiLayerByAddress(WAUKESHA_WI_HISTORIC_URL, address))
+  );
+}
+
+async function lookupWaukeshaWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Waukesha County WI Tax Parcel (ESTFMKVALUE + NETPRPTA; Historic year-end fallback)";
+  try {
+    const attrs =
+      (await queryWaukeshaWiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WAUKESHA_WI_HISTORIC_URL,
+        lat,
+        lng,
+        {
+          outFields: WAUKESHA_WI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "ESTFMKVALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WAUKESHA_WI_HISTORIC_URL,
+        lat,
+        lng,
+      )) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WAUKESHA_WI_WEB_URL,
+        lat,
+        lng,
+        {
+          outFields: WAUKESHA_WI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "ESTFMKVALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WAUKESHA_WI_WEB_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "ESTFMKVALUE")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Waukesha County WI parcel matched this address/point with market value.",
+      };
+    }
+    const pin = readAttr(attrs, "TAXKEY");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADRESS");
+    const place = readAttr(attrs, "PLACENAME");
+    const zip = readAttr(attrs, "ZIPCODE");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      place != null
+        ? String(place)
+            .replace(/^CITY OF\s+/i, "")
+            .replace(/^VILLAGE OF\s+/i, "")
+            .replace(/^TOWN OF\s+/i, "")
+            .replace(/\s+/g, " ")
+            .trim()
+        : null,
+      "WI",
+      zip != null ? String(zip).trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "ESTFMKVALUE"));
+    const assessed = num(readAttr(attrs, "CNTASSDVALUE"));
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    const bldg = num(readAttr(attrs, "IMPVALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const taxAmt = num(readAttr(attrs, "NETPRPTA"));
+    const taxYear = num(readAttr(attrs, "TAXROLLYEAR"));
+    const acres =
+      num(readAttr(attrs, "ASSDACRES")) ??
+      num(readAttr(attrs, "DEEDACRES")) ??
+      num(readAttr(attrs, "GISAcres"));
+    const ownerFull = readAttr(attrs, "OWNERNAMEFULL");
+    const o1 = readAttr(attrs, "OWNERNME1");
+    const o2 = readAttr(attrs, "OWNERNME2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const owner =
+      ownerFull != null && String(ownerFull).trim().length >= 2
+        ? String(ownerFull).replace(/\s+/g, " ").trim()
+        : ownerFromParts.length >= 2
+          ? ownerFromParts
+          : pickOwnerName(attrs);
+    const sales: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "waukesha-wi-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef: null,
+            source: "Waukesha WI OWNERNME1",
+          },
+        ]
+      : [];
+    const yearLabel =
+      taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null;
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Waukesha",
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd:
+          taxAmt != null && taxAmt > 0 ? Math.round(taxAmt * 100) / 100 : null,
+        taxAmountEstimated: false,
+        valuationYear: yearLabel,
+        history: [
+          {
+            year: yearLabel,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd:
+              taxAmt != null && taxAmt > 0
+                ? Math.round(taxAmt * 100) / 100
+                : null,
+            note:
+              marketUsd != null
+                ? `Waukesha ESTFMKVALUE${yearLabel != null ? ` (tax roll ${yearLabel})` : ""}${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · impr $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Waukesha parcel matched; market unavailable on public extract.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.waukeshacounty.gov/taxationandassessment",
+        imapLabel: idStr
+          ? `Waukesha County parcel ${idStr}`
+          : "Waukesha County Taxation & Assessment",
+        method:
+          "SITEADRESS/ADDNUM+STREETNAME then envelope/point on Web_Tax_Parcel/2 then Historic_Parcels/3 (2024 year-end); ESTFMKVALUE + CNTASSDVALUE + NETPRPTA. Live Web often null market — Historic disclosed by TAXROLLYEAR. Sale $ not on this extract.",
+        disclaimer:
+          "Waukesha County estimated fair market values and net property tax amounts are educational public records (often from the latest published year-end extract when live Web values are blank) — not a listing price, appraisal quote, or insurance quote. Sale consideration is not published on this extract; confirm with Waukesha County Taxation & Assessment.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Waukesha County WI parcel request failed",
+    };
+  }
+}
+
 /** Rock County WI Tax Parcel Layer — TOTAL_VALUE + owner/legal. */
 const ROCK_WI_PARCELS_URL =
   "https://rockgis.co.rock.wi.us/rockpub/rest/services/TaxParcels/Tax_Parcel_Layer/FeatureServer/26/query";
@@ -44556,6 +44864,33 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 45.45));
   if (doorWiHint) {
     return lookupDoorWi(input.lat, input.lng, input.address);
+  }
+
+  // Waukesha (Waukesha / Brookfield / New Berlin / Menomonee Falls) — SE WI.
+  const waukeshaWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("WAUKESHA") ||
+      addr.includes("WAUKESHA") ||
+      addr.includes("BROOKFIELD") ||
+      addr.includes("NEW BERLIN") ||
+      addr.includes("MENOMONEE FALLS") ||
+      addr.includes("PEWAUKEE") ||
+      addr.includes("MUSKEGO") ||
+      addr.includes("OCONOMOWOC") ||
+      addr.includes("HARTLAND") ||
+      addr.includes("DELAFIELD") ||
+      /\b5318[6-9]\b/.test(addr) ||
+      /\b5305[1]\b/.test(addr) ||
+      /\b5304[5]\b/.test(addr) ||
+      /\b5307[2]\b/.test(addr) ||
+      /\b5315[1]\b/.test(addr) ||
+      /\b5312[2]\b/.test(addr) ||
+      (input.lng >= -88.6 &&
+        input.lng <= -88.05 &&
+        input.lat >= 42.85 &&
+        input.lat <= 43.2));
+  if (waukeshaWiHint) {
+    return lookupWaukeshaWi(input.lat, input.lng, input.address);
   }
 
   // Rock (Janesville / Beloit) before Dane — south of Madison bbox.
