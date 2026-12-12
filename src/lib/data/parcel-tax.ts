@@ -28831,8 +28831,9 @@ const BUTLER_IA_OUT_FIELDS =
 async function lookupButlerIa(
   lat: number,
   lng: number,
-  _address: string,
+  address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
+  void address;
   const source = "Butler County IA Schneider WFS (ASV envelope)";
   try {
     const attrs =
