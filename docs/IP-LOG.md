@@ -3728,3 +3728,24 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave5: Johnson IA / Muskegon MI / Ottawa MI / Weber UT / Aiken SC
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Five NEW public GIS assessor adapters + neighbor-safe ZIP/bbox routing (Johnson→Polk; Ottawa+Muskegon→Wayne/Macomb; Weber→Salt Lake/LIR; Aiken→Charleston) |
+
+### Data-sourcing methods
+- **Johnson IA** `gis.johnsoncountyiowa.gov` LandRecords/Land_Records/9 Parcels — PropertyAddress LIKE → TotalValue_Full/Assessed/Taxable + DeedHolder1 + LegalDescription + DeedDate/Book/Page + WebLink (countywide incl. Coralville).
+- **Muskegon MI** `maps.muskegoncountygis.com` PropertyViewer/25 — Property_Address_Num+Combined → State_Equalized_Value/Assessed_Value/Taxable_Value + Owner_Name1 + Tax_Description.
+- **Ottawa MI** `gis.miottawa.org` Hosted/AR_ParcelSearch_gdb/6 — propertyaddress LIKE → sevvalue/assessedvalue/taxablevalue + ownername + legaldesc (Holland / Zeeland / Grand Haven).
+- **Weber UT** `maps.webercountyutah.gov` assessor/Assessed_Values_Map_2026/0 — PROP_STREET LIKE → TOT_MARKET/TOT_TAXABLE + NAME_ONE (before Salt Lake / Utah LIR).
+- **Aiken SC** PublicGIS MapServer/13 (AGO utility proxy) — LocationAddress LIKE → TotalMarketValue/AssessedValue + OwnerName/Legal + SalePrice/SaleDate/SaleBookPage (before Charleston fallthrough).
+- Smokes: Iowa City 110 E Washington → $770,810 + DeedHolder; Muskegon 1400 Mercy → SEV $13.9M; Zeeland 600 N Centennial → SEV $58.7M; Ogden 4401 Harrison → TOT_MARKET $229M; Aiken 100 Hollow Tree → market $17.3M sale $15.5M.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

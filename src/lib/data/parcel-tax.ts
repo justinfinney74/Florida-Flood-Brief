@@ -41709,6 +41709,999 @@ async function lookupYakimaWa(
 
 
 
+
+
+/** Johnson County IA Land_Records Parcels — TotalValue_Full + DeedHolder/Legal. */
+const JOHNSON_IA_PARCELS_URL =
+  "https://gis.johnsoncountyiowa.gov/arcgis/rest/services/LandRecords/Land_Records/MapServer/9/query";
+const JOHNSON_IA_OUT_FIELDS =
+  "PPN,PropertyAddress,SiteAddress,City,ZipCode,TotalValue_Full,TotalValue_Assessed,TotalValue_Taxable,LegalDescription,DeedHolder1,DeedHolder2,PropClass,Year,WebLink,Assessors_Link,DeedDate,DeedBook,DeedPage,LandValue_Full,BldgValue_Full,DwellValue_Full";
+
+async function queryJohnsonIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(JOHNSON_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", JOHNSON_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue_Full DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TotalValue_Full"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupJohnsonIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Johnson County IA Land_Records Parcels (TotalValue_Full)";
+  try {
+    const attrs =
+      (await queryJohnsonIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        JOHNSON_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: JOHNSON_IA_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TotalValue_Full DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JOHNSON_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Johnson County IA parcel matched this address/point.",
+      };
+    }
+    const ppn = readAttr(attrs, "PPN");
+    const idStr = ppn != null ? String(ppn).trim() : null;
+    const site =
+      readAttr(attrs, "SiteAddress") ?? readAttr(attrs, "PropertyAddress");
+    const city = readAttr(attrs, "City");
+    const zip = readAttr(attrs, "ZipCode");
+    const situs = [site, city, "IA", zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TotalValue_Full"));
+    const assessed = num(readAttr(attrs, "TotalValue_Assessed"));
+    const taxable = num(readAttr(attrs, "TotalValue_Taxable"));
+    const land = num(readAttr(attrs, "LandValue_Full"));
+    const bldg =
+      (num(readAttr(attrs, "BldgValue_Full")) ?? 0) +
+      (num(readAttr(attrs, "DwellValue_Full")) ?? 0);
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const taxableUsd =
+      taxable != null && taxable > 0 ? Math.round(taxable) : null;
+    const yearRaw = readAttr(attrs, "Year");
+    const valuationYear =
+      yearRaw != null && /^\d{4}$/.test(String(yearRaw).trim())
+        ? Number(String(yearRaw).trim())
+        : null;
+    const ownerRaw =
+      readAttr(attrs, "DeedHolder1") ?? readAttr(attrs, "DeedHolder2");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LegalDescription");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const deedDate = formatEpochSaleDate(readAttr(attrs, "DeedDate"));
+    const deedBook = readAttr(attrs, "DeedBook");
+    const deedPage = readAttr(attrs, "DeedPage");
+    const deedRef =
+      deedBook != null && deedPage != null
+        ? `${String(deedBook).trim()}/${String(deedPage).trim()}`
+        : null;
+    const propClass = readAttr(attrs, "PropClass");
+    const web = readAttr(attrs, "WebLink") ?? readAttr(attrs, "Assessors_Link");
+    const sales: ParcelTransferRow[] = [];
+    if (owner != null) {
+      sales.push({
+        id: "johnson-ia-owner",
+        dateLabel: deedDate,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef,
+        source: "Johnson DeedHolder1",
+      });
+    }
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Johnson",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear,
+        history: [
+          {
+            year: valuationYear,
+            assessedUsd,
+            taxableUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Full $${marketUsd.toLocaleString()} · assessed $${assessedUsd?.toLocaleString() ?? "—"} · land $${land?.toLocaleString() ?? "—"} · bldg/dwell $${bldg.toLocaleString()} (Johnson TotalValue_Full).`
+                : "Johnson TotalValue_Full unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse:
+          propClass != null && String(propClass).trim()
+            ? `Class ${String(propClass).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: deedBook != null ? String(deedBook).trim() : null,
+        deedPage: deedPage != null ? String(deedPage).trim() : null,
+        imapUrl:
+          web != null && String(web).startsWith("http")
+            ? String(web)
+            : idStr
+              ? `https://ww1.johnsoncountyiowa.gov/RealEstate/Parcel/Details/${idStr}`
+              : "https://www.johnsoncountyiowa.gov/department/assessor",
+        imapLabel: idStr ? `Johnson PPN ${idStr}` : "Johnson County Assessor",
+        method:
+          "PropertyAddress LIKE then envelope/point on Johnson Land_Records/Parcels (TotalValue_Full + DeedHolder/Legal).",
+        disclaimer:
+          "Johnson County assessed/full values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Johnson County Assessor / Beacon.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Johnson County IA parcel request failed",
+    };
+  }
+}
+
+/** Muskegon County MI PropertyViewer — SEV / Assessed / Taxable + Tax_Description. */
+const MUSKEGON_MI_PARCELS_URL =
+  "https://maps.muskegoncountygis.com/arcgis/rest/services/PropertyViewer/MapServer/25/query";
+const MUSKEGON_MI_OUT_FIELDS =
+  "PIN,Property_Address_Num,Property_Address_Combined,Property_Address_City,Property_Address_ZipCode,Owner_Name1,Assessed_Value,State_Equalized_Value,Taxable_Value,Tax_Description,Property_Class_Description,Acreage_per_Assessor";
+
+async function queryMuskegonMiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(MUSKEGON_MI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `Property_Address_Num='${parts.num}' AND UPPER(Property_Address_Combined) LIKE '%${stem}%'`,
+  );
+  url.searchParams.set("outFields", MUSKEGON_MI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "State_Equalized_Value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v =
+        num(readAttr(f.attributes, "State_Equalized_Value")) ??
+        num(readAttr(f.attributes, "Assessed_Value"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMuskegonMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Muskegon County MI PropertyViewer (State_Equalized_Value)";
+  try {
+    const attrs =
+      (await queryMuskegonMiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MUSKEGON_MI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MUSKEGON_MI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "State_Equalized_Value DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MUSKEGON_MI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Muskegon County MI parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "Property_Address_Combined");
+    const city = readAttr(attrs, "Property_Address_City");
+    const zip = readAttr(attrs, "Property_Address_ZipCode");
+    const situs = [site, city, "MI", zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const sev = num(readAttr(attrs, "State_Equalized_Value"));
+    const assessed = num(readAttr(attrs, "Assessed_Value"));
+    const taxable = num(readAttr(attrs, "Taxable_Value"));
+    const assessedUsd =
+      sev != null && sev > 0
+        ? Math.round(sev)
+        : assessed != null && assessed > 0
+          ? Math.round(assessed)
+          : null;
+    const taxableUsd =
+      taxable != null && taxable > 0 ? Math.round(taxable) : null;
+    const ownerRaw = readAttr(attrs, "Owner_Name1");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "Tax_Description");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "Acreage_per_Assessor"));
+    const landUse = readAttr(attrs, "Property_Class_Description");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "muskegon-mi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Muskegon Owner_Name1",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Muskegon",
+        regionCode: "MI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `SEV $${assessedUsd.toLocaleString()} · taxable $${taxableUsd?.toLocaleString() ?? "—"} (Muskegon State_Equalized_Value).`
+                : "Muskegon SEV unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUse != null && String(landUse).trim()
+            ? String(landUse).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.muskegoncountygis.com/",
+        imapLabel: idStr ? `Muskegon PIN ${idStr}` : "Muskegon GIS",
+        method:
+          "Property_Address_Num+Combined LIKE then envelope/point on Muskegon PropertyViewer/25.",
+        disclaimer:
+          "Muskegon County SEV/taxable values are educational public records (Michigan SEV-style) — not a listing price, appraisal quote, or insurance quote. Confirm with local assessing / BS&A.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Muskegon County MI parcel request failed",
+    };
+  }
+}
+
+/** Ottawa County MI Hosted parcels — SEV / assessed / taxable + legaldesc. */
+const OTTAWA_MI_PARCELS_URL =
+  "https://gis.miottawa.org/arcgis/rest/services/Hosted/AR_ParcelSearch_gdb/FeatureServer/6/query";
+const OTTAWA_MI_OUT_FIELDS =
+  "finalpin,propertyaddress,propertycity,propertyzip,ownername,legaldesc,assessedvalue,sevvalue,taxablevalue,propertyclassdescription,acreage";
+
+async function queryOttawaMiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(OTTAWA_MI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(propertyaddress) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", OTTAWA_MI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "sevvalue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v =
+        num(readAttr(f.attributes, "sevvalue")) ??
+        num(readAttr(f.attributes, "assessedvalue"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupOttawaMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Ottawa County MI Hosted Parcels (sevvalue)";
+  try {
+    const attrs =
+      (await queryOttawaMiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        OTTAWA_MI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: OTTAWA_MI_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "sevvalue DESC",
+          timeoutMs: 20000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        OTTAWA_MI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Ottawa County MI parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "finalpin");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "propertyaddress");
+    const city = readAttr(attrs, "propertycity");
+    const zip = readAttr(attrs, "propertyzip");
+    const situs = [site, city, "MI", zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const sev = num(readAttr(attrs, "sevvalue"));
+    const assessed = num(readAttr(attrs, "assessedvalue"));
+    const taxable = num(readAttr(attrs, "taxablevalue"));
+    const assessedUsd =
+      sev != null && sev > 0
+        ? Math.round(sev)
+        : assessed != null && assessed > 0
+          ? Math.round(assessed)
+          : null;
+    const taxableUsd =
+      taxable != null && taxable > 0 ? Math.round(taxable) : null;
+    const ownerRaw = readAttr(attrs, "ownername");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "legaldesc");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "acreage"));
+    const landUse = readAttr(attrs, "propertyclassdescription");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "ottawa-mi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Ottawa MI ownername",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Ottawa",
+        regionCode: "MI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `SEV $${assessedUsd.toLocaleString()} · taxable $${taxableUsd?.toLocaleString() ?? "—"} (Ottawa MI sevvalue).`
+                : "Ottawa MI SEV unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUse != null && String(landUse).trim()
+            ? String(landUse).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.miottawa.org/Departments/Equalization/",
+        imapLabel: idStr ? `Ottawa PIN ${idStr}` : "Ottawa Equalization",
+        method:
+          "propertyaddress LIKE then envelope/point on Ottawa AR_ParcelSearch_gdb/6.",
+        disclaimer:
+          "Ottawa County MI SEV/taxable values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Ottawa Equalization / BS&A.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Ottawa County MI parcel request failed",
+    };
+  }
+}
+
+/** Weber County UT Assessed Values Map 2026 — TOT_MARKET + NAME_ONE. */
+const WEBER_UT_PARCELS_URL =
+  "https://maps.webercountyutah.gov/arcgis/rest/services/assessor/Assessed_Values_Map_2026/FeatureServer/0/query";
+const WEBER_UT_OUT_FIELDS =
+  "PARCEL_ID,NAME_ONE,PROP_STREET,PROP_CITY,PROP_ZIP,TOT_MARKET,TOT_TAXABLE,TOT_PAYMENTS,TaxYear,SUBDIVISIO,ASSESSED_YR";
+
+async function queryWeberUtByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WEBER_UT_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PROP_STREET) LIKE '${parts.num}%${stem}%'`,
+  );
+  url.searchParams.set("outFields", WEBER_UT_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOT_MARKET DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TOT_MARKET"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWeberUt(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Weber County UT Assessed_Values_Map_2026 (TOT_MARKET)";
+  try {
+    const attrs =
+      (await queryWeberUtByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WEBER_UT_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WEBER_UT_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOT_MARKET DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WEBER_UT_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Weber County UT parcel matched this address/point.",
+      };
+    }
+    const pid = readAttr(attrs, "PARCEL_ID");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const site = readAttr(attrs, "PROP_STREET");
+    const city = readAttr(attrs, "PROP_CITY");
+    const zip = readAttr(attrs, "PROP_ZIP");
+    const situs = [site, city, "UT", zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TOT_MARKET"));
+    const taxable = num(readAttr(attrs, "TOT_TAXABLE"));
+    const payments = num(readAttr(attrs, "TOT_PAYMENTS"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const taxableUsd =
+      taxable != null && taxable > 0 ? Math.round(taxable) : null;
+    const taxAmountUsd =
+      payments != null && payments > 0 ? Math.round(payments) : null;
+    const yearRaw = readAttr(attrs, "TaxYear") ?? readAttr(attrs, "ASSESSED_YR");
+    const valuationYear =
+      yearRaw != null && Number.isFinite(Number(yearRaw))
+        ? Number(yearRaw)
+        : null;
+    const ownerRaw = readAttr(attrs, "NAME_ONE");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const subdiv = readAttr(attrs, "SUBDIVISIO");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "weber-ut-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Weber NAME_ONE",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Weber",
+        regionCode: "UT",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd,
+        taxAmountEstimated: false,
+        valuationYear,
+        history: [
+          {
+            year: valuationYear,
+            assessedUsd: marketUsd,
+            taxableUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd,
+            note:
+              marketUsd != null
+                ? `Market $${marketUsd.toLocaleString()} · taxable $${taxableUsd?.toLocaleString() ?? "—"} (Weber TOT_MARKET ${valuationYear ?? ""}).`
+                : "Weber TOT_MARKET unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse:
+          subdiv != null && String(subdiv).trim()
+            ? String(subdiv).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.webercountyutah.gov/Assessor/",
+        imapLabel: idStr ? `Weber parcel ${idStr}` : "Weber County Assessor",
+        method:
+          "PROP_STREET LIKE then envelope/point on Weber Assessed_Values_Map_2026 (TOT_MARKET + NAME_ONE).",
+        disclaimer:
+          "Weber County market/taxable values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Weber County Assessor.",
+        ownerName: owner,
+        legalDescription: null,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Weber County UT parcel request failed",
+    };
+  }
+}
+
+/** Aiken County SC PublicGIS parcels — TotalMarketValue + SalePrice/Owner. */
+const AIKEN_SC_PARCELS_URL =
+  "https://utility.arcgis.com/usrsvcs/servers/1449373f385d40b089816eb560902057/rest/services/PublicGIS/MapServer/13/query";
+const AIKEN_SC_OUT_FIELDS =
+  "PARCEL_ASR,LocationAddress,LocationCity,LocationZip,OwnerName,LegalDescription,LandValue,ImprovementValue,TotalMarketValue,TotalAppraisedValue,AssessedValue,SalePrice,SaleDate,SaleBookPage,SaleBuyer,SaleSeller,PropertyClassType,Acres";
+
+async function queryAikenScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(AIKEN_SC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(LocationAddress) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", AIKEN_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalMarketValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? []).filter((f) => {
+      const v = num(readAttr(f.attributes, "TotalMarketValue"));
+      return v != null && v > 0;
+    });
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupAikenSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Aiken County SC PublicGIS Parcels (TotalMarketValue)";
+  try {
+    const attrs =
+      (await queryAikenScByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        AIKEN_SC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: AIKEN_SC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TotalMarketValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        AIKEN_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Aiken County SC parcel matched this address/point.",
+      };
+    }
+    const pid = readAttr(attrs, "PARCEL_ASR");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const site = readAttr(attrs, "LocationAddress");
+    const city = readAttr(attrs, "LocationCity");
+    const zip = readAttr(attrs, "LocationZip");
+    const situs = [site, city, "SC", zip]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TotalMarketValue"));
+    const appraised = num(readAttr(attrs, "TotalAppraisedValue"));
+    const assessed = num(readAttr(attrs, "AssessedValue"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const imps = num(readAttr(attrs, "ImprovementValue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const salePrice = num(readAttr(attrs, "SalePrice"));
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SaleDate"));
+    const deedRefRaw = readAttr(attrs, "SaleBookPage");
+    const deedRef =
+      deedRefRaw != null && String(deedRefRaw).trim()
+        ? String(deedRefRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const buyer = readAttr(attrs, "SaleBuyer");
+    const seller = readAttr(attrs, "SaleSeller");
+    const ownerRaw = readAttr(attrs, "OwnerName");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, "LegalDescription");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const acres = num(readAttr(attrs, "Acres"));
+    const landUse = readAttr(attrs, "PropertyClassType");
+    const saleUsd =
+      salePrice != null && salePrice > 100 ? Math.round(salePrice) : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "aiken-sc-owner",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor:
+          seller != null && String(seller).trim()
+            ? String(seller).replace(/\s+/g, " ").trim()
+            : null,
+        grantee: owner,
+        deedRef,
+        source: "Aiken OwnerName / sale",
+      });
+    }
+    if (saleUsd != null || saleDate != null) {
+      priorSaleHistory.push({
+        id: "aiken-sc-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor:
+          seller != null && String(seller).trim()
+            ? String(seller).replace(/\s+/g, " ").trim()
+            : null,
+        grantee:
+          buyer != null && String(buyer).trim()
+            ? String(buyer).replace(/\s+/g, " ").trim()
+            : owner,
+        deedRef,
+        source: "Aiken SalePrice/SaleDate",
+      });
+    }
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Aiken",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd ?? (appraised != null && appraised > 0 ? Math.round(appraised) : null),
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Market $${marketUsd.toLocaleString()} · assessed $${assessedUsd?.toLocaleString() ?? "—"} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (Aiken TotalMarketValue).`
+                : "Aiken TotalMarketValue unavailable on this feature.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUse != null && String(landUse).trim()
+            ? String(landUse).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: deedRef != null && deedRef.includes("/") ? deedRef.split("/")[0] : null,
+        deedPage: deedRef != null && deedRef.includes("/") ? deedRef.split("/")[1] : null,
+        imapUrl: "https://www.aikencountysc.gov/Assessor/",
+        imapLabel: idStr ? `Aiken ${idStr}` : "Aiken County Assessor",
+        method:
+          "LocationAddress LIKE then envelope/point on Aiken PublicGIS Parcels (TotalMarketValue + SalePrice).",
+        disclaimer:
+          "Aiken County market/assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Aiken County Assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Aiken County SC parcel request failed",
+    };
+  }
+}
+
+
 /**
  * After a county assessor adapter returns, auto-discover an official tax bill
  * when the GIS layer did not publish one. Fresh on every lookup.
@@ -42633,6 +43626,31 @@ async function lookupParcelTaxAdapters(input: {
     if (greenvilleScHint) {
       return lookupGreenvilleSc(input.lat, input.lng, input.address);
     }
+    // Aiken (CSRA / Augusta corridor) before Charleston fallthrough.
+    const aikenScHint =
+      county.includes("AIKEN") ||
+      addr.includes("AIKEN") ||
+      addr.includes("NORTH AUGUSTA") ||
+      addr.includes("NEW ELLENTON") ||
+      addr.includes("WAGENER") ||
+      (addr.includes("JACKSON") && /\b298\d{2}\b/.test(addr)) ||
+      /\b2980[0-9]\b/.test(addr) ||
+      /\b2981[0-9]\b/.test(addr) ||
+      /\b2982[0-9]\b/.test(addr) ||
+      /\b2983[0-9]\b/.test(addr) ||
+      /\b2984[0-9]\b/.test(addr) ||
+      /\b2985[0-1]\b/.test(addr) ||
+      (input.lng >= -82.1 &&
+        input.lng <= -81.4 &&
+        input.lat >= 33.3 &&
+        input.lat <= 33.75 &&
+        !county.includes("CHARLESTON") &&
+        !county.includes("BEAUFORT") &&
+        !county.includes("HORRY") &&
+        !county.includes("GREENVILLE"));
+    if (aikenScHint) {
+      return lookupAikenSc(input.lat, input.lng, input.address);
+    }
     return lookupCharlestonSc(input.lat, input.lng, input.address);
   }
 
@@ -42641,6 +43659,29 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "UT") {
+    // Weber (Ogden / Roy / South Ogden) before Salt Lake / LIR — northern Wasatch.
+    const weberUtHint =
+      county.includes("WEBER") ||
+      addr.includes("OGDEN") ||
+      /\bROY\b/.test(addr) ||
+      addr.includes("SOUTH OGDEN") ||
+      addr.includes("RIVERDALE") ||
+      addr.includes("WASHINGTON TERRACE") ||
+      addr.includes("HOOPER") ||
+      addr.includes("FARR WEST") ||
+      /\b8440[0-9]\b/.test(addr) ||
+      /\b8441[4]\b/.test(addr) ||
+      /\b8406[7]\b/.test(addr) ||
+      /\b8431[5]\b/.test(addr) ||
+      (input.lng >= -112.15 &&
+        input.lng <= -111.85 &&
+        input.lat >= 41.1 &&
+        input.lat <= 41.4 &&
+        !county.includes("SALT LAKE") &&
+        !county.includes("DAVIS"));
+    if (weberUtHint) {
+      return lookupWeberUt(input.lat, input.lng, input.address);
+    }
     const saltLakeHint =
       county.includes("SALT LAKE") ||
       addr.includes("SALT LAKE") ||
@@ -42788,6 +43829,27 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "IA") {
+    // Johnson (Iowa City / Coralville / North Liberty) before Polk — eastern corridor.
+    const johnsonIaHint =
+      county.includes("JOHNSON") ||
+      addr.includes("IOWA CITY") ||
+      addr.includes("CORALVILLE") ||
+      addr.includes("NORTH LIBERTY") ||
+      addr.includes("SOLON") ||
+      addr.includes("TIFIN") ||
+      addr.includes("TIFFIN") ||
+      /\b5224[0-5]\b/.test(addr) ||
+      /\b5233[3]\b/.test(addr) ||
+      /\b5231[7]\b/.test(addr) ||
+      (input.lng >= -91.85 &&
+        input.lng <= -91.35 &&
+        input.lat >= 41.5 &&
+        input.lat <= 41.85 &&
+        !county.includes("POLK") &&
+        !addr.includes("DES MOINES"));
+    if (johnsonIaHint) {
+      return lookupJohnsonIa(input.lat, input.lng, input.address);
+    }
     return lookupPolkIa(input.lat, input.lng, input.address);
   }
 
@@ -45880,6 +46942,52 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.0));
   if (maricopaHint) {
     return lookupMaricopa(input.lat, input.lng, input.address);
+  }
+
+  // Ottawa (Holland / Zeeland / Grand Haven) before Wayne/Macomb — west MI lakeshore.
+  const ottawaMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("OTTAWA") ||
+      addr.includes("HOLLAND") ||
+      addr.includes("ZEELAND") ||
+      addr.includes("GRAND HAVEN") ||
+      addr.includes("HUDSONVILLE") ||
+      addr.includes("JENISON") ||
+      addr.includes("ALLENDALE") ||
+      /\b4942[346]\b/.test(addr) ||
+      /\b4941[7]\b/.test(addr) ||
+      /\b4946[04]\b/.test(addr) ||
+      /\b4940[1]\b/.test(addr) ||
+      (input.lng >= -86.3 &&
+        input.lng <= -85.7 &&
+        input.lat >= 42.75 &&
+        input.lat <= 43.15 &&
+        !county.includes("MUSKEGON") &&
+        !county.includes("KENT")));
+  if (ottawaMiHint) {
+    return lookupOttawaMi(input.lat, input.lng, input.address);
+  }
+
+  // Muskegon (Muskegon / Norton Shores / Roosevelt Park) before Wayne — lakeshore north of Ottawa.
+  const muskegonMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("MUSKEGON") ||
+      addr.includes("MUSKEGON") ||
+      addr.includes("NORTON SHORES") ||
+      addr.includes("ROOSEVELT PARK") ||
+      addr.includes("NORTH MUSKEGON") ||
+      addr.includes("FRUITPORT") ||
+      /\b4944[0-5]\b/.test(addr) ||
+      /\b4945[7]\b/.test(addr) ||
+      /\b4946[1]\b/.test(addr) ||
+      (input.lng >= -86.45 &&
+        input.lng <= -86.05 &&
+        input.lat >= 43.1 &&
+        input.lat <= 43.4 &&
+        !county.includes("OTTAWA") &&
+        !county.includes("OCEANA")));
+  if (muskegonMiHint) {
+    return lookupMuskegonMi(input.lat, input.lng, input.address);
   }
 
   // Macomb (Warren / Sterling Heights / Clinton Twp) before Wayne — eastern metro.
