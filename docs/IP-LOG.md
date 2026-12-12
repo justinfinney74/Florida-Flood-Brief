@@ -4299,3 +4299,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Surry County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSurryNc` TotalAssessedValue; HouseNumber+StreetName situs (Address1 may be mailing); Mount Airy/Elkin routing before Yadkin |
+
+### Data-sourcing methods
+- Surry `gis.co.surry.nc.us` Parcels MapServer/0 — HouseNumber+StreetName then envelope/point; TotalAssessedValue + land/building + Name1/2 + DeedBook/Page. Sale $ not on extract.
+- Smoke: 229 Orchard St, Mount Airy → Parcel 502007586421, TotalAssessedValue $350,890, owners BUONTEMPO, deed 1941/237. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

@@ -20133,6 +20133,249 @@ async function lookupAlexanderNc(
   }
 }
 
+/**
+ * Surry County NC (Mount Airy / Elkin / Pilot Mountain) — Parcels
+ * (TotalAssessedValue; sale $ N/A). Address1 may be mailing — use house/street.
+ */
+const SURRY_NC_PARCELS_URL =
+  "https://gis.co.surry.nc.us/arcgis/rest/services/Parcels/MapServer/0/query";
+const SURRY_NC_OUT_FIELDS =
+  "Parcel,Name1,Name2,Address1,Address2,City,State,ZipCode,TotalAssessedValue,ParcelLandValue,ParcelBuildingValue,ParcelObxfValue,HouseNumber,StreetDirection,StreetName,StreetType,StreetSuffix,DeedBook,DeedPage,Calculated_Acreage,Township";
+
+async function querySurryNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(SURRY_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `HouseNumber=${parts.num} AND UPPER(StreetName) LIKE '${stem}%' AND TotalAssessedValue>0`,
+  );
+  url.searchParams.set("outFields", SURRY_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalAssessedValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const street = String(f.attributes.StreetName ?? "")
+          .toUpperCase()
+          .trim();
+        const streetDir = String(f.attributes.StreetDirection ?? "")
+          .toUpperCase()
+          .trim();
+        let score = 0;
+        if (String(f.attributes.HouseNumber ?? "") === parts.num) score += 3;
+        if (street.startsWith(stemU)) score += 4;
+        if (dir && streetDir === dir) score += 5;
+        const tot = num(f.attributes.TotalAssessedValue) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSurryNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Surry County NC Parcels (TotalAssessedValue; sale $ N/A)";
+  try {
+    const attrs =
+      (await querySurryNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SURRY_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SURRY_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TotalAssessedValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SURRY_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TotalAssessedValue")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Surry County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "Parcel");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const house = readAttr(attrs, "HouseNumber");
+    const streetDir = readAttr(attrs, "StreetDirection");
+    const streetName = readAttr(attrs, "StreetName");
+    const streetType = readAttr(attrs, "StreetType");
+    const streetSuffix = readAttr(attrs, "StreetSuffix");
+    const siteFromParts = [
+      house != null && Number(house) > 0 ? String(Math.round(Number(house))) : null,
+      streetDir != null && String(streetDir).trim()
+        ? String(streetDir).trim()
+        : null,
+      streetName != null ? String(streetName).trim() : null,
+      streetType != null ? String(streetType).trim() : null,
+      streetSuffix != null && String(streetSuffix).trim()
+        ? String(streetSuffix).trim()
+        : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(" ");
+    const city = readAttr(attrs, "City");
+    const st = readAttr(attrs, "State");
+    const zip = readAttr(attrs, "ZipCode");
+    const situs = [
+      siteFromParts || null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "TotalAssessedValue"));
+    const land = num(readAttr(attrs, "ParcelLandValue"));
+    const bldg = num(readAttr(attrs, "ParcelBuildingValue"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const acres = num(readAttr(attrs, "Calculated_Acreage"));
+    const o1 = readAttr(attrs, "Name1");
+    const o2 = readAttr(attrs, "Name2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DeedBook");
+    const deedPageRaw = readAttr(attrs, "DeedPage");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const sales: ParcelTransferRow[] =
+      owner != null || deedRef != null
+        ? [
+            {
+              id: "surry-nc-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Surry Name1 / DeedBook (sale $ not on extract)",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Surry",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Surry TotalAssessedValue${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · building $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price. Sale $ not on this extract.`
+                : "Surry parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.co.surry.nc.us/tax",
+        imapLabel: idStr
+          ? `Surry County parcel ${idStr}`
+          : "Surry County Tax",
+        method:
+          "HouseNumber+StreetName then envelope/point on Parcels MapServer/0; TotalAssessedValue + land/building + Name1/2 + DeedBook/Page. Address1 may be mailing; situs built from house/street fields. Sale $ not on extract.",
+        disclaimer:
+          "Surry County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale price is not on this GIS extract. Confirm with Surry County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Surry County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -52984,6 +53227,34 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("STATESVILLE")));
   if (davieNcHint) {
     return lookupDavieNc(input.lat, input.lng, input.address);
+  }
+
+  // Surry (Mount Airy / Elkin / Pilot Mountain) — before Yadkin/Forsyth.
+  const surryNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("SURRY") ||
+      addr.includes("MOUNT AIRY") ||
+      addr.includes("MT AIRY") ||
+      addr.includes("PILOT MOUNTAIN") ||
+      addr.includes("PILOT MTN") ||
+      addr.includes("DOBSON") ||
+      (addr.includes("ELKIN") &&
+        (/\b28621\b/.test(addr) || county.includes("SURRY"))) ||
+      /\b2703[0]\b/.test(addr) ||
+      /\b2704[1]\b/.test(addr) ||
+      /\b2701[7]\b/.test(addr) ||
+      /\b2862[1]\b/.test(addr) ||
+      (input.lng >= -80.9 &&
+        input.lng <= -80.4 &&
+        input.lat >= 36.3 &&
+        input.lat <= 36.6 &&
+        !county.includes("YADKIN") &&
+        !county.includes("STOKES") &&
+        !county.includes("WILKES") &&
+        !addr.includes("YADKINVILLE") &&
+        !addr.includes("WINSTON")));
+  if (surryNcHint) {
+    return lookupSurryNc(input.lat, input.lng, input.address);
   }
 
   // Yadkin (Yadkinville / East Bend / Jonesville) — NW piedmont; before Forsyth/Wilkes catch-alls.
