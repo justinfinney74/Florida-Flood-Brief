@@ -4155,3 +4155,24 @@ Camden/Alleghany OneMap empty; Knox 403; Riverside/Sac unresolved.
 
 ### Still blocked
 Camden/Alleghany NC; Knox TN 403; Sacramento assessed REST (viewer WAF / open parcels value-less); Laurens SC sale-only; Florence SC building-only.
+
+## 2026-12-11 — Napa + Monterey CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupNapaCa` AGOL Napa_County_Public_Parcels NetAssessedValues |
+| `src/lib/data/parcel-tax.ts` | `lookupMontereyCa` AGOL Monterey_County_Parcels Land_Value+Improved_Value + Assessee |
+| `src/lib/data/parcel-tax.ts` | Routing: Napa before Solano/CC; Monterey before San Diego |
+
+### Data-sourcing methods
+- **Napa:** StreetNum+Street then point; ~49k valued; NetAssessedValues / CurrentMarketLandValue+CurrentStructuralImprValue; YearBuilt/sqft/acres; owner/sale absent.
+- **Monterey:** SitusNum+Situs_St then point; ~118k Land_Value; Assessee owner; EffYear.
+- Gap hunt notes: Alleghany webgis parcels acres-only (no PARVAL); Camden OneMap PARVAL still 0 / I-87 corridor subset-only (~205); Knox AGOL “Parcel_Data” is Rutherford/Murfreesboro (already wired); Sac Area Parcels Large LandValueA is `#N/A` paywall; Lancaster SC sale/owner only.
+
+### Samples
+- Napa `4452 MOFFITT DR` → NetAssessedValues 663727.
+- Monterey `38900 MADRONE RD` → Land 477674 + Improved 114097.
+
+### Still blocked
+Camden/Alleghany NC; Knox TN 403; Sacramento assessed REST; Anderson SC 500.

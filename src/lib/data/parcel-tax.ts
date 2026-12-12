@@ -41647,6 +41647,373 @@ async function lookupSolanoCa(
   }
 }
 
+/** Napa County CA — public parcels (NetAssessedValues). Owner name not on extract. */
+const NAPA_CA_PARCELS_URL =
+  "https://services1.arcgis.com/Ko5rxt00spOfjMqj/arcgis/rest/services/Napa_County_Public_Parcels/FeatureServer/1/query";
+const NAPA_CA_OUT_FIELDS =
+  "ASMT,ASMTWithDash,StreetNum,StreetDir,Street,StreetType,StreetAddr,FullSitusAddress1,Zip,CurrentMarketLandValue,CurrentStructuralImprValue,TotalLandImprValue,NetAssessedValues,YearBuilt,Acres,Building_Size_SqFt,LandUseDescription,Landuse1";
+
+async function queryNapaCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `StreetNum LIKE '${numStr}%' AND UPPER(Street) LIKE '%${stem}%'`;
+  const url = new URL(NAPA_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", NAPA_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "NetAssessedValues DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupNapaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Napa County CA Public Parcels (AGOL NetAssessedValues)";
+  try {
+    const attrs =
+      (await queryNapaCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        NAPA_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Napa County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "ASMTWithDash") ?? readAttr(attrs, "ASMT");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "CurrentMarketLandValue"));
+    const impr = num(readAttr(attrs, "CurrentStructuralImprValue"));
+    const net = num(readAttr(attrs, "NetAssessedValues"));
+    const total = num(readAttr(attrs, "TotalLandImprValue"));
+    const assessed =
+      net != null && net > 0
+        ? net
+        : total != null && total > 0
+          ? total
+          : land != null || impr != null
+            ? (land ?? 0) + (impr ?? 0)
+            : null;
+    const assessedUsd = assessed != null && assessed > 0 ? assessed : null;
+    const situsRaw =
+      readAttr(attrs, "FullSitusAddress1") ?? readAttr(attrs, "StreetAddr");
+    const zip = readAttr(attrs, "Zip");
+    const situs =
+      [
+        situsRaw != null && String(situsRaw).trim()
+          ? String(situsRaw).trim()
+          : null,
+        zip != null && String(zip).trim() ? String(zip).trim() : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const acres = num(readAttr(attrs, "Acres"));
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const sqft = num(readAttr(attrs, "Building_Size_SqFt"));
+    const landUseRaw = readAttr(attrs, "LandUseDescription");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Napa",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structures $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (Napa NetAssessedValues / Prop 13).`
+                : "Napa NetAssessedValues — Prop 13 assessed; educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.countyofnapa.org/151/Assessor",
+        imapLabel: parcelId
+          ? `Napa ASMT ${parcelId}`
+          : "Napa County Assessor",
+        method:
+          "StreetNum+Street then point on Napa_County_Public_Parcels — NetAssessedValues / land+structure. Owner/sale $ not on public extract.",
+        disclaimer:
+          "Napa NetAssessedValues are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Owner name is not published on this extract.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Napa County CA parcel request failed",
+    };
+  }
+}
+
+/** Monterey County CA — AGOL parcels (Land_Value + Improved_Value + Assessee). */
+const MONTEREY_CA_PARCELS_URL =
+  "https://services3.arcgis.com/TD7dqBD94J0UyJbG/arcgis/rest/services/Monterey_County_Parcels/FeatureServer/0/query";
+const MONTEREY_CA_OUT_FIELDS =
+  "APN,APN_FORMAT,Land_Value,Improved_Value,Assessee,SitusNum,Situs_Dirx,Situs_St,SitusApt,F_Situs2,A_Street,EffYear,Land_Use_Code,Land_Use,Land";
+
+async function queryMontereyCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `SitusNum LIKE '${numStr}%' AND UPPER(Situs_St) LIKE '%${stem}%'`;
+  const url = new URL(MONTEREY_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MONTEREY_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "Improved_Value DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (!feats.length) return null;
+    let best = feats[0]?.attributes ?? null;
+    let bestVal =
+      (num(readAttr(best ?? {}, "Land_Value")) ?? 0) +
+      (num(readAttr(best ?? {}, "Improved_Value")) ?? 0);
+    for (const f of feats.slice(1)) {
+      const attrs = f.attributes;
+      if (!attrs) continue;
+      const v =
+        (num(readAttr(attrs, "Land_Value")) ?? 0) +
+        (num(readAttr(attrs, "Improved_Value")) ?? 0);
+      if (v > bestVal) {
+        best = attrs;
+        bestVal = v;
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMontereyCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Monterey County CA Parcels (AGOL Monterey_County_Parcels Land_Value+Improved_Value)";
+  try {
+    const attrs =
+      (await queryMontereyCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MONTEREY_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Monterey County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "APN_FORMAT") ?? readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "Land_Value")) ?? num(readAttr(attrs, "Land"));
+    const impr = num(readAttr(attrs, "Improved_Value"));
+    const market =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const assessedUsd = market != null && market > 0 ? market : null;
+    const numPart = readAttr(attrs, "SitusNum");
+    const street = readAttr(attrs, "Situs_St");
+    const cityZip = readAttr(attrs, "F_Situs2");
+    const situs =
+      [
+        [
+          numPart != null && String(numPart).trim()
+            ? String(numPart).trim()
+            : null,
+          street != null && String(street).trim()
+            ? String(street).trim()
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" ") || null,
+        cityZip != null && String(cityZip).trim()
+          ? String(cityZip).trim()
+          : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const ownerRaw = readAttr(attrs, "Assessee");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim()
+        ? String(ownerRaw).trim()
+        : null;
+    const yearBuilt = num(readAttr(attrs, "EffYear"));
+    const landUseRaw =
+      readAttr(attrs, "Land_Use") ?? readAttr(attrs, "Land_Use_Code");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).trim()
+        : null;
+    const ownershipHistory: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "monterey-assessee",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef: null,
+            source:
+              "Monterey Assessee (sale consideration not on this extract)",
+          },
+        ]
+      : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Monterey",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Monterey assessed).`
+                : "Monterey Land_Value+Improved_Value — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.monterey.ca.us/government/departments-a-h/assessor",
+        imapLabel: parcelId
+          ? `Monterey APN ${parcelId}`
+          : "Monterey County Assessor",
+        method:
+          "SitusNum+Situs_St then point on Monterey_County_Parcels — Land_Value+Improved_Value + Assessee. Sale $ not on extract.",
+        disclaimer:
+          "Monterey assessed land/improvement values are educational public records — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Monterey County CA parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -51117,6 +51484,30 @@ async function lookupParcelTaxAdapters(input: {
     return lookupLaCounty(input.lat, input.lng, input.address);
   }
 
+  const montereyCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("MONTEREY") ||
+      addr.includes("MONTEREY") ||
+      addr.includes("SALINAS") ||
+      addr.includes("SEASIDE") ||
+      addr.includes("MARINA") ||
+      addr.includes("CARMEL") ||
+      addr.includes("PACIFIC GROVE") ||
+      addr.includes("PEBBLE BEACH") ||
+      addr.includes("SOLEDAD") ||
+      addr.includes("KING CITY") ||
+      addr.includes("GREENFIELD") ||
+      addr.includes("GONZALES") ||
+      addr.includes("CASTROVILLE") ||
+      /\b939[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -122.0 &&
+        input.lng <= -120.2 &&
+        input.lat >= 35.75 &&
+        input.lat <= 36.95));
+  if (montereyCaHint) {
+    return lookupMontereyCa(input.lat, input.lng, input.address);
+  }
+
   const sanDiegoCaHint =
     input.regionCode === "CA" &&
     (county.includes("SAN DIEGO") ||
@@ -51140,6 +51531,31 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 33.5));
   if (sanDiegoCaHint) {
     return lookupSanDiegoCa(input.lat, input.lng, input.address);
+  }
+
+  // Napa before Solano/CC: 94558–94559 wine-country zips must not fall into bay catch-alls.
+  const napaCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("NAPA") ||
+      addr.includes("NAPA") ||
+      addr.includes("AMERICAN CANYON") ||
+      addr.includes("ST. HELENA") ||
+      addr.includes("ST HELENA") ||
+      addr.includes("CALISTOGA") ||
+      addr.includes("YOUNTVILLE") ||
+      /\b9455[89]\b/.test(addr) ||
+      /\b9457[34]\b/.test(addr) ||
+      /\b9459[9]\b/.test(addr) ||
+      /\b9450[8]\b/.test(addr) ||
+      /\b9451[5]\b/.test(addr) ||
+      /\b9456[27]\b/.test(addr) ||
+      /\b9457[6]\b/.test(addr) ||
+      (input.lng >= -122.65 &&
+        input.lng <= -122.05 &&
+        input.lat >= 38.15 &&
+        input.lat <= 38.7));
+  if (napaCaHint) {
+    return lookupNapaCa(input.lat, input.lng, input.address);
   }
 
   // Solano before Contra Costa: Vallejo/Fairfield bbox overlaps CC bay edge.
