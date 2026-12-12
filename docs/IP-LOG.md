@@ -3847,3 +3847,25 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave11: Nash / Henderson / Moore / Stanly / Brunswick NC
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Five NEW NC OneMap county adapters + neighbor-safe ZIP/bbox routing (Nash→Wayne/Pitt; Henderson→Buncombe; Moore→Harnett; Stanly→Cabarrus; Brunswick→New Hanover) |
+
+### Data-sourcing methods
+- Shared `lookupNcOneMapCounty` on `NC1Map_Parcels`/1 — county-filtered `siteadd` LIKE → `parval`/`ownname`/`legdecfull`.
+- **Nash** Rocky Mount / Nashville NC (278xx; avoid TN Nashville bare match).
+- **Henderson** Hendersonville / Flat Rock (south of Asheville).
+- **Moore** Southern Pines / Pinehurst / Aberdeen (Sandhills).
+- **Stanly** Albemarle / Locust (Charlotte east fringe).
+- **Brunswick** Leland / Shallotte / Oak Island (Cape Fear coast before Wilmington).
+- Smokes: Rocky Mount Sunset → $9.12M; Hendersonville Main → $8.59M First Citizens; Southern Pines Broad → $5.38M; Albemarle Walmart → $13.4M; Leland Ocean Hwy → $24.0M.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
