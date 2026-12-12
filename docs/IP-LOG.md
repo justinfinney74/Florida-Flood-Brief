@@ -4009,3 +4009,24 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave19: Platte·Wentzville MO / Prairie Village KS / Racine·Walworth WI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Five NEW KC-metro + SE Wisconsin adapters; Platte/Wentzville before Belton·Jackson MO; Prairie Village before Sedgwick·Shawnee KS; Walworth before Rock; Racine before Waukesha·Milwaukee |
+
+### Data-sourcing methods
+- **Platte MO** AGO Tax_Parcels_2023/0 — padded HOUSENUM + ADDRESS → MO_Curr_To market + MO_Curr_11 assessed + DEEDHOLDER/legal.
+- **Wentzville MO** (St. Charles city) Wentzville_Parcels/1 — SiteAddress LIKE → TotalMarketValue + ResidentialAssessedValue + SalePrice1–3 stack.
+- **Prairie Village KS** (Johnson County city) PrairieVillage/Parcels/0 — SALine1/SANum+SAStrName → TotalValue + AssTotVal + Own1Name/LegalDesc.
+- **Racine WI** DataPortal Parcels FeatureServer/0 — SITEADDRESS LIKE → CNTASSDVAL + FAIRMKTVAL + TOTCNTTXOD tax billed.
+- **Walworth WI** ParcelInfo2023/2 — SITEADRESS/ADDNUM+STREETNAME → CNTASSDVALUE + ESTFMKVALUE + OWNERNME1.
+- Smokes: Platte Hull → $113.9k mkt / $21.6k assessed; Wentzville Hancock → $254.4k mkt + $467k sale; Prairie Village Roe → $476.5k / $54.8k assessed; Racine downtown → $509.3k assessed + $14.0k tax; Whitewater Main → $1.25M assessed / $1.30M FMV.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
