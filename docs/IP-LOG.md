@@ -3970,3 +3970,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave17: Cherokee GA / Sevier·Putnam·Robertson·Bradley TN
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Cherokee GA dedicated adapter + four TN IMPACT wrappers; Sumner ZIP fix (drop 37172 → Robertson Springfield); Cherokee before Fulton/DeKalb |
+
+### Data-sourcing methods
+- **Cherokee GA** AGO `Property_Value_TY2024`/0 — Property_Address LIKE → TOTAL_VAL_24TY + Owner + Tax_Link.
+- **Sevier / Putnam / Robertson / Bradley TN** — shared IMPACT `COUNTY='…'` + number-at-end ADDRESS LIKE → APPRAISAL + OWNER + salelabel $.
+- Smokes: Canton Main → $5.02M; Sevierville Parkway → $127.2M; Cookeville Main → $26.0M; Springfield Main → $3.72M + $300k sale; Cleveland Inman → $3.97M.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

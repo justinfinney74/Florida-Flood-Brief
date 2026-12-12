@@ -47777,6 +47777,240 @@ async function lookupMontgomeryAl(
 }
 
 
+
+/** ---- Wave17: Cherokee GA / Sevier·Putnam·Robertson·Bradley TN IMPACT ---- */
+
+async function lookupSevierTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnImpactCounty({
+    county: "Sevier",
+    lat,
+    lng,
+    address,
+    imapUrl: "https://www.seviercountytn.org/assessor",
+  });
+}
+
+async function lookupPutnamTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnImpactCounty({
+    county: "Putnam",
+    lat,
+    lng,
+    address,
+    imapUrl: "https://www.putnamcountytn.gov/assessor",
+  });
+}
+
+async function lookupRobertsonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnImpactCounty({
+    county: "Robertson",
+    lat,
+    lng,
+    address,
+    imapUrl: "https://www.robertsontn.gov/assessor",
+  });
+}
+
+async function lookupBradleyTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnImpactCounty({
+    county: "Bradley",
+    lat,
+    lng,
+    address,
+    imapUrl: "https://www.bradleyco.net/assessor",
+  });
+}
+
+/** Cherokee County GA (Canton / Woodstock) — Property_Value_TY2024 TOTAL_VAL. */
+const CHEROKEE_GA_PARCELS_URL =
+  "https://services6.arcgis.com/dpaY3zboICQILFY5/arcgis/rest/services/Property_Value_TY2024/FeatureServer/0/query";
+const CHEROKEE_GA_OUT_FIELDS =
+  "PIN,Property_Address,Owner,TOTAL_VAL_24TY,LAND_VALUE_24TY,COM_VAL_24TY,RES_VAL_24TY,Tax_Link,TaxYear,digclass,parcel_no";
+
+async function queryCherokeeGaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CHEROKEE_GA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Property_Address) LIKE '${parts.num} %${stem}%' AND TOTAL_VAL_24TY > 0`,
+  );
+  url.searchParams.set("outFields", CHEROKEE_GA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VAL_24TY DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCherokeeGa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Cherokee County GA Property_Value_TY2024 (TOTAL_VAL)";
+  try {
+    const attrs =
+      (await queryCherokeeGaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CHEROKEE_GA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CHEROKEE_GA_OUT_FIELDS,
+          where: "TOTAL_VAL_24TY > 0",
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_VAL_24TY DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CHEROKEE_GA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cherokee County GA parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TOTAL_VAL_24TY"));
+    const land = num(readAttr(attrs, "LAND_VALUE_24TY"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const ownerRaw = readAttr(attrs, "Owner") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid =
+      readAttr(attrs, "PIN") ?? readAttr(attrs, "parcel_no");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "Property_Address");
+    const year = num(readAttr(attrs, "TaxYear"));
+    const taxLink = readAttr(attrs, "Tax_Link");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "cherokee-ga-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Cherokee GA Owner",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cherokee",
+        regionCode: "GA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, GA`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          year != null && year > 1900 && year < 2100 ? Math.trunc(year) : 2024,
+        history: [
+          {
+            year:
+              year != null && year > 1900 && year < 2100
+                ? Math.trunc(year)
+                : 2024,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Total $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} (Cherokee GA TY2024).`
+                : "Cherokee GA TOTAL_VAL_24TY unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse: (() => {
+          const s = readAttr(attrs, "digclass");
+          return s != null && String(s).trim() ? String(s).trim() : null;
+        })(),
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          taxLink != null && String(taxLink).trim()
+            ? String(taxLink).trim()
+            : "https://www.cherokeega.com/tax-assessor/",
+        imapLabel: idStr ? `Cherokee ${idStr}` : "Cherokee County Tax Assessor",
+        method:
+          "Property_Address LIKE then envelope/point on Property_Value_TY2024 (TOTAL_VAL_24TY + Owner).",
+        disclaimer:
+          "Cherokee County GA total values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Tax Assessor; sale history not on this extract.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Cherokee County GA parcel request failed",
+    };
+  }
+}
+
+
 /**
  * After a county assessor adapter returns, auto-discover an official tax bill
  * when the GIS layer did not publish one. Fresh on every lookup.
@@ -52227,12 +52461,13 @@ async function lookupParcelTaxAdapters(input: {
       /\b3707[5]\b/.test(addr) ||
       /\b3704[8]\b/.test(addr) ||
       /\b3714[8]\b/.test(addr) ||
-      /\b3717[2]\b/.test(addr) ||
+      // Note: 37172 is Springfield (Robertson), not Sumner — do not claim it here.
       (input.lng >= -86.7 &&
         input.lng <= -86.3 &&
         input.lat >= 36.28 &&
         input.lat <= 36.55 &&
-        !addr.includes("NASHVILLE")));
+        !addr.includes("NASHVILLE") &&
+        !addr.includes("SPRINGFIELD")));
   if (sumnerTnHint) {
     return lookupSumnerTn(input.lat, input.lng, input.address);
   }
@@ -52329,6 +52564,77 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.2));
   if (andersonTnHint) {
     return lookupAndersonTn(input.lat, input.lng, input.address);
+  }
+
+  // Sevier (Sevierville / Pigeon Forge / Gatlinburg) — tourist corridor.
+  const sevierTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("SEVIER") ||
+      addr.includes("SEVIERVILLE") ||
+      addr.includes("PIGEON FORGE") ||
+      addr.includes("GATLINBURG") ||
+      /\b3786[2-6]\b/.test(addr) ||
+      /\b3773[8]\b/.test(addr) ||
+      /\b3787[1]\b/.test(addr) ||
+      (input.lng >= -83.7 &&
+        input.lng <= -83.35 &&
+        input.lat >= 35.7 &&
+        input.lat <= 35.95));
+  if (sevierTnHint) {
+    return lookupSevierTn(input.lat, input.lng, input.address);
+  }
+
+  // Putnam TN (Cookeville) — distinct from Putnam FL.
+  const putnamTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("PUTNAM") ||
+      addr.includes("COOKEVILLE") ||
+      addr.includes("ALGOOD") ||
+      (addr.includes("BAXTER") && (/\bTN\b/.test(addr) || /\b385/.test(addr))) ||
+      /\b3850[1-6]\b/.test(addr) ||
+      (input.lng >= -85.7 &&
+        input.lng <= -85.35 &&
+        input.lat >= 36.05 &&
+        input.lat <= 36.3));
+  if (putnamTnHint) {
+    return lookupPutnamTn(input.lat, input.lng, input.address);
+  }
+
+  // Robertson (Springfield) before Davidson — Nashville north.
+  const robertsonTnHint =
+    input.regionCode === "TN" &&
+    !county.includes("DAVIDSON") &&
+    (county.includes("ROBERTSON") ||
+      (addr.includes("SPRINGFIELD") && (/\b3717[2]\b/.test(addr) || /\bTN\b/.test(addr))) ||
+      addr.includes("CROSS PLAINS") ||
+      (addr.includes("GREENBRIER") && (/\b3707[3]\b/.test(addr) || /\bTN\b/.test(addr))) ||
+      /\b3717[2]\b/.test(addr) ||
+      /\b3707[3]\b/.test(addr) ||
+      /\b3714[8]\b/.test(addr) && county.includes("ROBERTSON") ||
+      (input.lng >= -87.05 &&
+        input.lng <= -86.7 &&
+        input.lat >= 36.4 &&
+        input.lat <= 36.65 &&
+        !addr.includes("NASHVILLE")));
+  if (robertsonTnHint) {
+    return lookupRobertsonTn(input.lat, input.lng, input.address);
+  }
+
+  // Bradley (Cleveland TN) — SE TN near Chattanooga.
+  const bradleyTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("BRADLEY") ||
+      (addr.includes("CLEVELAND") && (/\b3731[1-2]\b/.test(addr) || /\b3732[0-3]\b/.test(addr) || /\bTN\b/.test(addr))) ||
+      (addr.includes("CHARLESTON") && (/\b3731[0]\b/.test(addr) || /\bTN\b/.test(addr))) ||
+      /\b3731[1-2]\b/.test(addr) ||
+      /\b3732[0-3]\b/.test(addr) ||
+      (input.lng >= -84.95 &&
+        input.lng <= -84.7 &&
+        input.lat >= 35.05 &&
+        input.lat <= 35.3 &&
+        !county.includes("HAMILTON")));
+  if (bradleyTnHint) {
+    return lookupBradleyTn(input.lat, input.lng, input.address);
   }
 
   const nashvilleHint =
@@ -53223,6 +53529,28 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 32.3));
   if (chathamHint) {
     return lookupChathamGa(input.lat, input.lng, input.address);
+  }
+
+  // Cherokee (Canton / Woodstock) before Fulton/DeKalb — north Atlanta metro.
+  const cherokeeGaHint =
+    input.regionCode === "GA" &&
+    !county.includes("FULTON") &&
+    !county.includes("DEKALB") &&
+    (county.includes("CHEROKEE") ||
+      (addr.includes("CANTON") && (/\b3011[4-5]\b/.test(addr) || /\bGA\b/.test(addr))) ||
+      (addr.includes("WOODSTOCK") && (/\b3018[8-9]\b/.test(addr) || /\bGA\b/.test(addr))) ||
+      addr.includes("HOLLY SPRINGS") ||
+      addr.includes("BALL GROUND") ||
+      /\b3011[4-5]\b/.test(addr) ||
+      /\b3018[8-9]\b/.test(addr) ||
+      /\b3010[7]\b/.test(addr) ||
+      /\b3018[3]\b/.test(addr) ||
+      (input.lng >= -84.65 &&
+        input.lng <= -84.3 &&
+        input.lat >= 34.05 &&
+        input.lat <= 34.35));
+  if (cherokeeGaHint) {
+    return lookupCherokeeGa(input.lat, input.lng, input.address);
   }
 
   // DeKalb (Decatur / Chamblee / Tucker) before Fulton — east Atlanta metro.
