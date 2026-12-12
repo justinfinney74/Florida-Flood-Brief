@@ -4282,3 +4282,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Alexander County NC Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAlexanderNc` MARKET_VALUE + source-typo ASSESED_VALUE + SALES_PRICE; PHYSICAL_HOUSE/STREET with required orderByFields; Taylorsville routing before Iredell |
+
+### Data-sourcing methods
+- Alexander `maps.alexandercountync.gov` Parcels MapServer/0 — PHYSICAL_HOUSE + STREET_NAME (pagination needs orderByFields) then envelope/point; MARKET_VALUE + ASSESED_VALUE + SALES_PRICE/DATE_SOLD (YYYYMMDD) + owners/deed. Referer preferred.
+- Smoke: 200 2nd St SW, Taylorsville → PIN 3759565650, market/assessed $450,958, sale $350,000 / 2021-09-13, owner GOFORTH. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

@@ -19839,6 +19839,300 @@ async function lookupGastonNc(
   }
 }
 
+/**
+ * Alexander County NC (Taylorsville / Hiddenite / Stony Point) — Parcels
+ * (MARKET_VALUE / ASSESED_VALUE typo field + SALES_PRICE).
+ */
+const ALEXANDER_NC_PARCELS_URL =
+  "https://maps.alexandercountync.gov/arcgis/rest/services/Parcels/MapServer/0/query";
+const ALEXANDER_NC_REFERER = "https://maps.alexandercountync.gov/";
+const ALEXANDER_NC_OUT_FIELDS =
+  "PIN,PHYSICAL_ADDRESS,PHYSICAL_HOUSE,PHYSICAL_STREET_NAME,PHYSICAL_STREET_TYPE,PHYSICAL_STREET_DIR,PHYSICAL_STREET_DIR_SUF,ASSESED_VALUE,MARKET_VALUE,LAND_VALUE,STRUCTURE_VALUE,SALES_PRICE,DATE_SOLD,OWNER_NAME1,OWNER_NAME2,DEED_BOOK,DEED_PAGE,CALCULATED_ACREAGE,TAX_YEAR,DESCRIPTION1";
+
+async function fetchAlexanderNcJson(
+  url: string,
+): Promise<{
+  features?: Array<{ attributes: Record<string, unknown> }>;
+  error?: unknown;
+} | null> {
+  try {
+    const res = await fetch(url, {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        Accept: "application/json",
+        Referer: ALEXANDER_NC_REFERER,
+      },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function queryAlexanderNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY|2ND|3RD|4TH|5TH)$/.test(
+          t,
+        ),
+    );
+  // Keep ordinal street names (2ND) as stem when present.
+  let stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) {
+    const raw = parts.name
+      .split(" ")
+      .map((t) => t.trim())
+      .filter(
+        (t) =>
+          t &&
+          !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+            t,
+          ),
+      );
+    stem = (raw[0] || "").replace(/'/g, "''");
+  }
+  if (!stem || stem.length < 1) return null;
+  const url = new URL(ALEXANDER_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `PHYSICAL_HOUSE=${parts.num} AND UPPER(PHYSICAL_STREET_NAME) LIKE '${stem}%' AND MARKET_VALUE>0`,
+  );
+  url.searchParams.set("outFields", ALEXANDER_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MARKET_VALUE DESC");
+  url.searchParams.set("f", "json");
+  const json = await fetchAlexanderNcJson(url.toString());
+  if (!json || json.error) return null;
+  const feats = json.features ?? [];
+  if (feats.length === 0) {
+    // Fallback: padded PHYSICAL_ADDRESS LIKE
+    const url2 = new URL(ALEXANDER_NC_PARCELS_URL);
+    url2.searchParams.set(
+      "where",
+      `UPPER(PHYSICAL_ADDRESS) LIKE '${parts.num} %${stem}%' AND MARKET_VALUE>0`,
+    );
+    url2.searchParams.set("outFields", ALEXANDER_NC_OUT_FIELDS);
+    url2.searchParams.set("returnGeometry", "false");
+    url2.searchParams.set("resultRecordCount", "8");
+    url2.searchParams.set("orderByFields", "MARKET_VALUE DESC");
+    url2.searchParams.set("f", "json");
+    const json2 = await fetchAlexanderNcJson(url2.toString());
+    if (!json2 || json2.error) return null;
+    const feats2 = json2.features ?? [];
+    if (feats2.length === 0) return null;
+    return feats2[0]?.attributes ?? null;
+  }
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const stemU = stem.toUpperCase();
+  const scored = feats
+    .map((f) => {
+      const site = String(f.attributes.PHYSICAL_ADDRESS ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      const street = String(f.attributes.PHYSICAL_STREET_NAME ?? "")
+        .toUpperCase()
+        .trim();
+      const suf = String(f.attributes.PHYSICAL_STREET_DIR_SUF ?? "")
+        .toUpperCase()
+        .trim();
+      let score = 0;
+      if (String(f.attributes.PHYSICAL_HOUSE ?? "") === parts.num) score += 3;
+      if (street.startsWith(stemU) || site.includes(stemU)) score += 4;
+      if (dir && (suf === dir || site.includes(` ${dir}`))) score += 5;
+      const tot = num(f.attributes.MARKET_VALUE) ?? 0;
+      return { f, score: score * 1_000_000 + tot };
+    })
+    .sort((a, b) => b.score - a.score);
+  return (scored[0] ?? { f: feats[0] }).f.attributes;
+}
+
+async function lookupAlexanderNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Alexander County NC Parcels (MARKET_VALUE / ASSESED_VALUE + SALES_PRICE)";
+  try {
+    const attrs =
+      (await queryAlexanderNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ALEXANDER_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ALEXANDER_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "MARKET_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ALEXANDER_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const market = attrs ? num(readAttr(attrs, "MARKET_VALUE")) : null;
+    const assessedTypo = attrs
+      ? num(readAttr(attrs, "ASSESED_VALUE"))
+      : null;
+    if (!attrs || ((market ?? 0) <= 0 && (assessedTypo ?? 0) <= 0)) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Alexander County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PHYSICAL_ADDRESS");
+    const situs =
+      site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : null;
+    const assessedUsd =
+      assessedTypo != null && assessedTypo > 0
+        ? Math.round(assessedTypo)
+        : market != null && market > 0
+          ? Math.round(market)
+          : null;
+    const marketUsd =
+      market != null && market > 0 ? Math.round(market) : assessedUsd;
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "STRUCTURE_VALUE"));
+    const saleRaw = num(readAttr(attrs, "SALES_PRICE"));
+    const lastSale =
+      saleRaw != null &&
+      saleRaw > 1 &&
+      saleRaw < 50_000_000 &&
+      (marketUsd == null || saleRaw < marketUsd * 40)
+        ? Math.round(saleRaw)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "DATE_SOLD"));
+    const acres = num(readAttr(attrs, "CALCULATED_ACREAGE"));
+    const taxYear = num(readAttr(attrs, "TAX_YEAR"));
+    const o1 = readAttr(attrs, "OWNER_NAME1");
+    const o2 = readAttr(attrs, "OWNER_NAME2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .filter((x) => x.length >= 2)
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DEED_BOOK");
+    const deedPageRaw = readAttr(attrs, "DEED_PAGE");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const legalRaw = readAttr(attrs, "DESCRIPTION1");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "alexander-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Alexander SALES_PRICE/DATE_SOLD / OWNER_NAME",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Alexander",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Alexander MARKET/ASSESED_VALUE${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · structure $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Alexander parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://alexandercountync.gov/departments/tax/",
+        imapLabel: idStr
+          ? `Alexander County parcel ${idStr}`
+          : "Alexander County Tax",
+        method:
+          "PHYSICAL_HOUSE+STREET_NAME (orderBy required) then envelope/point on Parcels MapServer/0; MARKET_VALUE + ASSESED_VALUE (source typo) + SALES_PRICE/DATE_SOLD + owners/deed. Pagination requires orderByFields.",
+        disclaimer:
+          "Alexander County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Alexander County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Alexander County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -52055,6 +52349,32 @@ async function lookupParcelTaxAdapters(input: {
     return lookupDurhamNc(input.lat, input.lng, input.address);
   }
 
+  // Alexander (Taylorsville / Hiddenite / Stony Point) — before Iredell/Caldwell.
+  const alexanderNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ALEXANDER") ||
+      addr.includes("TAYLORSVILLE") ||
+      addr.includes("HIDDENITE") ||
+      addr.includes("STONY POINT") ||
+      (addr.includes("BETHLEHEM") &&
+        (/\b2860[1]\b/.test(addr) || county.includes("ALEXANDER"))) ||
+      /\b2868[1]\b/.test(addr) ||
+      /\b2863[6]\b/.test(addr) ||
+      /\b2867[8]\b/.test(addr) ||
+      (input.lng >= -81.35 &&
+        input.lng <= -80.95 &&
+        input.lat >= 35.8 &&
+        input.lat <= 36.05 &&
+        !county.includes("IREDELL") &&
+        !county.includes("WILKES") &&
+        !county.includes("CATAWBA") &&
+        !addr.includes("STATESVILLE") &&
+        !addr.includes("HICKORY") &&
+        !addr.includes("WILKESBORO")));
+  if (alexanderNcHint) {
+    return lookupAlexanderNc(input.lat, input.lng, input.address);
+  }
+
   // Iredell (Mooresville / Statesville) BEFORE Meck — Mooresville sits in Meck bbox.
   const iredellNcHint =
     input.regionCode === "NC" &&
@@ -52072,9 +52392,11 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.05 &&
         !county.includes("MECKLENBURG") &&
         !county.includes("FORSYTH") &&
+        !county.includes("ALEXANDER") &&
         !addr.includes("CHARLOTTE") &&
         !addr.includes("HUNTERSVILLE") &&
-        !addr.includes("CORNELIUS")));
+        !addr.includes("CORNELIUS") &&
+        !addr.includes("TAYLORSVILLE")));
   if (iredellNcHint) {
     return lookupIredellNc(input.lat, input.lng, input.address);
   }
