@@ -17225,6 +17225,271 @@ async function lookupClevelandNc(
   }
 }
 
+/**
+ * Davie County NC (Mocksville / Advance / Bermuda Run) — Parcel_Sales
+ * (TotalMarketValue + SaleYear/Month; sale $ not on extract).
+ */
+const DAVIE_NC_PARCELS_URL =
+  "https://gis.daviecountync.gov/server/rest/services/Parcel_Sales/FeatureServer/0/query";
+const DAVIE_NC_OUT_FIELDS =
+  "NCPIN,AccountNumber,Name1,Name2,Address1,Address2,City,State,ZipCode,TotalMarketValue,TotalAssessedValue,ParcelLandValue,ParcelBuildingValue,ParcelObxfValue,SaleYear,SaleMonth,DEED_BK_PG,TOTAL_ACRES,LegalDescription";
+
+function parseDavieNcDeed(raw: unknown): {
+  book: string | null;
+  page: string | null;
+} {
+  if (raw == null) return { book: null, page: null };
+  const s = String(raw).replace(/\s+/g, "").trim();
+  if (!s) return { book: null, page: null };
+  if (s.includes("/")) {
+    const [b, p] = s.split("/", 2);
+    return {
+      book: b?.replace(/^0+/, "") || b || null,
+      page: p?.replace(/^0+/, "") || p || null,
+    };
+  }
+  if (/^\d{7,}$/.test(s)) {
+    const page = s.slice(-4).replace(/^0+/, "") || s.slice(-4);
+    const book = s.slice(0, -4).replace(/^0+/, "") || s.slice(0, -4);
+    return { book, page };
+  }
+  return { book: s, page: null };
+}
+
+function formatDavieNcSaleDate(
+  year: unknown,
+  month: unknown,
+): string | null {
+  const y = num(year);
+  const m = num(month);
+  if (y == null || y < 1900 || y > 2100) return null;
+  if (m != null && m >= 1 && m <= 12) {
+    return `${Math.round(y)}-${String(Math.round(m)).padStart(2, "0")}-01`;
+  }
+  return `${Math.round(y)}-01-01`;
+}
+
+async function queryDavieNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(DAVIE_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Address1) LIKE '${parts.num} %${stem}%' AND TotalMarketValue>0`,
+  );
+  url.searchParams.set("outFields", DAVIE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalMarketValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.Address1 ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        const tot = num(f.attributes.TotalMarketValue) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDavieNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Davie County NC Parcel_Sales (TotalMarketValue; sale $ N/A on extract)";
+  try {
+    const attrs =
+      (await queryDavieNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DAVIE_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: DAVIE_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TotalMarketValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DAVIE_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TotalMarketValue")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Davie County NC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "NCPIN") ?? readAttr(attrs, "AccountNumber");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "Address1");
+    const city = readAttr(attrs, "City");
+    const st = readAttr(attrs, "State");
+    const zip = readAttr(attrs, "ZipCode");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TotalMarketValue"));
+    const assessed = num(readAttr(attrs, "TotalAssessedValue"));
+    const land = num(readAttr(attrs, "ParcelLandValue"));
+    const bldg = num(readAttr(attrs, "ParcelBuildingValue"));
+    const marketUsd =
+      market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0
+        ? Math.round(assessed)
+        : marketUsd;
+    const saleDate = formatDavieNcSaleDate(
+      readAttr(attrs, "SaleYear"),
+      readAttr(attrs, "SaleMonth"),
+    );
+    const acres = num(readAttr(attrs, "TOTAL_ACRES"));
+    const o1 = readAttr(attrs, "Name1");
+    const o2 = readAttr(attrs, "Name2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const { book: deedBook, page: deedPage } = parseDavieNcDeed(
+      readAttr(attrs, "DEED_BK_PG"),
+    );
+    const deedRef =
+      deedBook && deedPage
+        ? `Book ${deedBook} / Page ${deedPage}`
+        : deedBook
+          ? `Book ${deedBook}`
+          : null;
+    const legalRaw = readAttr(attrs, "LegalDescription");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      saleDate != null || owner != null || deedRef != null
+        ? [
+            {
+              id: "davie-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Davie SaleYear/Month / Name1 (sale $ not published)",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Davie",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Davie TotalMarketValue${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · building $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price. Sale amount not on this extract.`
+                : "Davie parcel matched; market unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.daviecountync.gov/158/Tax-Administration",
+        imapLabel: idStr
+          ? `Davie County parcel ${idStr}`
+          : "Davie County Tax",
+        method:
+          "Address1 then envelope/point on Parcel_Sales FeatureServer/0; TotalMarketValue/TotalAssessedValue + SaleYear/Month + Name1/Name2 + DEED_BK_PG. Sale dollar amount not published on this extract.",
+        disclaimer:
+          "Davie County market/assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale price is not on this GIS extract (year/month only). Confirm with Davie County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Davie County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -49787,6 +50052,35 @@ async function lookupParcelTaxAdapters(input: {
     return lookupEdgecombeNc(input.lat, input.lng, input.address);
   }
 
+  // Davie (Mocksville / Advance / Bermuda Run) — before Yadkin/Forsyth.
+  const davieNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("DAVIE") ||
+      addr.includes("MOCKSVILLE") ||
+      addr.includes("ADVANCE, NC") ||
+      addr.includes("ADVANCE NC") ||
+      (addr.includes("ADVANCE") && /\b2700[6]\b/.test(addr)) ||
+      addr.includes("BERMUDA RUN") ||
+      addr.includes("COOLEEMEE") ||
+      /\b27028\b/.test(addr) ||
+      /\b2700[6]\b/.test(addr) ||
+      /\b2701[4]\b/.test(addr) ||
+      (input.lng >= -80.7 &&
+        input.lng <= -80.4 &&
+        input.lat >= 35.85 &&
+        input.lat <= 36.05 &&
+        !county.includes("FORSYTH") &&
+        !county.includes("YADKIN") &&
+        !county.includes("ROWAN") &&
+        !county.includes("IREDELL") &&
+        !addr.includes("WINSTON") &&
+        !addr.includes("SALEM") &&
+        !addr.includes("YADKINVILLE") &&
+        !addr.includes("STATESVILLE")));
+  if (davieNcHint) {
+    return lookupDavieNc(input.lat, input.lng, input.address);
+  }
+
   // Yadkin (Yadkinville / East Bend / Jonesville) — NW piedmont; before Forsyth/Wilkes catch-alls.
   const yadkinNcHint =
     input.regionCode === "NC" &&
@@ -49810,10 +50104,12 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("SURRY") &&
         !county.includes("WILKES") &&
         !county.includes("IREDELL") &&
+        !county.includes("DAVIE") &&
         !addr.includes("WINSTON") &&
         !addr.includes("SALEM") &&
         !addr.includes("MOUNT AIRY") &&
-        !addr.includes("WILKESBORO")));
+        !addr.includes("WILKESBORO") &&
+        !addr.includes("MOCKSVILLE")));
   if (yadkinNcHint) {
     return lookupYadkinNc(input.lat, input.lng, input.address);
   }

@@ -4109,3 +4109,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Davie County NC Parcel_Sales adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDavieNc` TotalMarketValue + SaleYear/Month; Mocksville/Advance routing before Yadkin/Forsyth; deed BK/PG parse |
+
+### Data-sourcing methods
+- Davie `gis.daviecountync.gov` Parcel_Sales FeatureServer/0 — Address1 then envelope/point; TotalMarketValue/TotalAssessedValue + land/building + SaleYear/Month + Name1/Name2 + DEED_BK_PG. **Sale dollar amount not on extract** (disclosed).
+- Smoke: 148 Myers Rd, Mocksville → NCPIN 5852697481, market/assessed $449,830, sale date 2023-03 (amount N/A), owners MCNEELY, deed Book 1244 / Page 417. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
