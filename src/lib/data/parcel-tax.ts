@@ -20914,6 +20914,282 @@ async function lookupMcDowellNc(
   }
 }
 
+/**
+ * Polk County NC (Tryon / Columbus / Saluda) — AGOL TaxParcels
+ * (TOTAL_TAX_VALUE; sale $ N/A; DEED_YEAR/BOOK/PAGE).
+ */
+const POLK_NC_PARCELS_URL =
+  "https://services1.arcgis.com/23uf7jKvz6SRPFWJ/arcgis/rest/services/TaxParcels/FeatureServer/0/query";
+const POLK_NC_OUT_FIELDS =
+  "TMS,OWNAM1,OWNAM2,OWNAM3,PHYSICAL_STREET_ADDRESS,PHYSICAL_LOCATION_STREET_NUMBER,LAND_VALUE,BUILDING_VALUE,TOTAL_TAX_VALUE,TOTAL_TAX_OWED,DEED_BOOK,DEED_PAGE,DEED_YEAR,MAP_ACRES,DEEDED_ACRES,OWCITY,OWZIPA,PropertyRecordCard";
+
+async function queryPolkNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(POLK_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `PHYSICAL_LOCATION_STREET_NUMBER=${parts.num} AND UPPER(PHYSICAL_STREET_ADDRESS) LIKE '%${stem}%' AND TOTAL_TAX_VALUE>0`,
+  );
+  url.searchParams.set("outFields", POLK_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_TAX_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) {
+      const url2 = new URL(POLK_NC_PARCELS_URL);
+      url2.searchParams.set(
+        "where",
+        `UPPER(PHYSICAL_STREET_ADDRESS) LIKE '${parts.num} %${stem}%' AND TOTAL_TAX_VALUE>0`,
+      );
+      url2.searchParams.set("outFields", POLK_NC_OUT_FIELDS);
+      url2.searchParams.set("returnGeometry", "false");
+      url2.searchParams.set("resultRecordCount", "8");
+      url2.searchParams.set("orderByFields", "TOTAL_TAX_VALUE DESC");
+      url2.searchParams.set("f", "json");
+      const res2 = await fetch(url2.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res2.ok) return null;
+      const json2 = (await res2.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+        error?: unknown;
+      };
+      if (json2.error) return null;
+      const feats2 = json2.features ?? [];
+      if (feats2.length === 0) return null;
+      return feats2[0]?.attributes ?? null;
+    }
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.PHYSICAL_STREET_ADDRESS ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (
+          String(f.attributes.PHYSICAL_LOCATION_STREET_NUMBER ?? "") ===
+          parts.num
+        ) {
+          score += 3;
+        }
+        if (site.includes(stemU)) score += 4;
+        if (dir) {
+          if (
+            site.includes(` ${dir} `) ||
+            site.startsWith(`${parts.num} ${dir} `)
+          ) {
+            score += 5;
+          }
+        }
+        const tot = num(f.attributes.TOTAL_TAX_VALUE) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPolkNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Polk County NC Tax Parcels (TOTAL_TAX_VALUE; sale $ N/A)";
+  try {
+    const attrs =
+      (await queryPolkNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        POLK_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: POLK_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_TAX_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        POLK_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TOTAL_TAX_VALUE")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Polk County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "TMS");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PHYSICAL_STREET_ADDRESS");
+    const city = readAttr(attrs, "OWCITY");
+    const zip = readAttr(attrs, "OWZIPA");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "TOTAL_TAX_VALUE"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "BUILDING_VALUE"));
+    const taxOwed = num(readAttr(attrs, "TOTAL_TAX_OWED"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const acres =
+      num(readAttr(attrs, "MAP_ACRES")) ?? num(readAttr(attrs, "DEEDED_ACRES"));
+    const deedYear = num(readAttr(attrs, "DEED_YEAR"));
+    const saleDate =
+      deedYear != null && deedYear >= 1950 && deedYear <= 2100
+        ? `${Math.round(deedYear)}-01-01`
+        : null;
+    const deedBookRaw = readAttr(attrs, "DEED_BOOK");
+    const deedPageRaw = readAttr(attrs, "DEED_PAGE");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const o1 = readAttr(attrs, "OWNAM1");
+    const o2 = readAttr(attrs, "OWNAM2");
+    const o3 = readAttr(attrs, "OWNAM3");
+    const ownerFromParts = [o1, o2, o3]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const prc = readAttr(attrs, "PropertyRecordCard");
+    const imapUrl =
+      prc != null && String(prc).trim().startsWith("http")
+        ? String(prc).trim()
+        : "https://www.polknc.org/tax";
+    const sales: ParcelTransferRow[] =
+      saleDate != null || owner != null || deedRef != null
+        ? [
+            {
+              id: "polk-nc-owner",
+              dateLabel: saleDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Polk DEED_YEAR/BOOK/PAGE (sale $ not on extract)",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Polk",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd:
+          taxOwed != null && taxOwed > 0 ? Math.round(taxOwed * 100) / 100 : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd:
+              taxOwed != null && taxOwed > 0
+                ? Math.round(taxOwed * 100) / 100
+                : null,
+            note:
+              assessedUsd != null
+                ? `Polk TOTAL_TAX_VALUE${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · building $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price. Sale $ not on this extract.`
+                : "Polk parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl,
+        imapLabel: idStr
+          ? `Polk County parcel ${idStr}`
+          : "Polk County Tax",
+        method:
+          "PHYSICAL_LOCATION_STREET_NUMBER+PHYSICAL_STREET_ADDRESS then envelope/point on TaxParcels FeatureServer/0; TOTAL_TAX_VALUE + LAND/BUILDING + OWNAM + DEED_YEAR/BOOK/PAGE + TOTAL_TAX_OWED. Sale $ not on extract. OWCITY is mailing city.",
+        disclaimer:
+          "Polk County assessed values and tax owed are educational public records — not a listing price, appraisal quote, or insurance quote. Sale price is not on this GIS extract; city may be mailing. Confirm with Polk County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Polk County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -53485,6 +53761,38 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("RUTHERFORDTON")));
   if (mcdowellNcHint) {
     return lookupMcDowellNc(input.lat, input.lng, input.address);
+  }
+
+  // Polk NC (Tryon / Columbus / Saluda) — before Rutherford; not Polk FL/TX/IA.
+  const polkNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("POLK") ||
+      addr.includes("TRYON") ||
+      (addr.includes("COLUMBUS") &&
+        (/\b28722\b/.test(addr) ||
+          addr.includes("COLUMBUS, NC") ||
+          addr.includes("COLUMBUS NC") ||
+          county.includes("POLK"))) ||
+      addr.includes("SALUDA, NC") ||
+      addr.includes("SALUDA NC") ||
+      (addr.includes("SALUDA") && /\b28773\b/.test(addr)) ||
+      addr.includes("MILL SPRING") ||
+      /\b28782\b/.test(addr) ||
+      /\b28722\b/.test(addr) ||
+      /\b28773\b/.test(addr) ||
+      /\b28756\b/.test(addr) ||
+      (input.lng >= -82.45 &&
+        input.lng <= -82.05 &&
+        input.lat >= 35.15 &&
+        input.lat <= 35.35 &&
+        !county.includes("RUTHERFORD") &&
+        !county.includes("HENDERSON") &&
+        !county.includes("CLEVELAND") &&
+        !addr.includes("FOREST CITY") &&
+        !addr.includes("HENDERSONVILLE") &&
+        !addr.includes("RUTHERFORDTON")));
+  if (polkNcHint) {
+    return lookupPolkNc(input.lat, input.lng, input.address);
   }
 
   // Rutherford (Forest City / Rutherfordton / Lake Lure) — SW foothills.

@@ -4350,3 +4350,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Disclose sale $ N/A + mailing-city situs fallback.
+
+## 2026-12-11 — Polk County NC Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPolkNc` TOTAL_TAX_VALUE + tax owed + deed year/book/page; Tryon/Columbus/Saluda routing before Rutherford |
+
+### Data-sourcing methods
+- AGOL `services1.arcgis.com/23uf7jKvz6SRPFWJ/.../TaxParcels` FeatureServer/0 — street number + PHYSICAL_STREET_ADDRESS then envelope/point; TOTAL_TAX_VALUE/LAND/BUILDING + TOTAL_TAX_OWED + OWNAM + DEED_YEAR/BOOK/PAGE + PropertyRecordCard. Sale $ not on extract; OWCITY mailing.
+- Smoke: 24 W Main St, Saluda → TMS S12-F10, TOTAL_TAX_VALUE $332,202, tax owed $4,133.92, deed 362/383 (year 2008), owners DUCK. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Disclose sale $ N/A; deed-year-only date when sale date absent.
