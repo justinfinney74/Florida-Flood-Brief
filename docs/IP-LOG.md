@@ -3951,3 +3951,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave16: Rutherford TN / Montgomery AL / Maury·Anderson·Blount TN
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupTnImpactCounty` + three IMPACT county wrappers; Rutherford AGO + Montgomery AL dedicated adapters; neighbor-safe ZIP/bbox routing (Rutherford→Davidson; Montgomery AL≠MD; Maury south-central; Blount/Anderson East TN) |
+
+### Data-sourcing methods
+- **Rutherford TN** AGO `Parcel_Data`/1 — STREETNO + STREETNAME LIKE → TotalValue/Owner1/LegalReference/SaleDate (STREETADDRESS often null).
+- **Montgomery AL** `gis.montgomeryal.gov` Parcels/0 — PropertyAddr1 LIKE → TotalValue + OwnerName (361xx gate vs Montgomery MD).
+- **Maury / Anderson / Blount TN** — shared IMPACT `COUNTY='…'` + number-at-end ADDRESS LIKE → APPRAISAL + OWNER + salelabel $.
+- Smokes: Murfreesboro Main → $129.3k; Montgomery Main → $100.4k; Columbia Main → $76.2M; Clinton Main → $10.7M; Maryville Court → $3.35M + $400k sale.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

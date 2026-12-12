@@ -47162,6 +47162,621 @@ async function lookupDekalbGa(
 }
 
 
+
+/** ---- Wave16: Rutherford TN / Montgomery AL / Maury·Anderson·Blount TN IMPACT ---- */
+
+const TN_IMPACT_PARCELS_URL =
+  "https://maps.cot.tn.gov/server3/rest/services/IMPACT/Parcel_Layer_Labels/MapServer/1/query";
+const TN_IMPACT_OUT_FIELDS =
+  "GISLINK,ADDRESS,OWNER,OWNER2,APPRAISAL,LANDVAL,IMPVAL,SALEDATE,SALELABEL,DEEDBKPG,COUNTY";
+
+async function queryTnImpactByCountyAddress(
+  countyName: string,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const cnty = countyName.replace(/'/g, "''").toUpperCase();
+  const url = new URL(TN_IMPACT_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `COUNTY='${cnty}' AND UPPER(ADDRESS) LIKE '% ${parts.num}' AND UPPER(ADDRESS) LIKE '%${stem}%' AND APPRAISAL > 0`,
+  );
+  url.searchParams.set("outFields", TN_IMPACT_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "APPRAISAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(18000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupTnImpactCounty(opts: {
+  county: string;
+  lat: number;
+  lng: number;
+  address: string;
+  imapUrl: string;
+}): Promise<SourceResult<ParcelTaxRecord>> {
+  const { county, lat, lng, address, imapUrl } = opts;
+  const source = `${county} County TN IMPACT (APPRAISAL)`;
+  try {
+    const attrs =
+      (await queryTnImpactByCountyAddress(county, address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        TN_IMPACT_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: TN_IMPACT_OUT_FIELDS,
+          where: `COUNTY='${county.replace(/'/g, "''").toUpperCase()}' AND APPRAISAL > 0`,
+          resultRecordCount: 5,
+          orderByFields: "APPRAISAL DESC",
+          timeoutMs: 18000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        TN_IMPACT_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: `No ${county} County TN parcel matched this address/point.`,
+      };
+    }
+    const countyAttr = readAttr(attrs, "COUNTY");
+    if (
+      countyAttr != null &&
+      String(countyAttr).trim() &&
+      !String(countyAttr).toUpperCase().includes(county.toUpperCase())
+    ) {
+      return {
+        status: "unavailable",
+        source,
+        note: `IMPACT parcel near point is outside ${county} County.`,
+      };
+    }
+    const market = num(readAttr(attrs, "APPRAISAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const imps = num(readAttr(attrs, "IMPVAL"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const ownerRaw = readAttr(attrs, "OWNER") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid = readAttr(attrs, "GISLINK");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "ADDRESS");
+    const saleDate = parseSlashSaleDate(readAttr(attrs, "SALEDATE"));
+    const fromLabel = parseTnSaleLabel(readAttr(attrs, "SALELABEL"));
+    const saleUsd = fromLabel.amountUsd;
+    const dateLabel = saleDate || fromLabel.dateLabel;
+    const deed = readAttr(attrs, "DEEDBKPG");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: `tn-impact-${county.toLowerCase()}-owner`,
+        dateLabel,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: deed != null && String(deed).trim() ? String(deed).trim() : null,
+        source: `${county} TN IMPACT OWNER`,
+      });
+    }
+    if (dateLabel != null || saleUsd != null) {
+      priorSaleHistory.push({
+        id: `tn-impact-${county.toLowerCase()}-sale`,
+        dateLabel,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: deed != null && String(deed).trim() ? String(deed).trim() : null,
+        source: `${county} TN IMPACT SALEDATE/SALELABEL`,
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county,
+        regionCode: "TN",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, TN`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Appraisal $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (${county} TN IMPACT).`
+                : `${county} TN APPRAISAL unavailable on this feature.`,
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: dateLabel,
+        deedBook: null,
+        deedPage: null,
+        imapUrl,
+        imapLabel: idStr ? `${county} ${idStr}` : `${county} County Assessor`,
+        method:
+          `COUNTY='${county.toUpperCase()}' + ADDRESS LIKE (number-at-end) then envelope/point on IMPACT Parcel_Layer_Labels/1.`,
+        disclaimer:
+          `${county} County TN appraisal values via TN IMPACT are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Assessor of Property.`,
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${county} County TN IMPACT request failed`,
+    };
+  }
+}
+
+async function lookupMauryTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnImpactCounty({
+    county: "Maury",
+    lat,
+    lng,
+    address,
+    imapUrl: "https://www.maurycounty-tn.gov/assessor",
+  });
+}
+
+async function lookupAndersonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnImpactCounty({
+    county: "Anderson",
+    lat,
+    lng,
+    address,
+    imapUrl: "https://www.andersontn.gov/assessor",
+  });
+}
+
+async function lookupBlountTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupTnImpactCounty({
+    county: "Blount",
+    lat,
+    lng,
+    address,
+    imapUrl: "https://www.blounttn.org/assessor",
+  });
+}
+
+/** Rutherford County TN (Murfreesboro / Smyrna) — AGO Parcel_Data TotalValue. */
+const RUTHERFORD_TN_PARCELS_URL =
+  "https://services5.arcgis.com/A5C0MR9xfkxVRwat/arcgis/rest/services/Parcel_Data/FeatureServer/1/query";
+const RUTHERFORD_TN_OUT_FIELDS =
+  "ParcelID,STREETNO,STREETDIR,STREETNAME,STREETSUF,STREETADDRESS,Owner1,Owner2,TotalValue,TotalAssessedValue,TotalLandValue,TotalBuildingValue,LegalReference,SalePrice,SaleDate,TotalLandArea";
+
+async function queryRutherfordTnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  // STREETADDRESS is often null; match STREETNO + STREETNAME.
+  const url = new URL(RUTHERFORD_TN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `STREETNO='${parts.num}' AND UPPER(STREETNAME) LIKE '%${stem}%' AND TotalValue > 0`,
+  );
+  url.searchParams.set("outFields", RUTHERFORD_TN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRutherfordTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Rutherford County TN Parcel_Data (TotalValue)";
+  try {
+    const attrs =
+      (await queryRutherfordTnByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        RUTHERFORD_TN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: RUTHERFORD_TN_OUT_FIELDS,
+          where: "TotalValue > 0",
+          resultRecordCount: 5,
+          orderByFields: "TotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        RUTHERFORD_TN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Rutherford County TN parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TotalValue"));
+    const assessed = num(readAttr(attrs, "TotalAssessedValue"));
+    const land = num(readAttr(attrs, "TotalLandValue"));
+    const bldg = num(readAttr(attrs, "TotalBuildingValue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const ownerRaw = readAttr(attrs, "Owner1") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw =
+      readAttr(attrs, "LegalReference") ?? pickLegalDescription(attrs);
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid = readAttr(attrs, "ParcelID");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const no = readAttr(attrs, "STREETNO");
+    const dir = readAttr(attrs, "STREETDIR");
+    const name = readAttr(attrs, "STREETNAME");
+    const suf = readAttr(attrs, "STREETSUF");
+    const siteFull = readAttr(attrs, "STREETADDRESS");
+    const site =
+      siteFull != null && String(siteFull).trim()
+        ? String(siteFull).replace(/\s+/g, " ").trim()
+        : [no, dir, name, suf]
+            .filter((x) => x != null && String(x).trim())
+            .map((x) => String(x).trim())
+            .join(" ");
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SaleDate"));
+    const saleAmt = num(readAttr(attrs, "SalePrice"));
+    const saleUsd =
+      saleAmt != null && saleAmt > 0 ? Math.round(saleAmt) : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "rutherford-tn-owner",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: legal,
+        source: "Rutherford TN Owner1",
+      });
+    }
+    if (saleDate != null || saleUsd != null) {
+      priorSaleHistory.push({
+        id: "rutherford-tn-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: legal,
+        source: "Rutherford TN SaleDate/SalePrice",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Rutherford",
+        regionCode: "TN",
+        parcelId: idStr,
+        situsAddress: site ? `${site}, TN` : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Total $${marketUsd.toLocaleString()} · assessed $${assessedUsd?.toLocaleString() ?? "—"} · land $${land?.toLocaleString() ?? "—"} · bldg $${bldg?.toLocaleString() ?? "—"} (Rutherford TN).`
+                : "Rutherford TN TotalValue unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "TotalLandArea")),
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.rutherfordcountytn.gov/assessor",
+        imapLabel: idStr ? `Rutherford ${idStr}` : "Rutherford County Assessor",
+        method:
+          "STREETNO + STREETNAME LIKE then envelope/point on Rutherford Parcel_Data (TotalValue + Owner1/LegalReference/Sale).",
+        disclaimer:
+          "Rutherford County TN total/assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Assessor of Property.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Rutherford County TN parcel request failed",
+    };
+  }
+}
+
+/** Montgomery County AL (City of Montgomery) — TotalValue + OwnerName. */
+const MONTGOMERY_AL_PARCELS_URL =
+  "https://gis.montgomeryal.gov/server/rest/services/Parcels/MapServer/0/query";
+const MONTGOMERY_AL_OUT_FIELDS =
+  "ParcelNo,PropertyAddr1,OwnerName,OwnerName2,TotalLandValue,TotalImpValue,TotalValue,Book1,Page1,AssessmentClass,Calc_Acre,RecordYear";
+
+async function queryMontgomeryAlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(MONTGOMERY_AL_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PropertyAddr1) LIKE '${parts.num} %${stem}%' AND TotalValue > 0`,
+  );
+  url.searchParams.set("outFields", MONTGOMERY_AL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMontgomeryAl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Montgomery County AL Parcels (TotalValue)";
+  try {
+    const attrs =
+      (await queryMontgomeryAlByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MONTGOMERY_AL_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MONTGOMERY_AL_OUT_FIELDS,
+          where: "TotalValue > 0",
+          resultRecordCount: 5,
+          orderByFields: "TotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MONTGOMERY_AL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Montgomery County AL parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TotalValue"));
+    const land = num(readAttr(attrs, "TotalLandValue"));
+    const imps = num(readAttr(attrs, "TotalImpValue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const ownerRaw = readAttr(attrs, "OwnerName") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid = readAttr(attrs, "ParcelNo");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "PropertyAddr1");
+    const book = readAttr(attrs, "Book1");
+    const page = readAttr(attrs, "Page1");
+    const year = num(readAttr(attrs, "RecordYear"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "montgomery-al-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef:
+          book != null &&
+          page != null &&
+          String(book).trim() &&
+          String(page).trim()
+            ? `${String(book).trim()}/${String(page).trim()}`
+            : null,
+        source: "Montgomery AL OwnerName",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Montgomery",
+        regionCode: "AL",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, AL`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          year != null && year > 1900 && year < 2100 ? Math.trunc(year) : null,
+        history: [
+          {
+            year:
+              year != null && year > 1900 && year < 2100
+                ? Math.trunc(year)
+                : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Total $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (Montgomery AL).`
+                : "Montgomery AL TotalValue unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "Calc_Acre")),
+        landUse: (() => {
+          const s = readAttr(attrs, "AssessmentClass");
+          return s != null && String(s).trim() ? String(s).trim() : null;
+        })(),
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: book != null && String(book).trim() ? String(book).trim() : null,
+        deedPage: page != null && String(page).trim() ? String(page).trim() : null,
+        imapUrl: "https://www.mc-ala.org/departments/revenue-commission",
+        imapLabel: idStr ? `Montgomery AL ${idStr}` : "Montgomery County AL",
+        method:
+          "PropertyAddr1 LIKE then envelope/point on Montgomery AL Parcels (TotalValue + OwnerName).",
+        disclaimer:
+          "Montgomery County AL total values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Revenue Commission; sale history not on this extract.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Montgomery County AL parcel request failed",
+    };
+  }
+}
+
+
 /**
  * After a county assessor adapter returns, auto-discover an official tax bill
  * when the GIS layer did not publish one. Fresh on every lookup.
@@ -47914,6 +48529,21 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 30.85));
   if (mobileAlHint) {
     return lookupMobileAl(input.lat, input.lng, input.address);
+  }
+
+  // Montgomery AL (capital) — distinct from Montgomery MD; ZIP 361xx.
+  const montgomeryAlHint =
+    input.regionCode === "AL" &&
+    (county.includes("MONTGOMERY") ||
+      (addr.includes("MONTGOMERY") && /\b361\d{2}\b/.test(addr)) ||
+      /\b3610[0-9]\b/.test(addr) ||
+      /\b3611[0-7]\b/.test(addr) ||
+      (input.lng >= -86.45 &&
+        input.lng <= -86.1 &&
+        input.lat >= 32.2 &&
+        input.lat <= 32.5));
+  if (montgomeryAlHint) {
+    return lookupMontgomeryAl(input.lat, input.lng, input.address);
   }
 
   if (input.regionCode === "DC") {
@@ -51627,6 +52257,78 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("NASHVILLE")));
   if (wilsonTnHint) {
     return lookupWilsonTn(input.lat, input.lng, input.address);
+  }
+
+  // Rutherford (Murfreesboro / Smyrna) before Davidson — Nashville SE.
+  const rutherfordTnHint =
+    input.regionCode === "TN" &&
+    !county.includes("DAVIDSON") &&
+    (county.includes("RUTHERFORD") ||
+      addr.includes("MURFREESBORO") ||
+      (addr.includes("SMYRNA") && (/\bTN\b/.test(addr) || /\b3708[6]\b/.test(addr) || /\b3716[7]\b/.test(addr))) ||
+      addr.includes("LA VERGNE") ||
+      addr.includes("LAVERGNE") ||
+      /\b3712[7-9]\b/.test(addr) ||
+      /\b37130\b/.test(addr) ||
+      /\b3713[2]\b/.test(addr) ||
+      /\b3708[6]\b/.test(addr) ||
+      /\b3716[7]\b/.test(addr) ||
+      /\b3715[3]\b/.test(addr) ||
+      (input.lng >= -86.6 &&
+        input.lng <= -86.25 &&
+        input.lat >= 35.7 &&
+        input.lat <= 36.05 &&
+        !addr.includes("NASHVILLE")));
+  if (rutherfordTnHint) {
+    return lookupRutherfordTn(input.lat, input.lng, input.address);
+  }
+
+  // Maury (Columbia) — south-central TN.
+  const mauryTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("MAURY") ||
+      (addr.includes("COLUMBIA") && (/\b3840[1-2]\b/.test(addr) || /\bTN\b/.test(addr))) ||
+      (addr.includes("SPRING HILL") && (/\b3717[4]\b/.test(addr) || /\b3840/.test(addr))) ||
+      /\b3840[1-2]\b/.test(addr) ||
+      /\b3717[4]\b/.test(addr) ||
+      (input.lng >= -87.2 &&
+        input.lng <= -86.7 &&
+        input.lat >= 35.45 &&
+        input.lat <= 35.85));
+  if (mauryTnHint) {
+    return lookupMauryTn(input.lat, input.lng, input.address);
+  }
+
+  // Blount (Maryville / Alcoa) — Knoxville south fringe.
+  const blountTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("BLOUNT") ||
+      addr.includes("MARYVILLE") ||
+      addr.includes("ALCOA") ||
+      /\b3780[1-4]\b/.test(addr) ||
+      /\b3777[7]\b/.test(addr) ||
+      (input.lng >= -84.15 &&
+        input.lng <= -83.7 &&
+        input.lat >= 35.6 &&
+        input.lat <= 35.85));
+  if (blountTnHint) {
+    return lookupBlountTn(input.lat, input.lng, input.address);
+  }
+
+  // Anderson (Oak Ridge / Clinton) — East TN.
+  const andersonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("ANDERSON") ||
+      addr.includes("OAK RIDGE") ||
+      (addr.includes("CLINTON") && (/\b3771[6]\b/.test(addr) || /\bTN\b/.test(addr))) ||
+      /\b3783[0-1]\b/.test(addr) ||
+      /\b3771[6]\b/.test(addr) ||
+      (input.lng >= -84.45 &&
+        input.lng <= -84.0 &&
+        input.lat >= 35.95 &&
+        input.lat <= 36.2));
+  if (andersonTnHint) {
+    return lookupAndersonTn(input.lat, input.lng, input.address);
   }
 
   const nashvilleHint =
