@@ -42366,6 +42366,388 @@ async function lookupNevadaCa(
   }
 }
 
+/** El Dorado County CA — wlemp_master_parcels_info (TOTAL_VAL + owner + situs). */
+const EL_DORADO_CA_PARCELS_URL =
+  "https://services1.arcgis.com/5b2oZtu5Eo64aE20/arcgis/rest/services/wlemp_master_parcels_info/FeatureServer/0/query";
+const EL_DORADO_CA_OUT_FIELDS =
+  "PRCL_ID,PRCL_12DIGIT,PRCL_ADDR,ZIP_CODE,TOTAL_VAL,LAND_VAL,STRUCT_VAL,OWNER_NAME,IMPR_SQ_FT";
+
+async function queryElDoradoCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `UPPER(PRCL_ADDR) LIKE '${numStr}%${stem}%'`;
+  const url = new URL(EL_DORADO_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", EL_DORADO_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupElDoradoCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "El Dorado County CA parcels (AGOL wlemp_master_parcels_info TOTAL_VAL)";
+  try {
+    const attrs =
+      (await queryElDoradoCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        EL_DORADO_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No El Dorado County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "PRCL_12DIGIT") ?? readAttr(attrs, "PRCL_ID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND_VAL"));
+    const impr = num(readAttr(attrs, "STRUCT_VAL"));
+    const total = num(readAttr(attrs, "TOTAL_VAL"));
+    const assessed =
+      total != null && total > 0
+        ? total
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const assessedUsd = assessed != null && assessed > 0 ? assessed : null;
+    const situsRaw = readAttr(attrs, "PRCL_ADDR");
+    const zip = readAttr(attrs, "ZIP_CODE");
+    const situs =
+      [
+        situsRaw != null && String(situsRaw).trim()
+          ? String(situsRaw).trim()
+          : null,
+        zip != null && String(zip).trim() ? String(zip).trim() : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const ownerRaw = readAttr(attrs, "OWNER_NAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim()
+        ? String(ownerRaw).trim()
+        : null;
+    const sqft = num(readAttr(attrs, "IMPR_SQ_FT"));
+    const ownershipHistory: ParcelTransferRow[] = owner
+      ? [
+          {
+            id: "eldorado-owner",
+            dateLabel: null,
+            amountUsd: null,
+            grantor: null,
+            grantee: owner,
+            deedRef: null,
+            source:
+              "El Dorado OWNER_NAME (sale consideration not on this extract)",
+          },
+        ]
+      : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "El Dorado",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${impr?.toLocaleString() ?? "—"} · total $${assessedUsd?.toLocaleString() ?? "—"} (El Dorado TOTAL_VAL / Prop 13 assessed).`
+                : "El Dorado TOTAL_VAL — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.edcgov.us/Government/Assessor",
+        imapLabel: parcelId
+          ? `El Dorado APN ${parcelId}`
+          : "El Dorado County Assessor",
+        method:
+          "PRCL_ADDR then point on wlemp_master_parcels_info — TOTAL_VAL/LAND_VAL/STRUCT_VAL + OWNER_NAME. Sale $ not on extract.",
+        disclaimer:
+          "El Dorado TOTAL_VAL is a Prop 13 assessed amount for tax education — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "El Dorado County CA parcel request failed",
+    };
+  }
+}
+
+/** Tuolumne County CA — AGOL TuolumneCounty_Parcels (VAL_ASSD + owner + situs). */
+const TUOLUMNE_CA_PARCELS_URL =
+  "https://services2.arcgis.com/AhxrK3F6WM8ECvDi/arcgis/rest/services/TuolumneCounty_Parcels/FeatureServer/0/query";
+const TUOLUMNE_CA_OUT_FIELDS =
+  "TAXAPN,PARCEL_APN,SITE_ADDR,SITE_CITY,SITE_ZIP,SITE_HOUSE_NUMBER,SITE_STREET_NAME,VAL_ASSD_LAND,VAL_ASSD_IMPRV,VAL_ASSD,ASSESSEE_OWNER_NAME_1,YR_BLT,LAST_SALE_DATE_TRANSFER,LAST_SALE_SELLER_NAME,LAST_SALE_BUYER_NAME,PRIOR_SALE_VAL_TRANSFER,ASMT_VAL_TRANSFER";
+
+async function queryTuolumneCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const where = `SITE_HOUSE_NUMBER='${numStr}' AND UPPER(SITE_STREET_NAME) LIKE '%${stem}%'`;
+  const url = new URL(TUOLUMNE_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", TUOLUMNE_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "VAL_ASSD DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function formatYyyymmdd(raw: unknown): string | null {
+  if (raw == null) return null;
+  const s = String(raw).replace(/\D/g, "");
+  if (s.length !== 8) return null;
+  return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+}
+
+async function lookupTuolumneCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Tuolumne County CA Parcels (AGOL TuolumneCounty_Parcels VAL_ASSD)";
+  try {
+    const attrs =
+      (await queryTuolumneCaByAddress(address)) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        TUOLUMNE_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Tuolumne County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "TAXAPN") ?? readAttr(attrs, "PARCEL_APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "VAL_ASSD_LAND"));
+    const impr = num(readAttr(attrs, "VAL_ASSD_IMPRV"));
+    const total = num(readAttr(attrs, "VAL_ASSD"));
+    const assessed =
+      total != null && total > 0
+        ? total
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const assessedUsd = assessed != null && assessed > 0 ? assessed : null;
+    const siteAddr = readAttr(attrs, "SITE_ADDR");
+    const city = readAttr(attrs, "SITE_CITY");
+    const zip = readAttr(attrs, "SITE_ZIP");
+    const situs =
+      [
+        siteAddr != null && String(siteAddr).trim()
+          ? String(siteAddr).trim()
+          : null,
+        city != null && String(city).trim() ? String(city).trim() : null,
+        zip != null && String(zip).trim() ? String(zip).trim() : null,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const owner =
+      pickOwnerName(attrs) ||
+      (readAttr(attrs, "ASSESSEE_OWNER_NAME_1") != null
+        ? String(readAttr(attrs, "ASSESSEE_OWNER_NAME_1")).trim() || null
+        : null);
+    const yearBuilt = num(readAttr(attrs, "YR_BLT"));
+    const saleDate = formatYyyymmdd(readAttr(attrs, "LAST_SALE_DATE_TRANSFER"));
+    const saleAmt =
+      num(readAttr(attrs, "PRIOR_SALE_VAL_TRANSFER")) ??
+      num(readAttr(attrs, "ASMT_VAL_TRANSFER"));
+    const saleUsd =
+      saleAmt != null && saleAmt > 0 ? saleAmt : null;
+    const sellerRaw = readAttr(attrs, "LAST_SALE_SELLER_NAME");
+    const buyerRaw = readAttr(attrs, "LAST_SALE_BUYER_NAME");
+    const seller =
+      sellerRaw != null && String(sellerRaw).trim()
+        ? String(sellerRaw).trim()
+        : null;
+    const buyer =
+      buyerRaw != null && String(buyerRaw).trim()
+        ? String(buyerRaw).trim()
+        : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || buyer || seller || saleDate || saleUsd != null) {
+      ownershipHistory.push({
+        id: "tuolumne-sale",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: seller,
+        grantee: buyer || owner,
+        deedRef: null,
+        source: "Tuolumne LAST_SALE_* / ASSESSEE_OWNER_NAME_1",
+      });
+    }
+    const priorSaleHistory =
+      saleUsd != null || saleDate
+        ? [
+            {
+              id: "tuolumne-prior",
+              dateLabel: saleDate,
+              amountUsd: saleUsd,
+              grantor: seller,
+              grantee: buyer,
+              deedRef: null,
+              source: "Tuolumne LAST_SALE_DATE_TRANSFER",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Tuolumne",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · total $${assessedUsd?.toLocaleString() ?? "—"} (Tuolumne VAL_ASSD / Prop 13 assessed).`
+                : "Tuolumne VAL_ASSD — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.tuolumnecounty.ca.gov/155/Assessor-Recorder",
+        imapLabel: parcelId
+          ? `Tuolumne APN ${parcelId}`
+          : "Tuolumne County Assessor",
+        method:
+          "SITE_HOUSE_NUMBER+STREET_NAME then point on TuolumneCounty_Parcels — VAL_ASSD + Assessee + LAST_SALE_* deepen.",
+        disclaimer:
+          "Tuolumne VAL_ASSD is a Prop 13 assessed amount for tax education — not a listing price or insurance quote. Sale consideration is often missing on this extract.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Tuolumne County CA parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -51905,6 +52287,56 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 39.55));
   if (nevadaCaHint) {
     return lookupNevadaCa(input.lat, input.lng, input.address);
+  }
+
+  const elDoradoCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("EL DORADO") ||
+      addr.includes("EL DORADO HILLS") ||
+      addr.includes("PLACERVILLE") ||
+      addr.includes("CAMERON PARK") ||
+      addr.includes("DIAMOND SPRINGS") ||
+      addr.includes("POLLOCK PINES") ||
+      addr.includes("SHINGLE SPRINGS") ||
+      addr.includes("SOUTH LAKE TAHOE") ||
+      /\b9562[3]\b/.test(addr) ||
+      /\b9561[9]\b/.test(addr) ||
+      /\b9563[345]\b/.test(addr) ||
+      /\b9566[47]\b/.test(addr) ||
+      /\b9568[24]\b/.test(addr) ||
+      /\b9570[9]\b/.test(addr) ||
+      /\b9572[6]\b/.test(addr) ||
+      /\b9576[2]\b/.test(addr) ||
+      /\b9615[0]\b/.test(addr) ||
+      (input.lng >= -121.15 &&
+        input.lng <= -119.85 &&
+        input.lat >= 38.5 &&
+        input.lat <= 39.1));
+  if (elDoradoCaHint) {
+    return lookupElDoradoCa(input.lat, input.lng, input.address);
+  }
+
+  const tuolumneCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("TUOLUMNE") ||
+      addr.includes("SONORA") ||
+      addr.includes("TWAIN HARTE") ||
+      addr.includes("JAMESTOWN") ||
+      addr.includes("GROVELAND") ||
+      addr.includes("MI WUK") ||
+      addr.includes("PINECREST") ||
+      /\b9537[0]\b/.test(addr) ||
+      /\b9532[17]\b/.test(addr) ||
+      /\b9537[9]\b/.test(addr) ||
+      /\b9538[3]\b/.test(addr) ||
+      /\b9536[4]\b/.test(addr) ||
+      /\b9531[1]\b/.test(addr) ||
+      (input.lng >= -120.65 &&
+        input.lng <= -119.65 &&
+        input.lat >= 37.7 &&
+        input.lat <= 38.25));
+  if (tuolumneCaHint) {
+    return lookupTuolumneCa(input.lat, input.lng, input.address);
   }
 
   // Napa before Solano/CC: 94558–94559 wine-country zips must not fall into bay catch-alls.

@@ -4197,3 +4197,24 @@ Camden/Alleghany NC; Knox TN 403; Sacramento assessed REST; Anderson SC 500.
 
 ### Still blocked
 Camden/Alleghany NC; Knox TN; Sacramento city/county assessed REST; Anderson SC 500.
+
+## 2026-12-11 — El Dorado + Tuolumne CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupElDoradoCa` AGOL wlemp_master_parcels_info TOTAL_VAL/LAND_VAL/STRUCT_VAL + OWNER_NAME |
+| `src/lib/data/parcel-tax.ts` | `lookupTuolumneCa` AGOL TuolumneCounty_Parcels VAL_ASSD + Assessee + LAST_SALE_* |
+| `src/lib/data/parcel-tax.ts` | Routing hints for El Dorado Hills/Placerville and Sonora/Twain Harte belt |
+
+### Data-sourcing methods
+- **El Dorado:** PRCL_ADDR LIKE then point; ~100k TOTAL_VAL>0; owner on extract; sale $ absent.
+- **Tuolumne:** SITE_HOUSE_NUMBER+STREET_NAME then point; ~36k VAL_ASSD; Assessee owner; LAST_SALE_DATE/seller/buyer (sale $ often 0).
+- Gap hunt: Colusa Tax Parcels situs/year only (no $); Amador parcels no assessed; Mendocino AOI owner/situs subset; Camden/Alleghany OneMap PARVAL still 0; Knox/Sac unchanged.
+
+### Samples
+- El Dorado `2500 SHADOWFAX LN` → TOTAL_VAL 116732.
+- Tuolumne `39550 BLUE ROCK TRL` → VAL_ASSD 57508.
+
+### Still blocked
+Camden/Alleghany NC; Knox TN; Sacramento assessed REST; Anderson SC 500.

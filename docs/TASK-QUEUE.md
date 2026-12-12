@@ -226,3 +226,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Riverside CA (LAND+STRUCTURES), San Bernardino CA (LandValue+ImprovementValue), Solano CA (VAL_ASSD/owner). Camden/Alleghany/Knox/Sacramento still blocked.
 - **2026-12-11** — Wired Napa CA (NetAssessedValues) + Monterey CA (Land_Value+Improved_Value/Assessee). Camden/Alleghany OneMap empty; Knox still 403; Sac still no public assessed REST.
 - **2026-12-11** — Wired Yolo CA (Roll_Land+Roll_Structure) + Nevada County CA (NetRollValue/situs). Camden/Alleghany/Knox/Sacramento still blocked.
+- **2026-12-11** — Wired El Dorado CA (TOTAL_VAL/owner) + Tuolumne CA (VAL_ASSD/Assessee/sale parties). Camden/Alleghany/Knox/Sacramento still blocked.
