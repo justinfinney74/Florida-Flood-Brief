@@ -21298,6 +21298,57 @@ async function lookupCheyenneNe(
   );
 }
 
+async function lookupKeithNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Keith",
+      countyId: "101",
+      imapUrl: "https://www.keithcountyne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupCassNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Cass",
+      countyId: "025",
+      imapUrl: "https://www.cassne.org/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupSaundersNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Saunders",
+      countyId: "155",
+      imapUrl: "https://www.saunderscounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -53397,6 +53448,55 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.16);
     if (cheyenneNeHint) {
       return lookupCheyenneNe(input.lat, input.lng, input.address);
+    }
+    const keithNeHint =
+      county.includes("KEITH") ||
+      addr.includes("OGALLALA") ||
+      addr.includes("PAXTON") ||
+      addr.includes("BRULE") ||
+      /\b6915[3]\b/.test(addr) ||
+      /\b6915[5]\b/.test(addr) ||
+      /\b6912[7]\b/.test(addr) ||
+      (input.lng >= -101.76 &&
+        input.lng <= -101.7 &&
+        input.lat >= 41.18 &&
+        input.lat <= 41.21);
+    if (keithNeHint) {
+      return lookupKeithNe(input.lat, input.lng, input.address);
+    }
+    const cassNeHint =
+      county.includes("CASS") ||
+      addr.includes("PLATTSMOUTH") ||
+      addr.includes("LOUISVILLE") ||
+      addr.includes("WEEPING WATER") ||
+      addr.includes("EAGLE") ||
+      /\b6804[8]\b/.test(addr) ||
+      /\b6803[7]\b/.test(addr) ||
+      /\b6846[3]\b/.test(addr) ||
+      /\b6834[7]\b/.test(addr) ||
+      (input.lng >= -96.02 &&
+        input.lng <= -96.0 &&
+        input.lat >= 40.97 &&
+        input.lat <= 40.98);
+    if (cassNeHint) {
+      return lookupCassNe(input.lat, input.lng, input.address);
+    }
+    const saundersNeHint =
+      county.includes("SAUNDERS") ||
+      addr.includes("WAHOO") ||
+      addr.includes("ASHLAND") ||
+      addr.includes("YUTAN") ||
+      addr.includes("CEDAR BLUFFS") ||
+      /\b6806[6]\b/.test(addr) ||
+      /\b6800[3]\b/.test(addr) ||
+      /\b6807[3]\b/.test(addr) ||
+      /\b6801[5]\b/.test(addr) ||
+      (input.lng >= -96.63 &&
+        input.lng <= -96.6 &&
+        input.lat >= 41.22 &&
+        input.lat <= 41.24);
+    if (saundersNeHint) {
+      return lookupSaundersNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }

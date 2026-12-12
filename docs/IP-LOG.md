@@ -4230,3 +4230,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXIII: Keith / Cass / Saunders NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupKeithNe` 101; `lookupCassNe` 025; `lookupSaundersNe` 155 via shared statewide helper |
+
+### Data-sourcing methods
+- Keith County NE (Ogallala) — StatewideParcelsExternal County_ID=101.
+- Cass County NE (Plattsmouth) — StatewideParcelsExternal County_ID=025.
+- Saunders County NE (Wahoo / Ashland) — StatewideParcelsExternal County_ID=155.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
