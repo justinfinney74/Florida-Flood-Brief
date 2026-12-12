@@ -3870,3 +3870,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Rowan County NC Tax Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRowanNc` TOT_VAL + SALE_AMT + OWNNAME; Salisbury/China Grove routing before Meck |
+
+### Data-sourcing methods
+- Rowan `gis.rowancountync.gov` Public/RowanTaxParcels MapServer/0 — PHYSADDR+PHYSSTREET then envelope/point; TOT_VAL + LANDFMV/IMP_FMV + SALE_AMT + DATESOLD + OWNNAME + LEG_DESC. Pre-dir scoring for N/S Main collisions. Tax bill $ not on extract.
+- Smoke: 617 S Main St, Salisbury → PIN 5677-05-29-0375, TOT_VAL $260,667, sale $270,000 / 2024-02-14, owner TOMLIN. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

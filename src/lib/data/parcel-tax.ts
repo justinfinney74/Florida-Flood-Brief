@@ -13903,6 +13903,260 @@ async function lookupNewHanoverNc(
   }
 }
 
+/**
+ * Rowan County NC — Public RowanTaxParcels (TOT_VAL + SALE_AMT + OWNNAME).
+ */
+const ROWAN_NC_PARCELS_URL =
+  "https://gis.rowancountync.gov/arcgis/rest/services/Public/RowanTaxParcels/MapServer/0/query";
+const ROWAN_NC_OUT_FIELDS =
+  "PIN,PARCEL_ID,PROP_ADDRESS,PHYSADDR,PHYSSTREET,ST_NAME,ST_TYPE,PREDIR,SUFDIR,OWNNAME,OWN2,TOT_VAL,LANDFMV,IMP_FMV,SALE_AMT,DATESOLD,DEEDYEAR,TAX_YEAR,DEEDBOOK,DEEDPAGE,LEG_DESC,CITY,ZIPCODE,CALCACRE,DEEDACRE";
+
+async function queryRowanNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|ST|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const preDir = (() => {
+    const m = parts.name.match(/^(N|S|E|W|NE|NW|SE|SW)\b/);
+    return m ? m[1] : null;
+  })();
+  const url = new URL(ROWAN_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `PHYSADDR='${parts.num}' AND UPPER(PHYSSTREET) LIKE '${stem}%' AND TOT_VAL>0`,
+  );
+  url.searchParams.set("outFields", ROWAN_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOT_VAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const addrU = address.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const prop = String(f.attributes.PROP_ADDRESS ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        const street = String(f.attributes.PHYSSTREET ?? "")
+          .toUpperCase()
+          .trim();
+        let score = 0;
+        if (street === stemU || street.startsWith(stemU)) score += 3;
+        if (prop.includes(`${parts.num} `) && prop.includes(stemU)) score += 4;
+        if (preDir && prop.includes(` ${preDir} `)) score += 3;
+        if (preDir && prop.startsWith(`${parts.num} ${preDir} `)) score += 5;
+        if (addrU.includes("S MAIN") && prop.includes("S MAIN")) score += 2;
+        if (addrU.includes("N MAIN") && prop.includes("N MAIN")) score += 2;
+        return { f, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRowanNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Rowan County NC Tax Parcels (TOT_VAL + SALE_AMT)";
+  try {
+    const attrs =
+      (await queryRowanNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ROWAN_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ROWAN_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOT_VAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ROWAN_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TOT_VAL")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Rowan County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "PARCEL_ID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site =
+      readAttr(attrs, "PROP_ADDRESS") ?? readAttr(attrs, "PHYSADDR");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIPCODE");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const market = num(readAttr(attrs, "TOT_VAL"));
+    const land = num(readAttr(attrs, "LANDFMV"));
+    const bldg = num(readAttr(attrs, "IMP_FMV"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const sale = num(readAttr(attrs, "SALE_AMT"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "DATESOLD")) ||
+      (() => {
+        const y = num(readAttr(attrs, "DEEDYEAR"));
+        return y != null && y > 1900 ? `${Math.round(y)}-01-01` : null;
+      })();
+    const taxYear = num(readAttr(attrs, "TAX_YEAR"));
+    const acres =
+      num(readAttr(attrs, "CALCACRE")) ?? num(readAttr(attrs, "DEEDACRE"));
+    const o1 = readAttr(attrs, "OWNNAME");
+    const o2 = readAttr(attrs, "OWN2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBook = readAttr(attrs, "DEEDBOOK");
+    const deedPage = readAttr(attrs, "DEEDPAGE");
+    const deedRef =
+      deedBook != null &&
+      String(deedBook).trim() &&
+      deedPage != null &&
+      String(deedPage).trim()
+        ? `Book ${String(deedBook).trim()} / Page ${String(deedPage).trim()}`
+        : null;
+    const legalRaw = readAttr(attrs, "LEG_DESC");
+    const legal =
+      legalRaw != null &&
+      String(legalRaw).trim().length >= 2 &&
+      String(legalRaw).trim() !== "-"
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "rowan-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Rowan SALE_AMT / OWNNAME",
+            },
+          ]
+        : [];
+    const yearLabel =
+      taxYear != null && taxYear > 1900 ? Math.round(taxYear) : null;
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Rowan",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: yearLabel,
+        history: [
+          {
+            year: yearLabel,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Rowan TOT_VAL${yearLabel != null ? ` (${yearLabel})` : ""}${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · impr $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Rowan parcel matched; total value unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook:
+          deedBook != null && String(deedBook).trim()
+            ? String(deedBook).trim()
+            : null,
+        deedPage:
+          deedPage != null && String(deedPage).trim()
+            ? String(deedPage).trim()
+            : null,
+        imapUrl: "https://www.rowancountync.gov/275/Tax-Administration",
+        imapLabel: idStr
+          ? `Rowan County parcel ${idStr}`
+          : "Rowan County Tax Administration",
+        method:
+          "PHYSADDR+PHYSSTREET then envelope/point on Public/RowanTaxParcels MapServer/0; TOT_VAL + LANDFMV/IMP_FMV + SALE_AMT + DATESOLD + OWNNAME + LEG_DESC. Tax bill $ not on this extract.",
+        disclaimer:
+          "Rowan County fair market / total values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Rowan County Tax Administration / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Rowan County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -45859,6 +46113,34 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.4));
   if (newHanoverNcHint) {
     return lookupNewHanoverNc(input.lat, input.lng, input.address);
+  }
+
+  // Rowan (Salisbury / Spencer / China Grove) — before Mecklenburg catch-all.
+  const rowanNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ROWAN") ||
+      addr.includes("SALISBURY") ||
+      addr.includes("SPENCER") ||
+      addr.includes("CHINA GROVE") ||
+      addr.includes("LANDIS") ||
+      addr.includes("ROCKWELL") ||
+      addr.includes("GRANITE QUARRY") ||
+      addr.includes("CLEVELAND, NC") ||
+      /\b2814[4-7]\b/.test(addr) ||
+      /\b2815[9]\b/.test(addr) ||
+      /\b2802[3]\b/.test(addr) ||
+      /\b2808[8]\b/.test(addr) ||
+      /\b2813[8]\b/.test(addr) ||
+      (input.lng >= -80.75 &&
+        input.lng <= -80.3 &&
+        input.lat >= 35.5 &&
+        input.lat <= 35.85 &&
+        !county.includes("MECKLENBURG") &&
+        !county.includes("IREDELL") &&
+        !addr.includes("CHARLOTTE") &&
+        !addr.includes("MOORESVILLE")));
+  if (rowanNcHint) {
+    return lookupRowanNc(input.lat, input.lng, input.address);
   }
 
   // Charlotte / Mecklenburg before Wake — both NC
