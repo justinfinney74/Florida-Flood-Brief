@@ -49902,6 +49902,253 @@ async function lookupAndersonScCity(
   }
 }
 
+/**
+ * Town of Pendleton SC — PENDLETON_BASE2 Parcels (MRKT_VALUE + SALE_PRICE).
+ * Town footprint (Anderson County); distinct from City of Anderson adapter.
+ */
+const PENDLETON_SC_PARCELS_URL =
+  "https://services8.arcgis.com/TI6ayPEUZWgbkhp6/arcgis/rest/services/PENDLETON_BASE2_gdb/FeatureServer/2/query";
+const PENDLETON_SC_OUT_FIELDS =
+  "TAXMAP,TMS,PHYS_ADDR,OWNER,MRKT_VALUE,SALE_PRICE,SALE_YEAR,PREV_OWNER,DBOOK,DPAGE,DESCRIPTIO,IMPRV,CALYR1";
+
+async function queryPendletonScByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(PENDLETON_SC_PARCELS_URL);
+  // PHYS_ADDR sometimes prefixes subdivision: "QUEENS MILL       113 QUEENS MILL CT"
+  url.searchParams.set(
+    "where",
+    `(UPPER(PHYS_ADDR) LIKE '${parts.num} %${stem}%' OR UPPER(PHYS_ADDR) LIKE '% ${parts.num} %${stem}%') AND MRKT_VALUE>0`,
+  );
+  url.searchParams.set("outFields", PENDLETON_SC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "MRKT_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.PHYS_ADDR ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (
+          site.startsWith(`${parts.num} `) ||
+          site.includes(` ${parts.num} `)
+        ) {
+          score += 3;
+        }
+        if (site.includes(stemU)) score += 4;
+        if (dir) {
+          if (
+            site.includes(` ${dir} `) ||
+            site.startsWith(`${parts.num} ${dir} `)
+          ) {
+            score += 5;
+          }
+        }
+        const tot = num(f.attributes.MRKT_VALUE) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPendletonSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Town of Pendleton SC Parcels (MRKT_VALUE + SALE_PRICE)";
+  try {
+    const attrs =
+      (await queryPendletonScByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        PENDLETON_SC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: PENDLETON_SC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "MRKT_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PENDLETON_SC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "MRKT_VALUE")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Town of Pendleton SC parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "TAXMAP") ?? readAttr(attrs, "TMS");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PHYS_ADDR");
+    const siteStr =
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null;
+    const situs = siteStr ? `${siteStr}, Pendleton, SC` : null;
+    const market = num(readAttr(attrs, "MRKT_VALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd = marketUsd;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const saleYear = num(readAttr(attrs, "SALE_YEAR"));
+    const lastSale =
+      sale != null &&
+      sale > 100 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate =
+      saleYear != null && saleYear >= 1950 && saleYear <= 2100
+        ? `${Math.round(saleYear)}-01-01`
+        : null;
+    const yearBuilt = num(readAttr(attrs, "CALYR1"));
+    const owner = pickOwnerName(attrs);
+    const prior = readAttr(attrs, "PREV_OWNER");
+    const deedBookRaw = readAttr(attrs, "DBOOK");
+    const deedPageRaw = readAttr(attrs, "DPAGE");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim().replace(/^0+/, "") ||
+          String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim().replace(/^0+/, "") ||
+          String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const desc = readAttr(attrs, "DESCRIPTIO");
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "pendleton-sc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor:
+                prior != null && String(prior).trim()
+                  ? String(prior).replace(/\s+/g, " ").trim()
+                  : null,
+              grantee: owner,
+              deedRef,
+              source: "Pendleton SALE_PRICE / OWNER / PREV_OWNER",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Anderson",
+        regionCode: "SC",
+        parcelId: idStr,
+        situsAddress: situs || siteStr,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Pendleton MRKT_VALUE $${marketUsd.toLocaleString()}${lastSale != null ? ` · SALE_PRICE $${lastSale.toLocaleString()}` : ""} — educational, not a listing price. Town footprint (Anderson County).`
+                : "Pendleton parcel matched; market value unavailable.",
+          },
+        ],
+        acres: null,
+        landUse:
+          desc != null && String(desc).trim()
+            ? String(desc).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt >= 1800 && yearBuilt <= 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.townofpendleton.org/",
+        imapLabel: idStr
+          ? `Pendleton parcel ${idStr}`
+          : "Town of Pendleton GIS",
+        method:
+          "PHYS_ADDR (prefix-tolerant) then envelope/point on PENDLETON_BASE2 FeatureServer/2; MRKT_VALUE + SALE_PRICE/SALE_YEAR + OWNER/PREV_OWNER + DBOOK/DPAGE. Town footprint only.",
+        disclaimer:
+          "Town of Pendleton market values and sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Layer covers town parcels only. Confirm with Anderson County Assessor / ROD.",
+        ownerName: owner,
+        legalDescription:
+          desc != null && String(desc).trim()
+            ? String(desc).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Town of Pendleton SC parcel request failed",
+    };
+  }
+}
+
 const EBR_TAX_PARCELS_URL =
   "https://services.arcgis.com/KYvXadMcgf0K1EzK/arcgis/rest/services/Tax_Parcels_2026/FeatureServer/0/query";
 const EBR_OUT_FIELDS =
@@ -52337,6 +52584,29 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("LAURENS"));
     if (greenwoodScHint) {
       return lookupGreenwoodSc(input.lat, input.lng, input.address);
+    }
+
+    // Town of Pendleton (Anderson County) before City of Anderson catch.
+    const pendletonScHint =
+      addr.includes("PENDLETON, SC") ||
+      addr.includes("PENDLETON SC") ||
+      (addr.includes("PENDLETON") &&
+        !addr.includes("PENDLETON DISTRICT") &&
+        (/\b29670\b/.test(addr) ||
+          county.includes("ANDERSON") ||
+          (input.lng >= -82.85 &&
+            input.lng <= -82.74 &&
+            input.lat >= 34.6 &&
+            input.lat <= 34.68))) ||
+      /\b29670\b/.test(addr) ||
+      (input.lng >= -82.83 &&
+        input.lng <= -82.75 &&
+        input.lat >= 34.61 &&
+        input.lat <= 34.67 &&
+        !addr.includes("CLEMSON") &&
+        !addr.includes("CENTRAL"));
+    if (pendletonScHint) {
+      return lookupPendletonSc(input.lat, input.lng, input.address);
     }
 
     // City of Anderson only (not county-wide / Pendleton town) before Sumter/Berkeley.
