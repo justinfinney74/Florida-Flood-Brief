@@ -3934,3 +3934,20 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Ravalli/Park/Lake before Missoula/statewide MT; Teton before Ada ID fallback.
+
+## 2026-12-12 — Plains/metro deepen XVII: Bear Lake ID
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBearLakeId` via Idaho Public helper; ID Bear Lake routing (Montpelier / Paris / Georgetown / Fish Haven) |
+
+### Data-sourcing methods
+- Bear Lake County ID — Idaho Public_Idaho_Parcels_ County='Bear Lake' VAL_TOTAL (SITE_ADD then envelope).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Bear Lake before Ada ID fallback.

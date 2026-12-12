@@ -25861,6 +25861,18 @@ async function lookupTetonId(
   });
 }
 
+async function lookupBearLakeId(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIdahoPublicCounty(lat, lng, address, {
+    countyName: "Bear Lake",
+    source: "Bear Lake County ID Public Parcels (VAL_TOTAL)",
+    imapUrl: "https://www.bearlakecounty.info/assessor",
+  });
+}
+
 /** Gooding County ID via State of Idaho Public Parcels (VAL_TOTAL). */
 async function queryGoodingIdByAddress(
   address: string,
@@ -47597,6 +47609,25 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 43.85);
     if (tetonIdHint) {
       return lookupTetonId(input.lat, input.lng, input.address);
+    }
+    const bearLakeIdHint =
+      county.includes("BEAR LAKE") ||
+      county.includes("BEARLAKE") ||
+      addr.includes("MONTPELIER") ||
+      addr.includes("PARIS") ||
+      addr.includes("GEORGETOWN") ||
+      addr.includes("FISH HAVEN") ||
+      addr.includes("ST CHARLES") ||
+      /\b8325[4]\b/.test(addr) ||
+      /\b8326[1]\b/.test(addr) ||
+      /\b8328[7]\b/.test(addr) ||
+      /\b8321[7]\b/.test(addr) ||
+      (input.lng >= -111.45 &&
+        input.lng <= -111.15 &&
+        input.lat >= 42.2 &&
+        input.lat <= 42.45);
+    if (bearLakeIdHint) {
+      return lookupBearLakeId(input.lat, input.lng, input.address);
     }
     return lookupAdaId(input.lat, input.lng, input.address);
   }
