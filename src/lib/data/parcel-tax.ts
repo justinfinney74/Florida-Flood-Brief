@@ -46182,6 +46182,986 @@ async function lookupCaldwellNc(
 }
 
 
+
+/** ---- Wave15: Hamilton TN / Sumner TN / Sullivan TN / Wilson TN / DeKalb GA ---- */
+
+function parseTnSaleLabel(label: unknown): {
+  dateLabel: string | null;
+  amountUsd: number | null;
+} {
+  if (label == null) return { dateLabel: null, amountUsd: null };
+  const s = String(label).replace(/\s+/g, " ").trim();
+  if (!s) return { dateLabel: null, amountUsd: null };
+  const amt = s.match(/\$[\d,]+(?:\.\d+)?/);
+  const amountUsd = amt ? num(amt[0]) : null;
+  const y = s.match(/\b(19|20)\d{2}\b/);
+  const dateLabel = y ? `${y[0]}-01-01` : null;
+  return {
+    dateLabel,
+    amountUsd:
+      amountUsd != null && amountUsd > 0 ? Math.round(amountUsd) : null,
+  };
+}
+
+function parseSlashSaleDate(v: unknown): string | null {
+  if (v == null) return null;
+  const s = String(v).trim();
+  if (!s || s === " ") return null;
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!m) return formatEpochSaleDate(v);
+  return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+}
+
+/** Hamilton County TN (Chattanooga) — APPVALUE + owner/legal + sale history. */
+const HAMILTON_TN_PARCELS_URL =
+  "https://gis.hamiltontn.gov/server/rest/services/Parcels/MapServer/0/query";
+const HAMILTON_TN_OUT_FIELDS =
+  "TAX_MAP_NO,PARCEL,ADDRESS,STNUM,STNAME,OWNERNAME1,OWNERNAME2,LANDVALUE,BUILDVALUE,APPVALUE,ASSVALUE,LEGALDESC1,SALE1DATE,SALE1CONSD,SALE1BOOK,SALE1PAGE,SALE2DATE,SALE2CONSD,SALE2BOOK,SALE2PAGE,CALCACRES,PROPTYPE";
+
+async function queryHamiltonTnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(HAMILTON_TN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDRESS) LIKE '${parts.num} %${stem}%' AND APPVALUE > 0`,
+  );
+  url.searchParams.set("outFields", HAMILTON_TN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "APPVALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHamiltonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Hamilton County TN Parcels (APPVALUE)";
+  try {
+    const attrs =
+      (await queryHamiltonTnByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        HAMILTON_TN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: HAMILTON_TN_OUT_FIELDS,
+          where: "APPVALUE > 0",
+          resultRecordCount: 5,
+          orderByFields: "APPVALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HAMILTON_TN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hamilton County TN parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "APPVALUE"));
+    const assessed = num(readAttr(attrs, "ASSVALUE"));
+    const land = num(readAttr(attrs, "LANDVALUE"));
+    const bldg = num(readAttr(attrs, "BUILDVALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const ownerRaw =
+      readAttr(attrs, "OWNERNAME1") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw =
+      readAttr(attrs, "LEGALDESC1") ?? pickLegalDescription(attrs);
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid =
+      readAttr(attrs, "TAX_MAP_NO") ?? readAttr(attrs, "PARCEL");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "ADDRESS");
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SALE1DATE"));
+    const saleAmt = num(readAttr(attrs, "SALE1CONSD"));
+    const saleUsd =
+      saleAmt != null && saleAmt > 0 ? Math.round(saleAmt) : null;
+    const book = readAttr(attrs, "SALE1BOOK");
+    const page = readAttr(attrs, "SALE1PAGE");
+    const deedRef =
+      book != null && page != null
+        ? `${String(book).trim()}/${String(page).trim()}`
+        : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "hamilton-tn-owner",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef,
+        source: "Hamilton TN OWNERNAME1",
+      });
+    }
+    if (saleDate != null || saleUsd != null) {
+      priorSaleHistory.push({
+        id: "hamilton-tn-sale1",
+        dateLabel: saleDate,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef,
+        source: "Hamilton TN SALE1DATE/SALE1CONSD",
+      });
+    }
+    const sale2Date = formatEpochSaleDate(readAttr(attrs, "SALE2DATE"));
+    const sale2Amt = num(readAttr(attrs, "SALE2CONSD"));
+    if (sale2Date != null || (sale2Amt != null && sale2Amt > 0)) {
+      const b2 = readAttr(attrs, "SALE2BOOK");
+      const p2 = readAttr(attrs, "SALE2PAGE");
+      priorSaleHistory.push({
+        id: "hamilton-tn-sale2",
+        dateLabel: sale2Date,
+        amountUsd:
+          sale2Amt != null && sale2Amt > 0 ? Math.round(sale2Amt) : null,
+        grantor: null,
+        grantee: null,
+        deedRef:
+          b2 != null && p2 != null
+            ? `${String(b2).trim()}/${String(p2).trim()}`
+            : null,
+        source: "Hamilton TN SALE2DATE/SALE2CONSD",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hamilton",
+        regionCode: "TN",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, TN`
+            : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Appraised $${marketUsd.toLocaleString()} · assessed $${assessedUsd?.toLocaleString() ?? "—"} · land $${land?.toLocaleString() ?? "—"} · bldg $${bldg?.toLocaleString() ?? "—"} (Hamilton TN).`
+                : "Hamilton TN APPVALUE unavailable on this feature.",
+          },
+        ],
+        acres: num(readAttr(attrs, "CALCACRES")),
+        landUse: (() => {
+          const s = readAttr(attrs, "PROPTYPE");
+          return s != null && String(s).trim() ? String(s).trim() : null;
+        })(),
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.hamiltontn.gov/Assessor.aspx",
+        imapLabel: idStr ? `Hamilton TN ${idStr}` : "Hamilton County TN Assessor",
+        method:
+          "ADDRESS LIKE then envelope/point on Hamilton TN Parcels (APPVALUE + owner/legal/sales).",
+        disclaimer:
+          "Hamilton County TN appraised/assessed values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the county assessor.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Hamilton County TN parcel request failed",
+    };
+  }
+}
+
+/** Sumner County TN (Gallatin / Hendersonville) — dedicated CAMA FeatureServer. */
+const SUMNER_TN_PARCELS_URL =
+  "https://maps.cot.tn.gov/hosting/rest/services/Hosted/SUMNER_Dec2023_Parcels_CAMA_A/FeatureServer/0/query";
+const SUMNER_TN_OUT_FIELDS =
+  "gislink,address,st_num,street,owner,owner2,appraisal,landval,impval,saledate,salelabel,deedbkpg,county,parcelid";
+
+async function querySumnerTnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  // TN IMPACT-style situs often puts house number at the end ("EAST MAIN STREET 419").
+  const url = new URL(SUMNER_TN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(address) LIKE '% ${parts.num}' AND UPPER(address) LIKE '%${stem}%' AND appraisal > 0`,
+  );
+  url.searchParams.set("outFields", SUMNER_TN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "appraisal DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSumnerTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Sumner County TN CAMA (appraisal)";
+  try {
+    const attrs =
+      (await querySumnerTnByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SUMNER_TN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SUMNER_TN_OUT_FIELDS,
+          where: "appraisal > 0",
+          resultRecordCount: 5,
+          orderByFields: "appraisal DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SUMNER_TN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Sumner County TN parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "appraisal"));
+    const land = num(readAttr(attrs, "landval"));
+    const imps = num(readAttr(attrs, "impval"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const ownerRaw = readAttr(attrs, "owner") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid =
+      readAttr(attrs, "gislink") ?? readAttr(attrs, "parcelid");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "address");
+    const saleDate = parseSlashSaleDate(readAttr(attrs, "saledate"));
+    const fromLabel = parseTnSaleLabel(readAttr(attrs, "salelabel"));
+    const saleUsd = fromLabel.amountUsd;
+    const dateLabel = saleDate || fromLabel.dateLabel;
+    const deed = readAttr(attrs, "deedbkpg");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "sumner-tn-owner",
+        dateLabel,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: deed != null && String(deed).trim() ? String(deed).trim() : null,
+        source: "Sumner TN owner",
+      });
+    }
+    if (dateLabel != null || saleUsd != null) {
+      priorSaleHistory.push({
+        id: "sumner-tn-sale",
+        dateLabel,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: deed != null && String(deed).trim() ? String(deed).trim() : null,
+        source: "Sumner TN saledate/salelabel",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Sumner",
+        regionCode: "TN",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, TN`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Appraisal $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (Sumner TN CAMA).`
+                : "Sumner TN appraisal unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: dateLabel,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.sumnertn.org/departments/assessor_of_property",
+        imapLabel: idStr ? `Sumner ${idStr}` : "Sumner County Assessor",
+        method:
+          "address LIKE (number-at-end) then envelope/point on SUMNER_Dec2023_Parcels_CAMA_A (appraisal + owner/sale).",
+        disclaimer:
+          "Sumner County TN appraisal values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Assessor of Property.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Sumner County TN parcel request failed",
+    };
+  }
+}
+
+/** Sullivan County TN (Johnson City / Bristol / Kingsport) — TaxParcels. */
+const SULLIVAN_TN_PARCELS_URL =
+  "https://gis.johnsoncitytn.org/arcgis/rest/services/ParcelPublishing/TaxParcels/MapServer/0/query";
+const SULLIVAN_TN_OUT_FIELDS =
+  "GISLINK,ADDRESS,ST_NUM,STREET,OWNER,OWNER2,APPRAISAL,LANDVAL,IMPVAL,SALEDATE,SALELABEL,DEEDBKPG,COUNTYNAME";
+
+async function querySullivanTnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(SULLIVAN_TN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDRESS) LIKE '% ${parts.num}' AND UPPER(ADDRESS) LIKE '%${stem}%' AND APPRAISAL > 0`,
+  );
+  url.searchParams.set("outFields", SULLIVAN_TN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "APPRAISAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSullivanTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Sullivan County TN TaxParcels (APPRAISAL)";
+  try {
+    const attrs =
+      (await querySullivanTnByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SULLIVAN_TN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SULLIVAN_TN_OUT_FIELDS,
+          where: "APPRAISAL > 0",
+          resultRecordCount: 5,
+          orderByFields: "APPRAISAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SULLIVAN_TN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Sullivan County TN parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "APPRAISAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const imps = num(readAttr(attrs, "IMPVAL"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const ownerRaw = readAttr(attrs, "OWNER") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid = readAttr(attrs, "GISLINK");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "ADDRESS");
+    const saleDate = parseSlashSaleDate(readAttr(attrs, "SALEDATE"));
+    const fromLabel = parseTnSaleLabel(readAttr(attrs, "SALELABEL"));
+    const saleUsd = fromLabel.amountUsd;
+    const dateLabel = saleDate || fromLabel.dateLabel;
+    const deed = readAttr(attrs, "DEEDBKPG");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "sullivan-tn-owner",
+        dateLabel,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: deed != null && String(deed).trim() ? String(deed).trim() : null,
+        source: "Sullivan TN OWNER",
+      });
+    }
+    if (dateLabel != null || saleUsd != null) {
+      priorSaleHistory.push({
+        id: "sullivan-tn-sale",
+        dateLabel,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: deed != null && String(deed).trim() ? String(deed).trim() : null,
+        source: "Sullivan TN SALEDATE/SALELABEL",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Sullivan",
+        regionCode: "TN",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, TN`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Appraisal $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (Sullivan TN).`
+                : "Sullivan TN APPRAISAL unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: dateLabel,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.sullivancountytn.gov/assessor-of-property",
+        imapLabel: idStr ? `Sullivan ${idStr}` : "Sullivan County Assessor",
+        method:
+          "ADDRESS LIKE (number-at-end) then envelope/point on Sullivan TaxParcels (APPRAISAL + owner/sale).",
+        disclaimer:
+          "Sullivan County TN appraisal values and recorded sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Assessor of Property.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Sullivan County TN parcel request failed",
+    };
+  }
+}
+
+/** Wilson County TN (Lebanon / Mt. Juliet) — TN IMPACT Parcel_Layer_Labels Owner layer. */
+const WILSON_TN_PARCELS_URL =
+  "https://maps.cot.tn.gov/server3/rest/services/IMPACT/Parcel_Layer_Labels/MapServer/1/query";
+const WILSON_TN_OUT_FIELDS =
+  "GISLINK,ADDRESS,OWNER,OWNER2,APPRAISAL,LANDVAL,IMPVAL,SALEDATE,SALELABEL,DEEDBKPG,COUNTY";
+
+async function queryWilsonTnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WILSON_TN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `COUNTY='WILSON' AND UPPER(ADDRESS) LIKE '% ${parts.num}' AND UPPER(ADDRESS) LIKE '%${stem}%' AND APPRAISAL > 0`,
+  );
+  url.searchParams.set("outFields", WILSON_TN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "APPRAISAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(18000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWilsonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Wilson County TN IMPACT (APPRAISAL)";
+  try {
+    const attrs =
+      (await queryWilsonTnByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WILSON_TN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WILSON_TN_OUT_FIELDS,
+          where: "COUNTY='WILSON' AND APPRAISAL > 0",
+          resultRecordCount: 5,
+          orderByFields: "APPRAISAL DESC",
+          timeoutMs: 18000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WILSON_TN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wilson County TN parcel matched this address/point.",
+      };
+    }
+    // Guard: IMPACT statewide layer — require Wilson county attribute when present.
+    const countyAttr = readAttr(attrs, "COUNTY");
+    if (
+      countyAttr != null &&
+      String(countyAttr).trim() &&
+      !String(countyAttr).toUpperCase().includes("WILSON")
+    ) {
+      return {
+        status: "unavailable",
+        source,
+        note: "IMPACT parcel near point is outside Wilson County.",
+      };
+    }
+    const market = num(readAttr(attrs, "APPRAISAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const imps = num(readAttr(attrs, "IMPVAL"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const ownerRaw = readAttr(attrs, "OWNER") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const pid = readAttr(attrs, "GISLINK");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "ADDRESS");
+    const saleDate = parseSlashSaleDate(readAttr(attrs, "SALEDATE"));
+    const fromLabel = parseTnSaleLabel(readAttr(attrs, "SALELABEL"));
+    const saleUsd = fromLabel.amountUsd;
+    const dateLabel = saleDate || fromLabel.dateLabel;
+    const deed = readAttr(attrs, "DEEDBKPG");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    const priorSaleHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "wilson-tn-owner",
+        dateLabel,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: deed != null && String(deed).trim() ? String(deed).trim() : null,
+        source: "Wilson TN IMPACT OWNER",
+      });
+    }
+    if (dateLabel != null || saleUsd != null) {
+      priorSaleHistory.push({
+        id: "wilson-tn-sale",
+        dateLabel,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: deed != null && String(deed).trim() ? String(deed).trim() : null,
+        source: "Wilson TN IMPACT SALEDATE/SALELABEL",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Wilson",
+        regionCode: "TN",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, TN`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Appraisal $${marketUsd.toLocaleString()} · land $${land?.toLocaleString() ?? "—"} · imps $${imps?.toLocaleString() ?? "—"} (Wilson TN IMPACT).`
+                : "Wilson TN APPRAISAL unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate: dateLabel,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.wilsoncountytn.gov/government/assessor-of-property",
+        imapLabel: idStr ? `Wilson ${idStr}` : "Wilson County Assessor",
+        method:
+          "COUNTY='WILSON' + ADDRESS LIKE (number-at-end) then envelope/point on IMPACT Parcel_Layer_Labels/1.",
+        disclaimer:
+          "Wilson County TN appraisal values via TN IMPACT are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Assessor of Property.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Wilson County TN parcel request failed",
+    };
+  }
+}
+
+/** DeKalb County GA (Decatur / Chamblee / Tucker) — TOTAPR1 + OWNERNME1. */
+const DEKALB_GA_PARCELS_URL =
+  "https://dcgis.dekalbcountyga.gov/hosted/rest/services/Parcels/MapServer/0/query";
+const DEKALB_GA_OUT_FIELDS =
+  "PARCELID,SITEADDRESS,OWNERNME1,OWNERNME2,LNDVALUE,CNTASSDVAL,TOTAPR1,CLASSDSCRP,LEGAL_LOT_NUMBER,LEGAL_BLOCK_NUMBER,LANDUSE,BLDGAREA";
+
+async function queryDekalbGaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(DEKALB_GA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADDRESS) LIKE '${parts.num} %${stem}%' AND TOTAPR1 > 0`,
+  );
+  url.searchParams.set("outFields", DEKALB_GA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAPR1 DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDekalbGa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "DeKalb County GA Parcels (TOTAPR1)";
+  try {
+    const attrs =
+      (await queryDekalbGaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DEKALB_GA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: DEKALB_GA_OUT_FIELDS,
+          where: "TOTAPR1 > 0",
+          resultRecordCount: 5,
+          orderByFields: "TOTAPR1 DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DEKALB_GA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No DeKalb County GA parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TOTAPR1"));
+    const assessed = num(readAttr(attrs, "CNTASSDVAL"));
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const ownerRaw =
+      readAttr(attrs, "OWNERNME1") ?? pickOwnerName(attrs);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const lot = readAttr(attrs, "LEGAL_LOT_NUMBER");
+    const block = readAttr(attrs, "LEGAL_BLOCK_NUMBER");
+    const legalParts = [
+      lot != null && String(lot).trim() ? `Lot ${String(lot).trim()}` : null,
+      block != null && String(block).trim()
+        ? `Block ${String(block).trim()}`
+        : null,
+    ].filter(Boolean);
+    const legal =
+      legalParts.length > 0
+        ? legalParts.join(" · ")
+        : pickLegalDescription(attrs);
+    const pid = readAttr(attrs, "PARCELID");
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, "SITEADDRESS");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: "dekalb-ga-owner",
+        dateLabel: null,
+        amountUsd: null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "DeKalb GA OWNERNME1",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "DeKalb",
+        regionCode: "GA",
+        parcelId: idStr,
+        situsAddress: site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `Appraised $${marketUsd.toLocaleString()} · assessed $${assessedUsd?.toLocaleString() ?? "—"} · land $${land?.toLocaleString() ?? "—"} (DeKalb GA TOTAPR1).`
+                : "DeKalb GA TOTAPR1 unavailable on this feature.",
+          },
+        ],
+        acres: null,
+        landUse: (() => {
+          const s =
+            readAttr(attrs, "CLASSDSCRP") ?? readAttr(attrs, "LANDUSE");
+          return s != null && String(s).trim() ? String(s).trim() : null;
+        })(),
+        yearBuilt: null,
+        livingAreaSqft: num(readAttr(attrs, "BLDGAREA")),
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: idStr
+          ? `https://propertyappraisal.dekalbcountyga.gov/search/commonsearch.aspx?mode=parid`
+          : "https://www.dekalbcountyga.gov/property-appraisal",
+        imapLabel: idStr ? `DeKalb ${idStr}` : "DeKalb County Property Appraisal",
+        method:
+          "SITEADDRESS LIKE then envelope/point on DeKalb hosted Parcels (TOTAPR1 + OWNERNME1/legal lot).",
+        disclaimer:
+          "DeKalb County GA appraised (TOTAPR1) and assessed (CNTASSDVAL) values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with DeKalb Property Appraisal; sale history not on this extract.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "DeKalb County GA parcel request failed",
+    };
+  }
+}
+
+
 /**
  * After a county assessor adapter returns, auto-discover an official tax bill
  * when the GIS layer did not publish one. Fresh on every lookup.
@@ -50559,6 +51539,96 @@ async function lookupParcelTaxAdapters(input: {
     }
   }
 
+  // Hamilton TN (Chattanooga) — southeast TN; before any FL/OH/TX Hamilton.
+  const hamiltonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("HAMILTON") ||
+      addr.includes("CHATTANOOGA") ||
+      addr.includes("HIXSON") ||
+      addr.includes("SODDY") ||
+      addr.includes("SIGNAL MOUNTAIN") ||
+      addr.includes("EAST RIDGE") ||
+      addr.includes("RED BANK") ||
+      addr.includes("COLLEGEDALE") ||
+      /\b3740[0-9]\b/.test(addr) ||
+      /\b3741[0-6]\b/.test(addr) ||
+      /\b3734[3]\b/.test(addr) ||
+      /\b3736[3]\b/.test(addr) ||
+      /\b3737[7]\b/.test(addr) ||
+      (input.lng >= -85.45 &&
+        input.lng <= -85.0 &&
+        input.lat >= 34.95 &&
+        input.lat <= 35.35));
+  if (hamiltonTnHint) {
+    return lookupHamiltonTn(input.lat, input.lng, input.address);
+  }
+
+  // Sullivan (Johnson City / Bristol / Kingsport) — Tri-Cities; before Davidson.
+  const sullivanTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("SULLIVAN") ||
+      addr.includes("JOHNSON CITY") ||
+      addr.includes("BLOUNTVILLE") ||
+      (addr.includes("BRISTOL") && /\b376\d{2}\b/.test(addr)) ||
+      (addr.includes("KINGSPORT") && /\b376\d{2}\b/.test(addr)) ||
+      /\b3760[1-5]\b/.test(addr) ||
+      /\b3761[4-5]\b/.test(addr) ||
+      /\b3762[0]\b/.test(addr) ||
+      /\b3766[04]\b/.test(addr) ||
+      (input.lng >= -82.7 &&
+        input.lng <= -82.2 &&
+        input.lat >= 36.4 &&
+        input.lat <= 36.65 &&
+        !county.includes("WASHINGTON")));
+  if (sullivanTnHint) {
+    return lookupSullivanTn(input.lat, input.lng, input.address);
+  }
+
+  // Sumner (Gallatin / Hendersonville) before Davidson — Nashville NE fringe.
+  const sumnerTnHint =
+    input.regionCode === "TN" &&
+    !county.includes("DAVIDSON") &&
+    (county.includes("SUMNER") ||
+      addr.includes("GALLATIN") ||
+      addr.includes("HENDERSONVILLE") ||
+      (addr.includes("PORTLAND") && (/\bTN\b/.test(addr) || /\b370/.test(addr))) ||
+      addr.includes("WHITE HOUSE") ||
+      /\b3706[6]\b/.test(addr) ||
+      /\b3707[5]\b/.test(addr) ||
+      /\b3704[8]\b/.test(addr) ||
+      /\b3714[8]\b/.test(addr) ||
+      /\b3717[2]\b/.test(addr) ||
+      (input.lng >= -86.7 &&
+        input.lng <= -86.3 &&
+        input.lat >= 36.28 &&
+        input.lat <= 36.55 &&
+        !addr.includes("NASHVILLE")));
+  if (sumnerTnHint) {
+    return lookupSumnerTn(input.lat, input.lng, input.address);
+  }
+
+  // Wilson (Lebanon / Mt. Juliet) before Davidson — Nashville east.
+  const wilsonTnHint =
+    input.regionCode === "TN" &&
+    !county.includes("DAVIDSON") &&
+    (county.includes("WILSON") ||
+      (addr.includes("LEBANON") && (/\b3708[7-9]\b/.test(addr) || /\b3709[0]\b/.test(addr))) ||
+      addr.includes("MT JULIET") ||
+      addr.includes("MOUNT JULIET") ||
+      (addr.includes("WATERTOWN") && (/\bTN\b/.test(addr) || /\b371/.test(addr))) ||
+      /\b3708[7-9]\b/.test(addr) ||
+      /\b3709[0]\b/.test(addr) ||
+      /\b3712[2]\b/.test(addr) ||
+      /\b3718[4]\b/.test(addr) ||
+      (input.lng >= -86.55 &&
+        input.lng <= -86.1 &&
+        input.lat >= 36.05 &&
+        input.lat <= 36.35 &&
+        !addr.includes("NASHVILLE")));
+  if (wilsonTnHint) {
+    return lookupWilsonTn(input.lat, input.lng, input.address);
+  }
+
   const nashvilleHint =
     input.regionCode === "TN" &&
     (county.includes("DAVIDSON") ||
@@ -51453,8 +52523,44 @@ async function lookupParcelTaxAdapters(input: {
     return lookupChathamGa(input.lat, input.lng, input.address);
   }
 
+  // DeKalb (Decatur / Chamblee / Tucker) before Fulton — east Atlanta metro.
+  const dekalbGaHint =
+    input.regionCode === "GA" &&
+    !county.includes("FULTON") &&
+    (county.includes("DEKALB") ||
+      county.includes("DE KALB") ||
+      (addr.includes("DECATUR") && (/\b3003[0-8]\b/.test(addr) || /\bGA\b/.test(addr))) ||
+      addr.includes("CHAMBLEE") ||
+      addr.includes("DORAVILLE") ||
+      (addr.includes("TUCKER") && (/\b3008[4]\b/.test(addr) || /\bGA\b/.test(addr))) ||
+      addr.includes("STONE MOUNTAIN") ||
+      addr.includes("LITHONIA") ||
+      addr.includes("AVONDALE") ||
+      addr.includes("CLARKSTON") ||
+      (addr.includes("BROOKHAVEN") && (/\b3031[9]\b/.test(addr) || /\bGA\b/.test(addr))) ||
+      /\b3000[2]\b/.test(addr) ||
+      /\b3002[1]\b/.test(addr) ||
+      /\b3003[0-8]\b/.test(addr) ||
+      /\b3007[9]\b/.test(addr) ||
+      /\b3008[3-4]\b/.test(addr) ||
+      /\b3008[7-8]\b/.test(addr) ||
+      /\b3031[9]\b/.test(addr) ||
+      /\b3032[9]\b/.test(addr) ||
+      /\b3034[0-6]\b/.test(addr) ||
+      /\b3036[0]\b/.test(addr) ||
+      (input.lng >= -84.4 &&
+        input.lng <= -84.05 &&
+        input.lat >= 33.65 &&
+        input.lat <= 33.95 &&
+        !addr.includes("ATLANTA")));
+  if (dekalbGaHint) {
+    return lookupDekalbGa(input.lat, input.lng, input.address);
+  }
+
   const fultonHint =
     input.regionCode === "GA" &&
+    !county.includes("DEKALB") &&
+    !county.includes("DE KALB") &&
     (county.includes("FULTON") ||
       addr.includes("ATLANTA") ||
       addr.includes("SANDY SPRINGS") ||
@@ -51462,7 +52568,7 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("ALPHARETTA") ||
       addr.includes("JOHNS CREEK") ||
       (input.lng >= -84.9 &&
-        input.lng <= -84.1 &&
+        input.lng <= -84.25 &&
         input.lat >= 33.5 &&
         input.lat <= 34.2));
   if (fultonHint) {

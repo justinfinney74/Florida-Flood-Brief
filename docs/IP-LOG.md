@@ -3930,3 +3930,24 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave15: Hamilton·Sumner·Sullivan·Wilson TN / DeKalb GA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Five NEW out-of-NC dedicated adapters + neighbor-safe ZIP/bbox routing (Hamilton TN before Nashville; Sumner·Wilson before Davidson; Sullivan Tri-Cities; DeKalb before Fulton with Fulton bbox tightened) |
+
+### Data-sourcing methods
+- **Hamilton TN** `gis.hamiltontn.gov` Parcels/0 — ADDRESS LIKE → APPVALUE/ASSVALUE + OWNERNAME1/LEGALDESC1 + SALE1/2 date·consideration·book/page.
+- **Sumner TN** `maps.cot.tn.gov` SUMNER_Dec2023_Parcels_CAMA_A/0 — number-at-end ADDRESS LIKE → appraisal + owner + saledate/salelabel ($ amount).
+- **Sullivan TN** `gis.johnsoncitytn.org` ParcelPublishing/TaxParcels/0 — number-at-end ADDRESS LIKE → APPRAISAL + OWNER + SALEDATE.
+- **Wilson TN** TN IMPACT `Parcel_Layer_Labels`/1 — `COUNTY='WILSON'` + number-at-end ADDRESS LIKE → APPRAISAL + OWNER (county attr guard).
+- **DeKalb GA** `dcgis.dekalbcountyga.gov` hosted Parcels/0 — SITEADDRESS LIKE → TOTAPR1/CNTASSDVAL + OWNERNME1 + legal lot/block.
+- Smokes: Chattanooga Main → $1.03M appraised; Hendersonville Main → $15.97M + $21.75M sale; Johnson City Market → $13.88M; Lebanon Rd → $148.8M; Decatur Trinity → $125.8M appraised.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
