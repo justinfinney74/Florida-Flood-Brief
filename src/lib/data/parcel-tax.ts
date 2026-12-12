@@ -17714,6 +17714,234 @@ async function lookupOneidaWi(
   }
 }
 
+/**
+ * Randolph County NC (Asheboro / Archdale / Randleman) — ParcelBasemap PARCELS
+ * (TOT_REAL_VALUE + LOCADDRESS; sale $ not on extract).
+ */
+const RANDOLPH_NC_PARCELS_URL =
+  "https://gis.randolphcountync.gov/arcgis/rest/services/ParcelBasemap/MapServer/5/query";
+const RANDOLPH_NC_OUT_FIELDS =
+  "PIN,REID,LOCADDRESS,LOCZIP,ACCT_NAME,ACCT_CITY,TOT_REAL_VALUE,LAND_VALUE,BLDG_VALUE,DEED_BK_PG,TAX_ACRES,DESCRIPTION";
+
+function parseRandolphNcDeed(raw: unknown): {
+  book: string | null;
+  page: string | null;
+} {
+  if (raw == null) return { book: null, page: null };
+  const s = String(raw).trim();
+  const m = s.match(/^0*(\d+)\s*\/\s*0*(\d+)$/);
+  if (m) return { book: m[1], page: m[2] };
+  return { book: s || null, page: null };
+}
+
+async function queryRandolphNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(RANDOLPH_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(LOCADDRESS) LIKE '${parts.num} %${stem}%' AND TOT_REAL_VALUE>0`,
+  );
+  url.searchParams.set("outFields", RANDOLPH_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOT_REAL_VALUE DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.LOCADDRESS ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        const tot = num(f.attributes.TOT_REAL_VALUE) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRandolphNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Randolph County NC ParcelBasemap (TOT_REAL_VALUE; sale $ N/A)";
+  try {
+    const attrs =
+      (await queryRandolphNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        RANDOLPH_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: RANDOLPH_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOT_REAL_VALUE DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        RANDOLPH_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TOT_REAL_VALUE")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Randolph County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "REID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "LOCADDRESS");
+    const city = readAttr(attrs, "ACCT_CITY");
+    const zip = readAttr(attrs, "LOCZIP");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "TOT_REAL_VALUE"));
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const bldg = num(readAttr(attrs, "BLDG_VALUE"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const acres = num(readAttr(attrs, "TAX_ACRES"));
+    const ownerRaw = readAttr(attrs, "ACCT_NAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw)
+            .replace(/\s+/g, " ")
+            .trim()
+            .replace(/\(([^)]+)\)/g, "/ $1")
+            .replace(/\s+\/\s+/g, " / ")
+        : pickOwnerName(attrs);
+    const { book: deedBook, page: deedPage } = parseRandolphNcDeed(
+      readAttr(attrs, "DEED_BK_PG"),
+    );
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const legalRaw = readAttr(attrs, "DESCRIPTION");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      owner != null || deedRef != null
+        ? [
+            {
+              id: "randolph-nc-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Randolph ACCT_NAME / DEED_BK_PG (sale $ not on extract)",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Randolph",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Randolph TOT_REAL_VALUE${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · building $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price. Sale $ not on this extract.`
+                : "Randolph parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.randolphcountync.gov/Departments/Tax",
+        imapLabel: idStr
+          ? `Randolph County parcel ${idStr}`
+          : "Randolph County Tax",
+        method:
+          "LOCADDRESS then envelope/point on ParcelBasemap MapServer/5 PARCELS; TOT_REAL_VALUE + LAND/BLDG + ACCT_NAME + DEED_BK_PG. Sale dollar amount not on this extract.",
+        disclaimer:
+          "Randolph County assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale price is not on this GIS extract. Confirm with Randolph County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Randolph County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -50051,6 +50279,40 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.9));
   if (onslowNcHint) {
     return lookupOnslowNc(input.lat, input.lng, input.address);
+  }
+
+  // Randolph (Asheboro / Archdale / Randleman) — piedmont S of Guilford.
+  const randolphNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("RANDOLPH") ||
+      addr.includes("ASHEBORO") ||
+      addr.includes("ARCHDALE") ||
+      addr.includes("RANDLEMAN") ||
+      addr.includes("LIBERTY, NC") ||
+      addr.includes("RAMSEUR") ||
+      addr.includes("FRANKLINVILLE") ||
+      addr.includes("SEAGROVE") ||
+      addr.includes("TRINITY, NC") ||
+      addr.includes("SOPHIA, NC") ||
+      /\b2720[35]\b/.test(addr) ||
+      /\b2726[3]\b/.test(addr) ||
+      /\b2731[7]\b/.test(addr) ||
+      /\b2735[0]\b/.test(addr) ||
+      /\b2737[0]\b/.test(addr) ||
+      /\b2724[8]\b/.test(addr) ||
+      /\b2731[6]\b/.test(addr) ||
+      (input.lng >= -80.05 &&
+        input.lng <= -79.55 &&
+        input.lat >= 35.55 &&
+        input.lat <= 35.95 &&
+        !county.includes("GUILFORD") &&
+        !county.includes("DAVIDSON") &&
+        !county.includes("CHATHAM") &&
+        !addr.includes("GREENSBORO") &&
+        !addr.includes("HIGH POINT") &&
+        !addr.includes("LEXINGTON")));
+  if (randolphNcHint) {
+    return lookupRandolphNc(input.lat, input.lng, input.address);
   }
 
   // Moore (Southern Pines / Pinehurst / Carthage) — sandhills; before Harnett.

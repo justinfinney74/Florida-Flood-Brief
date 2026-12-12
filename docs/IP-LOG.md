@@ -4143,3 +4143,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Randolph County NC ParcelBasemap adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRandolphNc` TOT_REAL_VALUE + LOCADDRESS; Asheboro/Archdale routing; DEED_BK_PG parse |
+
+### Data-sourcing methods
+- Randolph `gis.randolphcountync.gov` ParcelBasemap MapServer/5 PARCELS — LOCADDRESS then envelope/point; TOT_REAL_VALUE + LAND/BLDG + ACCT_NAME + DEED_BK_PG. Sale $ not on extract.
+- Smoke: 116 Autumn Hill Ct, Archdale → PIN 7728267366, assessed $399,890, owners TEEL, deed Book 2513 / Page 1763. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
