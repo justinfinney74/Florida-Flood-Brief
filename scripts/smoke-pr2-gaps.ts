@@ -169,6 +169,11 @@ const CASES = [
     expectCounty: /holmes/i,
   },
   {
+    label: "Jefferson Monticello (Health + FL_Parcels deepen)",
+    address: "275 N Jefferson St, Monticello, FL 32344",
+    expectCounty: /jefferson/i,
+  },
+  {
     label: "Liberty Bristol (not Calhoun bbox)",
     address: "12926 NW CR 12, Bristol, FL 32321",
     expectCounty: /liberty/i,
@@ -177,6 +182,11 @@ const CASES = [
     label: "Hendry Clewiston (not Palm Beach 334xx / not Glades)",
     address: "115 W Ventura Ave, Clewiston, FL 33440",
     expectCounty: /hendry/i,
+  },
+  {
+    label: "Collier Immokalee (not Hendry west/south bbox)",
+    address: "301 W Main St, Immokalee, FL 34142",
+    expectCounty: /collier/i,
   },
   {
     label: "Glades Moore Haven (not Hendry north bbox)",

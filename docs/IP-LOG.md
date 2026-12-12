@@ -3470,3 +3470,25 @@ No formula change.
 
 ### Data-sourcing methods
 - Holmes via Florida Health EHWATER MapServer/28 (owner + legal + IMAP).
+
+## 2026-12-11 — Jefferson Monticello FL_Parcels deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Jefferson: Health EHWATER/31 first; FL_Parcels CountyName=Jefferson preferPoint fallback when street-center misses |
+| `scripts/smoke-pr2-gaps.ts` | Monticello soft-bar case |
+
+### Data-sourcing methods
+- Jefferson Health MapServer/31; deepen via FL_Parcels FeatureServer CountyName=Jefferson (owner/legal/JV).
+
+## 2026-12-11 — Collier Immokalee before Hendry
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Collier Immokalee 341xx before Hendry; Hendry south edge ≥26.55 so Immokalee (~26.42) stays Collier |
+| `scripts/smoke-pr2-gaps.ts` | Immokalee soft-bar case |
+
+### Data-sourcing methods
+- Collier via FDOR South District cadastral (existing adapter).

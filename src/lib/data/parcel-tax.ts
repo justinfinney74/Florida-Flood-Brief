@@ -17194,7 +17194,7 @@ async function lookupJeffersonFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  const primary = await lookupFdorCadastralCounty({
     lat,
     lng,
     address,
@@ -17205,6 +17205,23 @@ async function lookupJeffersonFl(
     preferPoint: false,
     addressTimeoutMs: 20_000,
     source: "Jefferson County parcels (Florida Health EHWATER MapServer/31)",
+    imapUrl: "https://www.jeffersonpa.com/",
+    imapLabel: "Jefferson County Property Appraiser",
+  });
+  if (primary.status === "ok") return primary;
+  // Street-center geocodes in Monticello often miss Health polygons; FL_Parcels
+  // CountyName=Jefferson recovers owner/legal/JV for the same points.
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Jefferson",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Jefferson",
+    preferPoint: true,
+    addressTimeoutMs: 20_000,
+    source: "Jefferson County via FL_Parcels (CountyName=Jefferson)",
     imapUrl: "https://www.jeffersonpa.com/",
     imapLabel: "Jefferson County Property Appraiser",
   });
@@ -32439,18 +32456,38 @@ async function lookupParcelTaxAdapters(input: {
     return lookupGladesFl(input.lat, input.lng, input.address);
   }
 
+  // Collier before Hendry — Immokalee 34142 sat inside Hendry's west/south bbox.
+  const collierBeforeHendryHint =
+    input.regionCode === "FL" &&
+    (county.includes("COLLIER") ||
+      addr.includes("IMMOKALEE") ||
+      addr.includes("NAPLES") ||
+      addr.includes("MARCO ISLAND") ||
+      /\b341[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -81.85 &&
+        input.lng <= -81.3 &&
+        input.lat >= 25.85 &&
+        input.lat <= 26.5));
+  if (collierBeforeHendryHint) {
+    return lookupCollierFl(input.lat, input.lng, input.address);
+  }
+
   // Hendry before Palm Beach — Clewiston 33440 was stolen by broad Palm Beach 334xx.
+  // Exclude Immokalee / Collier 341xx; west edge stays for LaBelle (~26.76).
   const hendryBeforePalmBeachHint =
     input.regionCode === "FL" &&
+    !addr.includes("IMMOKALEE") &&
+    !/\b341[0-9]{2}\b/.test(addr) &&
     (county.includes("HENDRY") ||
       addr.includes("CLEWISTON") ||
       addr.includes("LABELLE") ||
       /\b33440\b/.test(addr) ||
       /\b33935\b/.test(addr) ||
-      // North edge stops short of Moore Haven / Glades (~26.82)
+      // North edge stops short of Moore Haven / Glades (~26.82);
+      // south-west corner stops north of Immokalee (~26.42)
       (input.lng >= -81.55 &&
         input.lng <= -80.85 &&
-        input.lat >= 26.4 &&
+        input.lat >= 26.55 &&
         input.lat < 26.82));
   if (hendryBeforePalmBeachHint) {
     return lookupHendryFl(input.lat, input.lng, input.address);
@@ -34344,6 +34381,8 @@ async function lookupParcelTaxAdapters(input: {
 
   const hendryFlHint =
     input.regionCode === "FL" &&
+    !addr.includes("IMMOKALEE") &&
+    !/\b341[0-9]{2}\b/.test(addr) &&
     (county.includes("HENDRY") ||
       addr.includes("CLEWISTON") ||
       addr.includes("LABELLE") ||
@@ -34351,7 +34390,7 @@ async function lookupParcelTaxAdapters(input: {
       /\b3393[5]\b/.test(addr) ||
       (input.lng >= -81.55 &&
         input.lng <= -80.85 &&
-        input.lat >= 26.4 &&
+        input.lat >= 26.55 &&
         input.lat <= 26.85));
   if (hendryFlHint) {
     return lookupHendryFl(input.lat, input.lng, input.address);
