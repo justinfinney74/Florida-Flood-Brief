@@ -4302,3 +4302,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-12 — Plains/metro deepen XXXVII: Jefferson / Fillmore / Nuckolls NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJeffersonNe` 095; `lookupFillmoreNe` 059; `lookupNuckollsNe` 129 via shared statewide helper |
+
+### Data-sourcing methods
+- Jefferson County NE (Fairbury) — StatewideParcelsExternal County_ID=095.
+- Fillmore County NE (Geneva) — StatewideParcelsExternal County_ID=059.
+- Nuckolls County NE (Superior) — StatewideParcelsExternal County_ID=129.
+- SD/KS public GIS hosts remain egress-blocked this turn; continue NE statewide + retry later.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

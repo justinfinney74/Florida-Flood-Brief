@@ -21502,6 +21502,57 @@ async function lookupThayerNe(
   );
 }
 
+async function lookupJeffersonNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Jefferson",
+      countyId: "095",
+      imapUrl: "https://jeffersoncounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupFillmoreNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Fillmore",
+      countyId: "059",
+      imapUrl: "https://www.fillmorecounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupNuckollsNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Nuckolls",
+      countyId: "129",
+      imapUrl: "https://www.nuckollscounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -53786,6 +53837,51 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.15);
     if (thayerNeHint) {
       return lookupThayerNe(input.lat, input.lng, input.address);
+    }
+    const jeffersonNeHint =
+      county.includes("JEFFERSON") ||
+      addr.includes("FAIRBURY") ||
+      addr.includes("DAYKIN") ||
+      addr.includes("PLYMOUTH") ||
+      /\b6835[2]\b/.test(addr) ||
+      /\b6833[8]\b/.test(addr) ||
+      /\b6842[4]\b/.test(addr) ||
+      (input.lng >= -97.18 &&
+        input.lng <= -97.17 &&
+        input.lat >= 40.15 &&
+        input.lat <= 40.16);
+    if (jeffersonNeHint) {
+      return lookupJeffersonNe(input.lat, input.lng, input.address);
+    }
+    const fillmoreNeHint =
+      county.includes("FILLMORE") ||
+      addr.includes("GENEVA") ||
+      addr.includes("EXETER") ||
+      addr.includes("FAIRMONT") ||
+      /\b6836[1]\b/.test(addr) ||
+      /\b6835[1]\b/.test(addr) ||
+      /\b6835[4]\b/.test(addr) ||
+      (input.lng >= -97.64 &&
+        input.lng <= -97.61 &&
+        input.lat >= 40.42 &&
+        input.lat <= 40.43);
+    if (fillmoreNeHint) {
+      return lookupFillmoreNe(input.lat, input.lng, input.address);
+    }
+    const nuckollsNeHint =
+      county.includes("NUCKOLLS") ||
+      addr.includes("SUPERIOR") ||
+      addr.includes("NELSON") ||
+      addr.includes("HARDY") ||
+      /\b6897[8]\b/.test(addr) ||
+      /\b6896[1]\b/.test(addr) ||
+      /\b6894[3]\b/.test(addr) ||
+      (input.lng >= -98.07 &&
+        input.lng <= -98.06 &&
+        input.lat >= 40.03 &&
+        input.lat <= 40.04);
+    if (nuckollsNeHint) {
+      return lookupNuckollsNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
