@@ -4074,3 +4074,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Moore County NC Tax_Layers adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMooreNc` TOTAL_VAL + RECENT_SALE_PRICE; Southern Pines/Pinehurst routing before Harnett (distinct from TX Moore CAD) |
+
+### Data-sourcing methods
+- Moore `gis.moorecountync.gov` Tax/Tax_Layers FeatureServer/0 Parcels — ADDRESS then envelope/point; TOTAL_VAL + LANDVALUE/BUILD_VAL + RECENT_SALE_PRICE/TRANSDATE + NAME. Tax bill $ not on extract.
+- Smoke: 104 Dragonfly Court, Southern Pines → PIN 858010473275, assessed $499,620, sale $515,000 / 2023-10-13, owners KNAZOVICH. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

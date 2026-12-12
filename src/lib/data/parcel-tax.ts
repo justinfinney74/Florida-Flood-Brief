@@ -16687,6 +16687,249 @@ async function lookupRutherfordNc(
   }
 }
 
+/**
+ * Moore County NC (Southern Pines / Pinehurst / Carthage) — Tax_Layers Parcels
+ * (TOTAL_VAL + RECENT_SALE_PRICE + NAME).
+ */
+const MOORE_NC_PARCELS_URL =
+  "https://gis.moorecountync.gov/server/rest/services/Tax/Tax_Layers/FeatureServer/0/query";
+const MOORE_NC_OUT_FIELDS =
+  "PIN,PARID,NAME,NAME2,ADDRESS,ADDRESS2,CITY,STATE,ZIP,TOTAL_VAL,LANDVALUE,BUILD_VAL,RECENT_SALE_PRICE,TRANSDATE,VALID_SALESDT,DEED_BOOK,DEED_PAGE,TAX_ACRES,YEARBUILT,PROP_DESC,CLASS";
+
+async function queryMooreNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY|COURT)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(MOORE_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDRESS) LIKE '${parts.num} %${stem}%' AND TOTAL_VAL>0`,
+  );
+  url.searchParams.set("outFields", MOORE_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL_VAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    if (feats.length === 0) return null;
+    const stemU = stem.toUpperCase();
+    const scored = feats
+      .map((f) => {
+        const site = String(f.attributes.ADDRESS ?? "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+        let score = 0;
+        if (site.startsWith(`${parts.num} `)) score += 3;
+        if (site.includes(stemU)) score += 4;
+        const tot = num(f.attributes.TOTAL_VAL) ?? 0;
+        return { f, score: score * 1_000_000 + tot };
+      })
+      .sort((a, b) => b.score - a.score);
+    return (scored[0] ?? { f: feats[0] }).f.attributes;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMooreNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Moore County NC Tax_Layers (TOTAL_VAL + RECENT_SALE_PRICE)";
+  try {
+    const attrs =
+      (await queryMooreNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MOORE_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MOORE_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_VAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MOORE_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TOTAL_VAL")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Moore County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "PARID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "ADDRESS");
+    const city = readAttr(attrs, "CITY");
+    const st = readAttr(attrs, "STATE");
+    const zip = readAttr(attrs, "ZIP");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      st != null && String(st).trim() ? String(st).trim() : "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "TOTAL_VAL"));
+    const land = num(readAttr(attrs, "LANDVALUE"));
+    const bldg = num(readAttr(attrs, "BUILD_VAL"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd = assessedUsd;
+    const sale = num(readAttr(attrs, "RECENT_SALE_PRICE"));
+    const lastSale =
+      sale != null &&
+      sale > 1 &&
+      sale < 50_000_000 &&
+      (marketUsd == null || sale < marketUsd * 40)
+        ? Math.round(sale)
+        : null;
+    const saleDate =
+      formatEpochSaleDate(readAttr(attrs, "TRANSDATE")) ||
+      formatEpochSaleDate(readAttr(attrs, "VALID_SALESDT"));
+    const acres = num(readAttr(attrs, "TAX_ACRES"));
+    const yearBuilt = num(readAttr(attrs, "YEARBUILT"));
+    const landUseRaw =
+      readAttr(attrs, "CLASS") ?? readAttr(attrs, "PROP_DESC");
+    const landUse =
+      landUseRaw != null && String(landUseRaw).trim()
+        ? String(landUseRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const o1 = readAttr(attrs, "NAME");
+    const o2 = readAttr(attrs, "NAME2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DEED_BOOK");
+    const deedPageRaw = readAttr(attrs, "DEED_PAGE");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const legalRaw = readAttr(attrs, "PROP_DESC");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "moore-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Moore RECENT_SALE_PRICE / NAME",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Moore",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Moore TOTAL_VAL${land != null ? ` · land $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · building $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Moore parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.moorecountync.gov/tax/",
+        imapLabel: idStr
+          ? `Moore County parcel ${idStr}`
+          : "Moore County Tax",
+        method:
+          "ADDRESS then envelope/point on Tax/Tax_Layers FeatureServer/0 Parcels; TOTAL_VAL + LANDVALUE/BUILD_VAL + RECENT_SALE_PRICE/TRANSDATE + NAME. Tax bill $ not on this extract.",
+        disclaimer:
+          "Moore County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Moore County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Moore County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -48994,6 +49237,39 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.9));
   if (onslowNcHint) {
     return lookupOnslowNc(input.lat, input.lng, input.address);
+  }
+
+  // Moore (Southern Pines / Pinehurst / Carthage) — sandhills; before Harnett.
+  const mooreNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("MOORE") ||
+      addr.includes("SOUTHERN PINES") ||
+      addr.includes("PINEHURST") ||
+      addr.includes("CARTHAGE") ||
+      addr.includes("ABERDEEN, NC") ||
+      addr.includes("ABERDEEN NC") ||
+      (addr.includes("ABERDEEN") && /\b2831[5]\b/.test(addr)) ||
+      addr.includes("WHISPERING PINES") ||
+      addr.includes("VASS") ||
+      addr.includes("WEST END, NC") ||
+      addr.includes("SEVEN LAKES") ||
+      /\b2838[7]\b/.test(addr) ||
+      /\b2837[4]\b/.test(addr) ||
+      /\b2832[7]\b/.test(addr) ||
+      /\b2831[5]\b/.test(addr) ||
+      /\b2839[4]\b/.test(addr) ||
+      /\b2737[6]\b/.test(addr) ||
+      (input.lng >= -79.7 &&
+        input.lng <= -79.15 &&
+        input.lat >= 35.05 &&
+        input.lat <= 35.45 &&
+        !county.includes("HARNETT") &&
+        !county.includes("LEE") &&
+        !county.includes("CUMBERLAND") &&
+        !addr.includes("SANFORD") &&
+        !addr.includes("FAYETTEVILLE")));
+  if (mooreNcHint) {
+    return lookupMooreNc(input.lat, input.lng, input.address);
   }
 
   // Harnett (Lillington / Dunn / Angier / Erwin) — S of Wake, before Wake catch-all.
