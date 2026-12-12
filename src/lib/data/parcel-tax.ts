@@ -19576,6 +19576,269 @@ async function lookupBurkeNc(
   }
 }
 
+/**
+ * Gaston County NC (Gastonia / Belmont / Mount Holly) — PublicGIS Parcels
+ * (TOTVAL + SALESAMT). Attribute queries prefer Referer.
+ */
+const GASTON_NC_PARCELS_URL =
+  "https://gis.gastoncountync.gov/publicgis/rest/services/PublicGIS/Parcels/FeatureServer/11/query";
+const GASTON_NC_REFERER =
+  "https://gis.gastoncountync.gov/publicgis/rest/services";
+const GASTON_NC_OUT_FIELDS =
+  "PIN,PID,PHYSSTRADD,ZIP,TOTVAL,FMV_TOTAL,FMV_LAND,FMV_IMPRV,SALESAMT,SALEDATE,SALE_YEAR,CURR_NAME1,CURR_NAME2,CURR_CITY,CURR_ZIPCODE,DEED_BOOK,DEED_PAGE,CALCAC,SQFT,parcel_year,LEGDESC_1,TWSHP_DESC";
+
+async function fetchGastonNcJson(
+  url: string,
+): Promise<{
+  features?: Array<{ attributes: Record<string, unknown> }>;
+  error?: unknown;
+} | null> {
+  try {
+    const res = await fetch(url, {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        Accept: "application/json",
+        Referer: GASTON_NC_REFERER,
+      },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function queryGastonNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t &&
+        !/^(N|S|E|W|NE|NW|SE|SW|AVE|AVENUE|ST|STREET|BLVD|DR|DRIVE|LN|RD|CT|PL|HWY|PKWY|CIR|WAY)$/.test(
+          t,
+        ),
+    );
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dirMatch = parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/);
+  const dir = dirMatch?.[1] ?? null;
+  const url = new URL(GASTON_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PHYSSTRADD) LIKE '${parts.num} %${stem}%' AND TOTVAL>0`,
+  );
+  url.searchParams.set("outFields", GASTON_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTVAL DESC");
+  url.searchParams.set("f", "json");
+  const json = await fetchGastonNcJson(url.toString());
+  if (!json || json.error) return null;
+  const feats = json.features ?? [];
+  if (feats.length === 0) return null;
+  const stemU = stem.toUpperCase();
+  const scored = feats
+    .map((f) => {
+      const site = String(f.attributes.PHYSSTRADD ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ")
+        .trim();
+      let score = 0;
+      if (site.startsWith(`${parts.num} `)) score += 3;
+      if (site.includes(stemU)) score += 4;
+      if (dir) {
+        if (
+          site.includes(` ${dir} `) ||
+          site.startsWith(`${parts.num} ${dir} `)
+        ) {
+          score += 5;
+        }
+      }
+      const tot = num(f.attributes.TOTVAL) ?? 0;
+      return { f, score: score * 1_000_000 + tot };
+    })
+    .sort((a, b) => b.score - a.score);
+  return (scored[0] ?? { f: feats[0] }).f.attributes;
+}
+
+async function lookupGastonNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Gaston County NC PublicGIS Parcels (TOTVAL + SALESAMT)";
+  try {
+    const attrs =
+      (await queryGastonNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        GASTON_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: GASTON_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          orderByFields: "TOTVAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GASTON_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs || (num(readAttr(attrs, "TOTVAL")) ?? 0) <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Gaston County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "PID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PHYSSTRADD");
+    const zip =
+      readAttr(attrs, "ZIP") ?? readAttr(attrs, "CURR_ZIPCODE");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      "NC",
+      zip != null ? String(zip).split("-")[0].trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "TOTVAL"));
+    const market = num(readAttr(attrs, "FMV_TOTAL"));
+    const land = num(readAttr(attrs, "FMV_LAND"));
+    const bldg = num(readAttr(attrs, "FMV_IMPRV"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const marketUsd =
+      market != null && market > 0 ? Math.round(market) : assessedUsd;
+    const saleRaw = num(readAttr(attrs, "SALESAMT"));
+    const lastSale =
+      saleRaw != null &&
+      saleRaw > 1 &&
+      saleRaw < 50_000_000 &&
+      (marketUsd == null || saleRaw < marketUsd * 40)
+        ? Math.round(saleRaw)
+        : null;
+    const saleDate = formatEpochSaleDate(readAttr(attrs, "SALEDATE"));
+    const acres = num(readAttr(attrs, "CALCAC"));
+    const living = num(readAttr(attrs, "SQFT"));
+    const taxYear = num(readAttr(attrs, "parcel_year"));
+    const o1 = readAttr(attrs, "CURR_NAME1") ?? readAttr(attrs, "JAN1_NAME1");
+    const o2 = readAttr(attrs, "CURR_NAME2");
+    const ownerFromParts = [o1, o2]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerFromParts.length >= 2 ? ownerFromParts : pickOwnerName(attrs);
+    const deedBookRaw = readAttr(attrs, "DEED_BOOK");
+    const deedPageRaw = readAttr(attrs, "DEED_PAGE");
+    const deedBook =
+      deedBookRaw != null && String(deedBookRaw).trim()
+        ? String(deedBookRaw).trim()
+        : null;
+    const deedPage =
+      deedPageRaw != null && String(deedPageRaw).trim()
+        ? String(deedPageRaw).trim()
+        : null;
+    const deedRef =
+      deedBook && deedPage ? `Book ${deedBook} / Page ${deedPage}` : null;
+    const legalRaw = readAttr(attrs, "LEGDESC_1");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sales: ParcelTransferRow[] =
+      lastSale != null || saleDate != null || owner != null
+        ? [
+            {
+              id: "gaston-nc-sale",
+              dateLabel: saleDate,
+              amountUsd: lastSale,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Gaston SALESAMT/SALEDATE / CURR_NAME",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Gaston",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+        history: [
+          {
+            year:
+              taxYear != null && taxYear > 1990 ? Math.round(taxYear) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null
+                ? `Gaston TOTVAL${land != null ? ` · land FMV $${Math.round(land).toLocaleString()}` : ""}${bldg != null ? ` · improv FMV $${Math.round(bldg).toLocaleString()}` : ""} — educational, not a listing price.`
+                : "Gaston parcel matched; assessed unavailable.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
+        lastSalePriceUsd: lastSale,
+        lastSaleDate: saleDate,
+        deedBook,
+        deedPage,
+        imapUrl: "https://www.gastongov.com/government/departments/tax/",
+        imapLabel: idStr
+          ? `Gaston County parcel ${idStr}`
+          : "Gaston County Tax",
+        method:
+          "PHYSSTRADD then envelope/point on PublicGIS/Parcels FeatureServer/11; TOTVAL/FMV_* + SALESAMT/SALEDATE + CURR_NAME + DEED_BOOK/PAGE. Referer preferred on attribute queries.",
+        disclaimer:
+          "Gaston County assessed values and recorded sale amounts are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Gaston County Tax / Register of Deeds.",
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory: sales,
+        priorSaleHistory: lastSale != null || saleDate != null ? sales : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Gaston County NC parcel request failed",
+    };
+  }
+}
+
 /** Macon County NC JustParcels — ASSESSED_VALUE + SALES_PRICE. */
 const MACON_NC_PARCELS_URL =
   "https://gis.maconnc.org/arcgis/rest/services/JustParcels/MapServer/0/query";
@@ -52152,6 +52415,48 @@ async function lookupParcelTaxAdapters(input: {
     return lookupLincolnNc(input.lat, input.lng, input.address);
   }
 
+  // Gaston (Gastonia / Belmont / Mount Holly) — before Cleveland; not Kings Mountain (Cleveland).
+  const gastonNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("GASTON") ||
+      addr.includes("GASTONIA") ||
+      addr.includes("BELMONT, NC") ||
+      addr.includes("BELMONT NC") ||
+      (addr.includes("BELMONT") && /\b2801[2]\b/.test(addr)) ||
+      addr.includes("MOUNT HOLLY") ||
+      addr.includes("MT HOLLY") ||
+      addr.includes("BESSEMER CITY") ||
+      addr.includes("DALLAS, NC") ||
+      addr.includes("DALLAS NC") ||
+      (addr.includes("DALLAS") && /\b2803[4]\b/.test(addr)) ||
+      addr.includes("CHERRYVILLE") ||
+      addr.includes("CRAMERTON") ||
+      addr.includes("LOWELL, NC") ||
+      addr.includes("RANLO") ||
+      addr.includes("MCADENVILLE") ||
+      addr.includes("STANLEY, NC") ||
+      /\b2805[246]\b/.test(addr) ||
+      /\b2801[26]\b/.test(addr) ||
+      /\b2812[0]\b/.test(addr) ||
+      /\b2803[4]\b/.test(addr) ||
+      /\b2802[1]\b/.test(addr) ||
+      /\b2803[2]\b/.test(addr) ||
+      /\b2816[4]\b/.test(addr) ||
+      (input.lng >= -81.35 &&
+        input.lng <= -80.95 &&
+        input.lat >= 35.15 &&
+        input.lat <= 35.4 &&
+        !county.includes("CLEVELAND") &&
+        !county.includes("LINCOLN") &&
+        !county.includes("MECKLENBURG") &&
+        !addr.includes("SHELBY") &&
+        !addr.includes("KINGS MOUNTAIN") &&
+        !addr.includes("CHARLOTTE") &&
+        !addr.includes("LINCOLNTON")));
+  if (gastonNcHint) {
+    return lookupGastonNc(input.lat, input.lng, input.address);
+  }
+
   // Cleveland (Shelby / Kings Mountain / Casar) — avoid Rowan town "Cleveland, NC".
   const clevelandNcHint =
     input.regionCode === "NC" &&
@@ -52181,7 +52486,9 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("ROWAN") &&
         !addr.includes("GASTONIA") &&
         !addr.includes("SALISBURY") &&
-        !addr.includes("LINCOLNTON")));
+        !addr.includes("LINCOLNTON") &&
+        !addr.includes("BELMONT") &&
+        !addr.includes("MOUNT HOLLY")));
   if (clevelandNcHint) {
     return lookupClevelandNc(input.lat, input.lng, input.address);
   }

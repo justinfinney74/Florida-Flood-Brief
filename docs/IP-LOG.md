@@ -4265,3 +4265,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Gaston County NC PublicGIS Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGastonNc` TOTVAL + SALESAMT; PHYSSTRADD lookup with Referer; Gastonia/Belmont routing before Cleveland (Kings Mountain stays Cleveland) |
+
+### Data-sourcing methods
+- Gaston `gis.gastoncountync.gov` PublicGIS/Parcels FeatureServer/11 — PHYSSTRADD then envelope/point; TOTVAL/FMV_* + SALESAMT/SALEDATE + CURR_NAME + DEED_BOOK/PAGE + SQFT. Referer preferred on attribute queries.
+- Smoke: 420 Pryor St, Gastonia → PIN 3546-50-8432, TOTVAL $225,590, sale $220,000 / 2023-02-28, owner MACEDO. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
