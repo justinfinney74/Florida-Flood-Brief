@@ -4030,3 +4030,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-11 — Assessor wave20: Ozaukee·Washington·Dodge·Fond du Lac WI / New Castle DE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared WI V1200 helper + four WI counties; New Castle DE before Kent; Fond du Lac/Dodge before Wood·Dane; Ozaukee/Washington before Milwaukee |
+
+### Data-sourcing methods
+- **Ozaukee / Washington / Dodge WI** — shared V1200 parcel extracts (CNTASSDVAL + ESTFMKVALU + OWNERNME1) via SITEADRESS/ADDNUM+STREETNAME.
+- **Fond du Lac WI** — LRS_Owners site_address LIKE joined to LRS_Values by pin → total_value + legal.
+- **New Castle DE** — Parcels_owners LOC_ADDRESS/ST_NUM → TOT_ASSESS + FMV + LAST_SALE_PRICE/deed.
+- Smokes: Belgium County Rd D → $293k; West Bend 6th → $899k / $1.02M FMV; Beaver Dam Madison → $442k / $576k FMV; Fond du Lac Scott → $1.56M; Wilmington Manor → $215k assessed + $47k sale.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
